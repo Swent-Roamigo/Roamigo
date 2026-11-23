@@ -12,6 +12,8 @@ import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.notification.Notification
+import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
@@ -26,6 +28,9 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * [RoamigoApp] with in-memory data sources, so a test only passes the ones it is about. The fakes
@@ -49,6 +54,7 @@ internal fun TestRoamigoApp(
     placeRepository: PlaceRepository? = null,
     countryCounts: VisitedCountryCounts = remember { VisitedCountryCounts { emptyMap() } },
     invitationService: TripInvitationService = remember { FakeTripInvitationService() },
+    notificationRepository: NotificationRepository = EmptyNotificationRepository,
 ) {
   RoamigoApp(
       voteRepository = voteRepository,
@@ -66,5 +72,17 @@ internal fun TestRoamigoApp(
       placeRepository = placeRepository,
       countryCounts = countryCounts,
       invitationService = invitationService,
+      notificationRepository = notificationRepository,
   )
+}
+
+private object EmptyNotificationRepository : NotificationRepository {
+  private val inbox = MutableStateFlow(emptyList<Notification>())
+
+  override fun observeNotifications(): Flow<List<Notification>> = inbox
+
+  override fun observeUnreadCount(): Flow<Int> = flowOf(0)
+
+  override suspend fun markAsRead(notificationId: String): Unit =
+      error("The empty inbox has no notifications")
 }
