@@ -85,6 +85,8 @@ fun ActivityFormRoute(
         initialLocation = state.fields.place,
         proximity = placeSearchArea?.proximity,
         countryCodes = placeSearchArea?.countryCodes.orEmpty(),
+        // What the user typed as the activity's name is the best guess for the place.
+        initialQuery = state.fields.name,
     )
     return
   }

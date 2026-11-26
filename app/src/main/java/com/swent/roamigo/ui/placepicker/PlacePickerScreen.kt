@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -41,6 +42,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.ui.theme.Spacing
+import java.text.NumberFormat
 
 /** Renders picker state and forwards actions without owning the caller's draft. */
 @Composable
@@ -144,6 +146,9 @@ fun PlacePickerScreen(
                         candidate.address?.takeIf(String::isNotBlank)?.let {
                           Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
+                        candidate.distanceMeters?.let {
+                          Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+                        }
                       }
                     }
                   }
@@ -235,3 +240,20 @@ private fun PlacePickerError.messageResource(): Int =
       PlacePickerError.INVALID_PLACE -> R.string.place_picker_invalid_place
       PlacePickerError.UNAVAILABLE -> R.string.place_picker_unavailable
     }
+
+/** "350 m" below a kilometre, otherwise kilometres with one decimal in the user's number format. */
+@Composable
+private fun distanceText(meters: Int): String =
+    if (meters < METERS_PER_KILOMETER) stringResource(R.string.place_picker_distance_m, meters)
+    else {
+      val kilometers =
+          NumberFormat.getNumberInstance(LocalConfiguration.current.locales[0])
+              .apply {
+                minimumFractionDigits = 1
+                maximumFractionDigits = 1
+              }
+              .format(meters / METERS_PER_KILOMETER.toDouble())
+      stringResource(R.string.place_picker_distance_km, kilometers)
+    }
+
+private const val METERS_PER_KILOMETER = 1000

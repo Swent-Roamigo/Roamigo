@@ -35,6 +35,7 @@ class PlacePickerViewModelTest {
       initial: TripLocation? = null,
       proximity: PlaceProximity? = null,
       countryCodes: Set<String> = emptySet(),
+      initialQuery: String = "",
   ): PlacePickerViewModel {
     val store = ViewModelStore().also { stores += it }
     return ViewModelProvider(
@@ -42,12 +43,66 @@ class PlacePickerViewModelTest {
         object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
           override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-              PlacePickerViewModel(repo, handle, initial, proximity, countryCodes) as T
+              PlacePickerViewModel(repo, handle, initial, proximity, countryCodes, initialQuery)
+                  as T
         },
     )[PlacePickerViewModel::class.java]
   }
 
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+
+  @Test
+  fun aGivenTextIsSearchedAtOnceWithoutWaitingForTyping() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm =
+            picker(repo, proximity = PlaceProximity(48.86, 2.35), initialQuery = "  Louvre Museum ")
+
+        runCurrent()
+
+        assertEquals("Louvre Museum", vm.uiState.value.query)
+        assertEquals(listOf("Louvre Museum" to PlaceProximity(48.86, 2.35)), repo.searchRequests)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun aGivenTextIsNotSearchedWhenAPlaceIsAlreadyChosen() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val chosen = TripLocation(48.86, 2.33, "Louvre Museum")
+
+        val vm = picker(repo, initial = chosen, initialQuery = "Eiffel Tower")
+        advanceUntilIdle()
+
+        assertEquals("", vm.uiState.value.query)
+        assertTrue(repo.searchRequests.isEmpty())
+        assertEquals(chosen, vm.uiState.value.selectedLocation)
+      }
+
+  @Test
+  fun aGivenTextTooShortToSearchIsShownButNotSent() =
+      runTest(dispatcher) {
+        val repo = repository()
+
+        val vm = picker(repo, initialQuery = "ab")
+        advanceUntilIdle()
+
+        assertEquals("ab", vm.uiState.value.query)
+        assertTrue(repo.searchRequests.isEmpty())
+      }
+
+  @Test
+  fun aRestoredPickerKeepsTheQueryTheUserLeftInsteadOfTheGivenText() =
+      runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = picker(repository(), handle = handle, initialQuery = "Louvre Museum")
+        first.updateQuery("Orsay Museum")
+        advanceUntilIdle()
+
+        val restored = picker(repository(), handle = handle, initialQuery = "Louvre Museum")
+
+        assertEquals("Orsay Museum", restored.uiState.value.query)
+      }
 
   @Test
   fun queryIsLimitedAtProviderBoundary() =

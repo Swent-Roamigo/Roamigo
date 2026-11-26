@@ -34,12 +34,19 @@ fun PlacePickerRoute(
     initialLocation: TripLocation? = null,
     proximity: PlaceProximity? = null,
     countryCodes: Set<String> = emptySet(),
+    initialQuery: String = "",
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val owner = rememberViewModelStoreOwner()
   val factory =
-      remember(placeRepository, initialLocation, proximity, countryCodes) {
-        PlacePickerViewModel.factory(placeRepository, initialLocation, proximity, countryCodes)
+      remember(placeRepository, initialLocation, proximity, countryCodes, initialQuery) {
+        PlacePickerViewModel.factory(
+            placeRepository,
+            initialLocation,
+            proximity,
+            countryCodes,
+            initialQuery,
+        )
       }
   val picker: PlacePickerViewModel =
       viewModel(viewModelStoreOwner = owner, factory = viewModelFactory ?: factory)

@@ -105,6 +105,31 @@ class PlacePickerScreenTest {
   }
 
   @Test
+  fun resultsShowTheirDistanceFromTheDestinationWhenTheSearchHasOne() {
+    val repo =
+        FakePlaceRepository(
+            search = { _, _ ->
+              listOf(
+                  PlaceCandidate("near", "Eiffel Tower", "Paris", distanceMeters = 350),
+                  PlaceCandidate("far", "Sacré-Cœur", "Paris", distanceMeters = 3570),
+                  PlaceCandidate("none", "Café Romand", "Lausanne"),
+              )
+            }
+        )
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "tower") }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate("near"))
+
+    compose.onNodeWithText("350 m from the destination").assertIsDisplayed()
+    compose.onNodeWithText("3.6 km from the destination").assertIsDisplayed()
+    // A result without a distance shows no distance line.
+    compose.onAllNodesWithText("from the destination", substring = true).assertCountEquals(2)
+  }
+
+  @Test
   fun searchAndResolveAreSeparateAndConfirmationReturnsOnlyOnce() {
     val search = CompletableDeferred<List<PlaceCandidate>>()
     val resolve = CompletableDeferred<Place>()

@@ -149,6 +149,28 @@ class ActivityFormRouteTest {
   }
 
   @Test
+  fun theActivityNameStartsTheSearchWhenThePlacePickerOpens() {
+    show()
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Louvre Museum")
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.waitForTag(PlacePickerTestTags.candidate(candidate.id))
+
+    // The results are there without typing anything in the picker.
+    compose.runOnIdle { assertEquals("Louvre Museum", places.searchRequests.first().first) }
+  }
+
+  @Test
+  fun anEmptyActivityNameLeavesThePlaceSearchBlank() {
+    show()
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.waitForTag(PlacePickerTestTags.QUERY)
+
+    compose.runOnIdle { assertEquals(emptyList<Any>(), places.searchRequests) }
+  }
+
+  @Test
   fun cancellingThePlacePickerKeepsTheForm() {
     show()
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Dinner")

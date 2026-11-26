@@ -44,6 +44,7 @@ class PlacePickerViewModel(
     initialLocation: TripLocation? = null,
     proximity: PlaceProximity? = null,
     private val countryCodes: Set<String> = emptySet(),
+    initialQuery: String = "",
 ) : ViewModel() {
   private val session = synchronized(sessions) { sessions.getOrPut(repository) { PickerSession() } }
   private val proximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
@@ -51,10 +52,13 @@ class PlacePickerViewModel(
   private val restoredDraft = restoreManualDraft()
   private val restored = savedStateHandle.get<Boolean>("initialized") == true
   private val selection = if (restored) restoreSelection() else initialLocation?.validated()
+  // A place already chosen is shown as it is; only a fresh search starts from the given text.
+  private val startingQuery =
+      if (restored || selection != null) "" else initialQuery.trim().take(MAX_PLACE_QUERY_LENGTH)
   private val _uiState =
       MutableStateFlow(
           PlacePickerUiState(
-              query = savedStateHandle["query"] ?: "",
+              query = savedStateHandle["query"] ?: startingQuery,
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
@@ -77,6 +81,10 @@ class PlacePickerViewModel(
     saveSelection(selection)
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
+    if (startingQuery.length >= MIN_PLACE_QUERY_LENGTH) {
+      savedStateHandle["query"] = startingQuery
+      search(debounce = false)
+    }
   }
 
   private fun resumeActiveSearch() {
@@ -411,6 +419,7 @@ class PlacePickerViewModel(
         initialLocation: TripLocation?,
         proximity: PlaceProximity?,
         countryCodes: Set<String> = emptySet(),
+        initialQuery: String = "",
     ) = viewModelFactory {
       initializer {
         PlacePickerViewModel(
@@ -419,6 +428,7 @@ class PlacePickerViewModel(
             initialLocation,
             proximity,
             countryCodes,
+            initialQuery,
         )
       }
     }
