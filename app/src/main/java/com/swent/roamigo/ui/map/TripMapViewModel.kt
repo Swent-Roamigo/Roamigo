@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.users.User
@@ -20,26 +21,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Loads a single trip and observes its activity markers, with a viewport covering its destinations,
- * activities and suggestions. The trip is shown without waiting for the members' profiles, which
- * may load more slowly.
+ * Loads a trip and independently observes its activities and gallery photos.
+ *
+ * The viewport covers destinations, activities and suggestions. Member profiles may load later.
+ * Gallery photos load only once the map has been shown, see [onMapShown], since the trip screen
+ * creates this ViewModel for every tab.
  *
  * @param tripId identifier of the trip to show.
  * @param tripRepository the repository providing the user's trips.
  * @param activityRepository the repository providing live activity and suggestion updates.
  * @param userRepository the repository providing the members' profiles.
+ * @param photoRepository the repository providing the trip's gallery photos.
  */
 class TripMapViewModel(
     private val tripId: String,
     private val tripRepository: TripRepository,
     private val activityRepository: ActivityRepository,
     private val userRepository: UserRepository,
+    private val photoRepository: PhotoRepository,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
 
   private var tripLoadJob: Job? = null
   private var activitiesObserveJob: Job? = null
+  private var photosObserveJob: Job? = null
+  private var photosRequested = false
 
   init {
     retryTrip()
@@ -55,12 +62,13 @@ class TripMapViewModel(
   fun retryTrip() {
     tripLoadJob?.cancel()
     activitiesObserveJob?.cancel()
+    photosObserveJob?.cancel()
+    _uiState.value = TripMapUiState.Loading
     tripLoadJob = viewModelScope.launch {
-      _uiState.value = TripMapUiState.Loading
       try {
         val trip = tripRepository.getTrips().find { it.uid == tripId }
         if (trip == null) {
-          _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE)
+          _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
           return@launch
         }
         currentCoroutineContext().ensureActive()
@@ -76,15 +84,18 @@ class TripMapViewModel(
             )
         _uiState.value = loaded
         observeActivities(loaded)
+        if (photosRequested) observePhotos()
 
-        val members = loadMembers(trip.memberIds)
-        _uiState.update { state ->
-          if (state is TripMapUiState.Loaded && state.trip.uid == trip.uid) {
-            state.copy(members = members)
-          } else {
-            state
-          }
-        }
+        val profiles = loadProfiles(trip.memberIds)
+        val members =
+            trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, profiles[userId]) }
+        val photographerNames =
+            profiles
+                .mapNotNull { (userId, user) ->
+                  user.displayName.trim().takeIf { it.isNotEmpty() }?.let { userId to it }
+                }
+                .toMap()
+        updateLoaded { it.copy(members = members, photographerNames = photographerNames) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -130,6 +141,11 @@ class TripMapViewModel(
                 activityMarkers = activityMarkers,
                 viewport = tripMapViewportOf(coordinates),
                 activitiesLoadState = ActivitiesLoadState.LOADED,
+                // The popup closes when its activity is removed from the trip.
+                selectedActivityId =
+                    loaded.selectedActivityId?.takeIf { selected ->
+                      activityMarkers.any { it.id == selected }
+                    },
             )
           }
         }
@@ -146,18 +162,104 @@ class TripMapViewModel(
     }
   }
 
-  private suspend fun loadMembers(memberIds: List<String>): Map<String, MemberDisplayInfo> {
-    val usersById =
-        try {
-          userRepository.getUsers(memberIds.toSet()).associateBy { it.uid }
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          // Profiles only decorate the markers: the map stays usable with the fallback names.
-          emptyMap()
-        }
-    return memberIds.associateWith { userId -> memberDisplayInfo(userId, usersById[userId]) }
+  /**
+   * Restarts photo observation, retaining current markers during loading and failure.
+   *
+   * Calls before the trip loads have no effect.
+   */
+  fun retryPhotos() {
+    if (_uiState.value !is TripMapUiState.Loaded) return
+    observePhotos()
   }
+
+  /**
+   * Starts observing the gallery the first time the map is shown, so opening another tab of the
+   * trip does not download its photos. Later calls have no effect: once started, photos are
+   * restarted only by [retryPhotos] or [retryTrip].
+   */
+  fun onMapShown() {
+    photosRequested = true
+    if (_uiState.value is TripMapUiState.Loaded && photosObserveJob == null) {
+      observePhotos()
+    }
+  }
+
+  /**
+   * Opens the photo group at [coordinate] in the viewer. Coordinates without a current group are
+   * ignored, e.g. a tap on a marker removed by a gallery update.
+   */
+  fun selectPhotoGroup(coordinate: MapCoordinate) {
+    updateLoaded { state ->
+      if (state.photoMarkers.any { it.coordinate == coordinate }) {
+        state.copy(selectedPhotoCoordinate = coordinate)
+      } else {
+        state
+      }
+    }
+  }
+
+  /** Closes the photo viewer and returns to the map. */
+  fun closePhotoViewer() {
+    updateLoaded { it.copy(selectedPhotoCoordinate = null) }
+  }
+
+  /**
+   * Opens the popup of the activity or suggestion whose marker has [markerId], replacing any open
+   * one. IDs without a current marker are ignored, e.g. a tap on a marker removed by an update.
+   */
+  fun selectActivity(markerId: String) {
+    updateLoaded { state ->
+      if (state.activityMarkers.any { it.id == markerId }) {
+        state.copy(selectedActivityId = markerId)
+      } else {
+        state
+      }
+    }
+  }
+
+  /** Closes the activity popup, if one is open. */
+  fun clearActivitySelection() {
+    updateLoaded { it.copy(selectedActivityId = null) }
+  }
+
+  private fun observePhotos() {
+    photosObserveJob?.cancel()
+    photosObserveJob = viewModelScope.launch {
+      updateLoaded { it.copy(photosLoadState = PhotosLoadState.LOADING) }
+      try {
+        photoRepository.tripPhotos(tripId).collect { photos ->
+          currentCoroutineContext().ensureActive()
+          val markers = photos.toPhotoMarkerUiStates()
+          updateLoaded { it.withPhotoMarkers(markers) }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        Log.w(TAG, "Could not load photos for trip $tripId", e)
+        updateLoaded { it.copy(photosLoadState = PhotosLoadState.ERROR) }
+      }
+    }
+  }
+
+  /** Applies [transform] to the state while it shows this trip, and leaves other states alone. */
+  private inline fun updateLoaded(
+      crossinline transform: (TripMapUiState.Loaded) -> TripMapUiState.Loaded
+  ) {
+    _uiState.update { state ->
+      if (state is TripMapUiState.Loaded && state.trip.uid == tripId) transform(state) else state
+    }
+  }
+
+  private suspend fun loadProfiles(memberIds: List<String>): Map<String, User> =
+      try {
+        userRepository.getUsers(memberIds.toSet()).associateBy { it.uid }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // Profiles only decorate the markers: the map stays usable with the fallback names.
+        emptyMap()
+      }
 
   companion object {
 
@@ -174,6 +276,7 @@ class TripMapViewModel(
      * @param tripRepository the repository providing the user's trips.
      * @param activityRepository the repository providing live activity and suggestion updates.
      * @param userRepository the repository providing the members' profiles.
+     * @param photoRepository the repository providing the trip's gallery photos.
      * @return a factory capable of creating [TripMapViewModel] instances.
      */
     fun factory(
@@ -181,6 +284,7 @@ class TripMapViewModel(
         tripRepository: TripRepository,
         activityRepository: ActivityRepository,
         userRepository: UserRepository,
+        photoRepository: PhotoRepository,
     ): ViewModelProvider.Factory =
         object : ViewModelProvider.Factory {
 
@@ -192,6 +296,7 @@ class TripMapViewModel(
                   tripRepository = tripRepository,
                   activityRepository = activityRepository,
                   userRepository = userRepository,
+                  photoRepository = photoRepository,
               )
                   as T
             }
@@ -201,6 +306,22 @@ class TripMapViewModel(
         }
   }
 }
+
+/**
+ * Shows the latest gallery [markers]. The open group stays selected only while it is still in the
+ * gallery, so the viewer closes when its photos are removed.
+ */
+private fun TripMapUiState.Loaded.withPhotoMarkers(
+    markers: List<PhotoMarkerUiState>
+): TripMapUiState.Loaded =
+    copy(
+        photoMarkers = markers,
+        photosLoadState = PhotosLoadState.LOADED,
+        selectedPhotoCoordinate =
+            selectedPhotoCoordinate?.takeIf { selected ->
+              markers.any { it.coordinate == selected }
+            },
+    )
 
 /**
  * Builds the display information of a trip member.

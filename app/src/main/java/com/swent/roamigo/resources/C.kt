@@ -1,4 +1,7 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.resources
+
+import java.time.LocalDate
 
 // Like R, but C
 object C {
@@ -37,10 +40,7 @@ object C {
 
     fun voteResult(optionId: String) = "vote_result_${optionId}"
 
-    const val greeting_robo = "second_screen_greeting"
-
     const val main_screen_container = "main_screen_container"
-    const val second_screen_container = "second_screen_container"
 
     const val permissions_title = "permissions_screen_title"
     const val permissions_row = "permissions_screen_row"
@@ -82,6 +82,10 @@ object C {
     const val friends_action_error = "friends_action_error"
     const val friends_friend_row = "friends_friend_row"
     const val friends_pending_request_row = "friends_pending_request_row"
+    const val friends_cancel_request_prefix = "friends_cancel_request_"
+    const val friends_remove_confirm_dialog = "friends_remove_confirm_dialog"
+    const val friends_remove_confirm_action = "friends_remove_confirm_action"
+    const val friends_remove_dismiss_action = "friends_remove_dismiss_action"
     const val friends_empty_state = "friends_empty_state"
     const val friends_add_friend = "friends_add_friend"
     const val trip_add_button = "trip_add_button"
@@ -89,6 +93,7 @@ object C {
     const val trip_add_sheet = "trip_add_sheet"
     const val trip_members_screen = "trip_members_screen"
     const val trip_members_back = "trip_members_back"
+    const val trip_members_invite = "trip_members_invite"
     const val trip_members_row_prefix = "trip_members_row_"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
     const val friends_search = "friends_search"
@@ -117,8 +122,21 @@ object C {
     const val trips_join_button = "trips_join_button"
     const val invite_sheet = "invite_sheet"
     const val invite_code = "invite_code"
-    const val trip_details_screen = "trip_details_screen"
-    const val trip_details_invite = "trip_details_invite"
+    const val weather_card = "weather_card"
+    const val weather_day_prefix = "weather_day_"
+    const val weather_loading = "weather_loading"
+    const val weather_retry = "weather_retry"
+    const val weather_stale_notice = "weather_stale_notice"
+    const val itinerary_screen = "itinerary_screen"
+    const val itinerary_list = "itinerary_list"
+    const val itinerary_retry = "itinerary_retry"
+    const val itinerary_add_activity = "itinerary_add_activity"
+    const val itinerary_waiting_suggestions = "itinerary_waiting_suggestions"
+
+    fun itineraryDay(day: LocalDate) = "itinerary_day_" + day
+
+    fun itineraryActivity(activityId: String) = "itinerary_activity_" + activityId
+
     const val invite_description = "invite_description"
     const val invite_share = "invite_share"
     const val invite_copy = "invite_copy"
@@ -171,6 +189,15 @@ object C {
     const val trip_map_show_all_locations = "trip_map_show_all_locations"
     const val trip_map_offline = "trip_map_offline"
     const val trip_map_location_error = "trip_map_location_error"
+    const val trip_map_photo_marker_prefix = "trip_map_photo_marker_"
+    const val trip_map_photo_marker_count = "trip_map_photo_marker_count"
+    const val trip_map_photos_loading = "trip_map_photos_loading"
+    const val trip_map_photos_empty = "trip_map_photos_empty"
+    const val trip_map_photos_error = "trip_map_photos_error"
+    const val trip_map_retry_photos = "trip_map_retry_photos"
+    const val trip_map_activity_popup = "trip_map_activity_popup"
+    const val trip_map_activity_directions = "trip_map_activity_directions"
+    const val trip_map_activity_details = "trip_map_activity_details"
     const val photos_screen = "photos_screen"
     const val photos_title = "photos_title"
     const val photos_banner = "photos_banner"
@@ -187,12 +214,17 @@ object C {
     const val photos_uploaded_prefix = "photos_uploaded_"
     const val photos_gallery_loading = "photos_gallery_loading"
     const val photos_gallery_error = "photos_gallery_error"
+    const val photos_pending_error = "photos_pending_error"
+    const val photos_pending_retry = "photos_pending_retry"
     const val photos_gallery_retry = "photos_gallery_retry"
 
     const val photo_viewer = "photo_viewer"
     const val photo_viewer_image = "photo_viewer_image"
     const val photo_viewer_close = "photo_viewer_close"
     const val photo_viewer_caption = "photo_viewer_caption"
+    const val photo_viewer_previous = "photo_viewer_previous"
+    const val photo_viewer_next = "photo_viewer_next"
+    const val photo_viewer_position = "photo_viewer_position"
 
     const val camera_rationale_sheet = "camera_rationale_sheet"
     const val camera_rationale_continue = "camera_rationale_continue"

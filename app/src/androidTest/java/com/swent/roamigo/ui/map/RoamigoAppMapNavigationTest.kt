@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,11 +36,12 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.RoamigoApp
+import com.swent.roamigo.ui.TestRoamigoApp
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.TripReadyTestTags
 import java.time.Instant
+import kotlin.time.Duration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,7 +127,7 @@ class RoamigoAppMapNavigationTest {
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
-        RoamigoApp(
+        TestRoamigoApp(
             friendRepository = FakeFriendRepository("alex"),
             voteRepository = InMemoryVoteRepository(),
             tripRepository = tripRepository,
@@ -167,12 +169,10 @@ class RoamigoAppMapNavigationTest {
   }
 
   @Test
-  fun mapCardOpensThatTripsMapAndBackReturnsToTrips() {
+  fun mapTabOpensThatTripsMapAndBackReturnsToTrips() {
     openMainTripDetails()
 
-    composeRule
-        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_map))
-        .performClick()
+    openTripMapTab()
 
     waitForRoute(Route.TRIP_DETAILS)
     composeRule.runOnIdle {
@@ -195,9 +195,7 @@ class RoamigoAppMapNavigationTest {
   @Test
   fun tripMapDisplaysLiveActivitiesFromTheInjectedRepository() {
     openMainTripDetails()
-    composeRule
-        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_map))
-        .performClick()
+    openTripMapTab()
     waitForTag(C.Tag.trip_map_map)
     composeRule.loadLocalMapStyle()
     val activity =
@@ -230,9 +228,7 @@ class RoamigoAppMapNavigationTest {
     openMainTripDetails()
     composeRule.runOnIdle { authRepository.signOut() }
 
-    composeRule
-        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_map))
-        .performClick()
+    openTripMapTab()
 
     waitForRoute(Route.AUTHENTICATION)
     composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).assertDoesNotExist()
@@ -262,9 +258,7 @@ class RoamigoAppMapNavigationTest {
   @Test
   fun sharingCanBePausedAfterSwitchingFromMapToVotes() {
     openMainTripDetails()
-    composeRule
-        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_map))
-        .performClick()
+    openTripMapTab()
     waitForTag(C.Tag.trip_map_sharing_banner)
     val pause = composeRule.activity.getString(R.string.trip_map_pause_sharing)
     composeRule.runOnIdle { locationRepository.sharing.value = true }
@@ -408,6 +402,13 @@ class RoamigoAppMapNavigationTest {
     composeRule.onNodeWithText(mainTrip.name).assertIsDisplayed()
   }
 
+  // The trip's Map tab comes before the global Map destination of the bottom bar.
+  private fun openTripMapTab() {
+    composeRule
+        .onAllNodesWithText(composeRule.activity.getString(R.string.trips_nav_map))[0]
+        .performClick()
+  }
+
   private fun openMap() {
     composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
     waitForRoute(Route.TRIP_OVERVIEW_MAP)
@@ -447,6 +448,8 @@ class RoamigoAppMapNavigationTest {
     override fun hasLocationPermission(): Boolean = false
 
     override suspend fun getCurrentLocation(): DeviceLocation? = null
+
+    override fun lastKnownLocation(maxAge: Duration): DeviceLocation? = null
 
     override suspend fun startSharing(tripId: String) = Unit
 

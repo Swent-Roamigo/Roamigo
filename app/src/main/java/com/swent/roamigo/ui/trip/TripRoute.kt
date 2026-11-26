@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
@@ -34,6 +33,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.map.LocationViewModel
 import com.swent.roamigo.ui.map.TripMapRoute
@@ -42,7 +42,10 @@ import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.photos.PhotosRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
-import com.swent.roamigo.ui.trip.details.TripDetailsRoute
+import com.swent.roamigo.ui.trip.details.rememberTripForecast
+import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
+import com.swent.roamigo.ui.trip.itinerary.TripLoadError
+import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
 import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
@@ -69,16 +72,16 @@ internal fun TripRoute(
     photoRepository: PhotoRepository,
     connectivityRepository: ConnectivityRepository?,
     locationRepository: LocationRepository?,
+    weatherRepository: WeatherRepository? = null,
     onBack: () -> Unit,
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
-    onCreateActivity: (ActivityFormTrip) -> Unit,
+    onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
-    onInviteClick: () -> Unit = rememberNotImplementedAction(),
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
@@ -92,8 +95,14 @@ internal fun TripRoute(
     return
   }
   val tripMapFactory =
-      remember(tripId, tripRepository, activityRepository, userRepository) {
-        TripMapViewModel.factory(tripId, tripRepository, activityRepository, userRepository)
+      remember(tripId, tripRepository, activityRepository, userRepository, photoRepository) {
+        TripMapViewModel.factory(
+            tripId = tripId,
+            tripRepository = tripRepository,
+            activityRepository = activityRepository,
+            userRepository = userRepository,
+            photoRepository = photoRepository,
+        )
       }
   val tripModel: TripMapViewModel = viewModel(key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
@@ -147,29 +156,28 @@ internal fun TripRoute(
       }
   val tabState = rememberSaveableStateHolder()
   BackHandler(onBack = onBack)
+  // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
+  val openActivityForm: (LocalDate?) -> Unit = { day ->
+    header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate), day) }
+  }
   if (showAdd) {
     AddToTripSheet(
         onDismiss = { showAdd = false },
-        // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
-        onActivity = {
-          header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate)) }
-        },
+        onActivity = { openActivityForm(null) },
         onSuggestion = notImplemented,
         onVote = onCreateVote,
     )
   }
-  val showMapTab = {
-    if (authRepository.getCurrentUser() == null) onAuthenticationRequired()
-    else tab = TripSection.Map
+  val openTab = { section: TripSection ->
+    if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
   }
+  val showMapTab = { openTab(TripSection.Map) }
   TripScreen(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
       onBack = onBack,
-      onTabSelected = { section ->
-        if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
-      },
+      onTabSelected = openTab,
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
       onAddClick = if (readOnly) null else ({ showAdd = true }),
@@ -181,16 +189,26 @@ internal fun TripRoute(
     tabState.SaveableStateProvider(tab.name) {
       when (tab) {
         TripSection.Detail ->
-            TripDetailsRoute(
+            ItineraryRoute(
                 tripId = tripId,
-                tripRepository = tripRepository,
-                onBack = onBack,
+                activityRepository = activityRepository,
+                voteRepository = voteRepository,
+                tripStartDate = header?.startDate,
+                tripEndDate = header?.endDate,
+                onAddActivity = if (readOnly) null else openActivityForm,
+                onOpenVotes = { openTab(TripSection.Votes) },
+                tripError =
+                    (tripState as? TripMapUiState.Error)?.let {
+                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                    },
                 onRetryTrip = tripModel::retryTrip,
-                onVotesClick = { tab = TripSection.Votes },
-                onTripMapClick = showMapTab,
-                onPhotosClick = { tab = TripSection.Photos },
-                onMembersClick = onMembersClick,
-                onInviteClick = onInviteClick,
+                forecast =
+                    rememberTripForecast(
+                        loaded?.trip?.destinations?.firstOrNull(),
+                        header?.startDate,
+                        header?.endDate,
+                        weatherRepository,
+                    ),
             )
         // Keep the map and its camera state when trip loading changes action availability.
         TripSection.Map ->
@@ -199,6 +217,7 @@ internal fun TripRoute(
                 tripMapViewModelFactory = tripMapFactory,
                 locationViewModelFactory = locationFactory,
                 readOnly = readOnly,
+                currentUserId = userId,
             )
         TripSection.Votes ->
             TripVotes(
@@ -275,7 +294,7 @@ private fun TripVotes(
   var confirmClose by rememberSaveable { mutableStateOf(false) }
   val userId = auth.getCurrentUser()?.uid
   val context = LocalContext.current
-  var hintSeen by remember { mutableStateOf(votesHintSeen(context)) }
+  val hintStore = remember(context) { PreferencesVotesHintStore(context) }
   VotesRoute(
       voteRepository = repository,
       tripRepository = tripRepository,
@@ -305,11 +324,7 @@ private fun TripVotes(
               },
       onCreateVote = { if (!readOnly) onCreateVote() },
       readOnly = readOnly,
-      showHint = !hintSeen,
-      onDismissHint = {
-        hintSeen = true
-        markVotesHintSeen(context)
-      },
+      hintStore = hintStore,
   )
   val voteId = selectedVoteId
   if (voteId != null && userId != null) {
@@ -325,25 +340,6 @@ private fun TripVotes(
           { VoteViewModel(repository, tripId, it, userId) },
           onDismiss = { selectedVoteId = null },
       )
-    }
-  }
-}
-
-private const val HINTS_PREFERENCES = "roamigo_hints"
-private const val VOTES_HINT_SEEN = "votes_hint_seen"
-
-// Losing this flag only shows the hint once more, so storage failures are not worth surfacing.
-private fun votesHintSeen(context: Context): Boolean = runCatching {
-  context
-      .getSharedPreferences(HINTS_PREFERENCES, Context.MODE_PRIVATE)
-      .getBoolean(VOTES_HINT_SEEN, false)
-}
-    .getOrDefault(false)
-
-private fun markVotesHintSeen(context: Context) {
-  runCatching {
-    context.getSharedPreferences(HINTS_PREFERENCES, Context.MODE_PRIVATE).edit {
-      putBoolean(VOTES_HINT_SEEN, true)
     }
   }
 }

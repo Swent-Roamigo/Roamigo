@@ -71,7 +71,7 @@ class RoamigoAppInvitationTest {
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
-        RoamigoApp(
+        TestRoamigoApp(
             voteRepository = InMemoryVoteRepository(),
             tripRepository =
                 FakeTripRepository(
@@ -130,12 +130,12 @@ class RoamigoAppInvitationTest {
   }
 
   @Test
-  fun inviteOnThePlanTabOpensTheInviteSheetForThatTrip() {
+  fun inviteOnTheMembersScreenOpensTheInviteSheetForThatTrip() {
     start()
-    composeRule.runOnUiThread { navController.navigate(Route.tripDetails(trip.uid)) }
-    waitForTag(C.Tag.trip_details_screen)
+    composeRule.runOnUiThread { navController.navigate(Route.members(trip.uid)) }
+    waitForTag(C.Tag.trip_members_invite)
 
-    composeRule.onNodeWithTag(C.Tag.trip_details_invite).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).performClick()
 
     assertSheetOpenedForTheTrip()
   }

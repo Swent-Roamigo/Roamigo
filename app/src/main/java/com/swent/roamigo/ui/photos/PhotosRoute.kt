@@ -1,4 +1,4 @@
-// Implemented with assistance from Claude (Anthropic).
+// Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.photos
 
 import android.Manifest
@@ -102,13 +102,23 @@ fun PhotosRoute(
               viewModel.onCameraUnavailable()
               Toast.makeText(context, R.string.photos_no_camera, Toast.LENGTH_LONG).show()
             }
+        PhotosEffect.RetryFailed ->
+            Toast.makeText(context, R.string.photos_retry_failed, Toast.LENGTH_LONG).show()
         PhotosEffect.OpenSettings ->
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null),
-                )
-            )
+            try {
+              context.startActivity(
+                  Intent(
+                      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                      Uri.fromParts("package", context.packageName, null),
+                  )
+              )
+            } catch (_: ActivityNotFoundException) {
+              // Some devices have no app that handles this screen, e.g. a restricted profile. The
+              // general settings are not a fallback: on such a device they are restricted too, and
+              // the message tells the user where to allow the camera.
+              viewModel.onSettingsUnavailable()
+              Toast.makeText(context, R.string.photos_no_settings, Toast.LENGTH_LONG).show()
+            }
       }
     }
   }
@@ -127,9 +137,6 @@ fun PhotosRoute(
   }
 
   BackHandler(enabled = state.preview != null) { viewModel.onPreviewClosed() }
-  BackHandler(enabled = state.preview == null && state.viewing != null) {
-    viewModel.onViewerClosed()
-  }
 
   val preview = state.preview
   val viewing = state.viewing
@@ -165,6 +172,8 @@ fun PhotosRoute(
           )
         },
         onRetryClick = viewModel::onRetry,
+        onRetryAllClick = viewModel::onRetryAll,
+        onPendingRetryClick = viewModel::onPendingRetry,
         onPhotoClick = viewModel::onPhotoClick,
         onGalleryRetryClick = viewModel::onGalleryRetry,
         summary = summary,

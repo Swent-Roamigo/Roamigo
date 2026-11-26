@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -73,6 +75,8 @@ class TripMapViewModelTest {
             viewport = TripMapViewport.Centered(PARIS.latitude, PARIS.longitude),
             members = mapOf(ALICE.uid to MemberDisplayInfo("Alice", "A", ALICE_AVATAR)),
             activitiesLoadState = ActivitiesLoadState.LOADED,
+            photosLoadState = PhotosLoadState.LOADED,
+            photographerNames = mapOf(ALICE.uid to "Alice"),
         ),
         viewModel.uiState.value,
     )
@@ -133,7 +137,7 @@ class TripMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(
-        TripMapUiState.Error(TripMapViewModel.TRIP_NOT_FOUND_MESSAGE),
+        TripMapUiState.Error(TripMapViewModel.TRIP_NOT_FOUND_MESSAGE, notFound = true),
         viewModel.uiState.value,
     )
   }
@@ -795,6 +799,7 @@ class TripMapViewModelTest {
             FakeTripRepository(),
             FakeActivityRepository(),
             FakeUserRepository(ALICE),
+            FakePhotoRepository(),
         )
 
     assertTrue(factory.create(TripMapViewModel::class.java) is TripMapViewModel)
@@ -883,6 +888,7 @@ class TripMapViewModelTest {
                     "bob-id" to MemberDisplayInfo("B", "B", null),
                 ),
             activitiesLoadState = ActivitiesLoadState.LOADED,
+            photosLoadState = PhotosLoadState.LOADED,
         ),
         viewModel.uiState.value,
     )
@@ -900,6 +906,8 @@ class TripMapViewModelTest {
                     "bob-id" to MemberDisplayInfo("Bob", "B", BOB_AVATAR),
                 ),
             activitiesLoadState = ActivitiesLoadState.LOADED,
+            photosLoadState = PhotosLoadState.LOADED,
+            photographerNames = mapOf(ALICE.uid to "Alice", "bob-id" to "Bob"),
         ),
         viewModel.uiState.value,
     )
@@ -996,6 +1004,7 @@ class TripMapViewModelTest {
     runCurrent()
     val initial = viewModel.uiState.value as TripMapUiState.Loaded
     val profiles = mapOf(ALICE.uid to MemberDisplayInfo("Alice", "A", ALICE_AVATAR))
+    val names = mapOf(ALICE.uid to "Alice")
 
     viewModel.retryActivities()
     runCurrent()
@@ -1008,7 +1017,11 @@ class TripMapViewModelTest {
       pendingUsers.complete(listOf(ALICE))
       runCurrent()
       assertEquals(
-          initial.copy(members = profiles, activitiesLoadState = ActivitiesLoadState.LOADING),
+          initial.copy(
+              members = profiles,
+              photographerNames = names,
+              activitiesLoadState = ActivitiesLoadState.LOADING,
+          ),
           viewModel.uiState.value,
       )
     }
@@ -1035,7 +1048,10 @@ class TripMapViewModelTest {
           )
         }
     assertEquals(
-        expected.copy(members = if (profilesFirst) profiles else initial.members),
+        expected.copy(
+            members = if (profilesFirst) profiles else initial.members,
+            photographerNames = if (profilesFirst) names else emptyMap(),
+        ),
         viewModel.uiState.value,
     )
 
@@ -1044,7 +1060,10 @@ class TripMapViewModelTest {
     }
     advanceUntilIdle()
 
-    assertEquals(expected.copy(members = profiles), viewModel.uiState.value)
+    assertEquals(
+        expected.copy(members = profiles, photographerNames = names),
+        viewModel.uiState.value,
+    )
     assertEquals(1, tripRequests)
     assertEquals(2, activityRequests)
   }
@@ -1069,10 +1088,19 @@ class TripMapViewModelTest {
       repository: TripRepository,
       userRepository: UserRepository = FakeUserRepository(ALICE),
       activityRepository: ActivityRepository = FakeActivityRepository(),
+      photoRepository: PhotoRepository = FakePhotoRepository(),
   ): TripMapViewModel =
-      TripMapViewModel(TRIP_ID, repository, activityRepository, userRepository).also {
-        store.put("map", it)
-      }
+      TripMapViewModel(
+              tripId = TRIP_ID,
+              tripRepository = repository,
+              activityRepository = activityRepository,
+              userRepository = userRepository,
+              photoRepository = photoRepository,
+          )
+          .also {
+            store.put("map", it)
+            it.onMapShown()
+          }
 
   private fun repository(load: suspend () -> List<Trip>): TripRepository =
       object : TripRepository by FakeTripRepository() {

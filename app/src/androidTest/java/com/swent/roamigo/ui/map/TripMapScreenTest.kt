@@ -52,6 +52,7 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.location.DeviceLocation
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.location.MemberLocation
+import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.trip.Activity as TripActivity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -70,6 +71,7 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.theme.Spacing
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -237,7 +239,7 @@ class TripMapScreenTest {
   }
 
   @Test
-  fun activityAndSuggestionMarkersShowPlaceholderActionsAndFollowStateChanges() {
+  fun activityAndSuggestionMarkersReportTapsAndFollowStateChanges() {
     val activity =
         TripMarkerUiState(
             id = "lisbon_activity",
@@ -262,7 +264,8 @@ class TripMapScreenTest {
             viewport = tripMapViewportOf(markers.map { MapCoordinate(it.latitude, it.longitude) }),
             activityMarkers = markers,
         )
-    setContent(TripMapUiState.Loading)
+    val tappedMarkerIds = mutableListOf<String>()
+    setContent(TripMapUiState.Loading, onActivityMarkerClick = { tappedMarkerIds += it })
 
     composeRule.runOnIdle { uiState.value = state }
 
@@ -275,9 +278,10 @@ class TripMapScreenTest {
           .onNodeWithTag(markerTag)
           .assertIsDisplayed()
           .assertContentDescriptionEquals(marker.locationName)
-          .assert(isNotImplemented)
+          .assert(isNotImplemented.not())
           .performClick()
     }
+    composeRule.runOnIdle { assertEquals(markers.map { it.id }, tappedMarkerIds) }
 
     composeRule.runOnIdle { uiState.value = state.copy(activityMarkers = listOf(suggestion)) }
 
@@ -910,6 +914,7 @@ class TripMapScreenTest {
       onTurnOnSharing: () -> Unit = {},
       onPauseSharing: () -> Unit = {},
       readOnly: Boolean = false,
+      onActivityMarkerClick: (String) -> Unit = {},
   ) {
     uiState.value = TripMapUiState.Loading
     isSharing.value = sharing
@@ -925,6 +930,7 @@ class TripMapScreenTest {
             onTurnOnSharing = onTurnOnSharing,
             onPauseSharing = onPauseSharing,
             readOnly = readOnly,
+            onActivityMarkerClick = onActivityMarkerClick,
         )
       }
     }
@@ -955,6 +961,7 @@ class TripMapScreenTest {
             tripRepository = tripRepository,
             activityRepository = activityRepository,
             userRepository = FakeUserRepository(User(USER_ID, "Alex", null)),
+            photoRepository = FakePhotoRepository(),
         )
     val locationViewModelFactory =
         LocationViewModel.factory(
@@ -1079,6 +1086,8 @@ class TripMapScreenTest {
       getCurrentLocationCalls.incrementAndGet()
       return null
     }
+
+    override fun lastKnownLocation(maxAge: Duration): DeviceLocation? = null
 
     override suspend fun startSharing(tripId: String) {
       startSharingCalls.incrementAndGet()

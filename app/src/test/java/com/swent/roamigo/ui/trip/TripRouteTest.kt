@@ -15,8 +15,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -35,17 +39,24 @@ import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
+import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
+import com.swent.roamigo.model.weather.DailyForecast
+import com.swent.roamigo.model.weather.FakeWeatherRepository
+import com.swent.roamigo.model.weather.WeatherCondition
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
@@ -58,6 +69,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -124,7 +136,7 @@ class TripRouteTest {
             onAuthenticationRequired = {},
             onOpenVote = { _, _ -> },
             onCreateVote = {},
-            onCreateActivity = {},
+            onCreateActivity = { _, _ -> },
             onMembersClick = {},
             onTripsClick = {},
             onMapClick = {},
@@ -133,7 +145,9 @@ class TripRouteTest {
       }
     }
 
-    composeRule.onNodeWithText("Unable to load trip details.").assertIsDisplayed()
+    composeRule
+        .onNodeWithText("We couldn't load the plan. Check your connection and try again.")
+        .assertIsDisplayed()
     composeRule.onNodeWithText("Votes").performClick()
     composeRule.onNodeWithText("New vote").assertDoesNotExist()
     composeRule.onNodeWithText("Photos").performClick()
@@ -142,8 +156,75 @@ class TripRouteTest {
   }
 
   @Test
+  fun tripPhotosAreRequestedOnlyOnceTheMapTabIsOpened() {
+    val trip = trip()
+    val photoRequests = mutableListOf<String>()
+    val photos =
+        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
+          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
+            photoRequests += tripId
+            return flowOf(emptyList())
+          }
+        }
+    composeRule.setContent {
+      RoamigoTheme {
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          TripRoute(
+              tripId = trip.uid,
+              fromHistory = false,
+              openMap = false,
+              authRepository = signedInAuth(),
+              tripRepository = FakeTripRepository(trips = listOf(trip)),
+              activityRepository = FakeActivityRepository(),
+              userRepository = FakeUserRepository(User("member", "Member", null)),
+              voteRepository = InMemoryVoteRepository(),
+              photoRepository = photos,
+              connectivityRepository = FakeConnectivityRepository(),
+              locationRepository = FakeLocationRepository(),
+              onBack = {},
+              onAuthenticationRequired = {},
+              onOpenVote = { _, _ -> },
+              onCreateVote = {},
+              onCreateActivity = { _, _ -> },
+              onMembersClick = {},
+              onTripsClick = {},
+              onMapClick = {},
+              onFriendsClick = {},
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText(trip.name).assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(photoRequests.isEmpty()) }
+
+    // The trip's tab row comes before the app's bottom bar, which also has a Map item.
+    composeRule
+        .onAllNodesWithText(composeRule.activity.getString(R.string.trips_nav_map))[0]
+        .performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), photoRequests) }
+
+    composeRule
+        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_tab))
+        .performClick()
+    composeRule
+        .onAllNodesWithText(composeRule.activity.getString(R.string.trips_nav_map))[0]
+        .performClick()
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), photoRequests) }
+  }
+
+  @Test
   fun slowActivitiesDoNotDelayTheHeaderTripActionsOrLocationObservation() {
     val trip = trip()
+    val photoRequests = mutableListOf<String>()
+    val photos =
+        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
+          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
+            photoRequests += tripId
+            return flowOf(emptyList())
+          }
+        }
     val pendingActivities = CompletableDeferred<List<Activity>>()
     val activities =
         object : ActivityRepository by FakeActivityRepository() {
@@ -164,14 +245,14 @@ class TripRouteTest {
               activityRepository = activities,
               userRepository = FakeUserRepository(User("member", "Member", null)),
               voteRepository = InMemoryVoteRepository(),
-              photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+              photoRepository = photos,
               connectivityRepository = FakeConnectivityRepository(),
               locationRepository = locations,
               onBack = {},
               onAuthenticationRequired = {},
               onOpenVote = { _, _ -> },
               onCreateVote = {},
-              onCreateActivity = {},
+              onCreateActivity = { _, _ -> },
               onMembersClick = {},
               onTripsClick = {},
               onMapClick = {},
@@ -185,7 +266,10 @@ class TripRouteTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_map_sharing_button).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_map_loading).assertDoesNotExist()
-    composeRule.runOnIdle { assertEquals(1, locations.observeMemberLocationsCalls) }
+    composeRule.runOnIdle {
+      assertEquals(1, locations.observeMemberLocationsCalls)
+      assertEquals(listOf(trip.uid), photoRequests)
+    }
 
     composeRule
         .onNodeWithText(composeRule.activity.getString(R.string.trip_details_tab))
@@ -356,7 +440,7 @@ class TripRouteTest {
               onAuthenticationRequired = onAuthenticationRequired,
               onOpenVote = { _, _ -> },
               onCreateVote = {},
-              onCreateActivity = {},
+              onCreateActivity = { _, _ -> },
               onMembersClick = {},
               onTripsClick = {},
               onMapClick = {},
@@ -411,7 +495,7 @@ class TripRouteTest {
             onAuthenticationRequired = {},
             onOpenVote = { _, _ -> },
             onCreateVote = {},
-            onCreateActivity = {},
+            onCreateActivity = { _, _ -> },
             onMembersClick = {},
             onTripsClick = {},
             onMapClick = {},
@@ -420,7 +504,9 @@ class TripRouteTest {
       }
     }
 
-    composeRule.onNodeWithText("Unable to load trip details.").assertIsDisplayed()
+    composeRule
+        .onNodeWithText("We couldn't load the plan. Check your connection and try again.")
+        .assertIsDisplayed()
     composeRule.runOnUiThread { failLoads = false }
     composeRule.onNodeWithText("Retry").performClick()
     composeRule.onNodeWithText(trip.name).assertIsDisplayed()
@@ -454,7 +540,7 @@ class TripRouteTest {
             onAuthenticationRequired = {},
             onOpenVote = { _, _ -> },
             onCreateVote = {},
-            onCreateActivity = {},
+            onCreateActivity = { _, _ -> },
             onMembersClick = {},
             onTripsClick = {},
             onMapClick = {},
@@ -493,7 +579,7 @@ class TripRouteTest {
               onAuthenticationRequired = {},
               onOpenVote = { _, _ -> },
               onCreateVote = {},
-              onCreateActivity = {},
+              onCreateActivity = { _, _ -> },
               onMembersClick = {},
               onTripsClick = {},
               onMapClick = {},
@@ -520,13 +606,21 @@ class TripRouteTest {
   private fun showRoute(
       fromHistory: Boolean,
       onCreateVote: () -> Unit = {},
-      onCreateActivity: (ActivityFormTrip) -> Unit = {},
+      onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
+      activityRepository: ActivityRepository = FakeActivityRepository(),
+      voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
+      authRepository: FakeAuthRepository = signedInAuth(),
+      onAuthenticationRequired: () -> Unit = {},
+      tripStored: Boolean = true,
+      weatherRepository: FakeWeatherRepository? = null,
+      destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
   ) {
     val trip =
         trip(
             endDate =
                 if (fromHistory) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
-                else LocalDate.now(ZoneId.systemDefault()).plusDays(1)
+                else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
+            destinations = destinations,
         )
     composeRule.setContent {
       RoamigoTheme {
@@ -534,16 +628,17 @@ class TripRouteTest {
             tripId = trip.uid,
             fromHistory = fromHistory,
             openMap = false,
-            authRepository = signedInAuth(),
-            tripRepository = FakeTripRepository(trips = listOf(trip)),
-            activityRepository = FakeActivityRepository(),
+            authRepository = authRepository,
+            tripRepository = FakeTripRepository(trips = listOfNotNull(trip.takeIf { tripStored })),
+            activityRepository = activityRepository,
             userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = InMemoryVoteRepository(),
+            voteRepository = voteRepository,
             photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
             connectivityRepository = FakeConnectivityRepository(),
             locationRepository = FakeLocationRepository(),
+            weatherRepository = weatherRepository,
             onBack = {},
-            onAuthenticationRequired = {},
+            onAuthenticationRequired = onAuthenticationRequired,
             onOpenVote = { _, _ -> },
             onCreateVote = onCreateVote,
             onCreateActivity = onCreateActivity,
@@ -562,7 +657,7 @@ class TripRouteTest {
     showRoute(fromHistory = false, onCreateVote = { createVoteClicks++ })
 
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
-    composeRule.onNodeWithText("Add an activity").assertIsDisplayed()
+    addActivityInSheet().assertIsDisplayed()
     composeRule.onNodeWithText("Suggest a place").assertIsDisplayed()
     composeRule.onNodeWithText("Start a vote").performClick()
 
@@ -571,19 +666,90 @@ class TripRouteTest {
 
   @Test
   fun addingAnActivityOpensTheFormForTheLoadedTrip() {
-    val opened = mutableListOf<ActivityFormTrip>()
-    showRoute(fromHistory = false, onCreateActivity = { opened += it })
+    val opened = mutableListOf<Pair<ActivityFormTrip, LocalDate?>>()
+    showRoute(fromHistory = false, onCreateActivity = { trip, day -> opened += trip to day })
 
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
-    composeRule.onNodeWithText("Add an activity").performClick()
+    addActivityInSheet().performClick()
 
+    // The sheet is the same on every tab, so it doesn't pick the day shown on the Plan.
     val today = LocalDate.now(ZoneId.systemDefault())
     composeRule.runOnIdle {
       assertEquals(
-          listOf(ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1))),
+          listOf(ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1)) to null),
           opened,
       )
     }
+  }
+
+  @Test
+  fun addingFromAnEmptyDayOfThePlanOpensTheFormOnThatDay() {
+    val days = mutableListOf<LocalDate?>()
+    showRoute(fromHistory = false, onCreateActivity = { _, day -> days += day })
+    val tomorrow = LocalDate.now(ZoneId.systemDefault()).plusDays(1)
+
+    composeRule.onNodeWithTag(C.Tag.itineraryDay(tomorrow)).performClick()
+    composeRule.onNodeWithTag(C.Tag.itinerary_add_activity).performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf<LocalDate?>(tomorrow), days) }
+  }
+
+  /** A sunny forecast for every day of the trip [showRoute] opens. */
+  private fun sunnyTrip() =
+      FakeWeatherRepository(
+          (-1L..1L).map {
+            DailyForecast(
+                LocalDate.now(ZoneId.systemDefault()).plusDays(it),
+                WeatherCondition.SUNNY,
+                16,
+                10,
+                5,
+            )
+          }
+      )
+
+  @Test
+  fun thePlanShowsTheForecastOfTheFirstDestination() {
+    val weather = sunnyTrip()
+    showRoute(
+        fromHistory = false,
+        weatherRepository = weather,
+        destinations =
+            listOf(TripLocation(38.72, -9.14, "Lisbon"), TripLocation(41.15, -8.61, "Porto")),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.weather_card).assertIsDisplayed()
+    composeRule.onNodeWithText("Weather in Lisbon").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_list).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, weather.requests.size) }
+  }
+
+  @Test
+  fun thePlanShowsNoForecastWithoutAWeatherRepository() {
+    showRoute(fromHistory = false)
+
+    composeRule.onNodeWithTag(C.Tag.itinerary_list).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.weather_card).assertDoesNotExist()
+  }
+
+  @Test
+  fun thePlanShowsNoForecastForATripWithoutADestination() {
+    val weather = sunnyTrip()
+    showRoute(fromHistory = false, weatherRepository = weather, destinations = emptyList())
+
+    composeRule.onNodeWithTag(C.Tag.itinerary_list).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.weather_card).assertDoesNotExist()
+    composeRule.runOnIdle { assertTrue(weather.requests.isEmpty()) }
+  }
+
+  @Test
+  fun aTripThatCannotBeFoundSaysSoOnThePlanWithoutARetry() {
+    showRoute(fromHistory = false, tripStored = false)
+
+    composeRule
+        .onNodeWithText("We couldn't open this trip. It may be private or no longer available.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).assertDoesNotExist()
   }
 
   @Test
@@ -595,6 +761,46 @@ class TripRouteTest {
     // A shortcut that only switched tabs added little, so it is not offered for now.
     composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertIsDisplayed()
     composeRule.onNodeWithText("Take a photo").assertDoesNotExist()
+  }
+
+  @Test
+  fun aSuggestionWithAnOpenVoteLeadsFromThePlanToItsVote() {
+    val (suggestion, vote) =
+        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
+            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    showRoute(
+        fromHistory = false,
+        activityRepository = FakeActivityRepository(listOf(suggestion)),
+        voteRepository = InMemoryVoteRepository(listOf(vote)),
+    )
+
+    composeRule.onNodeWithText("Fado night").assertDoesNotExist()
+    composeRule.onNodeWithText("1 suggestion waiting for votes").performClick()
+
+    composeRule.onNodeWithText("Fado night").assertIsDisplayed()
+  }
+
+  @Test
+  fun theSuggestionsRowAsksASignedOutUserToSignInAndStaysOnThePlan() {
+    val (suggestion, vote) =
+        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
+            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    val auth = signedInAuth()
+    var authenticationRequests = 0
+    showRoute(
+        fromHistory = false,
+        activityRepository = FakeActivityRepository(listOf(suggestion)),
+        voteRepository = InMemoryVoteRepository(listOf(vote)),
+        authRepository = auth,
+        onAuthenticationRequired = { authenticationRequests++ },
+    )
+
+    auth.signOut()
+    composeRule.onNodeWithText("1 suggestion waiting for votes").performClick()
+
+    composeRule.runOnIdle { assertEquals(1, authenticationRequests) }
+    composeRule.onNodeWithTag(C.Tag.itinerary_screen).assertIsDisplayed()
+    composeRule.onNodeWithText("Fado night").assertDoesNotExist()
   }
 
   @Test
@@ -610,7 +816,10 @@ class TripRouteTest {
           initiallySignedIn = true,
       )
 
-  private fun trip(endDate: LocalDate = LocalDate.now(ZoneId.systemDefault()).plusDays(1)): Trip {
+  private fun trip(
+      endDate: LocalDate = LocalDate.now(ZoneId.systemDefault()).plusDays(1),
+      destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+  ): Trip {
     val zone = ZoneId.systemDefault()
     val start = LocalDate.now(zone).minusDays(1).atStartOfDay(zone).toInstant()
     val end = endDate.atStartOfDay(zone).toInstant()
@@ -618,7 +827,7 @@ class TripRouteTest {
         uid = "trip-id",
         name = "Lisbon & Porto",
         description = null,
-        destinations = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+        destinations = destinations,
         startDate = Timestamp(start.epochSecond, start.nano),
         endDate = Timestamp(end.epochSecond, end.nano),
         flexibleDates = false,
@@ -630,4 +839,10 @@ class TripRouteTest {
         createdAt = Timestamp(Instant.EPOCH.epochSecond, 0),
     )
   }
+
+  // The empty plan offers the same action, so only the add sheet's option is targeted.
+  private fun addActivityInSheet() =
+      composeRule.onNode(
+          hasText("Add an activity") and hasAnyAncestor(hasTestTag(C.Tag.trip_add_sheet))
+      )
 }

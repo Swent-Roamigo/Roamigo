@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -54,10 +55,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -80,8 +84,8 @@ import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.components.TripActionButtonPadding
-import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
+import com.swent.roamigo.ui.photos.PhotoViewer
 import com.swent.roamigo.ui.theme.MyLocationBlue
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.Success
@@ -108,6 +112,9 @@ import com.swent.roamigo.ui.theme.WarningSurface
  *   would ask for it again after a refusal.
  * @param startActivity starts the activity of an intent, such as the app's settings.
  * @param readOnly whether location sharing controls and permission requests are disabled.
+ * @param currentUserId the signed-in user, for the photo viewer's fallback photographer name.
+ * @param uriNavigator opens directions to an activity in another app. A toast tells the user when
+ *   no app can.
  */
 @Composable
 fun TripMapRoute(
@@ -118,12 +125,16 @@ fun TripMapRoute(
     permissionChecker: LocationPermissionChecker = rememberLocationPermissionChecker(),
     startActivity: (Intent) -> Unit = LocalContext.current::startActivity,
     readOnly: Boolean = false,
+    currentUserId: String? = null,
+    uriNavigator: UriNavigator = rememberUriNavigator(),
 ) {
   val tripMapViewModel: TripMapViewModel =
       viewModel(key = "trip_map_$tripId", factory = tripMapViewModelFactory)
   val locationViewModel: LocationViewModel? = locationViewModelFactory?.let {
     viewModel(key = "trip_map_location_$tripId", factory = it)
   }
+  // This route is only composed for the map, so the trip's photos start loading here.
+  LaunchedEffect(tripMapViewModel) { tripMapViewModel.onMapShown() }
   val tripUiState by tripMapViewModel.uiState.collectAsStateWithLifecycle()
   val locationUiState =
       locationViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: LocationUiState()
@@ -174,6 +185,13 @@ fun TripMapRoute(
       isOffline = locationUiState.isOffline,
       onRetry = tripMapViewModel::retryTrip,
       onRetryActivities = tripMapViewModel::retryActivities,
+      onRetryPhotos = tripMapViewModel::retryPhotos,
+      onPhotoMarkerClick = tripMapViewModel::selectPhotoGroup,
+      onPhotoViewerClose = tripMapViewModel::closePhotoViewer,
+      onActivityMarkerClick = tripMapViewModel::selectActivity,
+      onActivityPopupDismiss = tripMapViewModel::clearActivitySelection,
+      onDirectionsClick = { activity -> openDirectionsOrTellUser(context, uriNavigator, activity) },
+      currentUserId = currentUserId,
       onTurnOnSharing = { locationViewModel?.onTurnOnSharingClick(permissionChecker.isGranted()) },
       onPauseSharing = { locationViewModel?.stopSharing() },
       modifier = modifier,
@@ -221,6 +239,17 @@ private val MyLocationDotBorderWidth = 3.dp
  * @param onPauseSharing called when the user asks to stop sharing their location.
  * @param cameraState UI-owned camera interaction state for gestures and pending viewport updates.
  * @param modifier modifier applied to the screen.
+ * @param onRetryPhotos called when the user retries loading the trip's photos.
+ * @param onPhotoMarkerClick called with the coordinate of the photo group the user tapped. The
+ *   viewer shows [TripMapUiState.Loaded.selectedPhotoGroup].
+ * @param onPhotoViewerClose called when the user closes the viewer.
+ * @param onActivityMarkerClick called with the marker ID of the activity or suggestion the user
+ *   tapped. The popup shows [TripMapUiState.Loaded.selectedActivity].
+ * @param onActivityPopupDismiss called when the user taps the map outside of any marker.
+ * @param onDirectionsClick called with the activity whose popup asked for directions.
+ * @param onActivityDetailsClick called when the popup's "Details" button is tapped. Placeholder
+ *   feedback by default, until the activity details screen exists.
+ * @param currentUserId the signed-in user, for the viewer's fallback photographer name.
  */
 @Composable
 fun TripMapScreen(
@@ -231,6 +260,14 @@ fun TripMapScreen(
     onTurnOnSharing: () -> Unit,
     onPauseSharing: () -> Unit,
     modifier: Modifier = Modifier,
+    onRetryPhotos: () -> Unit = {},
+    onPhotoMarkerClick: (MapCoordinate) -> Unit = {},
+    onPhotoViewerClose: () -> Unit = {},
+    onActivityMarkerClick: (String) -> Unit = {},
+    onActivityPopupDismiss: () -> Unit = {},
+    onDirectionsClick: (TripMarkerUiState) -> Unit = {},
+    onActivityDetailsClick: () -> Unit = rememberNotImplementedAction(),
+    currentUserId: String? = null,
     readOnly: Boolean = false,
     memberLocations: List<MemberLocation> = emptyList(),
     staleMemberIds: Set<String> = emptySet(),
@@ -246,7 +283,7 @@ fun TripMapScreen(
   val mapState = rememberTripMapGesturesState { cameraState.onCameraGesture(viewport) }
   val mapViewportState =
       rememberTripMapViewportState(viewport, autoFrame = !cameraState.hasUserMovedCamera)
-  val onMarkerClick = rememberNotImplementedAction()
+  val activityMarkerClickLabel = stringResource(R.string.trip_map_activity_marker_open)
   val members = (uiState as? TripMapUiState.Loaded)?.members.orEmpty()
   val snackbarHostState = remember { SnackbarHostState() }
   val resources = LocalResources.current
@@ -265,172 +302,356 @@ fun TripMapScreen(
     }
   }
 
-  Column(modifier = modifier.fillMaxSize()) {
-    // The card has no bottom padding: the button's own padding spaces it from the map, as on the
-    // other tabs, and keeps the button at the same place and width as their main action.
-    Box(
-        modifier =
-            Modifier.weight(1f)
-                .fillMaxWidth()
-                .padding(
-                    start = Spacing.screenPadding,
-                    top = Spacing.medium,
-                    end = Spacing.screenPadding,
-                )
-                .clip(MapCardShape)
-    ) {
-      MapboxMap(
-          modifier = Modifier.fillMaxSize().testTag(C.Tag.trip_map_map),
-          mapViewportState = mapViewportState,
-          mapState = mapState,
-          // Top end: the sharing chip and the offline banner are stacked at the top start, and the
-          // logo and attribution stay at the bottom.
-          scaleBar = {
-            ScaleBar(
-                contentPadding = PaddingValues(top = Spacing.medium, end = Spacing.medium),
-                alignment = Alignment.TopEnd,
-            )
-          },
+  val loaded = uiState as? TripMapUiState.Loaded
+  val selectedPhotoGroup = loaded?.selectedPhotoGroup
+  val selectedActivity = loaded?.selectedActivity
+
+  // The viewer is drawn over the map instead of replacing it, so the camera is kept when it closes.
+  Box(modifier = modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize()) {
+      // The card has no bottom padding: the button's own padding spaces it from the map, as on the
+      // other tabs, and keeps the button at the same place and width as their main action.
+      Box(
+          modifier =
+              Modifier.weight(1f)
+                  .fillMaxWidth()
+                  .padding(
+                      start = Spacing.screenPadding,
+                      top = Spacing.medium,
+                      end = Spacing.screenPadding,
+                  )
+                  .clip(MapCardShape)
       ) {
-        if (uiState is TripMapUiState.Loaded) {
-          uiState.activityMarkers.forEach { marker ->
-            key(marker.id) {
-              ViewAnnotation(
-                  options =
-                      viewAnnotationOptions {
-                        geometry(Point.fromLngLat(marker.longitude, marker.latitude))
-                        annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
-                      },
-                  modifier =
-                      Modifier.testTag(TripMarkerTestTags.markerFor(marker.id))
-                          .markNotImplemented(onMarkerClick)
-                          .clickable(onClick = onMarkerClick),
-              ) {
-                TripMarkerIcon(locationName = marker.locationName, kind = marker.kind)
+        MapboxMap(
+            modifier = Modifier.fillMaxSize().testTag(C.Tag.trip_map_map),
+            mapViewportState = mapViewportState,
+            mapState = mapState,
+            // Top end: the banners are stacked at the top start, and the logo and attribution stay
+            // at the bottom.
+            scaleBar = {
+              ScaleBar(
+                  contentPadding = PaddingValues(top = Spacing.medium, end = Spacing.medium),
+                  alignment = Alignment.TopEnd,
+              )
+            },
+            attribution = {},
+            // Taps on markers and on the popup are handled by them and never reach the map.
+            onMapClickListener = {
+              onActivityPopupDismiss()
+              false
+            },
+        ) {
+          if (uiState is TripMapUiState.Loaded) {
+            uiState.activityMarkers.forEach { marker ->
+              key(marker.id) {
+                ViewAnnotation(
+                    options =
+                        viewAnnotationOptions {
+                          geometry(Point.fromLngLat(marker.longitude, marker.latitude))
+                          annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
+                        },
+                    modifier =
+                        Modifier.testTag(TripMarkerTestTags.markerFor(marker.id)).clickable(
+                            onClickLabel = activityMarkerClickLabel,
+                            role = Role.Button,
+                        ) {
+                          onActivityMarkerClick(marker.id)
+                        },
+                ) {
+                  TripMarkerIcon(locationName = marker.locationName, kind = marker.kind)
+                }
+              }
+            }
+            uiState.photoMarkers.forEach { marker ->
+              key(marker.coordinate) {
+                PhotoMarkerAnnotation(marker = marker, onClick = onPhotoMarkerClick)
               }
             }
           }
-        }
-        memberLocations.forEach { location ->
-          key(location.userId) {
+          memberLocations.forEach { location ->
+            key(location.userId) {
+              ViewAnnotation(
+                  options =
+                      viewAnnotationOptions {
+                        geometry(Point.fromLngLat(location.longitude, location.latitude))
+                        annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
+                        // Members travel together, so their markers often collide. Mapbox
+                        // would hide all but one of them by default.
+                        allowOverlap(true)
+                      }
+              ) {
+                MemberLocationMarker(
+                    location = location,
+                    // Until the trip and profiles load, the member is shown with the fallback name.
+                    member =
+                        members.getOrElse(location.userId) {
+                          memberDisplayInfo(location.userId, null)
+                        },
+                    nowMillis = nowMillis,
+                    isStale = location.userId in staleMemberIds,
+                )
+              }
+            }
+          }
+          // Declared after the member markers so that it is drawn above them.
+          if (myLocation != null) {
             ViewAnnotation(
                 options =
                     viewAnnotationOptions {
-                      geometry(Point.fromLngLat(location.longitude, location.latitude))
-                      annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
-                      // Members travel together, so their markers often collide. Mapbox would hide
-                      // all but one of them by default.
+                      geometry(Point.fromLngLat(myLocation.longitude, myLocation.latitude))
+                      annotationAnchor { anchor(ViewAnnotationAnchor.CENTER) }
+                      // Kept visible next to the members around the user.
                       allowOverlap(true)
                     }
             ) {
-              MemberLocationMarker(
-                  location = location,
-                  // Until the trip and profiles load, the member is shown with the fallback name.
-                  member =
-                      members.getOrElse(location.userId) {
-                        memberDisplayInfo(location.userId, null)
-                      },
-                  nowMillis = nowMillis,
-                  isStale = location.userId in staleMemberIds,
+              MyLocationDot()
+            }
+          }
+          // Declared last so that the popup is drawn above every marker.
+          selectedActivity?.let { activity ->
+            key(activity.id) {
+              ActivityPopupAnnotation(
+                  activity = activity,
+                  onDirectionsClick = { onDirectionsClick(activity) },
+                  onDetailsClick = onActivityDetailsClick,
               )
             }
           }
         }
-        // Declared last so that it is drawn above the member markers.
-        if (myLocation != null) {
-          ViewAnnotation(
-              options =
-                  viewAnnotationOptions {
-                    geometry(Point.fromLngLat(myLocation.longitude, myLocation.latitude))
-                    annotationAnchor { anchor(ViewAnnotationAnchor.CENTER) }
-                    // Kept visible next to the members around the user.
-                    allowOverlap(true)
-                  }
-          ) {
-            MyLocationDot()
-          }
-        }
-      }
 
-      // Stacked so that the status overlays never cover the sharing chip.
-      Column(modifier = Modifier.fillMaxSize()) {
-        if (!readOnly) {
-          SharingChip(
+        // Stacked so that the status overlays never cover the sharing chip.
+        Column(modifier = Modifier.fillMaxSize()) {
+          TripMapStatusBanners(
+              readOnly = readOnly,
               isSharing = isSharing,
               isStartingSharing = isStartingSharing,
-              modifier = Modifier.padding(Spacing.medium),
+              isOffline = isOffline,
+              loaded = loaded,
           )
-        }
-        if (isOffline) {
-          OfflineBanner(modifier = Modifier.padding(horizontal = Spacing.medium))
-        }
-        Box(
-            modifier =
-                Modifier.weight(1f)
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-                    ),
-            contentAlignment = Alignment.Center,
-        ) {
-          TripStatusOverlay(uiState = uiState, onRetry = onRetry)
-          // Stacked so that the snackbar never covers the retry button.
-          Column(
+          Box(
               modifier =
-                  Modifier.align(Alignment.BottomCenter)
-                      .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-              horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.testTag(C.Tag.trip_map_location_error),
-            )
-            if (cameraState.shouldShowAllLocations(viewport)) {
-              Button(
-                  onClick = cameraState::showAllLocations,
-                  shape = MaterialTheme.shapes.medium,
-                  modifier =
-                      Modifier.padding(
-                              horizontal = Spacing.screenPadding,
-                              vertical = Spacing.medium,
-                          )
-                          .testTag(C.Tag.trip_map_show_all_locations),
-              ) {
-                Text(stringResource(R.string.trip_map_show_all_locations))
-              }
-            }
-            if (
-                uiState is TripMapUiState.Loaded &&
-                    uiState.activitiesLoadState == ActivitiesLoadState.ERROR
-            ) {
-              Button(
-                  onClick = onRetryActivities,
-                  shape = MaterialTheme.shapes.medium,
-                  colors =
-                      ButtonDefaults.buttonColors(
-                          containerColor = MaterialTheme.colorScheme.primary,
-                          contentColor = MaterialTheme.colorScheme.onPrimary,
+                  Modifier.weight(1f)
+                      .fillMaxWidth()
+                      .windowInsetsPadding(
+                          WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
                       ),
-                  modifier =
-                      Modifier.padding(
-                              horizontal = Spacing.screenPadding,
-                              vertical = Spacing.medium,
-                          )
-                          .testTag(C.Tag.trip_map_retry_activities),
-              ) {
-                Text(stringResource(R.string.trip_map_retry_activities))
-              }
-            }
+              contentAlignment = Alignment.Center,
+          ) {
+            TripStatusOverlay(uiState = uiState, onRetry = onRetry)
+            TripMapBottomActions(
+                snackbarHostState = snackbarHostState,
+                showAllLocations =
+                    if (cameraState.shouldShowAllLocations(viewport)) {
+                      cameraState::showAllLocations
+                    } else {
+                      null
+                    },
+                onRetryActivities =
+                    onRetryActivities.takeIf {
+                      loaded?.activitiesLoadState == ActivitiesLoadState.ERROR
+                    },
+                onRetryPhotos =
+                    onRetryPhotos.takeIf { loaded?.photosLoadState == PhotosLoadState.ERROR },
+                modifier =
+                    Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+                        ),
+            )
           }
         }
       }
+      if (!readOnly) {
+        SharingButtonBar(
+            isSharing = isSharing,
+            isStartingSharing = isStartingSharing,
+            onTurnOnSharing = onTurnOnSharing,
+            onPauseSharing = onPauseSharing,
+        )
+      }
     }
-    if (!readOnly) {
-      SharingButtonBar(
-          isSharing = isSharing,
-          isStartingSharing = isStartingSharing,
-          onTurnOnSharing = onTurnOnSharing,
-          onPauseSharing = onPauseSharing,
+    if (selectedPhotoGroup != null) {
+      // Keyed so that another group opens on its newest photo.
+      key(selectedPhotoGroup.coordinate) {
+        PhotoViewer(
+            photos = selectedPhotoGroup.photos,
+            photographerNames = loaded.photographerNames,
+            onClose = onPhotoViewerClose,
+            currentUserId = currentUserId,
+        )
+      }
+    }
+  }
+}
+
+/** A clickable photo group hanging below its coordinate. */
+@Composable
+private fun PhotoMarkerAnnotation(marker: PhotoMarkerUiState, onClick: (MapCoordinate) -> Unit) {
+  val description =
+      pluralStringResource(
+          R.plurals.trip_map_photo_marker_description,
+          marker.photoCount,
+          marker.photoCount,
+      )
+  val clickLabel = stringResource(R.string.trip_map_photo_marker_open)
+  val gapPx = with(LocalDensity.current) { PhotoMarkerGap.toPx().toDouble() }
+  ViewAnnotation(
+      options =
+          viewAnnotationOptions {
+            geometry(Point.fromLngLat(marker.coordinate.longitude, marker.coordinate.latitude))
+            // Pins and member avatars hang above their point, so a photo group hanging below its
+            // own does not collide with them when taken at the same place. Other collisions keep
+            // Mapbox's default: a hidden group reappears once zooming in separates it.
+            // Touching bounds already count as a collision, hence the gap. Mapbox's positive
+            // offsets point up.
+            annotationAnchor {
+              anchor(ViewAnnotationAnchor.TOP)
+              offsetY(-gapPx)
+            }
+          },
+      modifier =
+          Modifier.testTag(photoMarkerTag(marker.coordinate))
+              .semantics { contentDescription = description }
+              .clickable(onClickLabel = clickLabel, role = Role.Button) {
+                onClick(marker.coordinate)
+              },
+  ) {
+    PhotoMarkerIcon(photoCount = marker.photoCount)
+  }
+}
+
+/**
+ * The banners stacked at the top of the map, emitted into the caller's column so that the status
+ * overlays below them never cover the sharing chip.
+ */
+@Composable
+private fun TripMapStatusBanners(
+    readOnly: Boolean,
+    isSharing: Boolean,
+    isStartingSharing: Boolean,
+    isOffline: Boolean,
+    loaded: TripMapUiState.Loaded?,
+) {
+  if (!readOnly) {
+    SharingChip(
+        isSharing = isSharing,
+        isStartingSharing = isStartingSharing,
+        modifier = Modifier.padding(Spacing.medium),
+    )
+  }
+  if (isOffline) {
+    OfflineBanner(modifier = Modifier.padding(horizontal = Spacing.medium))
+  }
+  if (loaded != null) {
+    PhotosStatusPill(
+        state = loaded.photosLoadState,
+        hasMarkers = loaded.photoMarkers.isNotEmpty(),
+        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+    )
+  }
+}
+
+/**
+ * The location error snackbar and the map's actions, stacked so that the snackbar never covers
+ * them. An action is shown only when its callback is not null.
+ */
+@Composable
+private fun TripMapBottomActions(
+    snackbarHostState: SnackbarHostState,
+    showAllLocations: (() -> Unit)?,
+    onRetryActivities: (() -> Unit)?,
+    onRetryPhotos: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.testTag(C.Tag.trip_map_location_error),
+    )
+    showAllLocations?.let {
+      TripMapActionButton(
+          text = R.string.trip_map_show_all_locations,
+          tag = C.Tag.trip_map_show_all_locations,
+          onClick = it,
+      )
+    }
+    onRetryActivities?.let {
+      TripMapActionButton(
+          text = R.string.trip_map_retry_activities,
+          tag = C.Tag.trip_map_retry_activities,
+          onClick = it,
+          colors =
+              ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.primary,
+                  contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+      )
+    }
+    onRetryPhotos?.let {
+      TripMapActionButton(
+          text = R.string.trip_map_retry_photos,
+          tag = C.Tag.trip_map_retry_photos,
+          onClick = it,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TripMapActionButton(
+    @StringRes text: Int,
+    tag: String,
+    onClick: () -> Unit,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+) {
+  Button(
+      onClick = onClick,
+      shape = MaterialTheme.shapes.medium,
+      colors = colors,
+      modifier =
+          Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.medium)
+              .testTag(tag),
+  ) {
+    Text(stringResource(text))
+  }
+}
+
+/**
+ * Tells whether the trip's photos are loading, missing or failed, without covering the map. Nothing
+ * is shown once photo markers are displayed, except a failure, which keeps them visible.
+ */
+@Composable
+private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifier: Modifier) {
+  val (tag, text) =
+      when (state) {
+        PhotosLoadState.LOADING -> C.Tag.trip_map_photos_loading to R.string.trip_map_photos_loading
+        PhotosLoadState.ERROR -> C.Tag.trip_map_photos_error to R.string.trip_map_photos_error
+        PhotosLoadState.LOADED ->
+            if (hasMarkers) return
+            else C.Tag.trip_map_photos_empty to R.string.trip_map_photos_empty
+      }
+  Surface(
+      modifier = modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.surface,
+  ) {
+    Row(
+        modifier = Modifier.padding(horizontal = Spacing.cardPadding, vertical = Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+      if (state == PhotosLoadState.LOADING) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(SharingProgressSize),
+            strokeWidth = SharingProgressStrokeWidth,
+        )
+      }
+      Text(
+          text = stringResource(text),
+          style = MaterialTheme.typography.labelLarge,
+          color =
+              if (state == PhotosLoadState.ERROR) MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.onSurface,
       )
     }
   }
@@ -608,6 +829,7 @@ private fun SharingButtonBar(
   }
 }
 
+private val PhotoMarkerGap = 4.dp
 private val SharingProgressSize = 20.dp
 private val SharingProgressStrokeWidth = 2.dp
 

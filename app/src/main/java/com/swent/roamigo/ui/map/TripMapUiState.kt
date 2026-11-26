@@ -1,4 +1,4 @@
-// Implemented with assistance from Claude (Anthropic).
+// Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.map
 
 import com.swent.roamigo.model.trip.Trip
@@ -12,8 +12,10 @@ sealed interface TripMapUiState {
    * The trip could not be loaded.
    *
    * @property message describes why loading failed.
+   * @property notFound whether the trip doesn't exist or isn't visible to the user, so retrying
+   *   cannot help.
    */
-  data class Error(val message: String) : TripMapUiState
+  data class Error(val message: String, val notFound: Boolean = false) : TripMapUiState
 
   /**
    * The trip was loaded.
@@ -26,6 +28,15 @@ sealed interface TripMapUiState {
    * @property activityMarkers markers for activities and suggestions belonging to the trip.
    * @property activitiesLoadState loading status of the activities and suggestions. Existing
    *   markers remain available while refreshing or after a failed refresh.
+   * @property photoMarkers grouped gallery photos with usable coordinates. The last successful
+   *   markers remain available while refreshing or after a failed refresh.
+   * @property photosLoadState loading status of the gallery, independent of trip and activities.
+   * @property photographerNames display names from the members' loaded profiles, keyed by user ID.
+   *   Unlike [members], it holds no fallback, so viewers can show their own when a name is missing.
+   * @property selectedPhotoCoordinate coordinate of the photo group open in the viewer, or null
+   *   when the map is shown. Only the coordinate is kept, so the group follows gallery updates.
+   * @property selectedActivityId marker ID of the activity or suggestion whose popup is open, or
+   *   null when none is. Only the ID is kept, so the popup follows activity updates.
    */
   data class Loaded(
       val trip: Trip,
@@ -33,11 +44,35 @@ sealed interface TripMapUiState {
       val members: Map<String, MemberDisplayInfo>,
       val activityMarkers: List<TripMarkerUiState> = emptyList(),
       val activitiesLoadState: ActivitiesLoadState = ActivitiesLoadState.LOADING,
-  ) : TripMapUiState
+      val photoMarkers: List<PhotoMarkerUiState> = emptyList(),
+      val photosLoadState: PhotosLoadState = PhotosLoadState.LOADING,
+      val photographerNames: Map<String, String> = emptyMap(),
+      val selectedPhotoCoordinate: MapCoordinate? = null,
+      val selectedActivityId: String? = null,
+  ) : TripMapUiState {
+    /** The photo group open in the viewer, resolved from the latest markers, or null. */
+    val selectedPhotoGroup: PhotoMarkerUiState?
+      get() = selectedPhotoCoordinate?.let { coordinate ->
+        photoMarkers.firstOrNull { it.coordinate == coordinate }
+      }
+
+    /**
+     * The activity or suggestion whose popup is open, resolved from the latest markers, or null.
+     */
+    val selectedActivity: TripMarkerUiState?
+      get() = selectedActivityId?.let { id -> activityMarkers.firstOrNull { it.id == id } }
+  }
 }
 
 /** Loading status of a trip's activities and suggestions, independent of the trip itself. */
 enum class ActivitiesLoadState {
+  LOADING,
+  LOADED,
+  ERROR,
+}
+
+/** Loading status of a trip's photo gallery, independent of trip and activity loading. */
+enum class PhotosLoadState {
   LOADING,
   LOADED,
   ERROR,
