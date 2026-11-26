@@ -27,6 +27,7 @@ class MapboxPlaceRepositoryTest {
   private fun repository(
       token: String = "pk.test",
       sessions: Iterator<String> = listOf("s1", "s2", "s3").iterator(),
+      language: () -> String = { "en" },
       respond: (Request) -> Pair<Int, String>,
   ): MapboxPlaceRepository {
     val client =
@@ -43,7 +44,7 @@ class MapboxPlaceRepositoryTest {
                   .build()
             }
             .build()
-    return MapboxPlaceRepository(token, client) { sessions.next() }
+    return MapboxPlaceRepository(token, client, { sessions.next() }, language)
   }
 
   private fun feature(coordinates: String = "[6.63, 46.52]", properties: String = PROPERTIES) =
@@ -64,6 +65,62 @@ class MapboxPlaceRepositoryTest {
     assertEquals("Retrieve notice", repository.resolvePlace(found).attribution)
     val fallback = repository { 200 to feature() }
     assertEquals("Search notice", fallback.resolvePlace(found).attribution)
+  }
+
+  @Test
+  fun suggestAsksForResultsInTheLanguageOfTheDevice() = runTest {
+    val french = repository(language = { "fr" }) { 200 to """{"suggestions":[]}""" }
+    val unknown = repository(language = { "" }) { 200 to """{"suggestions":[]}""" }
+
+    french.searchPlaces("louvre")
+    unknown.searchPlaces("louvre")
+
+    assertEquals("fr", requests[0].url.queryParameter("language"))
+    assertNull(requests[1].url.queryParameter("language"))
+  }
+
+  @Test
+  fun theDistanceIsKeptOnlyWhenTheSearchWasMeasuredFromAProximity() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Near","mapbox_id":"a","distance":350.4},
+          {"name":"Far","mapbox_id":"b","distance":3570},
+          {"name":"Negative","mapbox_id":"c","distance":-5},
+          {"name":"Text","mapbox_id":"d","distance":"12"},
+          {"name":"None","mapbox_id":"e"}]}"""
+    val repository = repository { 200 to body }
+
+    val withProximity = repository.searchPlaces("x place", PlaceProximity(48.86, 2.35))
+    val without = repository.searchPlaces("x place")
+
+    assertEquals(listOf(350, 3570, null, null, null), withProximity.map { it.distanceMeters })
+    // Without a proximity Mapbox measures from the device's IP address, which means nothing here.
+    assertEquals(listOf(null, null, null, null, null), without.map { it.distanceMeters })
+  }
+
+  @Test
+  fun rentalListingsComeAfterRealPlacesAndTheRestKeepsTheProvidersOrder() = runTest {
+    fun poi(name: String, id: String, categories: String, maki: String) =
+        """{"name":"$name","mapbox_id":"$id","feature_type":"poi",""" +
+            """"poi_category_ids":$categories,"maki":"$maki"}"""
+    val body =
+        """{"suggestions":[
+          ${poi("Charming duplex steps away", "listing-1", "[]", "marker")},
+          ${poi("Louvre Museum", "louvre", """["museum","tourist_attraction"]""", "museum")},
+          ${poi("Cosy studio near the Louvre", "listing-2", "[]", "marker")},
+          {"name":"Rue de Rivoli","mapbox_id":"street","feature_type":"street"},
+          ${poi("Hotel Regina", "hotel", """["hotel","lodging"]""", "lodging")}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("louvre")
+
+    assertEquals(
+        listOf("Louvre Museum", "Rue de Rivoli", "Hotel Regina", "Charming duplex steps away"),
+        found.map { it.name }.take(4),
+    )
+    assertEquals(
+        listOf("Charming duplex steps away", "Cosy studio near the Louvre"),
+        found.map { it.name }.takeLast(2),
+    )
   }
 
   @Test
@@ -111,7 +168,8 @@ class MapboxPlaceRepositoryTest {
     val url = requests.single().url
     assertEquals("/search/searchbox/v1/suggest", url.encodedPath)
     assertEquals("cafe", url.queryParameter("q"))
-    assertEquals("8", url.queryParameter("limit"))
+    // The most Mapbox allows: listings are demoted, so real places still fill the list.
+    assertEquals("10", url.queryParameter("limit"))
     assertEquals("6.6,46.5", url.queryParameter("proximity"))
     assertEquals("pk.test", url.queryParameter("access_token"))
     assertEquals("s1", url.queryParameter("session_token"))
