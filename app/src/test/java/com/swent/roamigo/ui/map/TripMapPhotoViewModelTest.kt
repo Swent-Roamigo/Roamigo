@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.map
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
+import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PendingPhoto
 import com.swent.roamigo.model.photo.PhotoRepository
@@ -22,6 +24,7 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -545,6 +548,48 @@ class TripMapPhotoViewModelTest {
     assertEquals(mapOf("alice" to "Alice"), state.photographerNames)
     // Members keep their fallback for the map, which the viewer must not use as a name.
     assertEquals("G", state.members.getValue("gone").displayName)
+  }
+
+  @Test
+  fun turningLocationSharingOnAndOffLeavesPhotosLoadedAndSelected() = runTest {
+    val updates = MutableSharedFlow<List<TripPhoto>>(extraBufferCapacity = 1)
+    val photos = ControlledPhotos { updates }
+    val viewModel = createViewModel(photos, mapShown = false)
+    val location =
+        LocationViewModel(
+                tripId = TRIP_ID,
+                currentUserId = USER.uid,
+                locationRepository = FakeLocationRepository(hasPermission = true),
+                connectivityRepository = FakeConnectivityRepository(),
+                clock = { 0L },
+                cleanupScope = CoroutineScope(dispatcher),
+            )
+            .also { store.put("location", it) }
+    val here = MapCoordinate(10.0, 20.0)
+    val elsewhere = MapCoordinate(-30.0, 40.0)
+
+    viewModel.onMapShown()
+    runCurrent()
+    val first = tripPhoto("first", latitude = 10.0, longitude = 20.0)
+    assertTrue(updates.tryEmit(listOf(first)))
+    runCurrent()
+    viewModel.selectPhotoGroup(here)
+
+    location.startSharing()
+    runCurrent()
+    assertTrue(location.uiState.value.isSharing)
+    val second = tripPhoto("second", latitude = -30.0, longitude = 40.0)
+    assertTrue(updates.tryEmit(listOf(first, second)))
+    runCurrent()
+    location.stopSharing()
+    runCurrent()
+
+    val state = viewModel.loaded()
+    assertEquals(listOf(TRIP_ID), photos.requestedTrips)
+    assertEquals(1, updates.subscriptionCount.value)
+    assertEquals(setOf(here, elsewhere), state.photoMarkers.map { it.coordinate }.toSet())
+    assertEquals(PhotosLoadState.LOADED, state.photosLoadState)
+    assertEquals(here, state.selectedPhotoCoordinate)
   }
 
   private fun TripMapViewModel.loaded() = uiState.value as TripMapUiState.Loaded
