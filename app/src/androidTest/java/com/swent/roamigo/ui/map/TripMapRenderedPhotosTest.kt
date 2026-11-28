@@ -50,7 +50,7 @@ class TripMapRenderedPhotosTest {
   @Test
   fun photoMarkersCoexistWithActivityAndMemberMarkers() {
     showTrip(listOf(group(HERE, photo("a", 2), photo("b", 1))))
-    // Beside the activity rather than on it: member markers already hide colliding activity pins.
+    // Beside the activity rather than on it, so that the pin does not cover the member marker.
     memberLocations.value =
         listOf(
             MemberLocation(
@@ -109,7 +109,7 @@ class TripMapRenderedPhotosTest {
   @Test
   fun nearbyGroupsCanBeTappedIndividuallyAfterZooming() {
     showTrip(listOf(group(HERE, photo("here", 1)), group(NEARBY, photo("nearby", 1))))
-    // At the trip's zoom the groups collide and Mapbox may hide one of them.
+    // At the trip's zoom the groups are drawn on top of each other.
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
       exists(photoMarkerTag(HERE)) || exists(photoMarkerTag(NEARBY))
     }

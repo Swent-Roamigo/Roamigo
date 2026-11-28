@@ -1,0 +1,264 @@
+// AI assistance was used for implementation support and code review.
+package com.swent.roamigo.ui.map
+
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.swent.roamigo.model.location.MemberLocation
+import com.swent.roamigo.model.photo.TripPhoto
+import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.theme.RoamigoTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Checks that the Trip Map keeps every marker visible when markers overlap, whether or not the user
+ * shares their location, and that their stacking order lets the user reach what is in front.
+ *
+ * The screen receives fake states and a local empty style, so no tiles or other network resources
+ * are loaded.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class TripMapMarkerOverlapTest {
+  // Mapbox annotation cleanup must run immediately on the UI lifecycle thread.
+  @get:Rule
+  val composeRule =
+      createAndroidComposeRule<ComponentActivity>(effectContext = UnconfinedTestDispatcher())
+
+  private val tripState = mutableStateOf<TripMapUiState>(TripMapUiState.Loading)
+  private val memberLocations = mutableStateOf<List<MemberLocation>>(emptyList())
+  private val myLocation = mutableStateOf<MemberLocation?>(null)
+  private val directionsRequests = mutableListOf<TripMarkerUiState>()
+  private val loaded: TripMapUiState.Loaded
+    get() = tripState.value as TripMapUiState.Loaded
+
+  private val tripContentTags =
+      listOf(
+          TripMarkerTestTags.markerFor(ACTIVITY_ID),
+          TripMarkerTestTags.markerFor(SUGGESTION_ID),
+          photoMarkerTag(HERE),
+          photoMarkerTag(NEAR),
+      )
+
+  @Test
+  fun everyMarkerAtTheSameSpotStaysVisible() {
+    showCrowdedSpot()
+
+    (tripContentTags + MEMBER_TAG + C.Tag.trip_map_my_location).forEach { tag ->
+      waitForTag(tag)
+      composeRule.onNodeWithTag(tag).assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun turningSharingOffAndOnKeepsTheTripContentVisible() {
+    showCrowdedSpot()
+    tripContentTags.forEach(::waitForTag)
+
+    composeRule.runOnIdle { myLocation.value = null }
+    // Once the dot is gone, Mapbox has placed the annotations again without it.
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
+      !exists(C.Tag.trip_map_my_location)
+    }
+    assertTripContentExists()
+
+    composeRule.runOnIdle { myLocation.value = here("user_1") }
+    waitForTag(C.Tag.trip_map_my_location)
+    assertTripContentExists()
+
+    composeRule.runOnIdle {
+      tripState.value =
+          loaded.copy(
+              photoMarkers =
+                  listOf(group(HERE, photo("here", 1), photo("here_new", 2)), nearGroup())
+          )
+    }
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
+      composeRule
+          .onAllNodesWithTag(C.Tag.trip_map_photo_marker_count, useUnmergedTree = true)
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+    assertTripContentExists()
+  }
+
+  @Test
+  fun popupIsInFrontOfThePhotoGroupAtItsSpot() {
+    showCrowdedSpot()
+    tripContentTags.forEach(::waitForTag)
+
+    composeRule.onNodeWithTag(TripMarkerTestTags.markerFor(ACTIVITY_ID)).performClick()
+    waitForTag(C.Tag.trip_map_activity_directions)
+    waitForTag(photoMarkerTag(HERE))
+    val overlap = bounds(C.Tag.trip_map_activity_directions).intersect(bounds(photoMarkerTag(HERE)))
+    assertFalse("Directions must hang over the photo group, got $overlap", overlap.isEmpty)
+
+    // Compose test clicks go to the node itself, whatever is drawn above it. A tap through the
+    // window reaches whichever annotation Mapbox stacks in front.
+    tapThroughWindow(overlap.center)
+
+    composeRule.runOnIdle {
+      assertEquals(
+          listOf(loaded.activityMarkers.first { it.id == ACTIVITY_ID }),
+          directionsRequests,
+      )
+      assertNull(loaded.selectedPhotoCoordinate)
+    }
+    composeRule.onNodeWithTag(C.Tag.photo_viewer).assertDoesNotExist()
+
+    tapEmptyMap()
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
+      !exists(C.Tag.trip_map_activity_popup)
+    }
+    waitForTag(photoMarkerTag(HERE))
+    composeRule.onNodeWithTag(photoMarkerTag(HERE)).performClick()
+
+    composeRule.runOnIdle { assertEquals(HERE, loaded.selectedPhotoCoordinate) }
+    composeRule.onNodeWithTag(C.Tag.photo_viewer).assertExists()
+  }
+
+  /**
+   * Shows an activity pin and a photo group at [HERE], a suggestion pin and another photo group
+   * about 1 m away, and a member and the user's own location at [HERE].
+   */
+  private fun showCrowdedSpot() {
+    composeRule.setContent {
+      RoamigoTheme {
+        TripMapScreen(
+            uiState = tripState.value,
+            isSharing = myLocation.value != null,
+            memberLocations = memberLocations.value,
+            myLocation = myLocation.value,
+            nowMillis = LOCATION_TEST_NOW_MILLIS,
+            onRetry = {},
+            onRetryActivities = {},
+            onTurnOnSharing = {},
+            onPauseSharing = {},
+            // Selection is updated as TripMapViewModel updates it.
+            onPhotoMarkerClick = { coordinate ->
+              if (loaded.photoMarkers.any { it.coordinate == coordinate }) {
+                tripState.value = loaded.copy(selectedPhotoCoordinate = coordinate)
+              }
+            },
+            onPhotoViewerClose = { tripState.value = loaded.copy(selectedPhotoCoordinate = null) },
+            onActivityMarkerClick = { id ->
+              if (loaded.activityMarkers.any { it.id == id }) {
+                tripState.value = loaded.copy(selectedActivityId = id)
+              }
+            },
+            onActivityPopupDismiss = { tripState.value = loaded.copy(selectedActivityId = null) },
+            onDirectionsClick = { directionsRequests += it },
+        )
+      }
+    }
+    composeRule.loadLocalMapStyle()
+    composeRule.runOnIdle {
+      tripState.value =
+          lisbonTripMapState.copy(
+              activityMarkers =
+                  listOf(
+                      pin(ACTIVITY_ID, "Museum", HERE, TripMarkerKind.ACTIVITY),
+                      pin(SUGGESTION_ID, "Cafe", NEAR, TripMarkerKind.SUGGESTION),
+                  ),
+              activitiesLoadState = ActivitiesLoadState.LOADED,
+              photoMarkers = listOf(group(HERE, photo("here", 1)), nearGroup()),
+              photosLoadState = PhotosLoadState.LOADED,
+          )
+      memberLocations.value = listOf(here(MEMBER_ID))
+      myLocation.value = here("user_1")
+    }
+  }
+
+  private fun assertTripContentExists() {
+    tripContentTags.forEach { tag -> assertTrue("$tag is hidden", exists(tag)) }
+  }
+
+  /** Taps [point], in window coordinates, as a finger would, through the activity's window. */
+  private fun tapThroughWindow(point: Offset) {
+    val origin = composeRule.runOnIdle {
+      IntArray(2).also(composeRule.activity.window.decorView::getLocationOnScreen)
+    }
+    val x = point.x + origin[0]
+    val y = point.y + origin[1]
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val downTime = SystemClock.uptimeMillis()
+    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+      val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+      try {
+        instrumentation.sendPointerSync(event)
+      } finally {
+        event.recycle()
+      }
+    }
+    composeRule.waitForIdle()
+  }
+
+  /** Taps the map near its left edge, away from the centered markers and the popup. */
+  private fun tapEmptyMap() {
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).performTouchInput {
+      click(Offset(width * 0.08f, height * 0.85f))
+    }
+  }
+
+  private fun waitForTag(tag: String) {
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) { exists(tag) }
+  }
+
+  private fun exists(tag: String) =
+      composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+  private fun bounds(tag: String): Rect =
+      composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+
+  private fun pin(id: String, title: String, coordinate: MapCoordinate, kind: TripMarkerKind) =
+      TripMarkerUiState(
+          id = id,
+          tripId = lisbonTripMapState.trip.uid,
+          title = title,
+          locationName = title,
+          latitude = coordinate.latitude,
+          longitude = coordinate.longitude,
+          kind = kind,
+      )
+
+  private fun here(userId: String) =
+      MemberLocation(userId, HERE.latitude, HERE.longitude, LOCATION_TEST_NOW_MILLIS)
+
+  private fun nearGroup() = group(NEAR, photo("near", 1))
+
+  private fun group(coordinate: MapCoordinate, vararg photos: TripPhoto) =
+      PhotoMarkerUiState(coordinate, photos.toList())
+
+  private fun photo(id: String, takenAtMillis: Long) =
+      TripPhoto(id, "alex", takenAtMillis, LISBON_LATITUDE, LISBON_LONGITUDE, byteArrayOf(1, 2, 3))
+
+  private companion object {
+    const val ACTIVITY_ID = "activity_museum"
+    const val SUGGESTION_ID = "suggestion_cafe"
+    const val MEMBER_ID = "alex"
+    const val MEMBER_TAG = C.Tag.trip_map_member_marker_prefix + MEMBER_ID
+    val HERE = MapCoordinate(LISBON_LATITUDE, LISBON_LONGITUDE)
+    // About 1 m north: the same spot on screen at the trip's zoom.
+    val NEAR = MapCoordinate(LISBON_LATITUDE + 0.00001, LISBON_LONGITUDE)
+  }
+}
