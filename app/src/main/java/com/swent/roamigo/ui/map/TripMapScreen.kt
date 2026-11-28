@@ -215,8 +215,8 @@ private val MyLocationDotBorderWidth = 3.dp
 // Stacking order of the trip map annotations: Mapbox draws a higher priority in front and keeps
 // the declaration order between equal priorities. Live locations stay behind the trip content so
 // that they never cover a pin or a photo group, and the popup the user opened stays in front.
-internal const val LIVE_LOCATION_PRIORITY = -1L
-internal const val TRIP_CONTENT_PRIORITY = 0L
+private const val LIVE_LOCATION_PRIORITY = -1L
+private const val TRIP_CONTENT_PRIORITY = 0L
 internal const val ACTIVITY_POPUP_PRIORITY = 1L
 
 /**
