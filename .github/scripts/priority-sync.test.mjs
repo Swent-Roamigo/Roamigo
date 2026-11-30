@@ -162,6 +162,8 @@ test("hourly run re-runs a cancelled check even when its label is already right"
 });
 
 test("hourly run leaves matching and running checks alone and never edits labels", async () => {
+  // A passing check that matches the board, then a stale label whose check is still running
+  // or was never run: none of them needs a re-run.
   for (const runs of [{ sha5: run("success") }, { sha5: run(null, "in_progress") }, {}]) {
     const { calls } = await resync({ pulls: [pull(["P1"])], runs, priority: runs.sha5 ? "P1" : "P0" });
     assert.ok(calls.every((call) => !call.endsWith("/rerun") && !call.includes("/labels")), calls.join("\n"));
