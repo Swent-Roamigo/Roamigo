@@ -4,12 +4,14 @@ package com.swent.roamigo.model.trip.activity
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
@@ -27,6 +29,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -481,14 +484,21 @@ class ActivityRepositoryFirestoreEmulatorTest {
   fun concurrentEditsKeepTheDetailsOfOneWholeEdit() = runBlocking {
     addBobToTrip()
     val original = alice.repository.createActivity(tripId, "activity-1", draft)
-    // Each member moves the start by a different number of minutes, so every field differs.
+    // Each editor changes every detail to its own value, so a partly saved edit cannot match.
     val editors = listOf(alice, bob)
-    val edits = editors.mapIndexed { minutes, user ->
+    val edits = editors.mapIndexed { index, user ->
+      val shift = (index + 1) * EDIT_SHIFT_SECONDS
+      val start = draft.startTime!!.plusSeconds(shift)
       draft.copy(
           name = "Edit by ${user.userId}",
-          description = "Moved by $minutes min",
-          startTime = draft.startTime!!.plusSeconds(minutes * 60L),
-          endTime = null,
+          description = "Moved by $shift s",
+          location =
+              draft.location.copy(
+                  name = "Place $index",
+                  latitude = draft.location.latitude + (index + 1) * EDIT_SHIFT_DEGREES,
+              ),
+          startTime = start,
+          endTime = start.plusSeconds(shift),
       )
     }
     // Written out field by field, so the expectation does not reuse the code under test.
@@ -496,22 +506,14 @@ class ActivityRepositoryFirestoreEmulatorTest {
       original.copy(
           name = edit.name,
           description = edit.description,
+          location = edit.location,
           startTime = Timestamp(edit.startTime!!.epochSecond, 0),
-          endTime = null,
+          endTime = Timestamp(edit.endTime!!.epochSecond, 0),
       )
     }
 
-    withTimeout(30_000) {
-      val start = CompletableDeferred<Unit>()
-      val writers =
-          editors.zip(edits).map { (user, edit) ->
-            async(Dispatchers.Default) {
-              start.await()
-              user.repository.updateActivity(tripId, original.uid, edit)
-            }
-          }
-      start.complete(Unit)
-      writers.awaitAll()
+    raceMembers { user ->
+      user.repository.updateActivity(tripId, original.uid, edits[editors.indexOf(user)])
     }
 
     val stored = alice.tripRepository.getActivitiesForTrip(tripId).single()
@@ -558,6 +560,78 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun concurrentRemovalsBothSucceed() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+
+    raceMembers { user -> user.repository.deleteActivity(tripId, original.uid) }
+
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+  }
+
+  @Test
+  fun anEditRacingARemovalEitherSavesFirstOrReportsTheRemoval() = runBlocking {
+    // The race does not interleave the same way on every run. The stale commit itself is covered
+    // deterministically by aStaleEditCommittedAfterARemovalIsDeniedWithoutRetry, and the recovery
+    // read by the update_…AfterADenial tests of ActivityRepositoryFirestoreTest.
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+
+    val outcomes = raceMembers { user ->
+      runCatching {
+        if (user == alice) alice.repository.deleteActivity(tripId, original.uid)
+        else bob.repository.updateActivity(tripId, original.uid, draft.copy(name = "Late"))
+      }
+    }
+
+    assertTrue(outcomes.first().isSuccess)
+    val edit = outcomes.last().exceptionOrNull()
+    assertTrue(edit.toString(), edit == null || edit is ActivityChangeException.NotFound)
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+  }
+
+  @Test
+  fun aStaleRemovalCommittedAfterAnotherRemovalSucceeds() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    val document = activityDocument(alice, original.uid)
+
+    // Bob removes the activity between Alice's read and her commit, so her commit is stale.
+    commitAfterConcurrentRemoval(alice, bob, original.uid) { transaction, exists ->
+      if (exists) transaction.delete(document)
+    }
+
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+  }
+
+  @Test
+  fun aStaleEditCommittedAfterARemovalIsDeniedWithoutRetry() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    val document = activityDocument(bob, original.uid)
+    val edited = original.copy(name = "Late").toFirestoreData()
+
+    // The rules see the stale write as a creation by Bob, so the SDK gets a denial instead of a
+    // retryable conflict. updateActivity reads the server again to report NotFound instead.
+    val attempts = mutableListOf<Boolean>()
+    val error = runCatching {
+      commitAfterConcurrentRemoval(bob, alice, original.uid) { transaction, exists ->
+        attempts += exists
+        if (exists) transaction.set(document, edited)
+      }
+    }
+        .exceptionOrNull()
+
+    assertTrue(
+        error.toString(),
+        error is FirebaseFirestoreException &&
+            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED,
+    )
+    assertEquals(listOf(true), attempts)
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+  }
+
+  @Test
   fun nonMemberCannotEditOrRemoveActivities() = runBlocking {
     val original = alice.repository.createActivity(tripId, "activity-1", draft)
 
@@ -568,6 +642,10 @@ class ActivityRepositoryFirestoreEmulatorTest {
 
     assertTrue(edit.exceptionOrNull() is ActivityChangeException.PermissionDenied)
     assertTrue(removal.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+    // Direct writes reach the update and delete rules even though the read rule denies first.
+    assertPermissionDenied {
+      activityDocument(bob, original.uid).update("name", "Unauthorized edit").await()
+    }
     assertPermissionDenied { activityDocument(bob, original.uid).delete().await() }
     assertEquals(listOf(original), alice.tripRepository.getActivitiesForTrip(tripId))
   }
@@ -596,6 +674,48 @@ class ActivityRepositoryFirestoreEmulatorTest {
     invalid.forEach { fields -> assertPermissionDenied { document.set(fields).await() } }
     assertPermissionDenied { document.update("startTime", null).await() }
     assertEquals(data, document.get(Source.SERVER).await().data)
+  }
+
+  /** Runs [action] for Alice and Bob at the same time and returns their results in that order. */
+  private suspend fun <T> raceMembers(action: suspend (User) -> T): List<T> =
+      withTimeout(30_000) {
+        val start = CompletableDeferred<Unit>()
+        val racers =
+            listOf(alice, bob).map { user ->
+              async(Dispatchers.Default) {
+                start.await()
+                action(user)
+              }
+            }
+        start.complete(Unit)
+        racers.awaitAll()
+      }
+
+  /**
+   * Runs [write] in a transaction of [writer] after reading the activity [activityId], while
+   * [remover] deletes that activity between the read and the commit of the first attempt. [write]
+   * receives whether the activity existed when this attempt read it.
+   */
+  private suspend fun commitAfterConcurrentRemoval(
+      writer: User,
+      remover: User,
+      activityId: String,
+      write: (Transaction, Boolean) -> Unit,
+  ) {
+    val document = activityDocument(writer, activityId)
+    val removal = activityDocument(remover, activityId)
+    var removed = false
+    writer.db
+        .runTransaction { transaction ->
+          val exists = transaction.get(document).exists()
+          // The transaction function runs on a background thread, so it can wait for the removal.
+          if (!removed) {
+            Tasks.await(removal.delete(), REMOVAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            removed = true
+          }
+          write(transaction, exists)
+        }
+        .await()
   }
 
   private class User(
@@ -691,20 +811,54 @@ class ActivityRepositoryFirestoreEmulatorTest {
     )
   }
 
+  // Right after a transaction whose commit the rules denied, the emulator can briefly answer a
+  // clear with HTTP 500, so clearing is retried for a few seconds.
   private fun clearFirestore() {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLEAR_TIMEOUT_SECONDS)
+    while (true) {
+      val status = deleteAllDocuments()
+      if (status == HttpURLConnection.HTTP_OK) return
+      check(status == HttpURLConnection.HTTP_INTERNAL_ERROR && System.nanoTime() < deadline) {
+        "Clearing Firestore failed with HTTP $status"
+      }
+      Thread.sleep(CLEAR_RETRY_DELAY_MILLIS)
+    }
+  }
+
+  private fun deleteAllDocuments(): Int {
     val url =
         URL(
             "http://$HOST:$FIRESTORE_PORT/emulator/v1/projects/$PROJECT_ID" +
                 "/databases/(default)/documents"
         )
     val connection = url.openConnection() as HttpURLConnection
-    try {
+    return try {
+      connection.connectTimeout = HTTP_TIMEOUT_MILLIS
+      connection.readTimeout = HTTP_TIMEOUT_MILLIS
       connection.requestMethod = "DELETE"
-      check(connection.responseCode == HttpURLConnection.HTTP_OK) {
-        "Clearing Firestore failed with HTTP ${connection.responseCode}"
-      }
+      connection.responseCode
     } finally {
       connection.disconnect()
     }
+  }
+
+  private companion object {
+    /** How far apart in time the concurrent edits move the activity. */
+    const val EDIT_SHIFT_SECONDS = 1_800L
+
+    /** How far apart in latitude the concurrent edits move the activity. */
+    const val EDIT_SHIFT_DEGREES = 0.01
+
+    /** How long a transaction waits for the competing removal. */
+    const val REMOVAL_TIMEOUT_SECONDS = 10L
+
+    /** How long clearing the emulator is retried after an HTTP 500. */
+    const val CLEAR_TIMEOUT_SECONDS = 5L
+
+    /** How long to wait before clearing the emulator again. */
+    const val CLEAR_RETRY_DELAY_MILLIS = 200L
+
+    /** How long a request to the emulator may take to connect, and then to answer. */
+    const val HTTP_TIMEOUT_MILLIS = 5_000
   }
 }
