@@ -31,8 +31,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Checks that the Trip Map keeps every marker visible when markers overlap, whether or not the user
- * shares their location, and that their stacking order lets the user reach what is in front.
+ * Checks that the Trip Map places every marker when markers overlap, whether or not the user shares
+ * their location, and that their stacking order lets the user reach what is in front. Placed live
+ * locations may still be covered, since they are drawn behind the trip content.
  *
  * The screen receives fake states and a local empty style, so no tiles or other network resources
  * are loaded.
@@ -61,7 +62,7 @@ class TripMapMarkerOverlapTest {
       )
 
   @Test
-  fun everyMarkerAtTheSameSpotStaysVisible() {
+  fun everyMarkerAtTheSameSpotIsPlaced() {
     showCrowdedSpot()
 
     (tripContentTags + MEMBER_TAG + C.Tag.trip_map_my_location).forEach { tag ->
