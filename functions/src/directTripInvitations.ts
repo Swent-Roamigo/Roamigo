@@ -1,10 +1,12 @@
 // AI assistance was used for implementation support and code review.
 import {createHash, randomBytes} from "node:crypto";
-import {onCall, HttpsError} from "firebase-functions/v2/https";
+import {
+  onCall, HttpsError, type CallableRequest,
+} from "firebase-functions/v2/https";
 import {FieldPath, getFirestore, Timestamp} from "firebase-admin/firestore";
 import {callableOptions, documentId, isDocumentId} from "./callable.js";
 import {
-  ensureProfile, INVITATION_LIFETIME_MS, MAX_MEMBERS,
+  addTripMember, ensureProfile, INVITATION_LIFETIME_MS, MAX_MEMBERS,
   requireOwner, userIdOf,
 } from "./tripInvitations.js";
 
@@ -47,20 +49,23 @@ function sameFriendshipGeneration(
 }
 
 /**
- * Shared eligibility check for sending, listing and future acceptance.
+ * Shared eligibility check for sending, listing and acceptance.
  * Full trips temporarily hide pending invitations until capacity returns.
+ * Acceptance checks capacity separately through addTripMember so that it can
+ * return the appropriate resource-exhausted error.
  */
 function isStillValid(
   invitation: FirebaseFirestore.DocumentData,
   trip: FirebaseFirestore.DocumentData | undefined,
   friendship: FirebaseFirestore.DocumentData | undefined,
+  {checkCapacity = true}: {checkCapacity?: boolean} = {},
 ): boolean {
   return !!trip &&
     trip.ownerId === invitation.inviterUserId &&
     Array.isArray(trip.memberIds) &&
     trip.memberIds.includes(invitation.inviterUserId) &&
     !trip.memberIds.includes(invitation.inviteeUserId) &&
-    trip.memberIds.length < MAX_MEMBERS &&
+    (!checkCapacity || trip.memberIds.length < MAX_MEMBERS) &&
     acceptedFriendship(
       friendship,
       invitation.inviterUserId,
@@ -69,26 +74,44 @@ function isStillValid(
     sameFriendshipGeneration(invitation, friendship!);
 }
 
-function isPendingInvitation(
-  id: string, data: FirebaseFirestore.DocumentData, now: Timestamp,
+/** Validates the identity and stored metadata of an invitation generation. */
+function isInvitation(
+  id: string,
+  data: FirebaseFirestore.DocumentData,
 ): boolean {
-  return data.status === "PENDING" &&
-    isDocumentId(data.tripId) && isDocumentId(data.inviterUserId) &&
-    isDocumentId(data.inviteeUserId) && isDocumentId(data.requestId) &&
+  return isDocumentId(data.tripId) &&
+    isDocumentId(data.inviterUserId) &&
+    isDocumentId(data.inviteeUserId) &&
+    isDocumentId(data.requestId) &&
     isDocumentId(data.friendshipRequestId) &&
     data.friendshipCreatedAt instanceof Timestamp &&
-    data.respondedAt === null &&
     data.inviterUserId !== data.inviteeUserId &&
     id === invitationId(data.tripId, data.inviteeUserId) &&
-    data.expirationTime instanceof Timestamp &&
+    data.expirationTime instanceof Timestamp;
+}
+
+function isPendingInvitation(
+  id: string,
+  data: FirebaseFirestore.DocumentData,
+  now: Timestamp,
+): boolean {
+  return isInvitation(id, data) &&
+    data.status === "PENDING" &&
+    data.respondedAt === null &&
     data.expirationTime.toMillis() > now.toMillis();
+}
+
+function isInvitationId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 }
 
 function cursorOf(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
+
+  if (!isInvitationId(value)) {
     throw new HttpsError("invalid-argument", "Invalid page cursor");
   }
+
   return value;
 }
 
@@ -310,4 +333,145 @@ export const listSentDirectTripInvitations = onCall(
       nextCursor,
     };
   },
+);
+
+type InvitationResponse = "ACCEPTED" | "DECLINED" | "REVOKED";
+
+function invalidInvitation(): HttpsError {
+  return new HttpsError("not-found", "This invitation is no longer valid");
+}
+
+/**
+ * Responds to a specific invitation generation.
+ *
+ * Acceptance and membership updates are atomic. Declining and revoking
+ * never modify membership. Repeating a completed action does not rewrite
+ * its response timestamp or affect a replacement invitation.
+ */
+async function respondToDirectInvitation(
+  request: CallableRequest,
+  response: InvitationResponse,
+): Promise<{tripId: string}> {
+  const actorId = userIdOf(request);
+  const id = request.data?.invitationId;
+
+  if (!isInvitationId(id)) {
+    throw new HttpsError("invalid-argument", "Invalid invitation ID");
+  }
+
+  const requestId = documentId(request.data?.requestId);
+
+  const db = getFirestore();
+  const inviteRef = db.collection(COLLECTION).doc(id);
+
+  const result = await db.runTransaction(async (tx) => {
+    const invitation = (await tx.get(inviteRef)).data();
+
+    if (!invitation ||
+        !isInvitation(id, invitation) ||
+        invitation.requestId !== requestId) {
+      throw invalidInvitation();
+    }
+
+    const expectedActor = response === "REVOKED"
+      ? invitation.inviterUserId
+      : invitation.inviteeUserId;
+
+    if (actorId !== expectedActor) {
+      throw new HttpsError(
+        "permission-denied",
+        "Not allowed to respond to this invitation",
+      );
+    }
+
+    const tripId: string = invitation.tripId;
+    const tripRef = db.doc(`trips/${tripId}`);
+
+    // Declining only dismisses the recipient's own invitation.
+    // Acceptance and revocation depend on the current trip state.
+    const trip = response === "DECLINED"
+      ? undefined
+      : (await tx.get(tripRef)).data();
+
+    if (response === "REVOKED") {
+      requireOwner(trip, actorId);
+    }
+
+    // A completed action may be retried after a lost server response.
+    if (invitation.status === response &&
+        invitation.respondedAt instanceof Timestamp) {
+      if (response === "ACCEPTED" &&
+          (!trip ||
+            !Array.isArray(trip.memberIds) ||
+            !trip.memberIds.includes(actorId))) {
+        // A previously accepted invitation must never restore membership.
+        throw invalidInvitation();
+      }
+
+      return {tripId};
+    }
+
+    if (invitation.status !== "PENDING") {
+      throw invalidInvitation();
+    }
+
+    const friendship = response === "ACCEPTED"
+      ? (await tx.get(db.doc(
+        `friendships/${friendshipId(
+          invitation.inviterUserId,
+          invitation.inviteeUserId,
+        )}`,
+      ))).data()
+      : undefined;
+
+    const now = Timestamp.now();
+
+    if (!isPendingInvitation(id, invitation, now)) {
+      throw invalidInvitation();
+    }
+
+    if (response === "ACCEPTED") {
+      if (!trip ||
+          !isStillValid(invitation, trip, friendship, {
+            checkCapacity: false,
+          })) {
+        throw invalidInvitation();
+      }
+
+      // Capacity is checked here before any membership writes.
+      addTripMember(tx, tripRef, trip, actorId, now);
+    }
+
+    tx.update(inviteRef, {
+      status: response,
+      respondedAt: now,
+    });
+
+    return {tripId};
+  });
+
+  // Profile creation is best-effort, as in the existing public-link flow.
+  if (response === "ACCEPTED") {
+    await ensureProfile(actorId);
+  }
+
+  return result;
+}
+
+/** Accepts a current invitation and joins the trip exactly once. */
+export const acceptDirectTripInvitation = onCall(
+  callableOptions,
+  (request) => respondToDirectInvitation(request, "ACCEPTED"),
+);
+
+/** Declines a targeted invitation without changing trip membership. */
+export const declineDirectTripInvitation = onCall(
+  callableOptions,
+  (request) => respondToDirectInvitation(request, "DECLINED"),
+);
+
+/** Withdraws an invitation issued by the current trip organizer. */
+export const revokeDirectTripInvitation = onCall(
+  callableOptions,
+  (request) => respondToDirectInvitation(request, "REVOKED"),
 );

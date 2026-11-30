@@ -91,6 +91,51 @@ async function incomingFor(user, cursor) {
   ));
 }
 
+function respondDirect(action, invitation, actor) {
+  return call(`${action}DirectTripInvitation`, {
+    invitationId: invitation.invitationId,
+    requestId: invitation.requestId,
+  }, actor);
+}
+
+async function directFixture(extra = {}) {
+  const ref = await trip(extra);
+  const recipient = await account();
+  const friendship = await seedAcceptedFriend(recipient);
+  const invitation = await sendDirect(ref, recipient);
+  const doc = db.doc(`directTripInvitations/${invitation.invitationId}`);
+
+  return {ref, recipient, friendship, invitation, doc};
+}
+
+async function assertMembership(ref, recipient, expected) {
+  const data = (await ref.get()).data();
+  const member = await ref.collection('members').doc(recipient.uid).get();
+
+  assert.equal(
+    data.memberIds.filter(id => id === recipient.uid).length,
+    expected ? 1 : 0,
+  );
+  assert.equal(member.exists, expected);
+
+  if (expected) {
+    assert.equal(member.get('userId'), recipient.uid);
+    assert.equal(member.get('role'), 'EDITOR');
+  }
+}
+
+async function assertNotListed(ref, recipient, invitation) {
+  const incoming = await incomingFor(recipient);
+  const outgoing = succeeded(await call('listSentDirectTripInvitations', {
+    tripId: ref.id,
+  }, owner));
+
+  for (const page of [incoming, outgoing]) {
+    assert.ok(!page.invitations.some(i =>
+      i.invitationId === invitation.invitationId));
+  }
+}
+
 test('only the trip owner can create a link, and only when signed in', async () => {
   const ref = await trip();
   failed(await call('createTripInvitation', {tripId: ref.id}, null), 'UNAUTHENTICATED');
@@ -335,9 +380,7 @@ test('expiry, decline and revoke create new request generations', async () => {
   await seedAcceptedFriend(recipient);
 
   const first = await sendDirect(ref, recipient);
-  const doc = db.doc(
-    `directTripInvitations/${first.invitationId}`
-  );
+  const doc = db.doc(`directTripInvitations/${first.invitationId}`);
 
   await doc.update({
     expirationTime: Timestamp.fromMillis(1),
@@ -347,22 +390,35 @@ test('expiry, decline and revoke create new request generations', async () => {
   assert.equal(second.invitationId, first.invitationId);
   assert.notEqual(second.requestId, first.requestId);
 
-  // These status changes simulate future PR 2 operations.
-  await doc.update({
-    status: 'DECLINED',
-    respondedAt: Timestamp.now(),
-  });
+  succeeded(await respondDirect('decline', second, recipient));
+  assert.equal((await doc.get()).get('status'), 'DECLINED');
+  await assertNotListed(ref, recipient, second);
 
   const third = await sendDirect(ref, recipient);
+  assert.equal(third.invitationId, second.invitationId);
   assert.notEqual(third.requestId, second.requestId);
 
-  await doc.update({
-    status: 'REVOKED',
-    respondedAt: Timestamp.now(),
-  });
+  succeeded(await respondDirect('revoke', third, owner));
+  assert.equal((await doc.get()).get('status'), 'REVOKED');
+  await assertNotListed(ref, recipient, third);
 
   const fourth = await sendDirect(ref, recipient);
+  assert.equal(fourth.invitationId, third.invitationId);
   assert.notEqual(fourth.requestId, third.requestId);
+
+  // None of the previous generations can act on the replacement.
+  for (const previous of [first, second, third]) {
+    failed(await respondDirect('accept', previous, recipient), 'NOT_FOUND');
+    failed(await respondDirect('decline', previous, recipient), 'NOT_FOUND');
+    failed(await respondDirect('revoke', previous, owner), 'NOT_FOUND');
+  }
+
+  const stored = (await doc.get()).data();
+  assert.equal(stored.requestId, fourth.requestId);
+  assert.equal(stored.status, 'PENDING');
+  assert.equal(stored.respondedAt, null);
+
+  await assertMembership(ref, recipient, false);
 });
 
 test('removing and restoring a friendship does not revive old invitations', async () => {
@@ -815,4 +871,534 @@ test('ordinary Firestore clients cannot access direct invitations', async () => 
   ).get();
 
   assert.equal(stored.get('status'), 'PENDING');
+});
+
+test('direct responses require authentication, the right actor and both IDs', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+
+  for (const action of ['accept', 'decline', 'revoke']) {
+    const authorized = action === 'revoke' ? owner : recipient;
+    const opposite = action === 'revoke' ? recipient : owner;
+
+    failed(await respondDirect(action, invitation, null), 'UNAUTHENTICATED');
+    failed(await respondDirect(action, invitation, other), 'PERMISSION_DENIED');
+    failed(await respondDirect(action, invitation, opposite), 'PERMISSION_DENIED');
+
+    for (const malformedId of [
+      'bad/id',
+      'not-a-hash',
+      'a'.repeat(63),
+      'a'.repeat(1501),
+    ]) {
+      failed(await respondDirect(action, {
+        ...invitation,
+        invitationId: malformedId,
+      }, authorized), 'INVALID_ARGUMENT');
+    }
+
+    failed(await call(`${action}DirectTripInvitation`, {
+      invitationId: invitation.invitationId,
+    }, authorized), 'INVALID_ARGUMENT');
+
+    failed(await respondDirect(action, {
+      ...invitation, invitationId: '0'.repeat(64),
+    }, authorized), 'NOT_FOUND');
+
+    // Supplying someone else's identity must not bypass authentication.
+    failed(await call(`${action}DirectTripInvitation`, {
+      invitationId: invitation.invitationId,
+      requestId: invitation.requestId,
+      inviteeUserId: recipient.uid,
+      inviterUserId: owner.uid,
+    }, other), 'PERMISSION_DENIED');
+  }
+
+  assert.equal((await doc.get()).get('status'), 'PENDING');
+  await assertMembership(ref, recipient, false);
+});
+
+test('direct acceptance joins atomically and retries preserve membership and timestamps', async () => {
+  for (const [extra, expectedCount] of [
+    [{travelMode: 'SOLO', travelerCount: 1}, 2],
+    [{travelMode: 'GROUP', travelerCount: 5}, 5],
+  ]) {
+    const {ref, recipient, invitation, doc} = await directFixture(extra);
+    const memberRef = ref.collection('members').doc(recipient.uid);
+
+    // Joining must replace an orphaned member document, as with public links.
+    await memberRef.set({
+      userId: recipient.uid,
+      role: 'VIEWER',
+      joinTime: Timestamp.fromMillis(1),
+    });
+
+    const results = await Promise.all([
+      respondDirect('accept', invitation, recipient),
+      respondDirect('accept', invitation, recipient),
+    ]);
+
+    for (const result of results) {
+      assert.equal(succeeded(result).tripId, ref.id);
+    }
+
+    await assertMembership(ref, recipient, true);
+
+    const stored = (await doc.get()).data();
+    const member = (await memberRef.get()).data();
+    const data = (await ref.get()).data();
+
+    assert.equal(stored.status, 'ACCEPTED');
+    assert.ok(stored.respondedAt instanceof Timestamp);
+    assert.ok(member.joinTime.isEqual(stored.respondedAt));
+    assert.ok(member.joinTime.toMillis() > 1);
+
+    assert.equal(data.travelMode, 'GROUP');
+    assert.equal(data.travelerCount, expectedCount);
+    assert.equal(stored.expirationTime.toMillis(), invitation.expirationTime);
+    assert.equal(stored.requestId, invitation.requestId);
+
+    succeeded(await respondDirect('accept', invitation, recipient));
+
+    // A completed invitation remains restricted to its intended recipient.
+    failed(
+      await respondDirect('accept', invitation, other),
+      'PERMISSION_DENIED',
+    );
+
+    // An accepted invitation cannot be declined or revoked afterwards.
+    failed(
+      await respondDirect('decline', invitation, recipient),
+      'NOT_FOUND',
+    );
+
+    failed(
+      await respondDirect('revoke', invitation, owner),
+      'NOT_FOUND',
+    );
+
+    assert.equal((await doc.get()).get('status'), 'ACCEPTED');
+    await assertMembership(ref, recipient, true);
+
+    assert.ok((await doc.get()).get('respondedAt').isEqual(stored.respondedAt));
+    assert.ok((await memberRef.get()).get('joinTime').isEqual(member.joinTime));
+
+    await assertNotListed(ref, recipient, invitation);
+  }
+});
+
+test('expired invitations cannot be accepted, declined or revoked', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+
+  await doc.update({
+    expirationTime: Timestamp.fromMillis(1),
+  });
+
+  for (const action of ['accept', 'decline', 'revoke']) {
+    failed(await respondDirect(
+      action,
+      invitation,
+      action === 'revoke' ? owner : recipient,
+    ), 'NOT_FOUND');
+  }
+
+  assert.equal((await doc.get()).get('status'), 'PENDING');
+  await assertMembership(ref, recipient, false);
+});
+
+test('acceptance revalidates trip and friendship eligibility', async () => {
+  const changes = [
+    async ({friendship}) => friendship.delete(),
+
+    async ({friendship}) =>
+      friendship.update({status: 'PENDING'}),
+
+    async ({recipient}) =>
+      seedAcceptedFriend(recipient, 'restored', 1000),
+
+    async ({recipient}) =>
+      seedAcceptedFriend(recipient, `friend-${recipient.uid}`, 3000),
+
+    async ({ref}) =>
+      ref.update({ownerId: other.uid, memberIds: [other.uid]}),
+
+    async ({ref}) =>
+      ref.update({memberIds: [other.uid]}),
+
+    async ({ref}) =>
+      ref.delete(),
+  ];
+
+  for (const change of changes) {
+    const fixture = await directFixture();
+    const {ref, recipient, invitation, doc} = fixture;
+
+    await change(fixture);
+
+    failed(
+      await respondDirect('accept', invitation, recipient),
+      'NOT_FOUND',
+    );
+
+    assert.equal((await doc.get()).get('status'), 'PENDING');
+    assert.equal((await doc.get()).get('respondedAt'), null);
+
+    if ((await ref.get()).exists) {
+      await assertMembership(ref, recipient, false);
+    } else {
+      assert.equal(
+        (await ref.collection('members').doc(recipient.uid).get()).exists,
+        false,
+      );
+    }
+  }
+});
+
+test('pending invitations cannot add existing members and accepted invitations cannot restore membership', async () => {
+  const joined = await directFixture();
+  const token = await link(joined.ref);
+
+  succeeded(await call('acceptTripInvitation', {token}, joined.recipient));
+
+  failed(
+    await respondDirect('accept', joined.invitation, joined.recipient),
+    'NOT_FOUND',
+  );
+
+  assert.equal((await joined.doc.get()).get('status'), 'PENDING');
+  await assertMembership(joined.ref, joined.recipient, true);
+
+  const removed = await directFixture();
+
+  succeeded(await respondDirect(
+    'accept', removed.invitation, removed.recipient,
+  ));
+
+  // Simulate a later membership removal through a trusted path.
+  await db.runTransaction(async tx => {
+    tx.update(removed.ref, {memberIds: [owner.uid]});
+    tx.delete(
+      removed.ref.collection('members').doc(removed.recipient.uid),
+    );
+  });
+
+  failed(
+    await respondDirect('accept', removed.invitation, removed.recipient),
+    'NOT_FOUND',
+  );
+
+  assert.equal((await removed.doc.get()).get('status'), 'ACCEPTED');
+  await assertMembership(removed.ref, removed.recipient, false);
+
+  const fresh = await sendDirect(removed.ref, removed.recipient);
+  assert.notEqual(fresh.requestId, removed.invitation.requestId);
+
+  failed(
+    await respondDirect('accept', removed.invitation, removed.recipient),
+    'NOT_FOUND',
+  );
+
+  assert.equal((await removed.doc.get()).get('requestId'), fresh.requestId);
+
+  succeeded(await respondDirect('accept', fresh, removed.recipient));
+  await assertMembership(removed.ref, removed.recipient, true);
+});
+
+test('decline and revoke work on full trips, are retry-safe and never join a member', async () => {
+  for (const [action, status] of [
+    ['decline', 'DECLINED'],
+    ['revoke', 'REVOKED'],
+  ]) {
+    const {ref, recipient, invitation, doc} = await directFixture();
+
+    const fullMembers = [
+      owner.uid,
+      ...Array.from({length: 9}, (_, i) => `member-${i}`),
+    ];
+
+    await ref.update({
+      memberIds: fullMembers,
+      travelerCount: 10,
+    });
+
+    failed(
+      await respondDirect('accept', invitation, recipient),
+      'RESOURCE_EXHAUSTED',
+    );
+
+    const actor = action === 'revoke' ? owner : recipient;
+
+    assert.equal(
+      succeeded(await respondDirect(action, invitation, actor)).tripId,
+      ref.id,
+    );
+
+    const stored = (await doc.get()).data();
+
+    assert.equal(stored.status, status);
+    assert.ok(stored.respondedAt instanceof Timestamp);
+
+    succeeded(await respondDirect(action, invitation, actor));
+
+    assert.ok((await doc.get()).get('respondedAt').isEqual(stored.respondedAt));
+    assert.deepEqual((await ref.get()).get('memberIds'), fullMembers);
+
+    await assertMembership(ref, recipient, false);
+
+    // Freeing capacity must not revive a terminal invitation.
+    await ref.update({memberIds: [owner.uid]});
+    await assertNotListed(ref, recipient, invitation);
+
+    failed(
+      await respondDirect('accept', invitation, recipient),
+      'NOT_FOUND',
+    );
+
+    const conflicting = action === 'decline' ? 'revoke' : 'decline';
+
+    failed(await respondDirect(
+      conflicting,
+      invitation,
+      conflicting === 'revoke' ? owner : recipient,
+    ), 'NOT_FOUND');
+
+    assert.equal((await doc.get()).get('status'), status);
+  }
+});
+
+test('revocation requires the original inviter to still own the trip', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+
+  await ref.update({
+    ownerId: other.uid,
+    memberIds: [other.uid],
+  });
+
+  failed(
+    await respondDirect('revoke', invitation, owner),
+    'PERMISSION_DENIED',
+  );
+
+  failed(
+    await respondDirect('revoke', invitation, other),
+    'PERMISSION_DENIED',
+  );
+
+  assert.equal((await doc.get()).get('status'), 'PENDING');
+  await assertMembership(ref, recipient, false);
+
+  // The recipient can still dismiss their own pending invitation.
+  succeeded(await respondDirect('decline', invitation, recipient));
+
+  assert.equal((await doc.get()).get('status'), 'DECLINED');
+});
+
+test('conflicting concurrent responses produce exactly one terminal state', async () => {
+  const statuses = {
+    accept: 'ACCEPTED',
+    decline: 'DECLINED',
+    revoke: 'REVOKED',
+  };
+
+  for (const actions of [
+    ['accept', 'decline'],
+    ['accept', 'revoke'],
+    ['decline', 'revoke'],
+  ]) {
+    const {ref, recipient, invitation, doc} = await directFixture();
+
+    const results = await Promise.all(
+      actions.map(action =>
+        respondDirect(
+          action,
+          invitation,
+          action === 'revoke' ? owner : recipient,
+        )
+      ),
+    );
+
+    assert.equal(
+      results.filter(r => r.result).length,
+      1,
+      JSON.stringify(results),
+    );
+
+    const winner = results.findIndex(r => r.result);
+
+    failed(results[1 - winner], 'NOT_FOUND');
+
+    const stored = (await doc.get()).data();
+
+    assert.equal(stored.status, statuses[actions[winner]]);
+    assert.ok(stored.respondedAt instanceof Timestamp);
+
+    await assertMembership(
+      ref,
+      recipient,
+      actions[winner] === 'accept',
+    );
+  }
+});
+
+test('concurrent joins respect the last available place for direct and public invitations', async () => {
+  for (const usePublicLink of [false, true]) {
+    const {ref, recipient, invitation, doc} = await directFixture({
+      memberIds: [
+        owner.uid,
+        ...Array.from({length: 8}, (_, i) => `member-${i}`),
+      ],
+      travelerCount: 9,
+    });
+
+    const secondRecipient = await account();
+
+    let secondJoin;
+    let secondDoc;
+
+    if (usePublicLink) {
+      const token = await link(ref);
+
+      secondJoin = () =>
+        call('acceptTripInvitation', {token}, secondRecipient);
+    } else {
+      await seedAcceptedFriend(secondRecipient);
+
+      const second = await sendDirect(ref, secondRecipient);
+
+      secondDoc = db.doc(
+        `directTripInvitations/${second.invitationId}`,
+      );
+
+      secondJoin = () =>
+        respondDirect('accept', second, secondRecipient);
+    }
+
+    const results = await Promise.all([
+      respondDirect('accept', invitation, recipient),
+      secondJoin(),
+    ]);
+
+    assert.equal(
+      results.filter(r => r.result).length,
+      1,
+      JSON.stringify(results),
+    );
+
+    const firstWon = !!results[0].result;
+
+    failed(
+      results[firstWon ? 1 : 0],
+      'RESOURCE_EXHAUSTED',
+    );
+
+    await assertMembership(ref, recipient, firstWon);
+    await assertMembership(ref, secondRecipient, !firstWon);
+
+    const data = (await ref.get()).data();
+
+    assert.equal(data.memberIds.length, 10);
+    assert.equal(data.travelerCount, 10);
+
+    assert.equal(
+      (await doc.get()).get('status'),
+      firstWon ? 'ACCEPTED' : 'PENDING',
+    );
+
+    if (secondDoc) {
+      assert.equal(
+        (await secondDoc.get()).get('status'),
+        firstWon ? 'PENDING' : 'ACCEPTED',
+      );
+    }
+  }
+});
+
+test('revoking one direct invitation leaves public links and other trips unaffected', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+
+  const anotherTrip = await trip();
+  const another = await sendDirect(anotherTrip, recipient);
+  const token = await link(ref);
+
+  succeeded(await respondDirect('revoke', invitation, owner));
+
+  assert.equal((await doc.get()).get('status'), 'REVOKED');
+
+  assert.equal(
+    succeeded(await call('previewTripInvitation', {token}, recipient)).tripId,
+    ref.id,
+  );
+
+  succeeded(await call('acceptTripInvitation', {token}, recipient));
+  await assertMembership(ref, recipient, true);
+
+  assert.ok(
+    (await incomingFor(recipient)).invitations.some(i =>
+      i.invitationId === another.invitationId),
+  );
+
+  succeeded(await respondDirect('accept', another, recipient));
+  await assertMembership(anotherTrip, recipient, true);
+});
+
+test('retrying an accepted invitation after expiry does not recreate membership', async () => {
+  const {ref, recipient, friendship, invitation, doc} =
+    await directFixture();
+
+  succeeded(await respondDirect('accept', invitation, recipient));
+
+  const respondedAt = (await doc.get()).get('respondedAt');
+  const memberRef = ref.collection('members').doc(recipient.uid);
+  const joinTime = (await memberRef.get()).get('joinTime');
+
+  await friendship.delete();
+  await doc.update({
+    expirationTime: Timestamp.fromMillis(1),
+  });
+
+  assert.equal(
+    succeeded(await respondDirect('accept', invitation, recipient)).tripId,
+    ref.id,
+  );
+
+  await assertMembership(ref, recipient, true);
+
+  assert.ok((await doc.get()).get('respondedAt').isEqual(respondedAt));
+  assert.ok((await memberRef.get()).get('joinTime').isEqual(joinTime));
+});
+
+test('acceptance can be retried when trip capacity becomes available', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+
+  await ref.update({
+    memberIds: [
+      owner.uid,
+      ...Array.from({length: 9}, (_, i) => `member-${i}`),
+    ],
+    travelerCount: 10,
+  });
+
+  failed(
+    await respondDirect('accept', invitation, recipient),
+    'RESOURCE_EXHAUSTED',
+  );
+
+  const pending = (await doc.get()).data();
+
+  assert.equal(pending.status, 'PENDING');
+  assert.equal(pending.respondedAt, null);
+  assert.equal(pending.requestId, invitation.requestId);
+
+  await assertMembership(ref, recipient, false);
+
+  // A place becomes available without replacing the invitation.
+  await ref.update({
+    memberIds: [owner.uid],
+  });
+
+  succeeded(await respondDirect('accept', invitation, recipient));
+
+  assert.equal((await doc.get()).get('status'), 'ACCEPTED');
+  assert.equal((await doc.get()).get('requestId'), invitation.requestId);
+
+  await assertMembership(ref, recipient, true);
 });
