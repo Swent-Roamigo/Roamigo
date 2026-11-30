@@ -72,24 +72,36 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
   };
 
   /** Applies the linked issues' priority to one pull request; returns an error message or null. */
-  const syncPullRequest = async (pr) => {
+  /** Priority the pull request should carry, or null with the reason it has none. */
+  const expectedPriority = async (pr) => {
     const issues = linkedIssueNumbers(pr.body);
     if (issues.length === 0) {
-      return `#${pr.number} links no issue. Add "Closes #<issue>" or "Part of #<issue>" to the description.`;
+      return {
+        priority: null,
+        error: `#${pr.number} links no issue. Add "Closes #<issue>" or "Part of #<issue>" to the description.`,
+      };
     }
     const priority = highestPriority(await Promise.all(issues.map(issuePriority)));
-    if (!priority) {
-      const list = issues.map((number) => `#${number}`).join(", ");
-      return `#${pr.number}: none of ${list} has a ${PRIORITIES.join("/")} ${priorityField} on the Scrum board.`;
-    }
+    if (priority) return { priority, error: null };
+    const list = issues.map((number) => `#${number}`).join(", ");
+    return {
+      priority: null,
+      error: `#${pr.number}: none of ${list} has a ${PRIORITIES.join("/")} ${priorityField} on the Scrum board.`,
+    };
+  };
+
+  /** Makes the pull request labels match the board; returns why it has no priority, or null. */
+  const syncPullRequest = async (pr) => {
+    const { priority, error } = await expectedPriority(pr);
+    // A pull request without a priority loses its old label so filters never show a stale one.
     const { add, remove } = labelChanges(pr.labels.map((label) => label.name), priority);
     for (const name of remove) await rest("DELETE", `/repos/${owner}/${repo}/issues/${pr.number}/labels/${name}`);
     if (add.length > 0) {
       await ensureLabelExists(priority);
       await rest("POST", `/repos/${owner}/${repo}/issues/${pr.number}/labels`, { labels: add });
     }
-    log(`#${pr.number}: ${priority}${add.length || remove.length ? " (label updated)" : ""}.`);
-    return null;
+    log(`#${pr.number}: ${priority ?? "no priority"}${add.length || remove.length ? " (label updated)" : ""}.`);
+    return error;
   };
 
   return {
