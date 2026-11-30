@@ -293,6 +293,7 @@ fun RoamigoApp(
             onClose = leave,
             onActivitySaved = { leave() },
             placeSearchArea = searchArea,
+            placePhotos = placePhotoRepository,
         )
       }
     }

@@ -203,6 +203,37 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
+  fun eachNameOfASearchTakesThePhotoOfItsOwnArticleAndAMissGetsNone() = runTest {
+    val repository = repository { 200 to pages(page("Camp Nou", 1), page("Liceu", 2)) }
+
+    val photos = repository.findPhotos("camp", 41.38, 2.17, listOf("Camp Nou", "La Rambla"))
+
+    assertEquals(listOf("https://upload.wikimedia.org/1.jpg", null), photos.map { it?.imageUrl })
+  }
+
+  @Test
+  fun aSearchAsksForArticlesAroundThePlaceMatchingTheQueryOncePerQuery() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia"))
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Park Güell"))
+
+    val request = requests.single()
+    assertEquals("search", request.url.queryParameter("generator"))
+    assertEquals("sagrada nearcoord:30km,41.38,2.17", request.url.queryParameter("gsrsearch"))
+    assertEquals("20", request.url.queryParameter("gsrlimit"))
+  }
+
+  @Test
+  fun aSearchThatFailsOrIsBlankGivesNoPhotosAndABlankOneAsksNothing() = runTest {
+    val offline = repository { throw IOException("offline") }
+
+    assertEquals(listOf(null), offline.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada")))
+    assertEquals(listOf(null), offline.findPhotos(" ", 41.38, 2.17, listOf("Sagrada")))
+    assertEquals(1, requests.size)
+  }
+
+  @Test
   fun aBlankPlaceAndActivityNameMatchNothingAndAskNothing() = runTest {
     val repository = repository { 200 to sagrada }
 

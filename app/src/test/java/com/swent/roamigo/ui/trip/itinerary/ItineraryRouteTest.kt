@@ -126,6 +126,13 @@ class ItineraryRouteTest {
             asked += "$placeName|$activityName|$latitude|$longitude"
             return null
           }
+
+          override suspend fun findPhotos(
+              query: String,
+              latitude: Double,
+              longitude: Double,
+              placeNames: List<String>,
+          ): List<PlacePhoto?> = placeNames.map { null }
         }
 
     showRoute(FakeActivityRepository(listOf(dinner)), placePhotos = photos)

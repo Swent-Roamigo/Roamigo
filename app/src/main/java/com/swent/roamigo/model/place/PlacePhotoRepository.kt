@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,6 +33,18 @@ interface PlacePhotoRepository {
       latitude: Double,
       longitude: Double,
   ): PlacePhoto?
+
+  /**
+   * The photo of each of [placeNames], in order, which are the results of searching [query] around
+   * [latitude], [longitude]; `null` for those without a confident match. It never throws, apart
+   * from cancellation.
+   */
+  suspend fun findPhotos(
+      query: String,
+      latitude: Double,
+      longitude: Double,
+      placeNames: List<String>,
+  ): List<PlacePhoto?>
 }
 
 /**
@@ -47,7 +60,7 @@ class WikipediaPlacePhotoRepository(
     private val now: () -> Long = System::currentTimeMillis,
 ) : PlacePhotoRepository {
   private val lock = Mutex()
-  private val answers = HashMap<String, PlacePhoto?>()
+  private val answers = HashMap<String, List<Article>>()
   private var blockedUntil = 0L
 
   override suspend fun findPhoto(
@@ -58,38 +71,65 @@ class WikipediaPlacePhotoRepository(
   ): PlacePhoto? {
     val names = words(placeName, activityName)
     if (names.isEmpty()) return null
-    val key = String.format(Locale.ROOT, "%s|%.4f|%.4f", words(placeName), latitude, longitude)
-    return lock.withLock {
-      if (key in answers) return@withLock answers[key]
-      if (now() < blockedUntil) return@withLock null
-      try {
-        withContext(Dispatchers.IO) { lookUp(names, latitude, longitude) }
-            .also { answers[key] = it }
-      } catch (_: Throttled) {
-        blockedUntil = now() + PAUSE_MILLIS
-        null
-      } catch (_: IOException) {
-        null
-      } catch (_: JSONException) {
-        null
-      }
+    val near =
+        query(
+            "geosearch",
+            "ggscoord" to "$latitude|$longitude",
+            "ggsradius" to "300",
+            "ggslimit" to "8",
+        )
+    return articles(String.format(Locale.ROOT, "%.4f|%.4f", latitude, longitude), near)
+        ?.bestFor(names)
+  }
+
+  override suspend fun findPhotos(
+      query: String,
+      latitude: Double,
+      longitude: Double,
+      placeNames: List<String>,
+  ): List<PlacePhoto?> {
+    val search = "${query.trim()} nearcoord:30km,$latitude,$longitude"
+    val found =
+        if (query.isBlank()) null
+        else
+            articles(
+                search.lowercase(),
+                query("search", "gsrsearch" to search, "gsrlimit" to "20"),
+            )
+    return placeNames.map { found?.bestFor(words(it)) }
+  }
+
+  private fun query(generator: String, vararg parameters: Pair<String, String>): HttpUrl =
+      API_URL.toHttpUrl()
+          .newBuilder()
+          .addQueryParameter("action", "query")
+          .addQueryParameter("generator", generator)
+          .apply { parameters.forEach { (name, value) -> addQueryParameter(name, value) } }
+          .addQueryParameter("prop", "pageimages")
+          .addQueryParameter("piprop", "thumbnail|name")
+          .addQueryParameter("pithumbsize", "300")
+          .addQueryParameter("format", "json")
+          .build()
+
+  /** The articles of [url] with a photo, nearest first, or `null` when they could not be asked. */
+  private suspend fun articles(key: String, url: HttpUrl): List<Article>? = lock.withLock {
+    answers[key]?.let {
+      return@withLock it
+    }
+    if (now() < blockedUntil) return@withLock null
+    try {
+      withContext(Dispatchers.IO) { lookUp(url) }.also { answers[key] = it }
+    } catch (_: Throttled) {
+      blockedUntil = now() + PAUSE_MILLIS
+      null
+    } catch (_: IOException) {
+      null
+    } catch (_: JSONException) {
+      null
     }
   }
 
-  private suspend fun lookUp(names: Set<String>, latitude: Double, longitude: Double): PlacePhoto? {
-    val url =
-        API_URL.toHttpUrl()
-            .newBuilder()
-            .addQueryParameter("action", "query")
-            .addQueryParameter("generator", "geosearch")
-            .addQueryParameter("ggscoord", "$latitude|$longitude")
-            .addQueryParameter("ggsradius", "300")
-            .addQueryParameter("ggslimit", "8")
-            .addQueryParameter("prop", "pageimages")
-            .addQueryParameter("piprop", "thumbnail|name")
-            .addQueryParameter("pithumbsize", "300")
-            .addQueryParameter("format", "json")
-            .build()
+  private suspend fun lookUp(url: HttpUrl): List<Article> {
     val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
     val body =
         client.newCall(request).await().use { response ->
@@ -97,7 +137,8 @@ class WikipediaPlacePhotoRepository(
           if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
           response.body?.string() ?: throw IOException("Empty answer")
         }
-    val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return null
+    val pages =
+        JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
     return pages
         .keys()
         .asSequence()
@@ -106,16 +147,26 @@ class WikipediaPlacePhotoRepository(
           val photo =
               page.optJSONObject("thumbnail")?.optString("source")?.takeIf(String::isNotBlank)
           val file = page.optString("pageimage").takeIf(String::isNotBlank)
-          val share = matchedShare(page.optString("title"), names)
-          if (photo == null || file == null || share < MIN_SHARE) null
-          else Triple(share, page.optInt("index", Int.MAX_VALUE), PlacePhoto(photo, fileUrl(file)))
+          if (photo == null || file == null) null
+          else
+              Article(
+                  page.optString("title"),
+                  page.optInt("index", Int.MAX_VALUE),
+                  PlacePhoto(photo, fileUrl(file)),
+              )
         }
-        .sortedWith(
-            compareByDescending<Triple<Double, Int, PlacePhoto>> { it.first }.thenBy { it.second }
-        )
-        .firstOrNull()
-        ?.third
+        .sortedBy { it.index }
+        .toList()
   }
+
+  /** The photo of the article with the larger share of its words in [names]; nearest on a tie. */
+  private fun List<Article>.bestFor(names: Set<String>): PlacePhoto? = filter {
+    matchedShare(it.title, names) >= MIN_SHARE
+  }
+      .maxByOrNull { matchedShare(it.title, names) }
+      ?.photo
+
+  private class Article(val title: String, val index: Int, val photo: PlacePhoto)
 
   private fun fileUrl(file: String) =
       "https://en.wikipedia.org/wiki/"

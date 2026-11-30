@@ -285,6 +285,81 @@ class PlacePickerScreenTest {
     compose.onAllNodesWithText("from the destination", substring = true).assertCountEquals(2)
   }
 
+  private class FakePhotos(val photoFor: Map<String, PlacePhoto>) : PlacePhotoRepository {
+    val searches = mutableListOf<String>()
+
+    override suspend fun findPhoto(
+        placeName: String,
+        activityName: String,
+        latitude: Double,
+        longitude: Double,
+    ): PlacePhoto? = null
+
+    override suspend fun findPhotos(
+        query: String,
+        latitude: Double,
+        longitude: Double,
+        placeNames: List<String>,
+    ): List<PlacePhoto?> {
+      searches += "$query|$latitude|$longitude"
+      return placeNames.map { photoFor[it] }
+    }
+  }
+
+  private fun showResultsWithPhotos(photos: PlacePhotoRepository?, proximity: PlaceProximity?) {
+    val repo =
+        FakePlaceRepository(
+            search = { _, _ ->
+              listOf(
+                  PlaceCandidate("nou", "Camp Nou", "Barcelona"),
+                  PlaceCandidate("bar", "Bar Camp", "Barcelona"),
+              )
+            }
+        )
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(
+              repo,
+              {},
+              {},
+              proximity = proximity,
+              initialQuery = "camp",
+              placePhotos = photos,
+          )
+        }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate("nou"))
+  }
+
+  @Test
+  fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
+    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+
+    showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
+
+    compose.waitUntil(5_000) {
+      compose
+          .onAllNodesWithContentDescription("Photo of Camp Nou")
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+    compose.onAllNodesWithContentDescription("Photo of Bar Camp").assertCountEquals(0)
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
+    assertEquals(listOf("camp|41.38|2.17"), photos.searches)
+  }
+
+  @Test
+  fun withoutProximityOrAPhotoSourceResultsShowNoPhotosAndNoCredit() {
+    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+
+    showResultsWithPhotos(photos, proximity = null)
+    compose.onAllNodesWithContentDescription("Photo of", substring = true).assertCountEquals(0)
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
+    assertTrue(photos.searches.isEmpty())
+  }
+
   @Test
   fun searchAndResolveAreSeparateAndConfirmationReturnsOnlyOnce() {
     val search = CompletableDeferred<List<PlaceCandidate>>()

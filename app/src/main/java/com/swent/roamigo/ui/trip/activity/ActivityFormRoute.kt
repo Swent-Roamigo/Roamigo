@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchArea
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -35,6 +36,7 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * @param onActivitySaved called once with the ID of the stored activity.
  * @param placeSearchArea where the place search looks, normally around the trip's destinations.
  *   Null searches everywhere, as when the trip is not known yet.
+ * @param placePhotos adds photos to the place search results; `null` shows none.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -47,6 +49,7 @@ fun ActivityFormRoute(
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeSearchArea: PlaceSearchArea? = null,
+    placePhotos: PlacePhotoRepository? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val factory =
@@ -87,6 +90,7 @@ fun ActivityFormRoute(
         countryCodes = placeSearchArea?.countryCodes.orEmpty(),
         // What the user typed as the activity's name is the best guess for the place.
         initialQuery = state.fields.name,
+        placePhotos = placePhotos,
     )
     return
   }
