@@ -147,6 +147,10 @@ enum class TripLoadError {
 /**
  * Renders the day chips and the selected day's activities, as in Figma UX-02, below the trip's
  * [forecast] when there is one.
+ *
+ * @param removalMessage what to tell about a removed activity, as a snackbar, or `null`.
+ * @param onUndoRemoval restores the removal the user undid from the snackbar.
+ * @param onRemovalMessageShown called once a failed removal was told, so it is not told again.
  */
 @Composable
 fun ItineraryScreen(
