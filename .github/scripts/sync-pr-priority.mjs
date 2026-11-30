@@ -24,8 +24,16 @@ if (prNumber !== null) {
   }
 } else {
   // Scheduled run: board changes trigger no workflow, so resync every open pull request.
+  let hasFailures = false;
   for (const pr of await sync.openPullRequests()) {
-    const error = await sync.syncPullRequest(pr);
-    if (error) console.log(`::warning::${error}`);
+    // One API failure must not stop the other pull requests from syncing, but it still fails the run.
+    try {
+      const error = await sync.syncPullRequest(pr);
+      if (error) console.log(`::warning::${error}`);
+    } catch (error) {
+      hasFailures = true;
+      console.log(`::error::#${pr.number}: ${error.message}`);
+    }
   }
+  if (hasFailures) process.exitCode = 1;
 }
