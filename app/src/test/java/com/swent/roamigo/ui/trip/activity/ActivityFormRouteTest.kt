@@ -74,22 +74,43 @@ class ActivityFormRouteTest {
       modifier: Modifier = Modifier,
       viewModelFactory: ViewModelProvider.Factory? = null,
       repository: ActivityRepository = activities,
+      lifecycleOwner: LifecycleOwner? = null,
   ) {
     compose.setContent {
-      RoamigoTheme {
-        ActivityFormRoute(
-            activityRepository = repository,
-            placeRepository = places,
-            mode = mode,
-            trip = trip,
-            onClose = { closed++ },
-            onActivitySaved = { saved += it },
-            modifier = modifier,
-            viewModelFactory = viewModelFactory,
-        )
+      CompositionLocalProvider(
+          LocalLifecycleOwner provides (lifecycleOwner ?: LocalLifecycleOwner.current)
+      ) {
+        RoamigoTheme {
+          ActivityFormRoute(
+              activityRepository = repository,
+              placeRepository = places,
+              mode = mode,
+              trip = trip,
+              onClose = { closed++ },
+              onActivitySaved = { saved += it },
+              modifier = modifier,
+              viewModelFactory = viewModelFactory,
+          )
+        }
       }
     }
   }
+
+  /** A form filled through the injected factory, so the test starts from a valid draft. */
+  private fun filledCreateForm(repository: ActivityRepository): ActivityFormViewModel =
+      ActivityFormViewModel(
+              repository,
+              ActivityFormMode.Create(TRIP_ID, day),
+              trip,
+              SavedStateHandle(),
+          )
+          .apply {
+            updateName("Dinner")
+            updateTime(LocalTime.NOON)
+            updatePlace(place)
+          }
+
+  private fun ActivityFormViewModel.factory() = viewModelFactory { initializer { this@factory } }
 
   private fun pressBack() {
     compose.waitForIdle()
@@ -212,18 +233,8 @@ class ActivityFormRouteTest {
             return activities.createActivity(tripId, activityId, draft)
           }
         }
-    // A form filled through the injected factory, so the test starts from a valid draft.
-    val form =
-        ActivityFormViewModel(
-            gated,
-            ActivityFormMode.Create(TRIP_ID, day),
-            trip,
-            SavedStateHandle(),
-        )
-    form.updateName("Dinner")
-    form.updateTime(LocalTime.NOON)
-    form.updatePlace(place)
-    show(viewModelFactory = viewModelFactory { initializer { form } })
+    val form = filledCreateForm(gated)
+    show(viewModelFactory = form.factory())
 
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
     compose.waitUntil(5_000) { form.uiState.value.isSaving }
@@ -243,31 +254,8 @@ class ActivityFormRouteTest {
   fun aSaveEndingInTheBackgroundIsReportedOnceTheFormIsResumed() {
     val owner = ManualLifecycleOwner()
     compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.STARTED }
-    val form =
-        ActivityFormViewModel(
-            activities,
-            ActivityFormMode.Create(TRIP_ID, day),
-            trip,
-            SavedStateHandle(),
-        )
-    form.updateName("Dinner")
-    form.updateTime(LocalTime.NOON)
-    form.updatePlace(place)
-    compose.setContent {
-      CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-        RoamigoTheme {
-          ActivityFormRoute(
-              activityRepository = activities,
-              placeRepository = places,
-              mode = ActivityFormMode.Create(TRIP_ID, day),
-              trip = trip,
-              onClose = { closed++ },
-              onActivitySaved = { saved += it },
-              viewModelFactory = viewModelFactory { initializer { form } },
-          )
-        }
-      }
-    }
+    val form = filledCreateForm(activities)
+    show(viewModelFactory = form.factory(), lifecycleOwner = owner)
 
     form.save()
     compose.waitUntil(5_000) { form.uiState.value.isSaved }
