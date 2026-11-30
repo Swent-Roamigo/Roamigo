@@ -317,7 +317,7 @@ private fun MarkReadButton(
           strokeWidth = markReadProgressStrokeWidth,
       )
     } else {
-      Icon(painterResource(R.drawable.ic_trip_details_check), contentDescription = null)
+      Icon(painterResource(R.drawable.ic_notification_mark_read), contentDescription = null)
     }
   }
 }
