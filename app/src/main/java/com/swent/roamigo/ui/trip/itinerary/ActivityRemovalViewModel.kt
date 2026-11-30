@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 data class PendingActivityRemoval(val tripId: String, val activityId: String, val name: String)
 
 /**
- * What the removal confirmation shows.
+ * The removals the plan hides, and what it tells about them.
  *
  * @property pending the removals that can still be undone, oldest first. The plan hides them.
  * @property removed the removals already stored. The plan keeps hiding them, so an activity does
