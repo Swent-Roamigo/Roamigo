@@ -22,15 +22,23 @@ directTripInvitations/{invitationId} // Cloud Functions only; no client access
     requestId: string             // new for each invitation generation
     friendshipRequestId: string   // identifies the accepted friendship generation
     friendshipCreatedAt: timestamp  // creation time of the authorizing friendship
-    status: "PENDING"             // other transitions belong to the follow-up
+    status: "PENDING" | "ACCEPTED" | "DECLINED" | "REVOKED"
     creationTime: timestamp
     expirationTime: timestamp     // 7 days after creation
-    respondedAt: timestamp | null // initially null
+    respondedAt: timestamp | null // null until a terminal response
 
     // One document per trip/recipient pair.
     // An active retry preserves requestId and expirationTime.
     // Obsolete invitations can be replaced using a fresh requestId.
-    // Membership is never modified by creation or listing.
+    // Re-inviting after a decline is currently allowed without a cooldown.
+    // Responses must target the current invitation and request IDs.
+    // Acceptance atomically updates the invitation and trip membership.
+    // Declining and revoking never modify trip membership.
+    // Terminal responses are retry-safe and do not overwrite respondedAt.
+    // An accepted invitation cannot restore a removed membership.
+    // Joining through a public link does not consume a pending direct invitation.
+    // Future membership removal must prevent such invitations from granting access again.
+    // Expired pending invitations are unusable and can be replaced.
 
 trips/{tripId}
     name: string
