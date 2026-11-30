@@ -73,6 +73,65 @@ class ActivityRepositoryFirestore(
     }
   }
 
+  override suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+  ): Activity {
+    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val document = activities(tripId).document(validDocumentId(activityId))
+    // Reading and writing in one transaction makes concurrent edits replace each other whole, and
+    // never recreates an activity another member removed meanwhile.
+    return changeInTransaction { transaction ->
+      val existing = transaction.get(document)
+      if (!existing.exists()) throw ActivityChangeException.NotFound()
+      val updated =
+          activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
+      transaction.set(document, updated.toFirestoreData())
+      updated
+    }
+  }
+
+  override suspend fun deleteActivity(tripId: String, activityId: String) {
+    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val document = activities(tripId).document(validDocumentId(activityId))
+    changeInTransaction { transaction ->
+      val existing = transaction.get(document)
+      if (!existing.exists()) return@changeInTransaction
+      val type = activityFromFirestore(existing.id, tripId, existing.requireData()).activityType
+      if (type != ActivityType.ACCEPTED) throw ActivityChangeException.NotAccepted(type)
+      transaction.delete(document)
+    }
+  }
+
+  /**
+   * Runs [change] in a transaction and reports every failure as an [ActivityChangeException].
+   *
+   * A rejection thrown by [change] is returned as the transaction result and rethrown afterwards,
+   * so its type does not depend on how Firestore reports failures thrown from inside a transaction
+   * function.
+   */
+  private suspend fun <T> changeInTransaction(change: (Transaction) -> T): T {
+    val outcome =
+        try {
+          db.runTransaction { transaction ->
+                try {
+                  ChangeOutcome(Result.success(change(transaction)))
+                } catch (rejection: ActivityChangeException) {
+                  ChangeOutcome(Result.failure(rejection))
+                }
+              }
+              .await()
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: FirebaseFirestoreException) {
+          throw error.toActivityChangeException()
+        } catch (error: Exception) {
+          throw ActivityChangeException.Unknown(error)
+        }
+    return outcome.result.getOrThrow()
+  }
+
   override suspend fun createSuggestionWithVote(
       tripId: String,
       suggestionId: String,
@@ -212,6 +271,8 @@ class ActivityRepositoryFirestore(
 
 private data class PairCreationOutcome(val result: Result<SuggestionWithVote>)
 
+private data class ChangeOutcome<T>(val result: Result<T>)
+
 private inline fun <T> mapCreationFailures(block: () -> T): T =
     try {
       block()
@@ -238,6 +299,17 @@ private fun FirebaseFirestoreException.toActivityCreationException(): ActivityCr
       FirebaseFirestoreException.Code.UNAVAILABLE,
       FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> ActivityCreationException.Network(this)
       else -> ActivityCreationException.Unknown(this)
+    }
+
+private fun FirebaseFirestoreException.toActivityChangeException(): ActivityChangeException =
+    when (code) {
+      FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+          ActivityChangeException.NotAuthenticated(this)
+      FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+          ActivityChangeException.PermissionDenied(this)
+      FirebaseFirestoreException.Code.UNAVAILABLE,
+      FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> ActivityChangeException.Network(this)
+      else -> ActivityChangeException.Unknown(this)
     }
 
 internal fun ActivityDraft.toActivity(
