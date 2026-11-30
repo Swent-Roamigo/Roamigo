@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
@@ -64,7 +63,6 @@ import java.time.format.FormatStyle
 private val backButtonSize = 48.dp
 private val backChevronSize = 24.dp
 private val headerTitleGap = 4.dp
-private val headerTitleSize = 20.sp
 private val notificationBorderWidth = 1.dp
 private val notificationIconContainerSize = 40.dp
 private val markReadProgressSize = 20.dp
@@ -179,7 +177,7 @@ private fun NotificationsHeader(onBack: () -> Unit) {
     Text(
         stringResource(R.string.notifications_title),
         modifier = Modifier.padding(start = headerTitleGap).semantics { heading() },
-        style = MaterialTheme.typography.titleLarge.copy(fontSize = headerTitleSize),
+        style = MaterialTheme.typography.titleLarge,
     )
   }
 }

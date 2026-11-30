@@ -13,7 +13,6 @@ import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
-import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
@@ -30,12 +29,10 @@ class NotificationsRouteTest {
     val user = AuthenticatedUser("recipient", "Recipient", null, null)
     val auth = FakeAuthRepository(user, initiallySignedIn = true)
     val entry =
-        Notification(
+        notificationFixture(
             uid = "vote",
             recipientUserId = user.uid,
             event = NotificationEvent.TripVoteCreated(tripId = "trip", voteId = "vote"),
-            createdAt = Instant.EPOCH,
-            isRead = false,
         )
     val entries = MutableStateFlow(listOf(entry))
     val repository =

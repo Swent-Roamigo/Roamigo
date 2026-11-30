@@ -41,9 +41,8 @@ class NotificationsScreenTest {
     get() = ApplicationProvider.getApplicationContext<Context>()
 
   private val request =
-      Notification(
+      notificationFixture(
           uid = "request",
-          recipientUserId = "recipient",
           event = NotificationEvent.FriendRequestReceived("request-id", "sender"),
           createdAt = Instant.parse("2026-11-22T09:00:00Z"),
           isRead = true,
