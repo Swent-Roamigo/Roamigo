@@ -720,6 +720,10 @@
     <string name="activity_form_delete">Delete activity</string>
     <string name="activity_form_discard_title">Discard your changes?</string>
     <string name="activity_form_discard_message">What you entered for this activity will not be saved.</string>
+    <string name="activity_form_delete_title">Delete this activity?</string>
+    <string name="activity_form_delete_message">It will be removed from the plan for every member. You can undo it for a few seconds.</string>
+    <string name="activity_form_delete_confirm">Delete</string>
+    <string name="activity_form_delete_keep">Keep</string>
     <string name="activity_form_error_name_blank">Enter a name for the activity.</string>
     <string name="activity_form_error_name_too_long">This name is too long. Shorten it.</string>
     <string name="activity_form_error_description_too_long">This description is too long. Shorten it.</string>
@@ -738,6 +742,9 @@
     <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
     <string name="activity_edit_retry">Retry</string>
     <string name="activity_edit_back">Back to the plan</string>
+    <string name="itinerary_activity_removed">Removed “%1$s”</string>
+    <string name="itinerary_undo">Undo</string>
+    <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Check your connection and try again.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>

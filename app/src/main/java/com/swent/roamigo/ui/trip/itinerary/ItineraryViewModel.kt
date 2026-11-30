@@ -45,6 +45,7 @@ class ItineraryViewModel(
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
   private val attempts = MutableStateFlow(0)
+  private val hiddenIds = MutableStateFlow<Set<String>>(emptySet())
 
   // The opening rule picks the day once; live updates then keep it on screen while it still exists,
   // so that adding or removing an activity elsewhere does not move the selection.
@@ -60,8 +61,13 @@ class ItineraryViewModel(
   private val votes = attempts.observeKeepingLast { voteRepository.observeVotes(tripId) }
 
   val uiState: StateFlow<ItineraryUiState> =
-      combine(activities, votes, tripDays, chosenDay) { activities, votes, days, chosen ->
-            val loaded = activities.value
+      combine(activities, votes, tripDays, chosenDay, hiddenIds) {
+              activities,
+              votes,
+              days,
+              chosen,
+              hidden ->
+            val loaded = activities.value?.filterNot { it.uid in hidden }
             when {
               loaded != null ->
                   readyState(
@@ -92,6 +98,11 @@ class ItineraryViewModel(
   /** Shows the activities of [day]. */
   fun selectDay(day: LocalDate) {
     chosenDay.value = day
+  }
+
+  /** Leaves out the activities [ids], whose removal the user can still undo. */
+  fun hideActivities(ids: Set<String>) {
+    hiddenIds.value = ids
   }
 
   /** Restarts observation after a failure. */

@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
@@ -81,6 +82,8 @@ import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.InviteRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
+import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
+import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
@@ -183,6 +186,10 @@ private fun RoamigoNavigation(
               authRepository = authRepository,
           )
   )
+  // Belongs to the activity too, so a removal keeps its Undo window after the form and the trip
+  // screen are left.
+  val activityRemovals: ActivityRemovalViewModel =
+      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository))
   val scope = rememberCoroutineScope()
   // MainActivity is singleTop, so a link opened while the app is running arrives as a new intent
   // on the same activity. The navigation graph only follows it when it is told about it.
@@ -330,6 +337,13 @@ private fun RoamigoNavigation(
       val activityId = entry.activityId()
       val trip = remember(entry) { entry.activityFormTrip() }
       val places = rememberPlaceRepository(placeRepository)
+      // Longer for accessibility services that need more time to reach the Undo action.
+      val undoWindow =
+          LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+              ActivityRemovalViewModel.UNDO_WINDOW_MILLIS,
+              containsText = true,
+              containsControls = true,
+          ) ?: ActivityRemovalViewModel.UNDO_WINDOW_MILLIS
       SignedIn(authRepository, navController) {
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
@@ -340,6 +354,13 @@ private fun RoamigoNavigation(
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
+            onActivityDeleted = { activity ->
+              activityRemovals.remove(
+                  PendingActivityRemoval(tripId, activity.uid, activity.name),
+                  undoWindow,
+              )
+              leave()
+            },
         )
       }
     }
@@ -489,6 +510,7 @@ private fun RoamigoNavigation(
           onEditActivity = { trip, activityId ->
             openForm(Route.editActivity(tripId, activityId, trip))
           },
+          activityRemovals = activityRemovals,
           onMembersClick = { navController.navigate(Route.members(tripId)) },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,

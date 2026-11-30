@@ -1,0 +1,116 @@
+// AI assistance was used for implementation support.
+package com.swent.roamigo.ui.trip.itinerary
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * An activity the user removed, still restorable with Undo.
+ *
+ * @property tripId the trip the activity belongs to.
+ * @property activityId the removed activity.
+ * @property name the activity name, shown in the confirmation.
+ */
+data class PendingActivityRemoval(val tripId: String, val activityId: String, val name: String)
+
+/**
+ * What the removal confirmation shows.
+ *
+ * @property pending the removals that can still be undone, oldest first. The plan hides them.
+ * @property removed the removals already stored. The plan keeps hiding them, so an activity does
+ *   not reappear before its live update arrives.
+ * @property failedRemoval a removal that could not be stored, so its activity is shown again; kept
+ *   until [ActivityRemovalViewModel.consumeFailure].
+ */
+data class ActivityRemovalUiState(
+    val pending: List<PendingActivityRemoval> = emptyList(),
+    val removed: List<PendingActivityRemoval> = emptyList(),
+    val failedRemoval: PendingActivityRemoval? = null,
+) {
+  /** The activities of [tripId] the plan must not show. */
+  fun hiddenActivityIds(tripId: String): Set<String> =
+      (pending + removed).filter { it.tripId == tripId }.mapTo(mutableSetOf()) { it.activityId }
+}
+
+/**
+ * Holds removed activities for a short time before removing them for good, so the user can Undo.
+ *
+ * It outlives the activity form and the trip screen, so it is created once for the whole app:
+ * leaving the trip during the Undo window still removes the activity. When the app is closed during
+ * the window, nothing is removed.
+ */
+class ActivityRemovalViewModel(private val repository: ActivityRepository) : ViewModel() {
+  private val _uiState = MutableStateFlow(ActivityRemovalUiState())
+  /** The removals the plan hides and offers to undo. */
+  val uiState: StateFlow<ActivityRemovalUiState> = _uiState.asStateFlow()
+
+  private val timers = mutableMapOf<String, Job>()
+
+  /**
+   * Hides the activity [removal] at once and removes it for good after [undoWindowMillis], unless
+   * [undo] is called first. Removing an activity already pending does nothing.
+   */
+  fun remove(removal: PendingActivityRemoval, undoWindowMillis: Long = UNDO_WINDOW_MILLIS) {
+    val key = removal.key()
+    if (key in timers) return
+    _uiState.update { it.copy(pending = it.pending + removal) }
+    timers[key] = viewModelScope.launch {
+      delay(undoWindowMillis)
+      try {
+        repository.deleteActivity(removal.tripId, removal.activityId)
+        finish(removal, failed = false)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        finish(removal, failed = true)
+      }
+    }
+  }
+
+  /** Restores the pending removal of [removal]'s activity, which is then never removed. */
+  fun undo(removal: PendingActivityRemoval) {
+    val timer = timers.remove(removal.key()) ?: return
+    timer.cancel()
+    _uiState.update { it.copy(pending = it.pending - removal) }
+  }
+
+  /** Claims the last failed removal once, so its message is not shown again. */
+  fun consumeFailure(): PendingActivityRemoval? =
+      _uiState.getAndUpdate { it.copy(failedRemoval = null) }.failedRemoval
+
+  private fun finish(removal: PendingActivityRemoval, failed: Boolean) {
+    timers.remove(removal.key())
+    _uiState.update {
+      it.copy(
+          pending = it.pending - removal,
+          removed = if (failed) it.removed else it.removed + removal,
+          failedRemoval = if (failed) removal else it.failedRemoval,
+      )
+    }
+  }
+
+  private fun PendingActivityRemoval.key() = "$tripId/$activityId"
+
+  companion object {
+    /** How long a removed activity can be restored, before accessibility adjustments. */
+    const val UNDO_WINDOW_MILLIS = 5_000L
+
+    /** Creates the app's removal holder, backed by [repository]. */
+    fun factory(repository: ActivityRepository): ViewModelProvider.Factory = viewModelFactory {
+      initializer { ActivityRemovalViewModel(repository) }
+    }
+  }
+}

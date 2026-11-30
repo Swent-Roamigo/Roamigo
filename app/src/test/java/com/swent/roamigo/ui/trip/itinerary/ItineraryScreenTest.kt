@@ -70,6 +70,9 @@ class ItineraryScreenTest {
       onAddActivity: ((LocalDate?) -> Unit)? = {},
       onOpenVotes: () -> Unit = {},
       onOpenActivity: ((String) -> Unit)? = null,
+      removalMessage: RemovalMessage? = null,
+      onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
+      onRemovalMessageShown: () -> Unit = {},
   ) {
     composeRule.setContent {
       RoamigoTheme {
@@ -80,9 +83,42 @@ class ItineraryScreenTest {
             onAddActivity,
             onOpenVotes,
             onOpenActivity = onOpenActivity,
+            removalMessage = removalMessage,
+            onUndoRemoval = onUndoRemoval,
+            onRemovalMessageShown = onRemovalMessageShown,
         )
       }
     }
+  }
+
+  @Test
+  fun aRemovedActivityIsNamedAndCanBeUndone() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    val undone = mutableListOf<PendingActivityRemoval>()
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Undoable(removal),
+        onUndoRemoval = { undone += it },
+    )
+
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(removal), undone) }
+  }
+
+  @Test
+  fun aFailedRemovalIsToldOnce() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    var shown = 0
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Failed(removal),
+        onRemovalMessageShown = { shown++ },
+    )
+
+    composeRule.onNodeWithText("Couldn't remove “Lunch”", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.runOnIdle { assertEquals(1, shown) }
   }
 
   @Test
