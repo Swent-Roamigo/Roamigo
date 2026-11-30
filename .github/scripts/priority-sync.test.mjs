@@ -161,13 +161,21 @@ test("hourly run re-runs a cancelled check even when its label is already right"
   assert.equal(calls.at(-1), RERUN);
 });
 
-test("hourly run leaves matching and running checks alone and never edits labels", async () => {
-  // A passing check that matches the board, then a stale label whose check is still running
-  // or was never run: none of them needs a re-run.
-  for (const runs of [{ sha5: run("success") }, { sha5: run(null, "in_progress") }, {}]) {
-    const { calls } = await resync({ pulls: [pull(["P1"])], runs, priority: runs.sha5 ? "P1" : "P0" });
-    assert.ok(calls.every((call) => !call.endsWith("/rerun") && !call.includes("/labels")), calls.join("\n"));
-  }
+const assertNoWrite = (calls) =>
+  assert.ok(calls.every((call) => !call.endsWith("/rerun") && !call.includes("/labels")), calls.join("\n"));
+
+test("hourly run leaves a passing check that matches the board alone", async () => {
+  assertNoWrite((await resync({ pulls: [pull(["P1"])], runs: { sha5: run("success") }, priority: "P1" })).calls);
+});
+
+test("hourly run does not re-run a check still running, even with an outdated label", async () => {
+  // The P1 label is outdated (the board says P0), so only the running-status guard skips the re-run.
+  const runs = { sha5: run(null, "in_progress") };
+  assertNoWrite((await resync({ pulls: [pull(["P1"])], runs, priority: "P0" })).calls);
+});
+
+test("hourly run skips a head that has no check run yet", async () => {
+  assertNoWrite((await resync({ pulls: [pull(["P1"])], runs: {}, priority: "P0" })).calls);
 });
 
 test("hourly run keeps going after one pull request fails and reports the failure", async () => {
