@@ -1,4 +1,4 @@
-// Implemented with assistance from Claude (Anthropic).
+// Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.model.photo
 
 import androidx.datastore.core.DataStore
@@ -7,12 +7,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -28,7 +30,8 @@ import org.junit.rules.TemporaryFolder
 class DataStorePhotoQueueTest {
   @get:Rule val folder = TemporaryFolder()
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private var storeClosed: CompletableDeferred<Unit>? = null
   private lateinit var file: File
   private lateinit var store: DataStore<Preferences>
   private lateinit var queue: DataStorePhotoQueue
@@ -36,13 +39,25 @@ class DataStorePhotoQueueTest {
   @Before
   fun setUp() {
     file = File(folder.newFolder(), "photos.preferences_pb")
-    store = PreferenceDataStoreFactory.create(scope = scope) { file }
+    store = openStore()
     queue = DataStorePhotoQueue(store)
   }
 
-  @After
-  fun tearDown() {
-    scope.cancel()
+  @After fun tearDown() = runBlocking { closeStore() }
+
+  private fun openStore(): DataStore<Preferences> {
+    val opened = PreferenceDataStoreFactory.create(scope = scope) { file }
+    val closed = CompletableDeferred<Unit>()
+    // A join can see the completed job before DataStore's earlier completion callback releases
+    // the file. Register our signal after DataStore registers its callback.
+    scope.coroutineContext.job.invokeOnCompletion { closed.complete(Unit) }
+    storeClosed = closed
+    return opened
+  }
+
+  private suspend fun closeStore() {
+    scope.coroutineContext.job.cancelAndJoin()
+    storeClosed?.await()
   }
 
   @Test fun isEmptyAtFirst() = runTest { assertEquals(emptyList<PendingPhoto>(), queue.all()) }
@@ -168,15 +183,14 @@ class DataStorePhotoQueueTest {
 
   @Test
   fun survivesARestart() = runTest {
-    queue.add(pendingPhoto("a"))
-    scope.cancel()
+    val photo = pendingPhoto("a")
+    queue.add(photo)
+    closeStore()
 
-    val reopened =
-        DataStorePhotoQueue(
-            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO)) { file }
-        )
+    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val reopened = DataStorePhotoQueue(openStore())
 
-    assertEquals(listOf("a"), reopened.all().map { it.id })
+    assertEquals(listOf(photo), reopened.all())
   }
 
   @Test
