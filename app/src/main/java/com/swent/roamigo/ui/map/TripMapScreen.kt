@@ -212,10 +212,13 @@ private val MapCardShape = RoundedCornerShape(20.dp)
 private val SHARING_ICON_SIZE = 20.dp
 private val MyLocationDotBorderWidth = 3.dp
 
-// Stacking order of the trip map annotations: Mapbox draws a higher priority in front and keeps
-// the declaration order between equal priorities. Live locations stay behind the trip content so
-// that they never cover a pin or a photo group, and the popup the user opened stays in front.
-private const val LIVE_LOCATION_PRIORITY = -1L
+// Stacking order of the trip map annotations: Mapbox draws a higher priority in front. Equal
+// priorities follow the order in which annotations were added, which changes as members start
+// sharing, so each level gets its own value. Live locations stay behind the trip content so that
+// they never cover a pin or a photo group. The user's dot stays in front of the members so that
+// the user can spot themselves among them, and the popup the user opened stays in front of all.
+private const val MEMBER_LOCATION_PRIORITY = -2L
+private const val MY_LOCATION_PRIORITY = -1L
 private const val TRIP_CONTENT_PRIORITY = 0L
 internal const val ACTIVITY_POPUP_PRIORITY = 1L
 
@@ -389,7 +392,7 @@ fun TripMapScreen(
                         // Members travel together, so their markers often collide. Mapbox
                         // would hide all but one of them by default.
                         allowOverlap(true)
-                        priority(LIVE_LOCATION_PRIORITY)
+                        priority(MEMBER_LOCATION_PRIORITY)
                       }
               ) {
                 MemberLocationMarker(
@@ -405,8 +408,7 @@ fun TripMapScreen(
               }
             }
           }
-          // Shares the member markers' priority and is declared after them, so that it is drawn
-          // above them but behind the trip content.
+          // Its priority draws the dot above the member markers but behind the trip content.
           if (myLocation != null) {
             ViewAnnotation(
                 options =
@@ -415,7 +417,7 @@ fun TripMapScreen(
                       annotationAnchor { anchor(ViewAnnotationAnchor.CENTER) }
                       // Kept visible next to the members around the user.
                       allowOverlap(true)
-                      priority(LIVE_LOCATION_PRIORITY)
+                      priority(MY_LOCATION_PRIORITY)
                     }
             ) {
               MyLocationDot()
