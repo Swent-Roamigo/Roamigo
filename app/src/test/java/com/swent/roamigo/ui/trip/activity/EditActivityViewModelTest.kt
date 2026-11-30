@@ -2,19 +2,21 @@
 package com.swent.roamigo.ui.trip.activity
 
 import com.swent.roamigo.model.trip.Activity
-import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedActivity
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedStart
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -41,7 +43,7 @@ class EditActivityViewModelTest {
     val activity = storedActivity()
     val loader =
         EditActivityViewModel(FakeActivityRepository(listOf(activity)), TRIP_ID, activity.uid)
-    assertEquals(EditActivityUiState.Loading, loader.uiState.value)
+    assertEquals(EditActivityUnavailable.Loading, loader.uiState.value)
 
     advanceUntilIdle()
 
@@ -49,38 +51,77 @@ class EditActivityViewModelTest {
   }
 
   @Test
-  fun aMissingActivityOrASuggestionIsNotFound() = runTest {
-    val suggestion = storedActivity().copy(uid = "s", activityType = ActivityType.SUGGESTION)
-    val repository = FakeActivityRepository(listOf(suggestion))
+  fun anActivityTheRepositoryDoesNotReturnIsNotFound() = runTest {
+    val loader = EditActivityViewModel(FakeActivityRepository(), TRIP_ID, "missing")
+    advanceUntilIdle()
 
-    listOf("missing", suggestion.uid).forEach { id ->
-      val loader = EditActivityViewModel(repository, TRIP_ID, id)
-      advanceUntilIdle()
-      assertEquals(id, EditActivityUiState.NotFound, loader.uiState.value)
-    }
+    assertEquals(EditActivityUnavailable.NotFound, loader.uiState.value)
   }
 
   @Test
-  fun aFailedLoadCanBeRetried() = runTest {
+  fun aFailedReadCanBeRetriedOnceAndIsNotReadAgainOnceLoaded() = runTest {
     val activity = storedActivity()
-    val delegate = FakeActivityRepository(listOf(activity))
-    var failures = 1
-    val repository =
-        object : ActivityRepository by delegate {
-          override fun observeActivities(tripId: String): Flow<List<Activity>> =
-              if (failures-- > 0) flow { throw IOException("offline") }
-              else delegate.observeActivities(tripId)
-        }
+    val repository = ControlledReads(FakeActivityRepository(listOf(activity)), failures = 1)
     val loader = EditActivityViewModel(repository, TRIP_ID, activity.uid)
     advanceUntilIdle()
-    assertEquals(EditActivityUiState.Failed, loader.uiState.value)
+    assertEquals(EditActivityUnavailable.Failed, loader.uiState.value)
 
     loader.load()
-    assertEquals(EditActivityUiState.Loading, loader.uiState.value)
+    assertEquals(EditActivityUnavailable.Loading, loader.uiState.value)
+    advanceUntilIdle()
+    assertEquals(EditActivityUiState.Loaded(activity), loader.uiState.value)
+
+    loader.load()
+    advanceUntilIdle()
+    assertEquals(2, repository.reads)
+  }
+
+  @Test
+  fun aRetryWhileReadingStartsNoSecondRead() = runTest {
+    val activity = storedActivity()
+    val gate = CompletableDeferred<Unit>()
+    val repository = ControlledReads(FakeActivityRepository(listOf(activity)), gate = gate)
+    val loader = EditActivityViewModel(repository, TRIP_ID, activity.uid)
+    runCurrent()
+
+    loader.load()
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals(1, repository.reads)
+    assertEquals(EditActivityUiState.Loaded(activity), loader.uiState.value)
+  }
+
+  @Test
+  fun aChangeAfterLoadingDoesNotReplaceTheLoadedActivity() = runTest {
+    val activity = storedActivity()
+    val repository = FakeActivityRepository(listOf(activity))
+    val loader = EditActivityViewModel(repository, TRIP_ID, activity.uid)
+    advanceUntilIdle()
+
+    repository.updateActivity(
+        TRIP_ID,
+        activity.uid,
+        ActivityDraft("Changed", null, place, storedStart, null),
+    )
     advanceUntilIdle()
 
     assertEquals(EditActivityUiState.Loaded(activity), loader.uiState.value)
-    loader.load()
-    assertEquals(EditActivityUiState.Loaded(activity), loader.uiState.value)
+  }
+
+  /** Counts reads, fails the first [failures] ones, and holds each read until [gate] completes. */
+  private class ControlledReads(
+      private val delegate: ActivityRepository,
+      private var failures: Int = 0,
+      private val gate: CompletableDeferred<Unit>? = null,
+  ) : ActivityRepository by delegate {
+    var reads = 0
+
+    override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+      reads++
+      gate?.await()
+      if (failures-- > 0) throw IOException("offline")
+      return delegate.getAcceptedActivity(tripId, activityId)
+    }
   }
 }

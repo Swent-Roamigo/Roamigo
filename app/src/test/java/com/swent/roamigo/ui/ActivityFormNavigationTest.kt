@@ -38,7 +38,6 @@ import com.swent.roamigo.ui.placepicker.PlacePickerTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
-import com.swent.roamigo.ui.trip.activity.EditActivityTestTags
 import com.swent.roamigo.ui.trip.activity.pickNoon
 import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.waitForTag
@@ -237,10 +236,10 @@ class ActivityFormNavigationTest {
           )
       )
     }
-    composeRule.waitForTag(EditActivityTestTags.SCREEN)
+    composeRule.waitForTag(ActivityFormTestTags.EDIT_LOAD_SCREEN)
     composeRule.onNodeWithText("no longer in the plan", substring = true).assertIsDisplayed()
 
-    composeRule.onNodeWithTag(EditActivityTestTags.CLOSE).performClick()
+    composeRule.onNodeWithTag(ActivityFormTestTags.EDIT_LOAD_CLOSE).performClick()
     composeRule.waitForTag(C.Tag.trip_add_button)
     composeRule.runOnIdle { assertEquals(Route.TRIP_DETAILS, currentRoute()) }
   }
