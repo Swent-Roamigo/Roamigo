@@ -126,46 +126,56 @@ class ActivityFormViewModel(
     }
     viewModelScope.launch {
       try {
-        val stored =
-            when (mode) {
-              is ActivityFormMode.Create ->
-                  repository.createActivity(mode.tripId, activityId, draft)
-              is ActivityFormMode.Edit -> repository.updateActivity(mode.tripId, activityId, draft)
-            }
-        if (mode is ActivityFormMode.Edit || stored.matches(draft)) {
+        val stored = store(draft)
+        if (stored.keepsOlderValuesThan(draft)) {
+          showAlreadySaved(stored)
+        } else {
           _uiState.update {
             it.copy(
                 saveStatus = ActivityFormSaveStatus.SAVED,
                 pendingResult = ActivityFormResult.Saved(stored.uid),
             )
           }
-        } else {
-          showAlreadySaved(stored)
         }
       } catch (cancelled: CancellationException) {
         _uiState.update { it.copy(saveStatus = ActivityFormSaveStatus.IDLE) }
         throw cancelled
-      } catch (invalid: ActivityCreationException.Validation) {
-        showRejected(invalid.errors)
-      } catch (invalid: ActivityChangeException.Validation) {
-        showRejected(invalid.errors)
       } catch (callerBug: IllegalArgumentException) {
         // An invalid trip or activity ID is a programming error, not something the user can retry.
         throw callerBug
       } catch (failure: Exception) {
-        _uiState.update {
-          it.copy(saveStatus = ActivityFormSaveStatus.IDLE, failure = failure.toFormFailure())
-        }
+        showFailure(failure)
       }
     }
   }
 
-  private fun showRejected(errors: List<ActivityDraftError>) {
+  private suspend fun store(draft: ActivityDraft): Activity =
+      when (mode) {
+        is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
+        is ActivityFormMode.Edit -> repository.updateActivity(mode.tripId, activityId, draft)
+      }
+
+  // Only a creation retry can return values stored by an earlier attempt: an update always stores
+  // the draft it was given.
+  private fun Activity.keepsOlderValuesThan(draft: ActivityDraft): Boolean =
+      mode is ActivityFormMode.Create && !matches(draft)
+
+  private fun showFailure(failure: Exception) {
+    val rejected =
+        when (failure) {
+          is ActivityCreationException.Validation -> failure.errors
+          is ActivityChangeException.Validation -> failure.errors
+          else -> null
+        }
     _uiState.update {
-      it.copy(
-          saveStatus = ActivityFormSaveStatus.IDLE,
-          errors = errors.toFormErrors(placeChosen = true),
-      )
+      if (rejected != null) {
+        it.copy(
+            saveStatus = ActivityFormSaveStatus.IDLE,
+            errors = rejected.toFormErrors(placeChosen = true),
+        )
+      } else {
+        it.copy(saveStatus = ActivityFormSaveStatus.IDLE, failure = failure.toFormFailure())
+      }
     }
   }
 
