@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CardTravel
 import androidx.compose.material.icons.outlined.HowToVote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -192,6 +193,15 @@ private fun NotificationRow(
     onMarkAsRead: () -> Unit,
 ) {
   val (title, icon) = entry.event.presentation()
+  val invitation = entry.event as? NotificationEvent.TripInvitationReceived
+  val openAction =
+      if (invitation == null) {
+        Modifier.clickable(
+            onClickLabel = stringResource(R.string.notifications_open),
+            role = Role.Button,
+            onClick = onOpen,
+        )
+      } else Modifier
   val readStatus =
       stringResource(
           if (entry.isRead) R.string.notifications_read else R.string.notifications_unread
@@ -211,11 +221,7 @@ private fun NotificationRow(
               Modifier.weight(1f)
                   .testTag(C.Tag.notifications_row_prefix + entry.uid)
                   .semantics { stateDescription = readStatus }
-                  .clickable(
-                      onClickLabel = stringResource(R.string.notifications_open),
-                      role = Role.Button,
-                      onClick = onOpen,
-                  )
+                  .then(openAction)
                   .padding(horizontal = Spacing.cardPadding, vertical = Spacing.medium),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -240,6 +246,14 @@ private fun NotificationRow(
               style = MaterialTheme.typography.titleMedium,
               fontWeight = if (entry.isRead) FontWeight.Medium else FontWeight.Bold,
           )
+          if (invitation != null) {
+            Text(
+                invitation.inviterName?.let {
+                  stringResource(R.string.notifications_trip_invited_by, it)
+                } ?: stringResource(R.string.notifications_trip_inviter_unknown),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+          }
           Text(
               timestamp,
               style = MaterialTheme.typography.bodySmall,
@@ -253,11 +267,13 @@ private fun NotificationRow(
             )
           }
         }
-        Icon(
-            painterResource(chevronResource(back = false)),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (invitation == null) {
+          Icon(
+              painterResource(chevronResource(back = false)),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
       if (!entry.isRead) {
         MarkReadButton(
@@ -280,6 +296,13 @@ private fun NotificationEvent.presentation(): NotificationPresentation =
           NotificationPresentation(
               title = stringResource(R.string.notifications_trip_vote),
               icon = rememberVectorPainter(Icons.Outlined.HowToVote),
+          )
+      is NotificationEvent.TripInvitationReceived ->
+          NotificationPresentation(
+              title =
+                  tripName?.let { stringResource(R.string.notifications_trip_invitation_to, it) }
+                      ?: stringResource(R.string.notifications_trip_invitation),
+              icon = rememberVectorPainter(Icons.Outlined.CardTravel),
           )
     }
 

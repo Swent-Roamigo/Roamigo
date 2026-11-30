@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 private const val INBOX_LIMIT = 50L
 private const val TAG = "NotificationRepository"
 private const val LEGACY_FRIEND_REQUEST_TYPE = "FRIEND_REQUEST_RECEIVED"
+private const val TRIP_INVITATION_RECEIVED_TYPE = "TRIP_INVITATION_RECEIVED"
 private const val TRIP_VOTE_CREATED_TYPE = "TRIP_VOTE_CREATED"
 
 /** Reads the inbox and updates read status using the signed-in Firebase session. */
@@ -122,12 +123,23 @@ private fun DocumentSnapshot.toNotificationOrNull(userId: String): Notification?
 }
 
 private fun Map<String, Any?>.toNotification(id: String, recipient: String): Notification {
-  require(this["type"] == TRIP_VOTE_CREATED_TYPE) { "Unsupported notification type" }
   val event =
-      NotificationEvent.TripVoteCreated(
-          requiredIdentifier("tripId"),
-          requiredIdentifier("voteId"),
-      )
+      when (this["type"]) {
+        TRIP_INVITATION_RECEIVED_TYPE ->
+            NotificationEvent.TripInvitationReceived(
+                invitationId = requiredIdentifier("invitationId"),
+                requestId = requiredIdentifier("requestId"),
+                inviterUserId = requiredIdentifier("inviterUserId"),
+                tripName = optionalName("tripName"),
+                inviterName = optionalName("inviterName"),
+            )
+        TRIP_VOTE_CREATED_TYPE ->
+            NotificationEvent.TripVoteCreated(
+                requiredIdentifier("tripId"),
+                requiredIdentifier("voteId"),
+            )
+        else -> throw IllegalArgumentException("Unsupported notification type")
+      }
   val createdAt = requireNotNull(this["createdAt"] as? Timestamp) { "Invalid creation timestamp" }
   return Notification(
       uid = validIdentifier(id),
@@ -140,6 +152,9 @@ private fun Map<String, Any?>.toNotification(id: String, recipient: String): Not
 
 private fun Map<String, Any?>.requiredIdentifier(field: String): String =
     validIdentifier(requireNotNull(this[field] as? String) { "Missing or invalid $field" })
+
+private fun Map<String, Any?>.optionalName(field: String): String? =
+    (this[field] as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
 private fun validIdentifier(value: String): String {
   require(value.isNotBlank() && '/' !in value && value != "." && value != "..") {

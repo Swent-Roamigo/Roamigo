@@ -85,13 +85,14 @@ class NotificationRepositoryFirestoreTest {
   }
 
   @Test
-  fun inboxKeepsVoteOrderAndSkipsLegacyFriendRequests() = runTest {
+  fun inboxKeepsInviteAndVoteOrderAndSkipsLegacyFriendRequests() = runTest {
     val states = mutableListOf<List<Notification>>()
     val collection = launch { repository().observeNotifications().take(2).toList(states) }
     runCurrent()
     emit()
     runCurrent()
     emit(
+        document("invitation", invitationFields),
         document("vote", voteFields),
         document("legacy-request", legacyRequestFields),
         document("older-vote", olderVoteFields),
@@ -101,6 +102,19 @@ class NotificationRepositoryFirestoreTest {
     assertEquals(emptyList<Notification>(), states.first())
     assertEquals(
         listOf(
+            Notification(
+                "invitation",
+                "recipient",
+                NotificationEvent.TripInvitationReceived(
+                    invitationId = "invitation-id",
+                    requestId = "request-id",
+                    inviterUserId = "inviter",
+                    tripName = "Lisbon",
+                    inviterName = "Olivia",
+                ),
+                Instant.ofEpochSecond(3),
+                false,
+            ),
             Notification(
                 "vote",
                 "recipient",
@@ -129,10 +143,10 @@ class NotificationRepositoryFirestoreTest {
     val counts = mutableListOf<Int>()
     val collection = launch { repository().observeUnreadCount().take(2).toList(counts) }
     runCurrent()
-    emit(document("older-vote", olderVoteFields), document("legacy-request", legacyRequestFields))
+    emit(document("invitation", invitationFields), document("legacy-request", legacyRequestFields))
     runCurrent()
 
-    val read = document("older-vote", olderVoteFields + ("isRead" to true))
+    val read = document("invitation", invitationFields + ("isRead" to true))
     emit(read, pending = true)
     runCurrent()
     assertEquals(listOf(1), counts)
@@ -220,6 +234,8 @@ class NotificationRepositoryFirestoreTest {
             olderVoteFields - "createdAt",
             olderVoteFields + ("isRead" to "false"),
             voteFields - "tripId",
+            invitationFields - "requestId",
+            invitationFields + ("invitationId" to "nested/invitation"),
         )
     val documents =
         listOf(document("vote", voteFields)) +
@@ -344,6 +360,19 @@ class NotificationRepositoryFirestoreTest {
         `when`(it.isComplete).thenReturn(true)
         `when`(it.exception).thenReturn(error)
       }
+
+  private val invitationFields =
+      mapOf(
+          "recipientUserId" to "recipient",
+          "type" to "TRIP_INVITATION_RECEIVED",
+          "invitationId" to "invitation-id",
+          "requestId" to "request-id",
+          "inviterUserId" to "inviter",
+          "tripName" to "Lisbon",
+          "inviterName" to "Olivia",
+          "createdAt" to Timestamp(3, 0),
+          "isRead" to false,
+      )
 
   private val olderVoteFields =
       mapOf(
