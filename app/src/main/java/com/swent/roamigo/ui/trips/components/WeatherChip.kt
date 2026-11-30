@@ -35,7 +35,7 @@ import com.swent.roamigo.ui.weather.labelRes
 
 /** One day's weather on the main trip card: its icon, the day it is for, and the high. */
 @Composable
-internal fun WeatherChip(weather: WeatherChipUiModel, modifier: Modifier) {
+internal fun WeatherChip(weather: WeatherChipUiModel, modifier: Modifier = Modifier) {
   val locale = LocalConfiguration.current.locales[0]
   val today = stringResource(R.string.weather_chip_today)
   val shortDay = if (weather.isToday) today else weather.date.formattedAs("EEE", locale)

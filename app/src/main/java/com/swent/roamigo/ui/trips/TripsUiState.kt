@@ -65,6 +65,8 @@ data class MainTripUiModel(
  *
  * @property date the day the forecast is for: today during the trip, else the first trip day.
  * @property isToday whether [date] is today, so the card can say "Today" instead of the weekday.
+ * @property condition the forecast sky for [date], drawn as the chip's icon and read in its
+ *   description.
  * @property highCelsius the day's highest temperature in whole degrees.
  */
 data class WeatherChipUiModel(
