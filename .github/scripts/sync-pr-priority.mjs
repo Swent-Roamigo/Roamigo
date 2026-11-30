@@ -1,10 +1,8 @@
 // AI assistance was used for implementation support.
 import { appendFileSync } from "node:fs";
+import { graphqlClient, owner, projectNumber, repo } from "./github-api.mjs";
 import { PRIORITIES, highestPriority, labelChanges, linkedIssueNumbers } from "./pr-priority.mjs";
 
-const owner = "Swent-Roamigo";
-const repo = "Roamigo";
-const projectNumber = 1;
 const priorityField = "Priority";
 const labelColors = { P0: "b60205", P1: "d93f0b", P2: "fbca04" };
 
@@ -32,18 +30,7 @@ const rest = async (method, path, body) => {
   return response.status === 204 ? null : response.json();
 };
 
-const graphql = async (query, variables) => {
-  const response = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: { authorization: `Bearer ${projectToken}`, "content-type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const body = await response.json();
-  if (!response.ok || body.errors?.length) {
-    throw new Error(`GitHub GraphQL request failed: ${JSON.stringify(body.errors ?? body)}`);
-  }
-  return body.data;
-};
+const graphql = graphqlClient(projectToken);
 
 /** Board priority of an issue, or null if it is a pull request, off the board, or unset. */
 const issuePriority = async (number) => {
