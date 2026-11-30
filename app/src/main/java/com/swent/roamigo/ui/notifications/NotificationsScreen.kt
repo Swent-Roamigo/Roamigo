@@ -59,6 +59,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+private val backButtonSize = 48.dp
+private val backChevronSize = 24.dp
+private val headerTitleGap = 4.dp
+private val headerTitleSize = 20.sp
+private val notificationBorderWidth = 1.dp
+private val notificationIconContainerSize = 40.dp
+private val markReadProgressSize = 20.dp
+private val markReadProgressStrokeWidth = 2.dp
+
 /** Renders the inbox and keeps opening an entry separate from marking it as read. */
 @Composable
 internal fun NotificationsScreen(
@@ -158,18 +167,17 @@ private fun NotificationsHeader(onBack: () -> Unit) {
               .padding(top = Spacing.medium),
       verticalAlignment = Alignment.CenterVertically,
   ) {
-    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+    IconButton(onClick = onBack, modifier = Modifier.size(backButtonSize)) {
       Icon(
           painterResource(chevronResource(back = true)),
           contentDescription = stringResource(R.string.notifications_back),
-          modifier = Modifier.size(24.dp),
+          modifier = Modifier.size(backChevronSize),
       )
     }
     Text(
         stringResource(R.string.notifications_title),
-        modifier = Modifier.padding(start = 4.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleLarge,
-        fontSize = 20.sp,
+        modifier = Modifier.padding(start = headerTitleGap).semantics { heading() },
+        style = MaterialTheme.typography.titleLarge.copy(fontSize = headerTitleSize),
     )
   }
 }
@@ -201,7 +209,7 @@ private fun NotificationRow(
       color =
           if (entry.isRead) MaterialTheme.colorScheme.surface
           else MaterialTheme.colorScheme.surfaceVariant,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      border = BorderStroke(notificationBorderWidth, MaterialTheme.colorScheme.outlineVariant),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Row(
@@ -219,7 +227,7 @@ private fun NotificationRow(
           horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
       ) {
         Box(
-            Modifier.size(40.dp)
+            Modifier.size(notificationIconContainerSize)
                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -274,8 +282,14 @@ private fun NotificationRow(
                   contentDescription = label
                 },
         ) {
-          if (markingRead) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-          else Icon(painterResource(R.drawable.ic_trip_details_check), contentDescription = null)
+          if (markingRead) {
+            CircularProgressIndicator(
+                Modifier.size(markReadProgressSize),
+                strokeWidth = markReadProgressStrokeWidth,
+            )
+          } else {
+            Icon(painterResource(R.drawable.ic_trip_details_check), contentDescription = null)
+          }
         }
       }
     }
