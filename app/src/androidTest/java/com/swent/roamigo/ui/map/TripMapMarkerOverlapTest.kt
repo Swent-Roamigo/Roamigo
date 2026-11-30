@@ -194,8 +194,15 @@ class TripMapMarkerOverlapTest {
     tripContentTags.forEach { tag -> assertTrue("$tag is hidden", exists(tag)) }
   }
 
-  /** Taps [point], in window coordinates, as a finger would, through the activity's window. */
+  /**
+   * Taps [point], in window coordinates, as a finger would, through the activity's window once it
+   * has focus.
+   */
   private fun tapThroughWindow(point: Offset) {
+    // The tap goes to the focused window, which a system dialog can take from the activity.
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
+      composeRule.runOnUiThread<Boolean> { composeRule.activity.hasWindowFocus() }
+    }
     val origin = composeRule.runOnIdle {
       IntArray(2).also(composeRule.activity.window.decorView::getLocationOnScreen)
     }
