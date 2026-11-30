@@ -68,14 +68,14 @@ internal fun NotificationsScreen(
     onOpenNotification: (Notification) -> Unit,
     onMarkAsRead: (String) -> Unit,
     modifier: Modifier = Modifier,
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
   val locale = LocalConfiguration.current.locales[0]
-  val zone = ZoneId.systemDefault()
   val timestamps =
-      remember(locale, zone) {
+      remember(locale, zoneId) {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             .withLocale(locale)
-            .withZone(zone)
+            .withZone(zoneId)
       }
   val loadingLabel = stringResource(R.string.notifications_loading)
 
