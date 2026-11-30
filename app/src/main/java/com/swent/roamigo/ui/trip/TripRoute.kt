@@ -210,9 +210,9 @@ internal fun TripRoute(
       if (highlightedVoteId != null && loaded == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           if (tripState is TripMapUiState.Error) {
-            VoteErrorContent(R.string.trip_details_not_found, tripModel::retryTrip)
+            VoteErrorContent(R.string.itinerary_trip_not_found, tripModel::retryTrip)
           } else {
-            Text(stringResource(R.string.trip_details_loading))
+            Text(stringResource(R.string.trip_map_trip_loading))
           }
         }
         return@SaveableStateProvider
