@@ -78,7 +78,10 @@ export function addTripMember(
     throw new HttpsError("resource-exhausted", "This trip is full");
   }
 
-  // Admin writes bypass Firestore rules, so preserve the trip invariants here.
+  // firestore.rules ties travelMode to travelerCount: a SOLO trip has exactly one traveler and a
+  // GROUP trip two to MAX_MEMBERS. Writing as Admin skips those rules, so keep them true here: a
+  // trip that gains a second member becomes a group trip, and the count never falls below the
+  // number of members.
   const travelerCount = typeof trip.travelerCount === "number"
     ? trip.travelerCount
     : 0;
@@ -181,32 +184,17 @@ export const acceptTripInvitation = onCall(callableOptions, async (request) => {
   const userId = userIdOf(request);
   const token = documentId(request.data?.token);
   const db = getFirestore();
-
   const tripId = await db.runTransaction(async (transaction) => {
     const invitation = requireUsable(
-      (await transaction.get(db.doc(`tripInvitations/${token}`))).data(),
-      Timestamp.now(),
-    );
-
+      (await transaction.get(db.doc(`tripInvitations/${token}`))).data(), Timestamp.now());
     const tripRef = db.doc(`trips/${invitation.tripId}`);
     const trip = (await transaction.get(tripRef)).data();
-
-    if (!trip) {
-      throw new HttpsError(
-        "not-found",
-        "This invitation is no longer valid",
-      );
-    }
-
+    if (!trip) throw new HttpsError("not-found", "This invitation is no longer valid");
     requireInviterOwns(invitation, trip);
-
     addTripMember(transaction, tripRef, trip, userId);
-
     return invitation.tripId as string;
   });
-
   await ensureProfile(userId);
-
   return {tripId};
 });
 

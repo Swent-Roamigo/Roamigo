@@ -1053,7 +1053,7 @@ test('acceptance revalidates trip and friendship eligibility', async () => {
   }
 });
 
-test('a pending invitation cannot join an existing member or restore a removed membership', async () => {
+test('pending invitations cannot add existing members and accepted invitations cannot restore membership', async () => {
   const joined = await directFixture();
   const token = await link(joined.ref);
 
