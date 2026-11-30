@@ -35,6 +35,11 @@ To install the APK on an Android device (Android 9 or later):
 2. Open the downloaded file. If Android asks, allow your browser or file manager to install unknown apps.
 3. Tap **Install**, then open Roamigo.
 
+## Pull request priority
+Every pull request gets a `P0`, `P1` or `P2` label so reviewers know what to take first; filter the pull request list with `label:P0`. The label is not set by hand: the **PR priority** workflow (`.github/workflows/pr-priority.yml`) copies it from the `Priority` field of the linked issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1).
+
+Link the issue in the pull request description with `Closes #123` (or `Fixes`, `Resolves`), or with `Part of #123` (or `Related to`, `Refs`) for partial work. A bare `#123` does not count. When several issues are linked, the most urgent priority wins. The **Priority label** check fails if no issue is linked or none of them has a priority; set the priority on the board, then re-run the check. Changes made on the board reach the labels within the hour, or right away by running the workflow manually from the Actions tab. The workflow reads the board with the project GitHub App (`ROAMIGO_PROJECT_APP_ID` and `ROAMIGO_PROJECT_APP_PRIVATE_KEY` secrets), and its scripts are tested by `node --test .github/scripts/*.test.mjs`, which CI runs.
+
 ## Wiki
 Additional project documentation, development conventions, and team processes are available in the **Roamigo Wiki**.
 
