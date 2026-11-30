@@ -96,7 +96,9 @@ class WikipediaPlacePhotoRepository(
                 search.lowercase(),
                 query("search", "gsrsearch" to search, "gsrlimit" to "20"),
             )
-    return placeNames.map { found?.bestFor(words(it)) }
+    // A result named after a place in a longer name ("Luggage storage - Casa Batlló") is not that
+    // place, so unlike a Plan row it must also be mostly made of the article's words.
+    return placeNames.map { found?.bestFor(words(it), strict = true) }
   }
 
   private fun query(generator: String, vararg parameters: Pair<String, String>): HttpUrl =
@@ -105,8 +107,10 @@ class WikipediaPlacePhotoRepository(
           .addQueryParameter("action", "query")
           .addQueryParameter("generator", generator)
           .apply { parameters.forEach { (name, value) -> addQueryParameter(name, value) } }
-          .addQueryParameter("prop", "pageimages")
+          .addQueryParameter("prop", "pageimages|redirects")
           .addQueryParameter("piprop", "thumbnail|name")
+          .addQueryParameter("rdlimit", "max")
+          .addQueryParameter("rdnamespace", "0")
           .addQueryParameter("pithumbsize", "300")
           .addQueryParameter("format", "json")
           .build()
@@ -150,7 +154,7 @@ class WikipediaPlacePhotoRepository(
           if (photo == null || file == null) null
           else
               Article(
-                  page.optString("title"),
+                  listOf(page.optString("title")) + redirectTitles(page),
                   page.optInt("index", Int.MAX_VALUE),
                   PlacePhoto(photo, fileUrl(file)),
               )
@@ -159,14 +163,31 @@ class WikipediaPlacePhotoRepository(
         .toList()
   }
 
-  /** The photo of the article with the larger share of its words in [names]; nearest on a tie. */
-  private fun List<Article>.bestFor(names: Set<String>): PlacePhoto? = filter {
-    matchedShare(it.title, names) >= MIN_SHARE
-  }
-      .maxByOrNull { matchedShare(it.title, names) }
+  /**
+   * The photo of the article with the larger share of its words in [names]; nearest on a tie. An
+   * article is also known by the titles that redirect to it ("Batlló House" for "Casa Batlló").
+   * With [strict], [names] must be mostly made of those words too.
+   */
+  private fun List<Article>.bestFor(names: Set<String>, strict: Boolean = false): PlacePhoto? =
+      mapNotNull { article ->
+        article.titles
+            .filter { !strict || matchedShare(names, words(it)) >= MIN_SHARE }
+            .maxOfOrNull { matchedShare(it, names) }
+            ?.takeIf { it >= MIN_SHARE }
+            ?.let { article to it }
+      }
+      .maxByOrNull { it.second }
+      ?.first
       ?.photo
 
-  private class Article(val title: String, val index: Int, val photo: PlacePhoto)
+  private fun redirectTitles(page: JSONObject): List<String> {
+    val redirects = page.optJSONArray("redirects") ?: return emptyList()
+    return (0 until redirects.length()).mapNotNull {
+      redirects.optJSONObject(it)?.optString("title")
+    }
+  }
+
+  private class Article(val titles: List<String>, val index: Int, val photo: PlacePhoto)
 
   private fun fileUrl(file: String) =
       "https://en.wikipedia.org/wiki/"
@@ -206,11 +227,13 @@ internal fun titleMatches(title: String, vararg names: String): Boolean =
  * only says that two places are named alike, and a bar next door must not get a famous house's
  * photo.
  */
-private fun matchedShare(title: String, names: Set<String>): Double {
-  val titleWords = words(title)
-  val matched = titleWords.count { it in names }
-  return if (matched == 0 || matched < minOf(2, titleWords.size)) 0.0
-  else matched.toDouble() / titleWords.size
+private fun matchedShare(title: String, names: Set<String>): Double =
+    matchedShare(words(title), names)
+
+private fun matchedShare(title: Set<String>, names: Set<String>): Double {
+  val matched = title.count { it in names }
+  return if (matched == 0 || matched < minOf(2, title.size)) 0.0
+  else matched.toDouble() / title.size
 }
 
 private fun words(vararg texts: String): Set<String> =

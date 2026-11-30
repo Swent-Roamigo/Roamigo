@@ -234,6 +234,35 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
+  fun aResultNamedByAnAliasOfAnArticleTakesItsPhoto() = runTest {
+    val casaBatllo =
+        """{"query":{"pages":{"1":{"title":"Casa Batlló","index":1,""" +
+            """"thumbnail":{"source":"https://upload.wikimedia.org/1.jpg"},"pageimage":"a.jpg",""" +
+            """"redirects":[{"title":"Batlló House"},{"title":"Casa Batllo"}]}}}}"""
+    val repository = repository { 200 to casaBatllo }
+
+    val photos = repository.findPhotos("casa batllo", 41.38, 2.17, listOf("Batlló House"))
+
+    assertEquals("https://upload.wikimedia.org/1.jpg", photos.single()?.imageUrl)
+    assertEquals("redirects", requests.single().url.queryParameter("prop")?.split("|")?.get(1))
+  }
+
+  @Test
+  fun aResultThatOnlyMentionsAPlaceInALongNameGetsNoPhoto() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    val photos =
+        repository.findPhotos(
+            "casa batllo",
+            41.38,
+            2.17,
+            listOf("Stasher Luggage Storage - Casa Batlló - Open Late", "Casa Batlló"),
+        )
+
+    assertEquals(listOf(false, true), photos.map { it != null })
+  }
+
+  @Test
   fun aBlankPlaceAndActivityNameMatchNothingAndAskNothing() = runTest {
     val repository = repository { 200 to sagrada }
 
