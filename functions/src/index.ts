@@ -64,5 +64,8 @@ export {
   sendDirectTripInvitation,
   listIncomingDirectTripInvitations,
   listSentDirectTripInvitations,
+  acceptDirectTripInvitation,
+  declineDirectTripInvitation,
+  revokeDirectTripInvitation,
 } from "./directTripInvitations.js";
 export {notifyFriendRequest, notifyTripVoteCreated} from "./notifications.js";

@@ -56,6 +56,49 @@ export function requireOwner(trip: FirebaseFirestore.DocumentData | undefined, u
     throw new HttpsError("permission-denied", "Trip owner required");
   }
 }
+/**
+ * Adds a member using a transaction that has already read the trip.
+ * Callers must authorize the join before calling this helper.
+ */
+export function addTripMember(
+  transaction: FirebaseFirestore.Transaction,
+  tripRef: FirebaseFirestore.DocumentReference,
+  trip: FirebaseFirestore.DocumentData,
+  userId: string,
+  now: Timestamp = Timestamp.now(),
+): void {
+  const memberIds: string[] = Array.isArray(trip.memberIds)
+    ? trip.memberIds
+    : [];
+
+  // Joining twice must not overwrite the existing membership.
+  if (memberIds.includes(userId)) return;
+
+  if (memberIds.length >= MAX_MEMBERS) {
+    throw new HttpsError("resource-exhausted", "This trip is full");
+  }
+
+  // firestore.rules ties travelMode to travelerCount: a SOLO trip has exactly one traveler and a
+  // GROUP trip two to MAX_MEMBERS. Writing as Admin skips those rules, so keep them true here: a
+  // trip that gains a second member becomes a group trip, and the count never falls below the
+  // number of members.
+  const travelerCount = typeof trip.travelerCount === "number"
+    ? trip.travelerCount
+    : 0;
+
+  transaction.update(tripRef, {
+    memberIds: FieldValue.arrayUnion(userId),
+    travelMode: "GROUP",
+    travelerCount: Math.max(travelerCount, memberIds.length + 1),
+  });
+
+  // A leftover member document must not prevent an otherwise valid join.
+  transaction.set(tripRef.collection("members").doc(userId), {
+    userId,
+    role: "EDITOR",
+    joinTime: now,
+  });
+}
 
 // The same message for an unknown, revoked or expired token, so a token cannot be probed.
 function requireUsable(invitation: FirebaseFirestore.DocumentData | undefined, now: Timestamp) {
@@ -148,27 +191,7 @@ export const acceptTripInvitation = onCall(callableOptions, async (request) => {
     const trip = (await transaction.get(tripRef)).data();
     if (!trip) throw new HttpsError("not-found", "This invitation is no longer valid");
     requireInviterOwns(invitation, trip);
-    const memberIds: string[] = Array.isArray(trip.memberIds) ? trip.memberIds : [];
-    // A second tap, or a link opened by an existing member, changes nothing.
-    if (memberIds.includes(userId)) return invitation.tripId as string;
-    if (memberIds.length >= MAX_MEMBERS) {
-      throw new HttpsError("resource-exhausted", "This trip is full");
-    }
-    // firestore.rules ties travelMode to travelerCount: a SOLO trip has exactly one traveler and a
-    // GROUP trip two to MAX_MEMBERS. Writing as Admin skips those rules, so keep them true here: a
-    // trip that gains a second member becomes a group trip, and the count never falls below the
-    // number of members.
-    const travelerCount = typeof trip.travelerCount === "number" ? trip.travelerCount : 0;
-    transaction.update(tripRef, {
-      memberIds: FieldValue.arrayUnion(userId),
-      travelMode: "GROUP",
-      travelerCount: Math.max(travelerCount, memberIds.length + 1),
-    });
-    // set, not create: a member document left behind by an earlier membership must not make the
-    // join fail with ALREADY_EXISTS, which the app would show as a retry that can never work.
-    transaction.set(tripRef.collection("members").doc(userId), {
-      userId, role: "EDITOR", joinTime: Timestamp.now(),
-    });
+    addTripMember(transaction, tripRef, trip, userId);
     return invitation.tripId as string;
   });
   await ensureProfile(userId);
