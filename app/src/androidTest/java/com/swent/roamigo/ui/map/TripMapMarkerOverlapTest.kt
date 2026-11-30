@@ -26,6 +26,7 @@ import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -82,18 +83,17 @@ class TripMapMarkerOverlapTest {
     showCrowdedSpot()
     tripContentTags.forEach(::waitForTag)
 
-    composeRule.runOnIdle { myLocation.value = null }
-    // Once the dot is gone, Mapbox has placed the annotations again without it.
+    awaitMapIdleAfter { myLocation.value = null }
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
       !exists(C.Tag.trip_map_my_location)
     }
     assertTripContentExists()
 
-    composeRule.runOnIdle { myLocation.value = here("user_1") }
+    awaitMapIdleAfter { myLocation.value = here("user_1") }
     waitForTag(C.Tag.trip_map_my_location)
     assertTripContentExists()
 
-    composeRule.runOnIdle {
+    awaitMapIdleAfter {
       tripState.value =
           loaded.copy(
               photoMarkers =
@@ -257,7 +257,7 @@ class TripMapMarkerOverlapTest {
       }
     }
     composeRule.loadLocalMapStyle()
-    composeRule.runOnIdle {
+    awaitMapIdleAfter {
       tripState.value =
           lisbonTripMapState.copy(
               activityMarkers =
@@ -271,6 +271,41 @@ class TripMapMarkerOverlapTest {
           )
       memberLocations.value = listOf(here(MEMBER_ID))
       myLocation.value = here("user_1")
+    }
+  }
+
+  /**
+   * Runs [action] on the UI thread and waits for Mapbox to go idle after the resulting composition,
+   * so that the annotations have been placed again with the change.
+   *
+   * A test tag appears or disappears as soon as Compose recomposes, before Mapbox places the
+   * annotations, so it cannot tell whether that placement hides anything.
+   */
+  private fun awaitMapIdleAfter(action: () -> Unit) {
+    val idleEvents = AtomicInteger()
+    val subscription = composeRule.runOnIdle {
+      composeRule
+          .findMapView()
+          .mapboxMap
+          .subscribeMapIdle { idleEvents.incrementAndGet() }
+          .also { action() }
+    }
+    try {
+      // Waiting for idle applies the change and handles idle events already queued for frames
+      // drawn before it, so only later events count. The repaint ensures one comes even if the map
+      // was already idle.
+      val idleEventsBefore = composeRule.runOnIdle {
+        composeRule.findMapView().mapboxMap.triggerRepaint()
+        idleEvents.get()
+      }
+      composeRule.waitUntil(
+          conditionDescription = "Mapbox to go idle after the change",
+          timeoutMillis = MAP_TEST_TIMEOUT_MILLIS,
+      ) {
+        idleEvents.get() > idleEventsBefore
+      }
+    } finally {
+      composeRule.runOnUiThread { subscription.cancel() }
     }
   }
 
