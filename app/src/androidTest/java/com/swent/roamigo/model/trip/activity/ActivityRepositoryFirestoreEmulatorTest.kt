@@ -456,14 +456,132 @@ class ActivityRepositoryFirestoreEmulatorTest {
       }
 
   @Test
-  fun activitiesCannotBeUpdatedOrDeleted() = runBlocking {
-    alice.repository.createActivity(tripId, "activity-1", draft)
-    val document = activityDocument(alice, "activity-1")
+  fun anotherMemberEditsAnActivityAndObserversSeeTheChange() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    val observed = async {
+      withTimeout(10_000) {
+        alice.repository.observeActivities(tripId).first { it.singleOrNull()?.name == "Lunch" }
+      }
+    }
 
-    assertPermissionDenied { document.update("name", "Changed").await() }
-    assertPermissionDenied { document.delete().await() }
-    assertPermissionDenied { document.set(activityData(alice)).await() }
-    assertEquals(draft.name, alice.tripRepository.getActivitiesForTrip(tripId).single().name)
+    val updated =
+        bob.repository.updateActivity(
+            tripId,
+            original.uid,
+            draft.copy(name = "Lunch", description = null, endTime = null),
+        )
+
+    assertEquals(original.copy(name = "Lunch", description = null, endTime = null), updated)
+    assertEquals(listOf(updated), observed.await())
+    assertEquals(listOf(updated), alice.tripRepository.getActivitiesForTrip(tripId))
+  }
+
+  @Test
+  fun concurrentEditsKeepTheDetailsOfOneWholeEdit() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    // Each member moves the start by a different number of minutes, so every field differs.
+    val editors = listOf(alice, bob)
+    val edits = editors.mapIndexed { minutes, user ->
+      draft.copy(
+          name = "Edit by ${user.userId}",
+          description = "Moved by $minutes min",
+          startTime = draft.startTime!!.plusSeconds(minutes * 60L),
+          endTime = null,
+      )
+    }
+    // Written out field by field, so the expectation does not reuse the code under test.
+    val expected = edits.map { edit ->
+      original.copy(
+          name = edit.name,
+          description = edit.description,
+          startTime = Timestamp(edit.startTime!!.epochSecond, 0),
+          endTime = null,
+      )
+    }
+
+    withTimeout(30_000) {
+      val start = CompletableDeferred<Unit>()
+      val writers =
+          editors.zip(edits).map { (user, edit) ->
+            async(Dispatchers.Default) {
+              start.await()
+              user.repository.updateActivity(tripId, original.uid, edit)
+            }
+          }
+      start.complete(Unit)
+      writers.awaitAll()
+    }
+
+    val stored = alice.tripRepository.getActivitiesForTrip(tripId).single()
+    assertTrue(stored.toString(), stored in expected)
+  }
+
+  @Test
+  fun anotherMemberRemovesAnActivityAndTheSuggestionsStay() = runBlocking {
+    addBobToTrip()
+    alice.repository.createActivity(tripId, "activity-1", draft)
+    val (suggestion) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+
+    bob.repository.deleteActivity(tripId, "activity-1")
+    bob.repository.deleteActivity(tripId, "activity-1")
+    val error = runCatching { bob.repository.deleteActivity(tripId, suggestion.uid) }
+
+    assertTrue(error.exceptionOrNull() is ActivityChangeException.NotAccepted)
+    assertEquals(listOf(suggestion), alice.tripRepository.getActivitiesForTrip(tripId))
+  }
+
+  @Test
+  fun editingARemovedActivityDoesNotRecreateIt() = runBlocking {
+    alice.repository.createActivity(tripId, "activity-1", draft)
+    alice.repository.deleteActivity(tripId, "activity-1")
+
+    val error = runCatching { alice.repository.updateActivity(tripId, "activity-1", draft) }
+
+    assertTrue(error.exceptionOrNull() is ActivityChangeException.NotFound)
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+  }
+
+  @Test
+  fun nonMemberCannotEditOrRemoveActivities() = runBlocking {
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+
+    val edit = runCatching {
+      bob.repository.updateActivity(tripId, original.uid, draft.copy(name = "Other"))
+    }
+    val removal = runCatching { bob.repository.deleteActivity(tripId, original.uid) }
+
+    assertTrue(edit.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+    assertTrue(removal.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+    assertPermissionDenied { activityDocument(bob, original.uid).delete().await() }
+    assertEquals(listOf(original), alice.tripRepository.getActivitiesForTrip(tripId))
+  }
+
+  @Test
+  fun rulesRejectEditsOfMetadataTypeFieldSetOrSchedule() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity", draft)
+    val document = activityDocument(bob, original.uid)
+    val data = original.toFirestoreData()
+    val start = original.startTime!!
+    val invalid =
+        listOf(
+            data + ("activityType" to ActivityType.SUGGESTION.name) + ("linkedVoteId" to "vote"),
+            data + ("activityType" to ActivityType.SUGGESTION.name),
+            data + ("createdByUserId" to bob.userId),
+            data + ("creationTime" to Timestamp(1, 0)),
+            data + ("extra" to true),
+            data - "description",
+            data + mapOf("startTime" to null, "endTime" to null),
+            data + ("endTime" to Timestamp(start.seconds - 1, 0)),
+            data + ("name" to " "),
+            data + ("location" to mapOf("name" to "EPFL", "latitude" to 91.0, "longitude" to 0.0)),
+        )
+
+    invalid.forEach { fields -> assertPermissionDenied { document.set(fields).await() } }
+    assertPermissionDenied { document.update("startTime", null).await() }
+    assertEquals(data, document.get(Source.SERVER).await().data)
   }
 
   private class User(
