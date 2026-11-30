@@ -18,7 +18,9 @@ import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoSyncWorkerFactory
 import com.swent.roamigo.model.place.MapboxPlaceRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
 import com.swent.roamigo.model.weather.CachingWeatherRepository
 import com.swent.roamigo.model.weather.DataStoreWeatherCache
 import com.swent.roamigo.model.weather.OpenMeteoWeatherRepository
@@ -31,6 +33,9 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
 
   // Shared by picker callers because Search Box keeps a provider session.
   val placeRepository: PlaceRepository by lazy { MapboxPlaceRepository() }
+
+  // One instance, so that the photos found for places are remembered across screens.
+  val placePhotoRepository: PlacePhotoRepository by lazy { WikipediaPlacePhotoRepository() }
 
   // One cache for the whole app, so that recreating the activity never builds a second one.
   val destinationRepository: DestinationRepository by lazy {

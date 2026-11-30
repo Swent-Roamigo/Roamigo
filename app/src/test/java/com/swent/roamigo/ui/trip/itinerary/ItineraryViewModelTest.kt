@@ -96,6 +96,20 @@ class ItineraryViewModelTest {
       }
 
   @Test
+  fun eachRowKeepsTheCoordinatesOfItsPlaceToLookItsPhotoUp() =
+      runTest(dispatcher) {
+        repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
+        createViewModel()
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        val row = ready().activities.single()
+
+        assertEquals(38.7, row.latitude, 0.0)
+        assertEquals(-9.1, row.longitude, 0.0)
+      }
+
+  @Test
   fun offersEveryTripDayAndDaysOutsideTheTripThatHaveActivities() =
       runTest(dispatcher) {
         val outside = DAY_1.plusDays(5)

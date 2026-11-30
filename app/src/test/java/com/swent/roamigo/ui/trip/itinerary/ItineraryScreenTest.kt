@@ -3,13 +3,19 @@ package com.swent.roamigo.ui.trip.itinerary
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
@@ -64,6 +71,66 @@ class ItineraryScreenTest {
     composeRule.setContent {
       RoamigoTheme { ItineraryScreen(state, onSelectDay, onRetry, onAddActivity, onOpenVotes) }
     }
+  }
+
+  private fun showWithPhotos(
+      photoOf: suspend (ItineraryActivity) -> PlacePhoto?,
+      opened: MutableList<String> = mutableListOf(),
+  ) {
+    val uriHandler =
+        object : UriHandler {
+          override fun openUri(uri: String) {
+            opened += uri
+          }
+        }
+    composeRule.setContent {
+      CompositionLocalProvider(
+          LocalInspectionMode provides true,
+          LocalUriHandler provides uriHandler,
+      ) {
+        RoamigoTheme { ItineraryScreen(ready(), {}, {}, {}, {}, photoOf = photoOf) }
+      }
+    }
+  }
+
+  private val creditLabel = "Photo of Belém. Open its source and license"
+  private val photo =
+      PlacePhoto(
+          "https://upload.wikimedia.org/belem.jpg",
+          "https://en.wikipedia.org/wiki/File:Belem.jpg",
+      )
+
+  @Test
+  fun aRowWithAPhotoOffersItsSourceAndLicenseAndAsksForItByPlaceAndCoordinates() {
+    val asked = mutableListOf<ItineraryActivity>()
+    val opened = mutableListOf<String>()
+    showWithPhotos(
+        { activity ->
+          asked += activity
+          if (activity.id == "belem") photo else null
+        },
+        opened,
+    )
+
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithContentDescription(creditLabel).fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithContentDescription(creditLabel).performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(listOf(photo.sourceUrl), opened)
+      assertEquals(listOf("belem", "lx"), asked.map { it.id }.sorted())
+    }
+  }
+
+  @Test
+  fun aRowWithoutAPhotoStaysCompleteAndOffersNoCredit() {
+    showWithPhotos({ null })
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithText("Belém Tower").assertIsDisplayed()
+    composeRule.onNodeWithText("Belém").assertIsDisplayed()
+    composeRule.onAllNodesWithContentDescription("Photo of", substring = true).assertCountEquals(0)
   }
 
   @Test

@@ -139,6 +139,8 @@ class ItineraryViewModel(
                   name = it.activity.name,
                   locationName = it.activity.location.name,
                   startTime = it.start.toLocalTime(),
+                  latitude = it.activity.location.latitude,
+                  longitude = it.activity.location.longitude,
               )
             }
     // While the votes are unknown, no suggestion is known to be waiting.

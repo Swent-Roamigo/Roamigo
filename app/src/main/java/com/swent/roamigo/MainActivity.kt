@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
               locationRepository =
                   remember { (application as RoamigoApplication).locationRepository },
               placeRepository = remember { (application as RoamigoApplication).placeRepository },
+              placePhotoRepository =
+                  remember { (application as RoamigoApplication).placePhotoRepository },
               countryCounts = countryCounts,
               weatherRepository =
                   remember { (application as RoamigoApplication).weatherRepository },
