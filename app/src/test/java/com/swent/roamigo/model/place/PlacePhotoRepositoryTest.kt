@@ -77,6 +77,13 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
+  fun aPlaceNextToAFamousOneDoesNotGetItsPhotoForSharingAWord() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    assertNull(repository.findPhoto("Casa Lolea", "Tapas", 41.3917, 2.1649))
+  }
+
+  @Test
   fun whenTwoArticlesMatchEquallyTheNearestIsChosen() = runTest {
     val repository = repository { 200 to pages(page("Park Güell", 1), page("Park Guell", 2)) }
 
@@ -169,10 +176,16 @@ class PlacePhotoRepositoryTest {
   @Test
   fun aTitleMatchesWhenHalfOfItsWordsAreInTheNamesIgnoringCaseAndAccents() {
     assertTrue(titleMatches("Sagrada Família", "Basilica of the Sagrada Familia"))
-    assertTrue(titleMatches("Casa Batlló", "Batlló House"))
+    assertTrue(titleMatches("Casa Batlló", "Batlló House", "Casa Batllo"))
     assertTrue(titleMatches("Park Güell", "park guell"))
     assertTrue(titleMatches("Potemkin Stairs", "Potemkin Stairs"))
     assertTrue(titleMatches("Sagrada Família station", "Sagrada Familia"))
+    // A shared word is not enough for a title of two or more words: a bar next door is not the
+    // building with the same first word.
+    assertFalse(titleMatches("Casa Batlló", "Batlló House"))
+    assertFalse(titleMatches("Casa Batlló", "Casa Lolea"))
+    assertFalse(titleMatches("The Shard", "The Ivy"))
+    assertFalse(titleMatches("Plaça Reial", "Plaça Major"))
     assertFalse(titleMatches("Ciutat Vella", "La Rambla"))
     assertFalse(titleMatches("Liceu", "La Rambla"))
     assertFalse(titleMatches("Sagrada Família", ""))

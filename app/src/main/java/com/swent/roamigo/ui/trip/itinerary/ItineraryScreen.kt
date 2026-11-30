@@ -398,6 +398,14 @@ private fun PlaceThumbnail(
       Modifier.size(56.dp).clip(MaterialTheme.shapes.small),
       contentAlignment = Alignment.Center,
   ) {
+    // Always drawn: the photo covers it once loaded, and it stays when the photo is still loading
+    // or cannot be loaded, so the box is never blank.
+    Icon(
+        Icons.Filled.Place,
+        contentDescription = null,
+        modifier = Modifier.testTag(C.Tag.itinerary_place_icon),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     photo?.let { found ->
       AsyncImage(
           model = found.imageUrl,
@@ -410,11 +418,6 @@ private fun PlaceThumbnail(
               },
       )
     }
-        ?: Icon(
-            Icons.Filled.Place,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
   }
 }
 

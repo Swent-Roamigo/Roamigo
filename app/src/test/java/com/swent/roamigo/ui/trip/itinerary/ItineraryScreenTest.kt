@@ -16,6 +16,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -121,6 +122,19 @@ class ItineraryScreenTest {
       assertEquals(listOf(photo.sourceUrl), opened)
       assertEquals(listOf("belem", "lx"), asked.map { it.id }.sorted())
     }
+  }
+
+  @Test
+  fun aFoundPhotoSitsOnTheSamePlaceIconThatShowsWhileItLoadsOrFailsToLoad() {
+    showWithPhotos({ activity -> if (activity.id == "belem") photo else null })
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithContentDescription(creditLabel).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    // One icon under Belém's photo and one for LX Factory, which has none: no blank box.
+    composeRule
+        .onAllNodesWithTag(C.Tag.itinerary_place_icon, useUnmergedTree = true)
+        .assertCountEquals(2)
   }
 
   @Test

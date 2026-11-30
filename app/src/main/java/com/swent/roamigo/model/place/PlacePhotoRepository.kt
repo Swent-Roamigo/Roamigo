@@ -138,6 +138,9 @@ class WikipediaPlacePhotoRepository(
 
 private const val MIN_SHARE = 0.5
 
+/** Short words that say nothing about which place is meant. */
+private val ARTICLES = setOf("the", "del", "les", "los", "las", "der", "die", "das")
+
 /**
  * Whether an article called [title] is about a place called any of [names]: at least half of the
  * title's words are among theirs, ignoring case, accents, punctuation and words of one or two
@@ -146,10 +149,17 @@ private const val MIN_SHARE = 0.5
 internal fun titleMatches(title: String, vararg names: String): Boolean =
     matchedShare(title, words(*names)) >= MIN_SHARE
 
+/**
+ * The share of the title's words found in [names]; zero when too few match for the article to be
+ * about the place. A title of several words needs two of them: one shared word ("Casa", "Plaça")
+ * only says that two places are named alike, and a bar next door must not get a famous house's
+ * photo.
+ */
 private fun matchedShare(title: String, names: Set<String>): Double {
   val titleWords = words(title)
-  return if (titleWords.isEmpty()) 0.0
-  else titleWords.count { it in names }.toDouble() / titleWords.size
+  val matched = titleWords.count { it in names }
+  return if (matched == 0 || matched < minOf(2, titleWords.size)) 0.0
+  else matched.toDouble() / titleWords.size
 }
 
 private fun words(vararg texts: String): Set<String> =
@@ -160,5 +170,5 @@ private fun words(vararg texts: String): Set<String> =
               .lowercase()
               .split(Regex("[^\\p{L}\\p{N}]+"))
         }
-        .filter { it.length > 2 }
+        .filter { it.length > 2 && it !in ARTICLES }
         .toSet()
