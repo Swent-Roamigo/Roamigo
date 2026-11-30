@@ -58,6 +58,20 @@ test("fails when the only priority is on another project", async () => {
   assert.deepEqual(calls, []);
 });
 
+test("removes the old label when the issue reference is removed", async () => {
+  const { calls, sync } = fakeGitHub();
+  const error = await sync.syncPullRequest({ number: 5, body: "No issue anymore", labels: [{ name: "P1" }] });
+  assert.match(error, /#5 links no issue/);
+  assert.deepEqual(calls, ["DELETE /repos/Swent-Roamigo/Roamigo/issues/5/labels/P1"]);
+});
+
+test("removes the old label when the board priority is unset", async () => {
+  const { calls, sync } = fakeGitHub({ issues: { 12: [item(BOARD, null)] } });
+  const error = await sync.syncPullRequest({ number: 5, body: "Closes #12", labels: [{ name: "P0" }] });
+  assert.match(error, /none of #12 has a P0\/P1\/P2 Priority/);
+  assert.deepEqual(calls, ["DELETE /repos/Swent-Roamigo/Roamigo/issues/5/labels/P0"]);
+});
+
 test("replaces a stale priority label with the most urgent linked priority", async () => {
   const { calls, sync } = fakeGitHub({ issues: { 12: [item(BOARD, "P2")], 40: [item(BOARD, "P0")] } });
   const error = await sync.syncPullRequest({

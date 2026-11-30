@@ -23,3 +23,7 @@ test("replaces stale priority labels and keeps the others", () => {
   assert.deepEqual(labelChanges(["bug", "P2"], "P0"), { add: ["P0"], remove: ["P2"] });
   assert.deepEqual(labelChanges(["P0"], "P0"), { add: [], remove: [] });
 });
+
+test("removes every priority label when there is no priority", () => {
+  assert.deepEqual(labelChanges(["P1", "bug"], null), { add: [], remove: ["P1"] });
+});

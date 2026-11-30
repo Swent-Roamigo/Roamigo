@@ -19,10 +19,10 @@ export function highestPriority(priorities) {
   return PRIORITIES.find((priority) => priorities.includes(priority)) ?? null;
 }
 
-/** Labels to add and remove so that `priority` is the only priority label left. */
+/** Labels to add and remove so that `priority` is the only priority label left, or none if it is null. */
 export function labelChanges(currentLabels, priority) {
   return {
-    add: currentLabels.includes(priority) ? [] : [priority],
+    add: priority && !currentLabels.includes(priority) ? [priority] : [],
     remove: currentLabels.filter((label) => PRIORITIES.includes(label) && label !== priority),
   };
 }
