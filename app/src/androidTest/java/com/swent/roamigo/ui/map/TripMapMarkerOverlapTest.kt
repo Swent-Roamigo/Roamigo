@@ -175,6 +175,9 @@ class TripMapMarkerOverlapTest {
     }
   }
 
+  // Members and the user's dot have no click handler, yet the annotation drawn in front still
+  // takes a tap that lands on it. The pin gets the tap only if its priority draws it in front: with
+  // the member and dot priorities above the pin's, these tests select nothing.
   @Test
   fun tapOnAPinOverAMemberSelectsThePin() {
     showCrowdedSpot()
