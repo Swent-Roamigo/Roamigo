@@ -65,6 +65,9 @@ class EditActivityViewModel(
             } ?: EditActivityUnavailable.NotFound
           } catch (cancelled: CancellationException) {
             throw cancelled
+          } catch (callerBug: IllegalArgumentException) {
+            // An invalid trip or activity ID is a programming error, which Retry could never fix.
+            throw callerBug
           } catch (_: Exception) {
             EditActivityUnavailable.Failed
           }
