@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,8 +25,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -75,9 +75,10 @@ class NotificationsScreenTest {
         .assertDoesNotExist()
   }
 
+  @Config(qualifiers = "en-rUS")
   @Test
   fun entriesDisplayEventTypesTimestampsAndAccessibleReadStatesInOrder() {
-    show { ready(vote, request) }
+    show(zoneId = ZoneOffset.ofHours(-11)) { ready(vote, request) }
 
     val first = row(vote)
     val second = row(request)
@@ -106,12 +107,10 @@ class NotificationsScreenTest {
     composeRule
         .onNodeWithText(context.getString(R.string.notifications_friend_request))
         .assertIsDisplayed()
-    val timestamp =
-        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-            .withLocale(context.resources.configuration.locales[0])
-            .withZone(ZoneId.systemDefault())
-            .format(vote.createdAt)
-    composeRule.onNodeWithText(timestamp).assertIsDisplayed()
+    first
+        .assert(hasText("Nov 21, 2026", substring = true))
+        .assert(hasText("11:00", substring = true))
+        .assert(hasText("PM", substring = true))
     markRead(request).assertDoesNotExist()
   }
 
@@ -210,10 +209,13 @@ class NotificationsScreenTest {
       onRetry: () -> Unit = {},
       onOpen: (Notification) -> Unit = {},
       onMarkRead: (String) -> Unit = {},
+      zoneId: ZoneId = ZoneId.systemDefault(),
       state: () -> NotificationsUiState,
   ) {
     composeRule.setContent {
-      RoamigoTheme { NotificationsScreen(state(), onBack, onRetry, onOpen, onMarkRead) }
+      RoamigoTheme {
+        NotificationsScreen(state(), onBack, onRetry, onOpen, onMarkRead, zoneId = zoneId)
+      }
     }
   }
 
