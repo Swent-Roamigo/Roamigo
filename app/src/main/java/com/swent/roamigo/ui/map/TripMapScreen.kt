@@ -215,8 +215,11 @@ private val MyLocationDotBorderWidth = 3.dp
 // Stacking order of the trip map annotations: Mapbox draws a higher priority in front. Equal
 // priorities follow the order in which annotations were added, which changes as members start
 // sharing, so each level gets its own value. Live locations stay behind the trip content so that
-// they never cover a pin or a photo group. The user's dot stays in front of the members so that
-// the user can spot themselves among them, and the popup the user opened stays in front of all.
+// they never cover a pin or a photo group (#474). Pins and photo groups are what the user taps,
+// while member markers are not clickable, so a member or the user's dot at the same spot is drawn
+// behind them and can stay covered until they move away. The user's dot stays in front of the
+// members so that the user can spot themselves among them, and the popup the user opened stays in
+// front of all.
 private const val MEMBER_LOCATION_PRIORITY = -2L
 private const val MY_LOCATION_PRIORITY = -1L
 private const val TRIP_CONTENT_PRIORITY = 0L
