@@ -202,7 +202,7 @@ class VotesNavigationTest {
   fun unavailableNotifiedTripOffersRetryAndBack() {
     openVoteFromInbox(vote.uid, tripAvailable = false)
 
-    composeRule.onNodeWithText(label(R.string.trip_details_not_found)).assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertIsDisplayed()
     composeRule.onNodeWithText(label(R.string.vote_retry)).assertHasClickAction()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
@@ -225,7 +225,7 @@ class VotesNavigationTest {
     composeRule.runOnIdle { holdTripLookup.value = true }
     openInboxEntry()
 
-    composeRule.onNodeWithText(label(R.string.trip_details_loading)).assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.trip_map_trip_loading)).assertIsDisplayed()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
 
     allowTripLookup.complete(Unit)
