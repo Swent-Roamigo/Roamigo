@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -30,7 +32,8 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  *
  * @param trip the trip shown in the header, whose dates decide the outside-trip warning.
  * @param onClose called when the user leaves, after confirming if they changed something.
- * @param onActivitySaved called once with the ID of the created or changed activity.
+ * @param onActivitySaved called once with the ID of the created or changed activity, when the
+ *   screen is resumed.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -54,10 +57,16 @@ fun ActivityFormRoute(
   var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
-  LaunchedEffect(state.pendingResult) {
-    when (val result = form.consumeResult()) {
-      is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
-      null -> Unit
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  // The caller ignores navigation while the screen is not resumed, so a save that ends while the
+  // app is in the background is kept until the user returns rather than consumed and lost.
+  LaunchedEffect(state.pendingResult, lifecycle) {
+    if (state.pendingResult == null) return@LaunchedEffect
+    lifecycle.withResumed {
+      when (val result = form.consumeResult()) {
+        is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
+        null -> Unit
+      }
     }
   }
   // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a

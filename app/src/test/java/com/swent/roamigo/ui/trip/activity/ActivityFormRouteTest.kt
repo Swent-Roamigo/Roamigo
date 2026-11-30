@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.activity
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -21,8 +22,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.place.FakePlaceRepository
@@ -235,6 +240,53 @@ class ActivityFormRouteTest {
   }
 
   @Test
+  fun aSaveEndingInTheBackgroundIsReportedOnceTheFormIsResumed() {
+    val owner = ManualLifecycleOwner()
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.STARTED }
+    val form =
+        ActivityFormViewModel(
+            activities,
+            ActivityFormMode.Create(TRIP_ID, day),
+            trip,
+            SavedStateHandle(),
+        )
+    form.updateName("Dinner")
+    form.updateTime(LocalTime.NOON)
+    form.updatePlace(place)
+    compose.setContent {
+      CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+        RoamigoTheme {
+          ActivityFormRoute(
+              activityRepository = activities,
+              placeRepository = places,
+              mode = ActivityFormMode.Create(TRIP_ID, day),
+              trip = trip,
+              onClose = { closed++ },
+              onActivitySaved = { saved += it },
+              viewModelFactory = viewModelFactory { initializer { form } },
+          )
+        }
+      }
+    }
+
+    form.save()
+    compose.waitUntil(5_000) { form.uiState.value.isSaved }
+    compose.waitForIdle()
+    assertTrue(saved.isEmpty())
+
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+    compose.waitUntil(5_000) { saved.isNotEmpty() }
+    compose.runOnUiThread {
+      owner.registry.currentState = Lifecycle.State.STARTED
+      owner.registry.currentState = Lifecycle.State.RESUMED
+    }
+    compose.runOnIdle {
+      val stored = runBlocking { activities.observeActivities(TRIP_ID).first() }.single()
+      assertEquals(listOf(stored.uid), saved)
+    }
+  }
+
+  @Test
   fun anActivityRemovedMeanwhileDisablesSavingAndLeavesWithoutAsking() {
     show(ActivityFormMode.Edit(TRIP_ID, storedActivity()))
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Late ")
@@ -292,5 +344,12 @@ class ActivityFormRouteTest {
 
   private companion object {
     const val HOST = "activity form host"
+  }
+
+  /** Lets a test hold the form below RESUMED, as when the app goes to the background. */
+  private class ManualLifecycleOwner : LifecycleOwner {
+    val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle
+      get() = registry
   }
 }
