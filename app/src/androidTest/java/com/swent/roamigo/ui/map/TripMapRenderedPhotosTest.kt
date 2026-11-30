@@ -111,7 +111,7 @@ class TripMapRenderedPhotosTest {
     showTrip(listOf(group(HERE, photo("here", 1)), group(NEARBY, photo("nearby", 1))))
     // At the trip's zoom the groups are drawn on top of each other.
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
-      exists(photoMarkerTag(HERE)) || exists(photoMarkerTag(NEARBY))
+      exists(photoMarkerTag(HERE)) && exists(photoMarkerTag(NEARBY))
     }
 
     composeRule.runOnIdle { zoomBetween(HERE, NEARBY, 20.0) }
