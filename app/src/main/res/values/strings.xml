@@ -412,7 +412,7 @@
     <!-- In-app notifications -->
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back">Back</string>
-    <string name="notifications_loading">Loading notifications</string>
+    <string name="notifications_loading">Loading notifications…</string>
     <string name="notifications_empty">No notifications yet</string>
     <string name="notifications_load_failed">Could not load notifications</string>
     <string name="notifications_retry">Retry</string>
