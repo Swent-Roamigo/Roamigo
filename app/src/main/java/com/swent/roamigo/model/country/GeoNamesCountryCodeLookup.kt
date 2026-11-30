@@ -6,19 +6,16 @@ import com.swent.roamigo.model.MAX_LATITUDE
 import com.swent.roamigo.model.MAX_LONGITUDE
 import com.swent.roamigo.model.MIN_LATITUDE
 import com.swent.roamigo.model.MIN_LONGITUDE
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
 import com.swent.roamigo.model.destination.DestinationConfigurationException
-import com.swent.roamigo.model.network.await
+import com.swent.roamigo.model.network.HttpStatusException
+import com.swent.roamigo.model.network.getJson
 import com.swent.roamigo.model.validCountryCodeOrNull
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
 
 /** Reverse-geocodes a point with the GeoNames countryCode JSON service. */
 class GeoNamesCountryCodeLookup(
@@ -47,17 +44,10 @@ class GeoNamesCountryCodeLookup(
             .build()
 
     val json =
-        withContext(ioDispatcher) {
-          val request =
-              Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
-
-          client.newCall(request).await().use { response ->
-            if (!response.isSuccessful) {
-              throw IOException("GeoNames HTTP ${response.code}")
-            }
-
-            JSONObject(response.body?.string() ?: throw IOException("Empty GeoNames response"))
-          }
+        try {
+          client.getJson(url, ioDispatcher, missingBodyMessage = "Empty GeoNames response")
+        } catch (error: HttpStatusException) {
+          throw IOException("GeoNames HTTP ${error.code}")
         }
 
     if (json.has("status")) {

@@ -1,19 +1,16 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.model.place
 
 import com.swent.roamigo.BuildConfig
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
-import com.swent.roamigo.model.network.await
+import com.swent.roamigo.model.network.HttpStatusException
+import com.swent.roamigo.model.network.getJson
 import com.swent.roamigo.model.validCountryCodeOrNull
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -144,40 +141,26 @@ class MapboxPlaceRepository(
       url: HttpUrl,
       onSuccessStatus: () -> Unit = {},
   ): JSONObject =
-      withContext(Dispatchers.IO) {
-        val request =
-            Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
-        try {
-          client.newCall(request).await().use { response ->
-            when {
-              response.code == HTTP_UNAUTHORIZED || response.code == HTTP_FORBIDDEN ->
-                  throw PlaceSearchException.InvalidToken()
-              response.code == HTTP_TOO_MANY_REQUESTS -> throw PlaceSearchException.QuotaExceeded()
-              // A request Mapbox cannot use, for example because of its session: start a new
-              // session, or every retry would fail the same way.
-              response.code == HTTP_BAD_REQUEST || response.code == HTTP_UNPROCESSABLE -> {
-                renewSession()
-                throw PlaceSearchException.Unavailable(
-                    "Place search was refused: HTTP ${response.code}"
-                )
-              }
-              !response.isSuccessful ->
-                  throw PlaceSearchException.Unavailable(
-                      "Place search failed: HTTP ${response.code}"
-                  )
-            }
-            onSuccessStatus()
-            JSONObject(response.body?.string() ?: throw IOException("Empty response"))
+      try {
+        client.getJson(url, onSuccessStatus = onSuccessStatus)
+      } catch (error: HttpStatusException) {
+        val code = error.code
+        throw when (code) {
+          HTTP_UNAUTHORIZED,
+          HTTP_FORBIDDEN -> PlaceSearchException.InvalidToken()
+          HTTP_TOO_MANY_REQUESTS -> PlaceSearchException.QuotaExceeded()
+          HTTP_BAD_REQUEST,
+          HTTP_UNPROCESSABLE -> {
+            // A request Mapbox cannot use may have a bad session, so start a new one for the retry.
+            renewSession()
+            PlaceSearchException.Unavailable("Place search was refused: HTTP $code")
           }
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (error: PlaceSearchException) {
-          throw error
-        } catch (error: IOException) {
-          throw PlaceSearchException.Unavailable("Place search is unreachable", error)
-        } catch (error: JSONException) {
-          throw PlaceSearchException.Unavailable("Place search sent an unreadable answer", error)
+          else -> PlaceSearchException.Unavailable("Place search failed: HTTP $code")
         }
+      } catch (error: IOException) {
+        throw PlaceSearchException.Unavailable("Place search is unreachable", error)
+      } catch (error: JSONException) {
+        throw PlaceSearchException.Unavailable("Place search sent an unreadable answer", error)
       }
 
   companion object {
