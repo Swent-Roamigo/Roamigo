@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -21,6 +21,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.trips.components.MainTripCard
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,20 +116,31 @@ class TripWeatherChipTest {
     showNarrow(widthDp = 411, fontScale = 1f) { invited++ }
 
     chip().assertIsDisplayed()
-    rule.onNodeWithTag(C.Tag.trips_invite_button).performClick()
+    val chipBounds = chip().getUnclippedBoundsInRoot()
+    val inviteBounds = invite().getUnclippedBoundsInRoot()
+    // On the same row: the chip starts above the bottom of the button.
+    assertTrue(chipBounds.top < inviteBounds.bottom)
+    invite().performClick()
 
     assertEquals(1, invited)
   }
 
   @Test
-  fun theChipStepsAsideInsteadOfCoveringTheInviteButtonOnANarrowScreenWithALargeFont() {
+  fun theChipMovesBelowTheInviteButtonOnANarrowScreenWithALargeFont() {
     var invited = 0
     showNarrow(widthDp = 320, fontScale = 1.5f) { invited++ }
 
-    // Left out of the layout, so it takes no room and covers nothing.
-    chip().assertIsNotDisplayed()
-    rule.onNodeWithTag(C.Tag.trips_invite_button).performClick()
+    // Still shown, so that people on small screens or with large text get the weather too, on a
+    // second line, at the far end, and without covering the button.
+    chip().assertIsDisplayed()
+    val chipBounds = chip().getUnclippedBoundsInRoot()
+    val inviteBounds = invite().getUnclippedBoundsInRoot()
+    assertTrue(chipBounds.top >= inviteBounds.bottom)
+    assertTrue(chipBounds.right > inviteBounds.right)
+    invite().performClick()
 
     assertEquals(1, invited)
   }
+
+  private fun invite() = rule.onNodeWithTag(C.Tag.trips_invite_button)
 }

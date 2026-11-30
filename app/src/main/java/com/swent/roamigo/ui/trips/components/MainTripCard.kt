@@ -174,7 +174,7 @@ internal fun MainTripCard(
         Spacer(modifier = Modifier.height(12.dp))
 
         CardFooter(
-            weather = weather?.let { chip -> { WeatherChip(chip, Modifier) } },
+            weather = weather?.let { chip -> { WeatherChip(chip) } },
         ) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             MemberAvatars(trip.memberInitials)
@@ -277,9 +277,10 @@ private fun MemberAvatars(initials: List<String>) {
 }
 
 /**
- * The avatars and the invite button, and the weather chip at the far end when there is room for it
- * as well. The chip is decoration, so on a narrow screen or at a large font it is left out instead
- * of covering the invite button.
+ * The avatars and the invite button, and the weather chip at the far end of the same row when there
+ * is room for it. On a narrow screen or at a large font the chip moves to a second line below, at
+ * the far end, so it never covers the invite button and is not lost for the people who use those
+ * settings.
  */
 @Composable
 private fun CardFooter(
@@ -296,18 +297,23 @@ private fun CardFooter(
   ) { measurables, constraints ->
     val loose = constraints.copy(minWidth = 0, minHeight = 0)
     val main = measurables[0].measure(loose)
+    val chip = measurables.getOrNull(1)?.measure(loose)
     val gap = 12.dp.roundToPx()
-    val chipMeasurable = measurables.getOrNull(1)
-    val chip =
-        chipMeasurable
-            ?.takeIf {
-              main.width + gap + it.maxIntrinsicWidth(main.height) <= constraints.maxWidth
-            }
-            ?.measure(loose)
-    val height = maxOf(main.height, chip?.height ?: 0)
+    val beside = chip == null || main.width + gap + chip.width <= constraints.maxWidth
+    val height =
+        when {
+          chip == null -> main.height
+          beside -> maxOf(main.height, chip.height)
+          else -> main.height + gap + chip.height
+        }
     layout(constraints.maxWidth, height) {
-      main.placeRelative(0, (height - main.height) / 2)
-      chip?.placeRelative(constraints.maxWidth - chip.width, (height - chip.height) / 2)
+      if (chip == null || beside) {
+        main.placeRelative(0, (height - main.height) / 2)
+        chip?.placeRelative(constraints.maxWidth - chip.width, (height - chip.height) / 2)
+      } else {
+        main.placeRelative(0, 0)
+        chip.placeRelative(constraints.maxWidth - chip.width, main.height + gap)
+      }
     }
   }
 }
