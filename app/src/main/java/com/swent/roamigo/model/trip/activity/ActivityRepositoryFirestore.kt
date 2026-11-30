@@ -104,6 +104,14 @@ class ActivityRepositoryFirestore(
     }
   }
 
+  override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+    val snapshot = activities(tripId).document(validDocumentId(activityId)).get().await()
+    if (!snapshot.exists()) return null
+    return activityFromFirestore(snapshot.id, tripId, snapshot.requireData()).takeIf {
+      it.activityType == ActivityType.ACCEPTED
+    }
+  }
+
   /**
    * Runs [change] in a transaction and reports every failure as an [ActivityChangeException].
    *

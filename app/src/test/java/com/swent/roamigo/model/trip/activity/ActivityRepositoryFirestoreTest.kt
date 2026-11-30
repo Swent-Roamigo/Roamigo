@@ -868,6 +868,33 @@ class ActivityRepositoryFirestoreTest {
     verify(db, never()).runTransaction(any<Transaction.Function<Any?>>())
   }
 
+  @Test
+  fun getAccepted_readsOneDocumentAndIgnoresMissingActivitiesAndSuggestions() = runTest {
+    `when`(document.get()).thenAnswer { successfulTask(snapshot(stored)) }
+    val accepted = draft.toActivity("activity-1", "trip-1", "bob", Timestamp(1_800_000_000, 0))
+
+    assertNull(repository.getAcceptedActivity("trip-1", "activity-1"))
+    stored = accepted
+    assertEquals(accepted, repository.getAcceptedActivity("trip-1", "activity-1"))
+    stored = accepted.copy(activityType = ActivityType.SUGGESTION, linkedVoteId = "vote")
+    assertNull(repository.getAcceptedActivity("trip-1", "activity-1"))
+
+    verify(activities, never()).addSnapshotListener(any<EventListener<QuerySnapshot>>())
+  }
+
+  @Test
+  fun getAccepted_reportsReadFailuresAndInvalidIds() = runTest {
+    val denied = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
+    val failedRead = failedTask<DocumentSnapshot>(denied)
+    `when`(document.get()).thenReturn(failedRead)
+
+    val failure = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
+    val invalid = runCatching { repository.getAcceptedActivity("trip-1", "a/b") }
+
+    assertSame(denied, failure.exceptionOrNull())
+    assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+  }
+
   private fun snapshot(
       activity: Activity?,
       data: Map<String, Any?>? = activity?.toFirestoreData(),
