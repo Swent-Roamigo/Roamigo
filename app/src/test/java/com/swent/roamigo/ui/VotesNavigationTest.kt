@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -40,6 +41,8 @@ import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.itinerary.ItineraryViewModel
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
@@ -47,6 +50,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(AndroidJUnit4::class)
 class VotesNavigationTest {
@@ -233,13 +237,15 @@ class VotesNavigationTest {
 
     composeRule.onNodeWithText("Plan").performClick()
 
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
     composeRule.onNodeWithText(tripName).assertIsDisplayed()
     composeRule.onNodeWithText("Plan").assertIsSelected()
     composeRule.runOnIdle {
       assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
       assertEquals(tripId, navController.currentBackStackEntry?.arguments?.getString("tripId"))
-      assertEquals(0, repository.activeObservers)
+      // The Votes listener is released; the remaining one counts the Plan's waiting suggestions.
+      assertEquals(listOf(tripId, tripId), repository.observedTrips)
+      assertEquals(1, repository.activeObservers)
     }
 
     composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
@@ -292,19 +298,14 @@ class VotesNavigationTest {
   }
 
   @Test
-  fun membersOpensFromTheHeaderAndFromThePlanAndBackReturnsToTheTrip() {
+  fun membersOpensFromTheHeaderAndBackReturnsToThePlan() {
     openVotes()
 
     composeRule.onNodeWithText("Plan").performClick()
     composeRule.onNodeWithTag(C.Tag.trip_member_avatars).performClick()
     composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick()
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
-
-    composeRule.onNodeWithText("Members").performScrollTo().performClick()
-    composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
-    composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick()
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
   }
 
   @Test
@@ -378,12 +379,15 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Start vote").performClick()
     composeRule.onNodeWithText("Where tomorrow?").assertIsDisplayed()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    releasePlanListener()
     composeRule.runOnIdle {
       assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
       assertEquals(tripId, repository.snapshots.value.getOrThrow().last().tripId)
-      assertEquals(listOf(tripId, tripId), repository.observedTrips)
+      // The Plan tab opened first observes votes for its suggestion count, then the Votes tab
+      // observes the trip again after returning.
+      assertEquals(listOf(tripId, tripId, tripId), repository.observedTrips)
       assertEquals(1, repository.activeObservers)
-      assertEquals(1, repository.maximumObservers)
+      assertEquals(PLAN_AND_VOTES_OBSERVERS, repository.maximumObservers)
     }
     composeRule.onNode(hasText("Vote") and hasAnySibling(hasText("Where tomorrow?"))).performClick()
     dialogText("Park").assertIsDisplayed()
@@ -467,8 +471,10 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Votes").performClick()
     composeRule.onNodeWithText("Other trip vote?").assertIsDisplayed()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    releasePlanListener()
     composeRule.runOnIdle {
-      assertEquals("other", repository.observedTrips.last())
+      // The new trip's Plan and Votes tabs both observed it; only the Votes listener remains.
+      assertEquals(listOf("other", "other"), repository.observedTrips.takeLast(2))
       assertEquals(1, repository.activeObservers)
     }
     assertTripAcrossDetailAndPhotos("other", "Other trip")
@@ -533,10 +539,25 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.vote_question).assertTextEquals("Question", "")
     composeRule.onNodeWithText("Cancel").performClick()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    releasePlanListener()
     composeRule.runOnIdle {
-      assertEquals(listOf(tripId, tripId), repository.observedTrips)
+      // The Plan tab opened first observes votes for its suggestion count, then the Votes tab
+      // observes the trip again after returning.
+      assertEquals(listOf(tripId, tripId, tripId), repository.observedTrips)
       assertEquals(1, repository.activeObservers)
-      assertEquals(1, repository.maximumObservers)
+      assertEquals(PLAN_AND_VOTES_OBSERVERS, repository.maximumObservers)
     }
+  }
+
+  /** Lets the Plan's vote listener reach its stop timeout after the Votes tab replaced it. */
+  private fun releasePlanListener() {
+    shadowOf(Looper.getMainLooper())
+        .idleFor(Duration.ofMillis(ItineraryViewModel.STOP_TIMEOUT_MILLIS + 1))
+    composeRule.waitForIdle()
+  }
+
+  private companion object {
+    /** The Plan's and the Votes tab's listeners overlap only while switching tabs. */
+    const val PLAN_AND_VOTES_OBSERVERS = 2
   }
 }

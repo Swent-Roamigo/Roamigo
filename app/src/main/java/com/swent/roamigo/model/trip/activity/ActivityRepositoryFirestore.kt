@@ -3,9 +3,11 @@ package com.swent.roamigo.model.trip.activity
 
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.Activity
@@ -71,6 +73,95 @@ class ActivityRepositoryFirestore(
       is CreationOutcome.Stored -> outcome.activity.requireCreationMatch(authorId, type)
       is CreationOutcome.InvalidDraft -> throw ActivityCreationException.Validation(outcome.errors)
     }
+  }
+
+  override suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+  ): Activity {
+    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val document = activities(tripId).document(validDocumentId(activityId))
+    // Reading and writing in one transaction makes concurrent edits replace each other whole, and
+    // never recreates an activity another member removed meanwhile.
+    return try {
+      changeInTransaction { transaction ->
+        val existing = transaction.get(document)
+        if (!existing.exists()) throw ActivityChangeException.NotFound()
+        val updated =
+            activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
+        transaction.set(document, updated.toFirestoreData())
+        updated
+      }
+    } catch (denied: ActivityChangeException.PermissionDenied) {
+      // An edit committed after another member removed the activity is checked as a creation,
+      // which the rules deny without a retry. A server read tells it apart from a real denial.
+      throw if (isMissingOnServer(document)) ActivityChangeException.NotFound() else denied
+    }
+  }
+
+  /** Whether the server confirms that [document] does not exist; `false` if it cannot be read. */
+  private suspend fun isMissingOnServer(document: DocumentReference): Boolean =
+      try {
+        !document.get(Source.SERVER).await().exists()
+      } catch (_: FirebaseFirestoreException) {
+        false
+      }
+
+  override suspend fun deleteActivity(tripId: String, activityId: String) {
+    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val document = activities(tripId).document(validDocumentId(activityId))
+    changeInTransaction { transaction ->
+      val existing = transaction.get(document)
+      if (!existing.exists()) return@changeInTransaction
+      val type = activityFromFirestore(existing.id, tripId, existing.requireData()).activityType
+      if (type != ActivityType.ACCEPTED) throw ActivityChangeException.NotAccepted(type)
+      transaction.delete(document)
+    }
+  }
+
+  override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+    val document = activities(tripId).document(validDocumentId(activityId))
+    // A server read, so a cached copy is never shown for editing as if it were current.
+    val snapshot = document.get(Source.SERVER).await()
+    if (!snapshot.exists()) return null
+    // IllegalArgumentException means a bad ID from the caller, so malformed data is reported as a
+    // read failure instead.
+    val activity =
+        try {
+          activityFromFirestore(snapshot.id, tripId, snapshot.requireData())
+        } catch (malformed: IllegalArgumentException) {
+          throw IllegalStateException("Malformed activity ${snapshot.id}", malformed)
+        }
+    return activity.takeIf { it.activityType == ActivityType.ACCEPTED }
+  }
+
+  /**
+   * Runs [change] in a transaction and reports every failure as an [ActivityChangeException].
+   *
+   * A rejection thrown by [change] is returned as the transaction result and rethrown afterwards,
+   * so its type does not depend on how Firestore reports failures thrown from inside a transaction
+   * function.
+   */
+  private suspend fun <T> changeInTransaction(change: (Transaction) -> T): T {
+    val outcome =
+        try {
+          db.runTransaction { transaction ->
+                try {
+                  ChangeOutcome(Result.success(change(transaction)))
+                } catch (rejection: ActivityChangeException) {
+                  ChangeOutcome(Result.failure(rejection))
+                }
+              }
+              .await()
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: FirebaseFirestoreException) {
+          throw error.toActivityChangeException()
+        } catch (error: Exception) {
+          throw ActivityChangeException.Unknown(error)
+        }
+    return outcome.result.getOrThrow()
   }
 
   override suspend fun createSuggestionWithVote(
@@ -212,6 +303,8 @@ class ActivityRepositoryFirestore(
 
 private data class PairCreationOutcome(val result: Result<SuggestionWithVote>)
 
+private data class ChangeOutcome<T>(val result: Result<T>)
+
 private inline fun <T> mapCreationFailures(block: () -> T): T =
     try {
       block()
@@ -238,6 +331,17 @@ private fun FirebaseFirestoreException.toActivityCreationException(): ActivityCr
       FirebaseFirestoreException.Code.UNAVAILABLE,
       FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> ActivityCreationException.Network(this)
       else -> ActivityCreationException.Unknown(this)
+    }
+
+private fun FirebaseFirestoreException.toActivityChangeException(): ActivityChangeException =
+    when (code) {
+      FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+          ActivityChangeException.NotAuthenticated(this)
+      FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+          ActivityChangeException.PermissionDenied(this)
+      FirebaseFirestoreException.Code.UNAVAILABLE,
+      FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> ActivityChangeException.Network(this)
+      else -> ActivityChangeException.Unknown(this)
     }
 
 internal fun ActivityDraft.toActivity(
