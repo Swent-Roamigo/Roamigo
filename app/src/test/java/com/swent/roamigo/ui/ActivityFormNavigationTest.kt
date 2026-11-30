@@ -48,6 +48,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -222,6 +223,27 @@ class ActivityFormNavigationTest {
       val stored = runBlocking { activities.observeActivities(tripId).first() }
       assertEquals(listOf(lunch.copy(name = "Brunch")), stored)
     }
+  }
+
+  @Test
+  fun tappingAnActivityTwiceOpensOneFormThatClosesBackToTheTrip() {
+    val lunch = addLunchToday()
+    openTrip()
+    val tripEntry = composeRule.runOnIdle { navController.currentBackStackEntry }
+    // Hold the transition so the second tap reaches the plan that is already being left.
+    composeRule.mainClock.autoAdvance = false
+    repeat(2) { composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick() }
+    composeRule.mainClock.autoAdvance = true
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.runOnIdle {
+      val forms =
+          navController.currentBackStack.value.count { it.destination.route == Route.EDIT_ACTIVITY }
+      assertEquals(1, forms)
+    }
+
+    composeRule.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle { assertSame(tripEntry, navController.currentBackStackEntry) }
   }
 
   @Test
