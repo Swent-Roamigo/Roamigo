@@ -641,7 +641,7 @@ class ActivityFormViewModelTest {
   @Test
   fun editOfAnActivityRemovedMeanwhileShowsItWasRemoved() = runTest {
     val activity = storedActivity()
-    val repository = FakeActivityRepository()
+    val repository = FlakyActivityRepository()
     val form = editForm(activity, repository)
     form.updateName("Lunch")
     form.save()
@@ -657,7 +657,9 @@ class ActivityFormViewModelTest {
     assertEquals("Lunch", form.uiState.value.fields.name)
     assertFalse(form.uiState.value.isSaving)
     assertEquals(ActivityFormFailure.REMOVED, form.uiState.value.failure)
-    assertTrue(repository.stored().isEmpty())
+    // A second request would fail with the same NotFound, so only the count shows it was skipped.
+    assertEquals(1, repository.updateCalls)
+    assertTrue(repository.delegate.stored().isEmpty())
   }
 
   @Test
@@ -729,7 +731,8 @@ class ActivityFormViewModelTest {
   @Test
   fun invalidEditShowsErrorsAndIsNotSaved() = runTest {
     val activity = storedActivity()
-    val repository = FakeActivityRepository(listOf(activity))
+    // The fake repository validates too, so only the call count shows the form stopped the edit.
+    val repository = FlakyActivityRepository(delegate = FakeActivityRepository(listOf(activity)))
     val form = editForm(activity, repository)
     form.updateName(" ")
     form.save()
@@ -737,7 +740,8 @@ class ActivityFormViewModelTest {
 
     assertEquals(listOf(ActivityFormError.BLANK_NAME), form.uiState.value.errors)
     assertNull(form.consumeResult())
-    assertEquals(listOf(activity), repository.stored())
+    assertEquals(0, repository.updateCalls)
+    assertEquals(listOf(activity), repository.delegate.stored())
   }
 
   @Test
