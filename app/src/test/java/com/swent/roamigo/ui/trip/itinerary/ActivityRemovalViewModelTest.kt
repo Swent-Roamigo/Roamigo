@@ -1,14 +1,17 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.itinerary
 
+import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -124,6 +127,38 @@ class ActivityRemovalViewModelTest {
     assertTrue(removals.uiState.value.hiddenActivityIds("trip-1").isEmpty())
     assertEquals(lunch, removals.consumeFailure())
     assertNull(removals.consumeFailure())
+  }
+
+  @Test
+  fun undoAfterTheWindowChangesNothing() = runTest {
+    addLunch()
+    val removals = ActivityRemovalViewModel(repository)
+    removals.remove(lunch)
+    advanceUntilIdle()
+    val stored = removals.uiState.value
+
+    removals.undo(lunch)
+
+    assertEquals(stored, removals.uiState.value)
+    assertTrue(storedIds().isEmpty())
+  }
+
+  @Test
+  fun cancellingWhileRemovingIsNotReportedAsAFailure() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val slow =
+        object : ActivityRepository by repository {
+          override suspend fun deleteActivity(tripId: String, activityId: String) = gate.await()
+        }
+    val removals = ActivityRemovalViewModel(slow)
+    removals.remove(lunch, undoWindowMillis = 0)
+    runCurrent()
+
+    removals.viewModelScope.cancel()
+    runCurrent()
+
+    assertNull(removals.consumeFailure())
+    assertEquals(listOf(lunch), removals.uiState.value.pending)
   }
 
   @Test
