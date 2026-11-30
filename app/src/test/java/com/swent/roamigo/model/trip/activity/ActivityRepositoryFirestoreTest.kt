@@ -12,6 +12,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
@@ -95,6 +96,7 @@ class ActivityRepositoryFirestoreTest {
       }
     }
     `when`(transaction.get(document)).thenAnswer { snapshot(stored) }
+    `when`(document.get(Source.SERVER)).thenAnswer { successfulTask(snapshot(stored)) }
     doAnswer {
           stagedWrites += it.getArgument<Map<String, Any?>>(1)
           transaction
@@ -613,6 +615,8 @@ class ActivityRepositoryFirestoreTest {
             Code.ABORTED to ActivityCreationException.Unknown::class.java,
         )
 
+    // The activity still exists on the server, so a denied edit is a real denial.
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
     expected.forEach { (code, type) ->
       transactionFailure = FirebaseFirestoreException("failure", code)
 
@@ -817,6 +821,8 @@ class ActivityRepositoryFirestoreTest {
             Code.DEADLINE_EXCEEDED to ActivityChangeException.Network::class.java,
             Code.ABORTED to ActivityChangeException.Unknown::class.java,
         )
+    // The activity still exists on the server, so a denied edit is a real denial.
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
     expected.forEach { (code, type) ->
       transactionFailure = FirebaseFirestoreException("failure", code)
 
@@ -870,7 +876,6 @@ class ActivityRepositoryFirestoreTest {
 
   @Test
   fun getAccepted_readsOneDocumentAndIgnoresMissingActivitiesAndSuggestions() = runTest {
-    `when`(document.get()).thenAnswer { successfulTask(snapshot(stored)) }
     val accepted = draft.toActivity("activity-1", "trip-1", "bob", Timestamp(1_800_000_000, 0))
 
     assertNull(repository.getAcceptedActivity("trip-1", "activity-1"))
@@ -886,13 +891,53 @@ class ActivityRepositoryFirestoreTest {
   fun getAccepted_reportsReadFailuresAndInvalidIds() = runTest {
     val denied = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
     val failedRead = failedTask<DocumentSnapshot>(denied)
-    `when`(document.get()).thenReturn(failedRead)
+    `when`(document.get(Source.SERVER)).thenReturn(failedRead)
 
     val failure = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
     val invalid = runCatching { repository.getAcceptedActivity("trip-1", "a/b") }
 
     assertSame(denied, failure.exceptionOrNull())
     assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+  }
+
+  @Test
+  fun getAccepted_reportsMalformedDataAsAReadFailureNotACallerBug() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
+    `when`(document.get(Source.SERVER)).thenAnswer {
+      successfulTask(snapshot(stored, mapOf("name" to 42)))
+    }
+
+    val error = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
+
+    assertTrue(error.toString(), error.exceptionOrNull() is IllegalStateException)
+    assertTrue(error.exceptionOrNull()?.cause is IllegalArgumentException)
+  }
+
+  @Test
+  fun update_reportsNotFoundWhenTheServerConfirmsARemovalAfterADenial() = runTest {
+    transactionFailure = FirebaseFirestoreException("stale", Code.PERMISSION_DENIED)
+
+    val error = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+
+    assertTrue(error.toString(), error.exceptionOrNull() is ActivityChangeException.NotFound)
+    verify(document).get(Source.SERVER)
+  }
+
+  @Test
+  fun update_keepsTheDenialWhenTheActivityStillExistsOrCannotBeRead() = runTest {
+    val denied = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
+    transactionFailure = denied
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
+
+    val existing = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+    val failedRead = failedTask<DocumentSnapshot>(denied)
+    `when`(document.get(Source.SERVER)).thenReturn(failedRead)
+    val unreadable = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+
+    listOf(existing, unreadable).forEach {
+      assertTrue(it.toString(), it.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+      assertSame(denied, it.exceptionOrNull()?.cause)
+    }
   }
 
   private fun snapshot(
