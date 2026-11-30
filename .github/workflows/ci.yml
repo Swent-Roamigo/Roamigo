@@ -34,6 +34,9 @@ jobs:
       - name: Test milestone wiki script
         run: bash .github/scripts/update-milestone-apk-wiki.test.sh
 
+      - name: Test PR priority script
+        run: node --test .github/scripts/pr-priority.test.mjs
+
       - name: Set up Android build
         uses: ./.github/actions/setup-android-build
         with:

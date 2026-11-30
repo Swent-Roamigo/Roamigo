@@ -100,6 +100,7 @@ Use a commit body when useful to explain what changed and why, not how the imple
 
 - Keep each pull request focused on one task. Aim for roughly 300 lines of production changes; if larger, consider coherent, independently useful steps. Do not omit validation, tests, or necessary integration just to meet a line target; explain justified larger changes.
 - Do not bundle unrelated changes into the same pull request.
+- Link the pull request to its issue in the description with `Closes #123` or, for partial work, `Part of #123`. The `PR priority` check copies the issue's `Priority` from the Scrum board to a `P0`/`P1`/`P2` label so reviewers know what to take first, and fails when no linked issue has a priority. Do not set or guess these labels yourself; if the issue has no priority, ask the team.
 - Use `.github/pull_request_template.md` when creating a pull request, and replace its issue placeholder with a closing reference such as `Closes #123` only when the issue is completed; otherwise use a non-closing reference.
 - Explain what was changed and why. Check the final diff against the description, including changes to model types and any incomplete behavior.
 - Include the relevant tests.
