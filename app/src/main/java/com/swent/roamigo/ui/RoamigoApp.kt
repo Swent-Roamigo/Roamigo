@@ -390,6 +390,10 @@ fun RoamigoApp(
     composable(Route.TRIP_DETAILS) { entry ->
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
+      // A second tap during the transition would stack another form above the first one.
+      val openForm: (String) -> Unit = { route ->
+        if (navController.currentBackStackEntry == entry) navController.navigate(route)
+      }
       TripRoute(
           tripId = tripId,
           fromHistory = fromHistory,
@@ -412,11 +416,9 @@ fun RoamigoApp(
             navController.navigate(Route.vote(tripId, voteId, readOnly))
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
-          onCreateActivity = { trip, day ->
-            navController.navigate(Route.newActivity(tripId, trip, day))
-          },
+          onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
           onEditActivity = { trip, activityId ->
-            navController.navigate(Route.editActivity(tripId, activityId, trip))
+            openForm(Route.editActivity(tripId, activityId, trip))
           },
           onMembersClick = { navController.navigate(Route.members(tripId)) },
           onTripsClick = onTripsClick,
