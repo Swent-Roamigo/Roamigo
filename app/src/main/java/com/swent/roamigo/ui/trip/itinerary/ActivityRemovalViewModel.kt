@@ -43,6 +43,23 @@ data class ActivityRemovalUiState(
   /** The activities of [tripId] the plan must not show. */
   fun hiddenActivityIds(tripId: String): Set<String> =
       (pending + removed).filter { it.tripId == tripId }.mapTo(mutableSetOf()) { it.activityId }
+
+  /**
+   * What the plan of [tripId] tells: a failure first, since its activity just came back, then the
+   * latest removal that can still be undone, or `null` when there is nothing to tell.
+   */
+  fun messageFor(tripId: String): RemovalMessage? =
+      failedRemoval?.takeIf { it.tripId == tripId }?.let { RemovalMessage.Failed(it) }
+          ?: pending.lastOrNull { it.tripId == tripId }?.let { RemovalMessage.Undoable(it) }
+}
+
+/** What the plan tells about a removed activity. */
+sealed interface RemovalMessage {
+  /** The removal of [removal] can still be undone. */
+  data class Undoable(val removal: PendingActivityRemoval) : RemovalMessage
+
+  /** The removal of [removal] could not be stored, so its activity is back in the plan. */
+  data class Failed(val removal: PendingActivityRemoval) : RemovalMessage
 }
 
 /**
