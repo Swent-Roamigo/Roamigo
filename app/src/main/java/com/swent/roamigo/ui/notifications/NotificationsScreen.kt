@@ -84,7 +84,6 @@ internal fun NotificationsScreen(
       containerColor = MaterialTheme.colorScheme.background,
       topBar = { NotificationsHeader(onBack) },
   ) { padding ->
-    if (uiState.loadState == NotificationsLoadState.SESSION_ENDED) return@Scaffold
     LazyColumn(
         modifier =
             Modifier.fillMaxSize()
@@ -126,7 +125,10 @@ internal fun NotificationsScreen(
                 )
               }
             }
-        NotificationsLoadState.SESSION_ENDED -> Unit
+        NotificationsLoadState.SESSION_ENDED -> {
+          // Hide private entries while the route closes the inbox.
+          return@LazyColumn
+        }
       }
       items(uiState.notifications, key = { "notification/${it.uid}" }) { entry ->
         NotificationRow(
