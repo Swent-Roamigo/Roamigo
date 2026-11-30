@@ -27,6 +27,11 @@ import com.swent.roamigo.ui.theme.Spacing
  * Loads the accepted activity [activityId] of [tripId], then shows it in the activity form in Edit
  * mode.
  *
+ * The form needs the stored activity to start: [ActivityFormMode.Edit] fills its fields, keeps an
+ * unchanged start instant and the activity's length from it. So this route reads the activity first
+ * and only then hands it to [ActivityFormRoute], which does everything else, including saving, the
+ * place picker and the discard confirmation.
+ *
  * @param trip the trip shown in the form header.
  * @param onClose called when the user leaves without saving, or when the activity cannot be opened.
  * @param onActivitySaved called once with the ID of the changed activity.
