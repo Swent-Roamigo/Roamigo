@@ -289,6 +289,7 @@ class TripMapCameraTest {
             onOpenVote = { _, _ -> },
             onCreateVote = {},
             onCreateActivity = { _, _ -> },
+            onCreateSuggestion = {},
             onMembersClick = {},
             onTripsClick = {},
             onMapClick = {},

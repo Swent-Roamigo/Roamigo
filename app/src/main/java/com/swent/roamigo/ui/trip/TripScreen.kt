@@ -16,10 +16,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -65,6 +68,7 @@ internal fun TripScreen(
     modifier: Modifier = Modifier,
     onAddClick: (() -> Unit)? = null,
     showEndedBanner: Boolean = false,
+    snackbarHostState: SnackbarHostState? = null,
     content: @Composable () -> Unit,
 ) {
   Column(modifier.fillMaxSize().safeDrawingPadding()) {
@@ -119,7 +123,12 @@ internal fun TripScreen(
         )
       }
     }
-    Box(Modifier.weight(1f)) { content() }
+    Box(Modifier.weight(1f)) {
+      content()
+      if (snackbarHostState != null) {
+        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+      }
+    }
     // Global destinations leave the current trip. A trip belongs to the Trips destination, so that
     // tab stays highlighted inside it.
     AppBottomBar(

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,17 +20,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navDeepLink
+import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
@@ -41,6 +47,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.inviting.InvitationLinks
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -73,6 +80,7 @@ import com.swent.roamigo.ui.trip.inviting.InviteRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
@@ -96,7 +104,8 @@ import kotlinx.coroutines.launch
  *   through a single instance.
  * @param weatherRepository Forecasts the weather of a trip; the trip screen shows no forecast
  *   without one, so tests that do not care about it never reach the network.
- * @param placeRepository Searches places for the activity form; the app-wide instance of
+ * @param suggestionVoteRepository Creates a suggestion and its linked vote atomically.
+ * @param placeRepository Searches places for the creation forms; the app-wide instance of
  *   [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
 @Composable
@@ -105,6 +114,7 @@ fun RoamigoApp(
     friendRepository: FriendRepository,
     tripRepository: TripRepository,
     activityRepository: ActivityRepository,
+    suggestionVoteRepository: SuggestionVoteRepository,
     userRepository: UserRepository,
     navController: NavHostController = rememberNavController(),
     authRepository: AuthRepository = remember { AuthRepositoryFirebase() },
@@ -257,11 +267,7 @@ fun RoamigoApp(
       val tripId = entry.tripId()
       val trip = remember(entry) { entry.activityFormTrip() }
       val day = remember(entry) { entry.activityFormDay() }
-      val places =
-          placeRepository
-              ?: remember(context) {
-                (context.applicationContext as RoamigoApplication).placeRepository
-              }
+      val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) {
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
@@ -272,6 +278,33 @@ fun RoamigoApp(
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
+        )
+      }
+    }
+    composable(Route.NEW_SUGGESTION) { entry ->
+      val trip = remember(entry) { entry.activityFormTrip() }
+      val places = rememberPlaceRepository(placeRepository)
+      SignedIn(authRepository, navController) {
+        val leave = dropUnlessResumed {
+          if (navController.currentBackStackEntry == entry) navController.popBackStack()
+        }
+        SuggestionFormRoute(
+            repository = suggestionVoteRepository,
+            placeRepository = places,
+            tripId = entry.tripId(),
+            trip = trip,
+            onClose = leave,
+            onSaved = {
+              val origin = navController.previousBackStackEntry
+              if (
+                  navController.currentBackStackEntry == entry &&
+                      navController.popBackStack() &&
+                      origin?.destination?.route == Route.TRIP_DETAILS &&
+                      origin.tripId() == entry.tripId()
+              ) {
+                origin.savedStateHandle[SUGGESTION_ADDED] = true
+              }
+            },
         )
       }
     }
@@ -398,6 +431,12 @@ fun RoamigoApp(
           onCreateActivity = { trip, day ->
             navController.navigate(Route.newActivity(tripId, trip, day))
           },
+          onCreateSuggestion = { trip ->
+            if (navController.currentBackStackEntry == entry) {
+              navController.navigate(Route.newSuggestion(tripId, trip)) { launchSingleTop = true }
+            }
+          },
+          snackbarHostState = rememberSuggestionSnackbar(entry),
           onMembersClick = { navController.navigate(Route.members(tripId)) },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
@@ -527,6 +566,34 @@ fun RoamigoApp(
         onDismiss = { joinCodeOpen = false },
     )
   }
+}
+
+private const val SUGGESTION_ADDED = "suggestion_added"
+
+@Composable
+private fun rememberSuggestionSnackbar(entry: NavBackStackEntry): SnackbarHostState {
+  val host = remember(entry) { SnackbarHostState() }
+  val message = stringResource(R.string.suggestion_added)
+  LaunchedEffect(entry, message) {
+    entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      val results = entry.savedStateHandle
+      results.getStateFlow(SUGGESTION_ADDED, false).collect { added ->
+        if (added) {
+          results[SUGGESTION_ADDED] = false
+          host.showSnackbar(message)
+        }
+      }
+    }
+  }
+  return host
+}
+
+/** Resolves the shared place search session unless a caller injects its own repository. */
+@Composable
+private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository {
+  val context = LocalContext.current
+  return injected
+      ?: remember(context) { (context.applicationContext as RoamigoApplication).placeRepository }
 }
 
 /**

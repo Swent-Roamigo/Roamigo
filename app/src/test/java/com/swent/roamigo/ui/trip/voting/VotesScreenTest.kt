@@ -272,7 +272,7 @@ class VotesScreenTest {
     composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
     composeRule
         .onNodeWithText(
-            "Can't agree on lunch or a day trip? Start a vote. Everyone picks, and the winner joins the plan."
+            "Can’t agree on lunch or a day trip? Start a vote so everyone can weigh in."
         )
         .assertIsDisplayed()
     composeRule.onNodeWithText("Start a vote").performClick()
@@ -291,9 +291,7 @@ class VotesScreenTest {
     )
     composeRule.onNodeWithText("How the group decides").assertIsDisplayed()
     composeRule
-        .onNodeWithText(
-            "1 Someone suggests a place · 2 Everyone votes · 3 The winner joins the plan"
-        )
+        .onNodeWithText("1 Someone starts a vote · 2 Everyone votes · 3 The group sees the result")
         .assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.votes_hint_dismiss).performClick()
     composeRule.runOnIdle { assertEquals(1, dismissals) }

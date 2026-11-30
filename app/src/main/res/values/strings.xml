@@ -421,10 +421,10 @@
     <string name="votes_unresolved">Unresolved</string>
     <string name="votes_loading">Loading votes…</string>
     <string name="votes_empty_title">No votes yet</string>
-    <string name="votes_empty_description">Can\'t agree on lunch or a day trip? Start a vote. Everyone picks, and the winner joins the plan.</string>
+    <string name="votes_empty_description">Can’t agree on lunch or a day trip? Start a vote so everyone can weigh in.</string>
     <string name="votes_empty_start">Start a vote</string>
     <string name="votes_hint_title">How the group decides</string>
-    <string name="votes_hint_steps">1 Someone suggests a place · 2 Everyone votes · 3 The winner joins the plan</string>
+    <string name="votes_hint_steps">1 Someone starts a vote · 2 Everyone votes · 3 The group sees the result</string>
     <string name="votes_hint_got_it">Got it</string>
     <string name="votes_load_error">Unable to load votes. Please try again.</string>
     <string name="votes_sync_error">Unable to update votes. Showing the last available votes.</string>
@@ -667,6 +667,33 @@
     <string name="place_picker_confirm">Confirm location</string>
     <string name="place_picker_confirm_named">Confirm %1$s</string>
     <string name="place_picker_attribution">© Mapbox and its suppliers · Terms and attribution</string>
+
+    <!-- Suggestion form -->
+    <string name="suggestion_subtitle">The group can vote on your suggestion</string>
+    <string name="suggestion_name">Name (required)</string>
+    <string name="suggestion_name_hint">What place are you suggesting?</string>
+    <string name="suggestion_place">Place (required)</string>
+    <string name="suggestion_date">Proposed date (optional)</string>
+    <string name="suggestion_time">Proposed time (optional)</string>
+    <string name="suggestion_description">Description (optional)</string>
+    <string name="suggestion_date_hint">Choose a date</string>
+    <string name="suggestion_clear_date">Remove proposed date</string>
+    <string name="suggestion_schedule_hint">You can suggest a place without deciding when to visit. A proposed date and time are for discussion only.</string>
+    <string name="suggestion_missing_name">Enter a name for the suggestion.</string>
+    <string name="suggestion_missing_place">Choose a place for the suggestion.</string>
+    <string name="suggestion_missing_date">Choose a proposed date to go with the time.</string>
+    <string name="suggestion_missing_time">Choose a proposed time to go with the date.</string>
+    <string name="suggestion_sign_in">Sign in again to submit a suggestion.</string>
+    <string name="suggestion_permission">You cannot add suggestions to this trip.</string>
+    <string name="suggestion_conflict">Could not verify this suggestion and its vote. Close the form to return to the trip.</string>
+    <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
+    <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
+    <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
+    <string name="suggestion_discard">Leave this form and discard your unsaved changes?</string>
+    <string name="suggestion_added">Suggestion added</string>
+    <string name="suggestion_submit">Submit suggestion</string>
+    <string name="suggestion_saving">Submitting suggestion…</string>
+    <string name="suggestion_retry">Retry submission</string>
 
     <!-- Activity form -->
     <string name="activity_form_title_new">New activity</string>

@@ -51,6 +51,9 @@ enum class ActivityFormField {
   /** The activity name. */
   NAME,
 
+  /** The proposed day. */
+  DATE,
+
   /** The start time. */
   TIME,
 
@@ -85,6 +88,9 @@ enum class ActivityFormError(val field: ActivityFormField, @StringRes val messag
 
   /** The picked place has no usable name or coordinates. */
   INVALID_PLACE(ActivityFormField.PLACE, R.string.activity_form_error_place_invalid),
+
+  /** A proposed time needs a date. */
+  MISSING_DATE(ActivityFormField.DATE, R.string.suggestion_missing_date),
 
   /** No start time was chosen, which every itinerary activity needs. */
   MISSING_TIME(ActivityFormField.TIME, R.string.activity_form_error_time_missing),

@@ -252,7 +252,7 @@ private fun SavedStateHandle.restoreFields(): ActivityFormFields? {
 
 // A draft always has a location, so a missing place is validated as an empty one and reported as
 // MISSING_PLACE. This keeps every rule in ActivityDraft.validate.
-private val NO_PLACE = TripLocation(Double.NaN, Double.NaN, "")
+internal val NO_PLACE = TripLocation(Double.NaN, Double.NaN, "")
 
 /**
  * Converts the entered values into a draft, or returns `null` without a place.
@@ -317,7 +317,7 @@ private fun Activity.toFields(zone: ZoneId, fallbackDate: LocalDate): ActivityFo
   )
 }
 
-private fun List<ActivityDraftError>.toFormErrors(placeChosen: Boolean): List<ActivityFormError> =
+internal fun List<ActivityDraftError>.toFormErrors(placeChosen: Boolean): List<ActivityFormError> =
     map {
       when (it) {
         ActivityDraftError.BlankName -> ActivityFormError.BLANK_NAME

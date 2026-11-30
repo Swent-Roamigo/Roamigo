@@ -29,10 +29,15 @@ internal fun ComposeTestRule.pickNoon() {
  */
 internal fun ComposeTestRule.pickPlace(candidate: PlaceCandidate) {
   onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
-  onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("time out")
+  selectPlaceInPicker(candidate)
+  waitForTag(ActivityFormTestTags.SCREEN)
+}
+
+/** Confirms a fixture result in an already open picker. */
+internal fun ComposeTestRule.selectPlaceInPicker(candidate: PlaceCandidate) {
+  onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput(candidate.name)
   waitForTag(PlacePickerTestTags.candidate(candidate.id))
   onNodeWithTag(PlacePickerTestTags.candidate(candidate.id)).performClick()
   waitForTag(PlacePickerTestTags.SELECTED)
   onNodeWithTag(PlacePickerTestTags.CONFIRM).performClick()
-  waitForTag(ActivityFormTestTags.SCREEN)
 }

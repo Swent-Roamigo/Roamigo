@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.activity
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +88,7 @@ private const val SUBTITLE_MAX_LINES = 2
 private const val DESCRIPTION_MIN_LINES = 3
 
 /** Date skeleton for a day, such as "Tue, Oct 13", ordered for the user's locale. */
-private const val DAY_SKELETON = "EEEdMMM"
+internal const val DAY_SKELETON = "EEEdMMM"
 
 /** Renders the activity form from [state] and forwards every change and action. */
 @Composable
@@ -135,7 +136,7 @@ fun ActivityFormScreen(
           placeholder = stringResource(R.string.activity_form_name_placeholder),
           value = fields.name,
           onValueChange = onNameChange,
-          error = state.errorFor(ActivityFormField.NAME),
+          error = state.errorFor(ActivityFormField.NAME)?.message,
           enabled = enabled,
           tag = ActivityFormTestTags.NAME,
       )
@@ -166,7 +167,7 @@ fun ActivityFormScreen(
           onClick = { pickingTime = true },
           enabled = enabled,
           tag = ActivityFormTestTags.TIME,
-          error = state.errorFor(ActivityFormField.TIME),
+          error = state.errorFor(ActivityFormField.TIME)?.message,
           trailing =
               if (fields.time == null) null
               else {
@@ -189,14 +190,14 @@ fun ActivityFormScreen(
           onClick = onPlaceClick,
           enabled = enabled,
           tag = ActivityFormTestTags.PLACE,
-          error = state.errorFor(ActivityFormField.PLACE),
+          error = state.errorFor(ActivityFormField.PLACE)?.message,
       )
       FormTextField(
           label = stringResource(R.string.activity_form_description),
           placeholder = stringResource(R.string.activity_form_description_placeholder),
           value = fields.description,
           onValueChange = onDescriptionChange,
-          error = state.errorFor(ActivityFormField.DESCRIPTION),
+          error = state.errorFor(ActivityFormField.DESCRIPTION)?.message,
           enabled = enabled,
           tag = ActivityFormTestTags.DESCRIPTION,
           singleLine = false,
@@ -286,12 +287,12 @@ private fun Header(state: ActivityFormUiState, day: String, onClose: () -> Unit)
 }
 
 @Composable
-private fun FormTextField(
+internal fun FormTextField(
     label: String,
     placeholder: String,
     value: String,
     onValueChange: (String) -> Unit,
-    error: ActivityFormError?,
+    @StringRes error: Int?,
     enabled: Boolean,
     tag: String,
     singleLine: Boolean = true,
@@ -314,7 +315,7 @@ private fun FormTextField(
 }
 
 @Composable
-private fun PickerField(
+internal fun PickerField(
     label: String,
     value: String,
     icon: ImageVector,
@@ -322,7 +323,7 @@ private fun PickerField(
     enabled: Boolean,
     tag: String,
     isPlaceholder: Boolean = false,
-    error: ActivityFormError? = null,
+    @StringRes error: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -361,7 +362,7 @@ private fun PickerField(
 @Composable
 private fun LabeledField(
     label: String,
-    error: ActivityFormError?,
+    @StringRes error: Int?,
     announceLabel: Boolean = false,
     field: @Composable () -> Unit,
 ) {
@@ -373,12 +374,12 @@ private fun LabeledField(
         modifier = if (announceLabel) Modifier else Modifier.clearAndSetSemantics {},
     )
     field()
-    error?.let { ErrorText(stringResource(it.message)) }
+    error?.let { ErrorText(stringResource(it)) }
   }
 }
 
 @Composable
-private fun OutsideTripWarning(text: String) {
+internal fun OutsideTripWarning(text: String) {
   Row(
       Modifier.fillMaxWidth().testTag(ActivityFormTestTags.OUTSIDE_TRIP).semantics(
           mergeDescendants = true
@@ -398,7 +399,7 @@ private fun OutsideTripWarning(text: String) {
 }
 
 @Composable
-private fun ErrorText(text: String, modifier: Modifier = Modifier) {
+internal fun ErrorText(text: String, modifier: Modifier = Modifier) {
   Text(
       text,
       color = MaterialTheme.colorScheme.error,

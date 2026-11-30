@@ -6,6 +6,7 @@ package com.swent.roamigo.ui.trip
 import android.content.Context
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -34,7 +35,6 @@ import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
-import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.map.LocationViewModel
 import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
@@ -78,16 +78,17 @@ internal fun TripRoute(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    onCreateSuggestion: (ActivityFormTrip) -> Unit,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
     mutableStateOf(if (openMap) TripSection.Map else TripSection.Detail)
   }
-  val notImplemented = rememberNotImplementedAction()
   var showAdd by rememberSaveable { mutableStateOf(false) }
   val userId = authRepository.getCurrentUser()?.uid
   if (userId == null) {
@@ -160,11 +161,13 @@ internal fun TripRoute(
   val openActivityForm: (LocalDate?) -> Unit = { day ->
     header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate), day) }
   }
-  if (showAdd) {
+  if (showAdd && !readOnly && header != null) {
     AddToTripSheet(
         onDismiss = { showAdd = false },
         onActivity = { openActivityForm(null) },
-        onSuggestion = notImplemented,
+        onSuggestion = {
+          onCreateSuggestion(ActivityFormTrip(header.name, header.startDate, header.endDate))
+        },
         onVote = onCreateVote,
     )
   }
@@ -182,6 +185,7 @@ internal fun TripRoute(
       onMembersClick = onMembersClick,
       onAddClick = if (readOnly) null else ({ showAdd = true }),
       showEndedBanner = readOnly && loaded?.trip != null,
+      snackbarHostState = snackbarHostState,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
       onFriendsClick = onFriendsClick,
