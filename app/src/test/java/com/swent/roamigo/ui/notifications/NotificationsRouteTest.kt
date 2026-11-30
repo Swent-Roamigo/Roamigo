@@ -31,11 +31,11 @@ class NotificationsRouteTest {
     val auth = FakeAuthRepository(user, initiallySignedIn = true)
     val entry =
         Notification(
-            "vote",
-            user.uid,
-            NotificationEvent.TripVoteCreated("trip", "vote"),
-            Instant.EPOCH,
-            false,
+            uid = "vote",
+            recipientUserId = user.uid,
+            event = NotificationEvent.TripVoteCreated(tripId = "trip", voteId = "vote"),
+            createdAt = Instant.EPOCH,
+            isRead = false,
         )
     val entries = MutableStateFlow(listOf(entry))
     val repository =
