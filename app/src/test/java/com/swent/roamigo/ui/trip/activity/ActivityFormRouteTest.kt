@@ -41,6 +41,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,11 +65,12 @@ class ActivityFormRouteTest {
       mode: ActivityFormMode = ActivityFormMode.Create(TRIP_ID, day),
       modifier: Modifier = Modifier,
       viewModelFactory: ViewModelProvider.Factory? = null,
+      repository: ActivityRepository = activities,
   ) {
     compose.setContent {
       RoamigoTheme {
         ActivityFormRoute(
-            activityRepository = activities,
+            activityRepository = repository,
             placeRepository = places,
             mode = mode,
             trip = trip,
@@ -164,8 +166,10 @@ class ActivityFormRouteTest {
   }
 
   @Test
-  fun editModeNeverPretendsToSaveOrDelete() {
-    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()))
+  fun editModeSavesTheChangesButDoesNotPretendToDelete() {
+    val activity = storedActivity()
+    val stored = FakeActivityRepository(listOf(activity))
+    show(ActivityFormMode.Edit(TRIP_ID, activity), repository = stored)
     compose
         .onNodeWithTag(ActivityFormTestTags.DELETE)
         .assert(SemanticsMatcher.expectValue(NotImplemented, true))
@@ -175,10 +179,14 @@ class ActivityFormRouteTest {
 
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Late ")
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+    compose.waitUntil { saved.isNotEmpty() }
     compose.runOnIdle {
-      assertEquals("Not implemented yet", ShadowToast.getTextOfLatestToast())
-      assertTrue(saved.isEmpty())
-      assertTrue(runBlocking { activities.observeActivities(TRIP_ID).first() }.isEmpty())
+      assertNull(ShadowToast.getTextOfLatestToast())
+      assertEquals(listOf(activity.uid), saved)
+      assertEquals(
+          listOf(activity.copy(name = "Late ${activity.name}")),
+          runBlocking { stored.observeActivities(TRIP_ID).first() },
+      )
     }
   }
 
