@@ -621,9 +621,9 @@ class ActivityFormViewModelTest {
   }
 
   @Test
-  fun validEditIsStoredAndReportedOnce() = runTest {
+  fun validEditIsStoredOnceDespiteADoubleTapAndReportedOnce() = runTest {
     val activity = storedActivity()
-    val repository = FakeActivityRepository(listOf(activity))
+    val repository = FlakyActivityRepository(delegate = FakeActivityRepository(listOf(activity)))
     val form = editForm(activity, repository)
     form.updateName("Lunch")
     form.save()
@@ -631,9 +631,10 @@ class ActivityFormViewModelTest {
     assertTrue(form.uiState.value.isSaving)
     advanceUntilIdle()
 
+    assertEquals(1, repository.updateCalls)
     assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
     assertNull(form.consumeResult())
-    assertEquals(listOf(activity.copy(name = "Lunch")), repository.stored())
+    assertEquals(listOf(activity.copy(name = "Lunch")), repository.delegate.stored())
     assertTrue(form.uiState.value.isSaved)
   }
 
@@ -663,18 +664,7 @@ class ActivityFormViewModelTest {
   fun failedEditCanBeRetried() = runTest {
     val activity = storedActivity()
     val delegate = FakeActivityRepository(listOf(activity))
-    var failures = 1
-    val repository =
-        object : ActivityRepository by delegate {
-          override suspend fun updateActivity(
-              tripId: String,
-              activityId: String,
-              draft: ActivityDraft,
-          ): Activity {
-            if (failures-- > 0) throw ActivityChangeException.Network()
-            return delegate.updateActivity(tripId, activityId, draft)
-          }
-        }
+    val repository = FlakyActivityRepository(delegate = delegate, updateFailures = 1)
     val form = editForm(activity, repository)
     form.updateName("Lunch")
     form.save()
@@ -693,14 +683,13 @@ class ActivityFormViewModelTest {
   fun editRejectedByTheRepositoryShowsItsErrors() = runTest {
     val activity = storedActivity()
     val repository =
-        object : ActivityRepository by FakeActivityRepository(listOf(activity)) {
-          override suspend fun updateActivity(
-              tripId: String,
-              activityId: String,
-              draft: ActivityDraft,
-          ): Activity =
-              throw ActivityChangeException.Validation(listOf(ActivityDraftError.NameTooLong))
-        }
+        FlakyActivityRepository(
+            delegate = FakeActivityRepository(listOf(activity)),
+            updateFailures = 1,
+            updateError = {
+              ActivityChangeException.Validation(listOf(ActivityDraftError.NameTooLong))
+            },
+        )
     val form = editForm(activity, repository)
     form.save()
     advanceUntilIdle()
@@ -724,6 +713,17 @@ class ActivityFormViewModelTest {
     advanceUntilIdle()
 
     assertEquals(ActivityFormFailure.PERMISSION_DENIED, form.uiState.value.failure)
+  }
+
+  @Test
+  fun editAfterSigningOutAsksToSignInAgain() = runTest {
+    val activity = storedActivity()
+    val form = editForm(activity, FakeActivityRepository(listOf(activity), currentUserId = null))
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(ActivityFormFailure.NOT_SIGNED_IN, form.uiState.value.failure)
+    assertTrue(form.uiState.value.canSave)
   }
 
   @Test
@@ -839,14 +839,32 @@ class ActivityFormViewModelTest {
 /**
  * Fails its first [failures] creations with a network error and records every requested ID. With
  * [commitBeforeFailing], a failing call still stores the activity, like a lost server response.
+ * Updates are counted in [updateCalls], and the first [updateFailures] ones throw [updateError].
  */
 private class FlakyActivityRepository(
-    private var failures: Int,
+    private var failures: Int = 0,
     private val commitBeforeFailing: Boolean = false,
     private val gate: CompletableDeferred<Unit>? = null,
     val delegate: FakeActivityRepository = FakeActivityRepository(),
+    private var updateFailures: Int = 0,
+    private val updateError: () -> Exception = { ActivityChangeException.Network() },
 ) : ActivityRepository by delegate {
   val requestedIds = mutableListOf<String>()
+  var updateCalls = 0
+
+  override suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+  ): Activity {
+    updateCalls++
+    gate?.await()
+    if (updateFailures > 0) {
+      updateFailures--
+      throw updateError()
+    }
+    return delegate.updateActivity(tripId, activityId, draft)
+  }
 
   override suspend fun createActivity(
       tripId: String,
