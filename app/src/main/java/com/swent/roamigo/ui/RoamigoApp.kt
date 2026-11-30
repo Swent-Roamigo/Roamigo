@@ -260,11 +260,7 @@ fun RoamigoApp(
       val tripId = entry.tripId()
       val trip = remember(entry) { entry.activityFormTrip() }
       val day = remember(entry) { entry.activityFormDay() }
-      val places =
-          placeRepository
-              ?: remember(context) {
-                (context.applicationContext as RoamigoApplication).placeRepository
-              }
+      val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) {
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
@@ -282,11 +278,7 @@ fun RoamigoApp(
       val tripId = entry.tripId()
       val activityId = entry.activityId()
       val trip = remember(entry) { entry.activityFormTrip() }
-      val places =
-          placeRepository
-              ?: remember(context) {
-                (context.applicationContext as RoamigoApplication).placeRepository
-              }
+      val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) {
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
@@ -561,6 +553,14 @@ fun RoamigoApp(
  * Shows [content] for the signed-in user, or sends the user to authentication when the session is
  * gone, so routes that need an account do not each repeat the check.
  */
+/** Returns [injected], or the app-wide place repository when none was injected. */
+@Composable
+private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository {
+  val context = LocalContext.current
+  return injected
+      ?: remember(context) { (context.applicationContext as RoamigoApplication).placeRepository }
+}
+
 @Composable
 private fun SignedIn(
     authRepository: AuthRepository,
