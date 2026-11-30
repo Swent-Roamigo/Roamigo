@@ -345,7 +345,7 @@ private fun ActivityRow(
     timeWidth: Dp,
     onClick: (() -> Unit)?,
 ) {
-  val editLabel = stringResource(R.string.itinerary_edit_activity)
+  val editLabel = stringResource(R.string.activity_edit)
   Surface(
       modifier =
           Modifier.fillMaxWidth()

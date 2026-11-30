@@ -670,7 +670,8 @@
 
     <!-- Activity form -->
     <string name="activity_form_title_new">New activity</string>
-    <string name="activity_form_title_edit">Edit activity</string>
+    <!-- Both the form title and the plan row action that opens it. -->
+    <string name="activity_edit">Edit activity</string>
     <string name="activity_form_subtitle">%1$s · %2$s</string>
     <string name="activity_form_close">Close</string>
     <string name="activity_form_name">Activity</string>
@@ -712,7 +713,6 @@
     <string name="activity_edit_load_failed">We couldn\'t open this activity. Check your connection and try again.</string>
     <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
     <string name="activity_edit_back">Back to the plan</string>
-    <string name="itinerary_edit_activity">Edit activity</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
