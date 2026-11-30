@@ -1,0 +1,47 @@
+# AI assistance was used for implementation support.
+name: PR priority
+
+on:
+  pull_request:
+    # synchronize keeps the required check present on every new head commit.
+    types: [opened, edited, reopened, synchronize]
+  # Board changes trigger no workflow, so labels are resynced hourly or on demand.
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-priority-${{ github.event.pull_request.number || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  priority:
+    name: Priority label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create project-scoped GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.ROAMIGO_PROJECT_APP_ID }}
+          private-key: ${{ secrets.ROAMIGO_PROJECT_APP_PRIVATE_KEY }}
+          owner: Swent-Roamigo
+          repositories: Roamigo
+          permission-issues: read
+          permission-organization-projects: read
+
+      - name: Check out workflow code
+        uses: actions/checkout@v7
+
+      - name: Copy the linked issue priority to the pull request
+        env:
+          PROJECT_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/sync-pr-priority.mjs
