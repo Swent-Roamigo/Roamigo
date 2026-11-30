@@ -33,11 +33,11 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -109,17 +109,20 @@ class TripsViewModel(
             )
         val (state, location, days) = loadTripsState(now)
         hasLoadedTrips = true
+        val key = weatherKeyOf(state.mainTrip?.id, location, days, now)
+        val photoKey = photoKeyOf(state, location)
+        val previousPhoto = cachedPhoto?.takeIf { it.first == photoKey }?.second
+        if (previousPhoto == null) cachedPhoto = null
+        // The chip of another trip, day or place must not stay on the new card meanwhile.
+        _uiState.value =
+            state.copy(
+                mainTripPhoto = previousPhoto,
+                mainTripWeather = state.mainTripWeather?.takeIf { key == weatherKey },
+            )
+        // Each lookup applies its own result, so whichever is ready first shows first.
         coroutineScope {
-          // The forecast is fetched while the photo is looked up, and shown once the photo step has
-          // published its state, which would otherwise overwrite it.
-          val key = weatherKeyOf(state.mainTrip?.id, location, days, now)
-          val chip = async { lookUpWeather(key, location, days, now.toLocalDate()) }
-          // The chip of another trip, day or place must not stay on the new card meanwhile.
-          loadFeaturedPhoto(
-              state.copy(mainTripWeather = state.mainTripWeather?.takeIf { key == weatherKey }),
-              location,
-          )
-          applyWeather(chip.await(), key)
+          launch { applyWeather(lookUpWeather(key, days, now.toLocalDate()), key) }
+          launch { loadFeaturedPhoto(photoKey, previousPhoto) }
         }
       } catch (exception: CancellationException) {
         throw exception
@@ -184,18 +187,16 @@ class TripsViewModel(
    */
   private suspend fun lookUpWeather(
       key: WeatherKey?,
-      location: TripLocation?,
       days: ClosedRange<LocalDate>?,
       today: LocalDate,
   ): ChipResult {
-    if (key == null || weatherRepository == null || location == null || days == null) {
-      return ChipResult.Clear
-    }
+    val repository = weatherRepository ?: return ChipResult.Clear
+    if (key == null || days == null) return ChipResult.Clear
     return try {
       val forecast =
-          weatherRepository.forecast(
-              location.latitude,
-              location.longitude,
+          repository.forecast(
+              key.location.latitude,
+              key.location.longitude,
               days.start,
               days.endInclusive,
           )
@@ -232,15 +233,15 @@ class TripsViewModel(
           ChipResult.Clear -> null
         }
     if (chip == null) weatherKey = null
-    _uiState.value = _uiState.value.copy(mainTripWeather = chip)
+    _uiState.update { it.copy(mainTripWeather = chip) }
   }
 
-  private suspend fun loadFeaturedPhoto(state: TripsUiState, location: TripLocation?) {
+  private fun photoKeyOf(state: TripsUiState, location: TripLocation?): PhotoKey? {
     val tripId = state.mainTrip?.id
-    val key = if (tripId != null && location != null) PhotoKey(tripId, location) else null
-    val previousPhoto = cachedPhoto?.takeIf { it.first == key }?.second
-    if (previousPhoto == null) cachedPhoto = null
-    _uiState.value = state.copy(mainTripPhoto = previousPhoto)
+    return if (tripId != null && location != null) PhotoKey(tripId, location) else null
+  }
+
+  private suspend fun loadFeaturedPhoto(key: PhotoKey?, previousPhoto: DestinationPhoto?) {
     if (key == null || previousPhoto != null || destinationRepository == null) return
 
     try {
@@ -260,11 +261,9 @@ class TripsViewModel(
               }
       val photo = destination?.let { destinationRepository.findPhoto(it) }
       if (photo != null) cachedPhoto = key to photo
-      _uiState.value =
-          _uiState.value.copy(
-              mainTripPhoto = photo,
-              mainTripPhotoAttempt = _uiState.value.mainTripPhotoAttempt + 1,
-          )
+      _uiState.update {
+        it.copy(mainTripPhoto = photo, mainTripPhotoAttempt = it.mainTripPhotoAttempt + 1)
+      }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {

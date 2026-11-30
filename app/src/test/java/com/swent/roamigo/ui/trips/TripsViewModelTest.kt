@@ -532,6 +532,90 @@ class TripsViewModelTest {
   }
 
   @Test
+  fun theChipShowsAsSoonAsTheForecastIsBackWithoutWaitingForThePhoto() = runTest {
+    val destinations =
+        object : DestinationRepository {
+          override suspend fun searchDestinations(query: String): List<Destination> =
+              CompletableDeferred<List<Destination>>().await()
+
+          override suspend fun findPhoto(destination: Destination): DestinationPhoto? = null
+        }
+    val vm =
+        chipViewModel(
+            "2026-10-12T00:00:00Z",
+            "2026-10-19T00:00:00Z",
+            weatherFake(listOf(forecastDay("2026-10-12"))),
+            destinations = destinations,
+        )
+
+    runCurrent()
+
+    // The photo lookup is still waiting for the network; the trip and the chip are already there.
+    assertEquals("lisbon", vm.uiState.value.mainTrip?.id)
+    assertEquals(16, vm.uiState.value.mainTripWeather?.highCelsius)
+    assertNull(vm.uiState.value.mainTripPhoto)
+  }
+
+  @Test
+  fun thePhotoShowsAsSoonAsItIsFoundWithoutWaitingForTheForecast() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val photo =
+        DestinationPhoto("https://example.com/p.jpg", "Author", "https://example.com", "CC0", null)
+    val city =
+        Destination("c", DestinationKind.CITY, "Lisbon", "Portugal", "PT", 38.7223, -9.1393, 1)
+    val destinations =
+        object : DestinationRepository {
+          override suspend fun searchDestinations(query: String) = listOf(city)
+
+          override suspend fun findPhoto(destination: Destination) = photo
+        }
+    val weather =
+        object : com.swent.roamigo.model.weather.WeatherRepository {
+          override suspend fun forecast(
+              latitude: Double,
+              longitude: Double,
+              from: LocalDate,
+              to: LocalDate,
+          ): com.swent.roamigo.model.weather.Forecast {
+            gate.await()
+            return com.swent.roamigo.model.weather.Forecast(
+                listOf(forecastDay("2026-10-12")),
+                Instant.parse("2026-10-08T10:00:00Z"),
+            )
+          }
+        }
+    val vm =
+        TripsViewModel(
+            FakeTripRepository(
+                trips =
+                    listOf(
+                        trip(
+                            "lisbon",
+                            "Lisbon",
+                            "2026-10-12T00:00:00Z",
+                            "2026-10-19T00:00:00Z",
+                            TripStatus.PLANNED,
+                        )
+                    )
+            ),
+            FakeUserRepository(currentUser = alex),
+            Clock.fixed(Instant.parse("2026-10-08T10:00:00Z"), ZoneOffset.UTC),
+            destinations,
+            weatherRepository = weather,
+        )
+
+    runCurrent()
+    assertEquals(photo, vm.uiState.value.mainTripPhoto)
+    assertNull(vm.uiState.value.mainTripWeather)
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    // Each lookup applied only its own result, so the later one did not undo the earlier.
+    assertEquals(photo, vm.uiState.value.mainTripPhoto)
+    assertEquals(16, vm.uiState.value.mainTripWeather?.highCelsius)
+  }
+
+  @Test
   fun theChipAndThePhotoBothShow() = runTest {
     val photo =
         DestinationPhoto("https://example.com/p.jpg", "Author", "https://example.com", "CC0", null)
