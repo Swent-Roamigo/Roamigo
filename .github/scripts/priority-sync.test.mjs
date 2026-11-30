@@ -16,10 +16,19 @@ const json = (status, body) => ({
 });
 
 /**
- * Fake GitHub API. `issues` maps an issue number to its project items; `labelExists`
+ * Fake GitHub API. `issues` maps an issue number to its project items; `labelExists`,
  * `labelCreation` and `labelRemoval` control the label lookup, creation and removal responses.
+ * `pulls` lists the open pull requests and `runs` maps a head SHA to its latest check run,
+ * or to an HTTP status the run lookup fails with.
  */
-function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201, labelRemoval = 204 } = {}) {
+function fakeGitHub({
+  issues = {},
+  labelExists = [true],
+  labelCreation = 201,
+  labelRemoval = 204,
+  pulls = [],
+  runs = {},
+} = {}) {
   const calls = [];
   const graphqlCalls = [];
   const lookups = [...labelExists];
@@ -39,6 +48,12 @@ function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201, la
     calls.push(`${method} ${path}${body ? ` ${body}` : ""}`);
     if (method === "GET" && path.includes("/labels/")) return lookups.shift() ? json(200, {}) : json(404, {});
     if (method === "POST" && path === "/repos/Swent-Roamigo/Roamigo/labels") return json(labelCreation, {});
+    if (path.startsWith("/repos/Swent-Roamigo/Roamigo/pulls?")) return json(200, pulls);
+    if (path.includes("/actions/workflows/pr-priority.yml/runs?")) {
+      const run = runs[new URL(url).searchParams.get("head_sha")];
+      return typeof run === "number" ? json(run, {}) : json(200, { workflow_runs: run ? [run] : [] });
+    }
+    if (path.endsWith("/rerun")) return { status: 201, ok: true, text: async () => "" };
     return json(method === "DELETE" ? labelRemoval : 200, {});
   };
   return { calls, graphqlCalls, sync: createPrioritySync({ projectToken: "p", repoToken: "r", fetchImpl, log: () => {} }) };
@@ -116,3 +131,55 @@ test("still fails when the label can neither be created nor found", async () => 
   });
   await assert.rejects(sync.syncPullRequest({ number: 5, body: "Closes #12", labels: [] }), /failed: 403/);
 });
+
+const RERUN = "POST /repos/Swent-Roamigo/Roamigo/actions/runs/9/rerun";
+const pull = (labels, body = "Closes #12", number = 5) => ({
+  number,
+  body,
+  head: { sha: `sha${number}` },
+  labels: labels.map((name) => ({ name })),
+});
+const run = (conclusion, status = "completed") => ({ id: 9, status, conclusion });
+
+test("hourly run re-runs the check when the board priority changed", async () => {
+  const { calls } = await resync({ pulls: [pull(["P2"])], runs: { sha5: run("success") }, priority: "P0" });
+  assert.equal(calls.at(-1), RERUN);
+});
+
+test("hourly run re-runs a failed check once the priority is set", async () => {
+  const { calls } = await resync({ pulls: [pull([])], runs: { sha5: run("failure") }, priority: "P1" });
+  assert.equal(calls.at(-1), RERUN);
+});
+
+test("hourly run re-runs a passing check whose priority was unset", async () => {
+  const { calls } = await resync({ pulls: [pull(["P1"])], runs: { sha5: run("success") }, priority: null });
+  assert.equal(calls.at(-1), RERUN);
+});
+
+test("hourly run re-runs a cancelled check even when its label is already right", async () => {
+  const { calls } = await resync({ pulls: [pull(["P1"])], runs: { sha5: run("cancelled") }, priority: "P1" });
+  assert.equal(calls.at(-1), RERUN);
+});
+
+test("hourly run leaves matching and running checks alone and never edits labels", async () => {
+  for (const runs of [{ sha5: run("success") }, { sha5: run(null, "in_progress") }, {}]) {
+    const { calls } = await resync({ pulls: [pull(["P1"])], runs, priority: runs.sha5 ? "P1" : "P0" });
+    assert.ok(calls.every((call) => !call.endsWith("/rerun") && !call.includes("/labels")), calls.join("\n"));
+  }
+});
+
+test("hourly run keeps going after one pull request fails and reports the failure", async () => {
+  const { calls, failures } = await resync({
+    pulls: [pull([], "Closes #12", 4), pull(["P2"])],
+    runs: { sha4: 500, sha5: run("success") },
+    priority: "P0",
+  });
+  assert.equal(failures, 1);
+  assert.equal(calls.at(-1), RERUN);
+});
+
+async function resync({ pulls, runs, priority }) {
+  const github = fakeGitHub({ issues: { 12: [item(BOARD, priority)] }, pulls, runs });
+  const failures = await github.sync.resyncOpenPullRequests();
+  return { calls: github.calls, failures };
+}

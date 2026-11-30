@@ -4,6 +4,7 @@ import { PRIORITIES, highestPriority, labelChanges, linkedIssueNumbers } from ".
 
 const priorityField = "Priority";
 const labelColors = { P0: "b60205", P1: "d93f0b", P2: "fbca04" };
+const workflowFile = "pr-priority.yml";
 
 /**
  * Copies the Scrum board priority of linked issues to pull request labels. The App token
@@ -25,8 +26,9 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
     // A missing resource is an answer for a lookup, and a label already removed by
     // another run is the outcome a removal wanted.
     if (response.status === 404 && (method === "GET" || method === "DELETE")) return null;
-    if (!response.ok) throw new Error(`GitHub REST ${method} ${path} failed: ${response.status} ${await response.text()}`);
-    return response.status === 204 ? null : response.json();
+    const text = await response.text();
+    if (!response.ok) throw new Error(`GitHub REST ${method} ${path} failed: ${response.status} ${text}`);
+    return text ? JSON.parse(text) : null;
   };
 
   /** Board priority of an issue, or null if it is a pull request, off the board, or unset. */
@@ -106,9 +108,51 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
     return error;
   };
 
+  /** Latest run of this workflow triggered by the pull request's current head, or null. */
+  const latestCheckRun = async (pr) => {
+    const runs = await rest(
+      "GET",
+      `/repos/${owner}/${repo}/actions/workflows/${workflowFile}/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`,
+    );
+    return runs?.workflow_runs?.[0] ?? null;
+  };
+
+  /**
+   * Re-runs the pull request's own check when its labels or result no longer match the board.
+   * Only the re-run writes, inside the pull request's concurrency group, so it never races
+   * with a run triggered by the pull request itself. Returns whether a re-run was requested.
+   */
+  const resyncPullRequest = async (pr) => {
+    const run = await latestCheckRun(pr);
+    // A running check reads the board itself, and a head without a run has no check to fix.
+    if (!run || run.status !== "completed") return false;
+    const { priority, error } = await expectedPriority(pr);
+    const { add, remove } = labelChanges(pr.labels.map((label) => label.name), priority);
+    const outdatedResult = (run.conclusion === "success") !== (error === null);
+    if (add.length === 0 && remove.length === 0 && !outdatedResult) return false;
+    await rest("POST", `/repos/${owner}/${repo}/actions/runs/${run.id}/rerun`);
+    log(`#${pr.number}: re-running its priority check.`);
+    return true;
+  };
+
+  /** Resyncs every open pull request, isolating failures; returns how many pull requests failed. */
+  const resyncOpenPullRequests = async () => {
+    let failures = 0;
+    for (const pr of await rest("GET", `/repos/${owner}/${repo}/pulls?state=open&per_page=100`)) {
+      // One API failure must not stop the other pull requests from syncing.
+      try {
+        await resyncPullRequest(pr);
+      } catch (error) {
+        failures += 1;
+        log(`::error::#${pr.number}: ${error.message}`);
+      }
+    }
+    return failures;
+  };
+
   return {
     syncPullRequest,
+    resyncOpenPullRequests,
     pullRequest: (number) => rest("GET", `/repos/${owner}/${repo}/pulls/${number}`),
-    openPullRequests: () => rest("GET", `/repos/${owner}/${repo}/pulls?state=open&per_page=100`),
   };
 }
