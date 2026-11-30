@@ -22,7 +22,9 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (response.status === 404 && method === "GET") return null;
+    // A missing resource is an answer for a lookup, and a label already removed by
+    // another run is the outcome a removal wanted.
+    if (response.status === 404 && (method === "GET" || method === "DELETE")) return null;
     if (!response.ok) throw new Error(`GitHub REST ${method} ${path} failed: ${response.status} ${await response.text()}`);
     return response.status === 204 ? null : response.json();
   };

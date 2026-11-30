@@ -17,9 +17,9 @@ const json = (status, body) => ({
 
 /**
  * Fake GitHub API. `issues` maps an issue number to its project items; `labelExists`
- * and `labelCreation` control the label lookup and creation responses.
+ * `labelCreation` and `labelRemoval` control the label lookup, creation and removal responses.
  */
-function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201 } = {}) {
+function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201, labelRemoval = 204 } = {}) {
   const calls = [];
   const graphqlCalls = [];
   const lookups = [...labelExists];
@@ -39,7 +39,7 @@ function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201 } =
     calls.push(`${method} ${path}${body ? ` ${body}` : ""}`);
     if (method === "GET" && path.includes("/labels/")) return lookups.shift() ? json(200, {}) : json(404, {});
     if (method === "POST" && path === "/repos/Swent-Roamigo/Roamigo/labels") return json(labelCreation, {});
-    return json(method === "DELETE" ? 204 : 200, {});
+    return json(method === "DELETE" ? labelRemoval : 200, {});
   };
   return { calls, graphqlCalls, sync: createPrioritySync({ projectToken: "p", repoToken: "r", fetchImpl, log: () => {} }) };
 }
@@ -88,6 +88,13 @@ test("replaces a stale priority label with the most urgent linked priority", asy
     "GET /repos/Swent-Roamigo/Roamigo/labels/P0",
     'POST /repos/Swent-Roamigo/Roamigo/issues/5/labels {"labels":["P0"]}',
   ]);
+});
+
+test("keeps going when a concurrent run already removed the old label", async () => {
+  const { calls, sync } = fakeGitHub({ issues: { 12: [item(BOARD, "P0")] }, labelRemoval: 404 });
+  const error = await sync.syncPullRequest({ number: 5, body: "Closes #12", labels: [{ name: "P2" }] });
+  assert.equal(error, null);
+  assert.equal(calls.at(-1), 'POST /repos/Swent-Roamigo/Roamigo/issues/5/labels {"labels":["P0"]}');
 });
 
 test("keeps going when a concurrent run created the label first", async () => {
