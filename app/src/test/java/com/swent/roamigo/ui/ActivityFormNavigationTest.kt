@@ -266,6 +266,31 @@ class ActivityFormNavigationTest {
     composeRule.runOnIdle { assertEquals(Route.TRIP_DETAILS, currentRoute()) }
   }
 
+  @Test
+  fun deletingAnActivityHidesItFromThePlanUntilUndo() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
+
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertDoesNotExist()
+    // Nothing is removed for good while Undo is offered.
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.waitForTag(C.Tag.itineraryActivity(lunch.uid))
+    composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+  }
+
   private fun addLunchToday() = runBlocking {
     val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()
     activities.createActivity(

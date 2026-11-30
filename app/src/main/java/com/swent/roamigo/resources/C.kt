@@ -139,6 +139,7 @@ object C {
     const val itinerary_retry = "itinerary_retry"
     const val itinerary_add_activity = "itinerary_add_activity"
     const val itinerary_waiting_suggestions = "itinerary_waiting_suggestions"
+    const val itinerary_removal_snackbar = "itinerary_removal_snackbar"
 
     fun itineraryDay(day: LocalDate) = "itinerary_day_" + day
 

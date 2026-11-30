@@ -96,6 +96,26 @@ class ItineraryViewModelTest {
       }
 
   @Test
+  fun hiddenActivitiesAreLeftOutUntilShownAgain() =
+      runTest(dispatcher) {
+        repository.activities.value =
+            listOf(activity("lunch", DAY_1.atTime(12, 0)), activity("dinner", DAY_1.atTime(19, 0)))
+        createViewModel()
+        viewModel.setTripDates(DAY_1, DAY_2)
+        viewModel.hideActivities(setOf("lunch"))
+        runCurrent()
+        assertEquals(listOf("dinner"), ready().activities.map { it.id })
+
+        viewModel.hideActivities(setOf("lunch", "dinner"))
+        runCurrent()
+        assertEquals(false, ready().hasActivities)
+
+        viewModel.hideActivities(emptySet())
+        runCurrent()
+        assertEquals(listOf("lunch", "dinner"), ready().activities.map { it.id })
+      }
+
+  @Test
   fun offersEveryTripDayAndDaysOutsideTheTripThatHaveActivities() =
       runTest(dispatcher) {
         val outside = DAY_1.plusDays(5)
