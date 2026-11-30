@@ -36,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -191,13 +193,7 @@ private fun NotificationRow(
     onOpen: () -> Unit,
     onMarkAsRead: () -> Unit,
 ) {
-  val title =
-      stringResource(
-          when (entry.event) {
-            is NotificationEvent.FriendRequestReceived -> R.string.notifications_friend_request
-            is NotificationEvent.TripVoteCreated -> R.string.notifications_trip_vote
-          }
-      )
+  val (title, icon) = entry.event.presentation()
   val readStatus =
       stringResource(
           if (entry.isRead) R.string.notifications_read else R.string.notifications_unread
@@ -231,13 +227,11 @@ private fun NotificationRow(
                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-          val tint = MaterialTheme.colorScheme.onPrimaryContainer
-          when (entry.event) {
-            is NotificationEvent.FriendRequestReceived ->
-                Icon(painterResource(R.drawable.ic_users), null, tint = tint)
-            is NotificationEvent.TripVoteCreated ->
-                Icon(Icons.Outlined.HowToVote, null, tint = tint)
-          }
+          Icon(
+              painter = icon,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
         }
         Column(
             modifier = Modifier.weight(1f),
@@ -268,30 +262,62 @@ private fun NotificationRow(
         )
       }
       if (!entry.isRead) {
-        val label =
-            stringResource(
-                if (markingRead) R.string.notifications_marking_read
-                else R.string.notifications_mark_read,
-                title,
-            )
-        IconButton(
-            onClick = onMarkAsRead,
-            enabled = !markingRead,
-            modifier =
-                Modifier.testTag(C.Tag.notifications_mark_read_prefix + entry.uid).semantics {
-                  contentDescription = label
-                },
-        ) {
-          if (markingRead) {
-            CircularProgressIndicator(
-                Modifier.size(markReadProgressSize),
-                strokeWidth = markReadProgressStrokeWidth,
-            )
-          } else {
-            Icon(painterResource(R.drawable.ic_trip_details_check), contentDescription = null)
-          }
-        }
+        MarkReadButton(
+            notificationId = entry.uid,
+            title = title,
+            markingRead = markingRead,
+            onMarkAsRead = onMarkAsRead,
+        )
       }
+    }
+  }
+}
+
+private data class NotificationPresentation(val title: String, val icon: Painter)
+
+@Composable
+private fun NotificationEvent.presentation(): NotificationPresentation =
+    when (this) {
+      is NotificationEvent.FriendRequestReceived ->
+          NotificationPresentation(
+              title = stringResource(R.string.notifications_friend_request),
+              icon = painterResource(R.drawable.ic_users),
+          )
+      is NotificationEvent.TripVoteCreated ->
+          NotificationPresentation(
+              title = stringResource(R.string.notifications_trip_vote),
+              icon = rememberVectorPainter(Icons.Outlined.HowToVote),
+          )
+    }
+
+@Composable
+private fun MarkReadButton(
+    notificationId: String,
+    title: String,
+    markingRead: Boolean,
+    onMarkAsRead: () -> Unit,
+) {
+  val label =
+      stringResource(
+          if (markingRead) R.string.notifications_marking_read
+          else R.string.notifications_mark_read,
+          title,
+      )
+  IconButton(
+      onClick = onMarkAsRead,
+      enabled = !markingRead,
+      modifier =
+          Modifier.testTag(C.Tag.notifications_mark_read_prefix + notificationId).semantics {
+            contentDescription = label
+          },
+  ) {
+    if (markingRead) {
+      CircularProgressIndicator(
+          Modifier.size(markReadProgressSize),
+          strokeWidth = markReadProgressStrokeWidth,
+      )
+    } else {
+      Icon(painterResource(R.drawable.ic_trip_details_check), contentDescription = null)
     }
   }
 }
