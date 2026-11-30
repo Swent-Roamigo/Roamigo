@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -90,6 +91,16 @@ class EditActivityViewModelTest {
 
     assertEquals(1, repository.reads)
     assertEquals(EditActivityUiState.Loaded(activity), loader.uiState.value)
+  }
+
+  @Test
+  fun anInvalidIdIsACallerBugInsteadOfAFailureToRetry() {
+    assertThrows(IllegalArgumentException::class.java) {
+      runTest {
+        EditActivityViewModel(FakeActivityRepository(), TRIP_ID, "a/b")
+        advanceUntilIdle()
+      }
+    }
   }
 
   @Test
