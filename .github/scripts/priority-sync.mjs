@@ -1,0 +1,100 @@
+// AI assistance was used for implementation support.
+import { graphqlClient, owner, projectNumber, repo } from "./github-api.mjs";
+import { PRIORITIES, highestPriority, labelChanges, linkedIssueNumbers } from "./pr-priority.mjs";
+
+const priorityField = "Priority";
+const labelColors = { P0: "b60205", P1: "d93f0b", P2: "fbca04" };
+
+/**
+ * Copies the Scrum board priority of linked issues to pull request labels. The App token
+ * (`projectToken`) reads the organization board; the workflow token (`repoToken`) edits labels.
+ */
+export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch, log = console.log }) {
+  const graphql = graphqlClient(projectToken, fetchImpl);
+
+  const rest = async (method, path, body) => {
+    const response = await fetchImpl(`https://api.github.com${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${repoToken}`,
+        accept: "application/vnd.github+json",
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (response.status === 404 && method === "GET") return null;
+    if (!response.ok) throw new Error(`GitHub REST ${method} ${path} failed: ${response.status} ${await response.text()}`);
+    return response.status === 204 ? null : response.json();
+  };
+
+  /** Board priority of an issue, or null if it is a pull request, off the board, or unset. */
+  const issuePriority = async (number) => {
+    const data = await graphql(`
+      query($owner: String!, $repo: String!, $number: Int!, $field: String!) {
+        repository(owner: $owner, name: $repo) {
+          issueOrPullRequest(number: $number) {
+            __typename
+            ... on Issue {
+              projectItems(first: 20) {
+                nodes {
+                  project { number owner { ... on Organization { login } } }
+                  fieldValueByName(name: $field) {
+                    ... on ProjectV2ItemFieldSingleSelectValue { name }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    `, { owner, repo, number, field: priorityField });
+    const node = data.repository?.issueOrPullRequest;
+    if (node?.__typename !== "Issue") return null;
+    const item = node.projectItems.nodes.find(
+      (candidate) => candidate.project.number === projectNumber && candidate.project.owner?.login === owner,
+    );
+    return item?.fieldValueByName?.name ?? null;
+  };
+
+  const ensureLabelExists = async (name) => {
+    const labelPath = `/repos/${owner}/${repo}/labels/${name}`;
+    if (await rest("GET", labelPath)) return;
+    try {
+      await rest("POST", `/repos/${owner}/${repo}/labels`, {
+        name,
+        color: labelColors[name],
+        description: `Priority ${name}, copied from the linked issue on the Scrum board`,
+      });
+    } catch (error) {
+      // Another run may create the label between the lookup and the creation.
+      if (!(await rest("GET", labelPath))) throw error;
+    }
+  };
+
+  /** Applies the linked issues' priority to one pull request; returns an error message or null. */
+  const syncPullRequest = async (pr) => {
+    const issues = linkedIssueNumbers(pr.body);
+    if (issues.length === 0) {
+      return `#${pr.number} links no issue. Add "Closes #<issue>" or "Part of #<issue>" to the description.`;
+    }
+    const priority = highestPriority(await Promise.all(issues.map(issuePriority)));
+    if (!priority) {
+      const list = issues.map((number) => `#${number}`).join(", ");
+      return `#${pr.number}: none of ${list} has a ${PRIORITIES.join("/")} ${priorityField} on the Scrum board.`;
+    }
+    const { add, remove } = labelChanges(pr.labels.map((label) => label.name), priority);
+    for (const name of remove) await rest("DELETE", `/repos/${owner}/${repo}/issues/${pr.number}/labels/${name}`);
+    if (add.length > 0) {
+      await ensureLabelExists(priority);
+      await rest("POST", `/repos/${owner}/${repo}/issues/${pr.number}/labels`, { labels: add });
+    }
+    log(`#${pr.number}: ${priority}${add.length || remove.length ? " (label updated)" : ""}.`);
+    return null;
+  };
+
+  return {
+    syncPullRequest,
+    pullRequest: (number) => rest("GET", `/repos/${owner}/${repo}/pulls/${number}`),
+    openPullRequests: () => rest("GET", `/repos/${owner}/${repo}/pulls?state=open&per_page=100`),
+  };
+}
