@@ -2,6 +2,7 @@
 package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.voting.Vote
@@ -30,6 +31,8 @@ class FakeActivityRepositoryTest {
           startTime = Instant.ofEpochSecond(1_900_000_000),
           endTime = null,
       )
+
+  private val later = draft.startTime!!.plusSeconds(3600)
 
   @Test
   fun suggestionsWithOptionalSchedulesAreStoredAndObservedAlongsideAcceptedActivities() =
@@ -368,5 +371,119 @@ class FakeActivityRepositoryTest {
 
     assertEquals(listOf(existing), repository.observeActivities("trip-1").first())
     assertTrue(repository.observeActivities("trip-2").first().isEmpty())
+  }
+
+  @Test
+  fun anotherMemberEditsAnActivityAndObserversSeeTheNewDetails() = runBlocking {
+    val existing = runBlocking {
+      FakeActivityRepository(currentUserId = "author").createActivity("trip-1", "a", draft)
+    }
+    val repository = FakeActivityRepository(listOf(existing), currentUserId = "editor")
+    val changes = draft.copy(name = "Lunch", description = "By the lake", endTime = later)
+
+    val updated = repository.updateActivity("trip-1", "a", changes)
+
+    assertEquals(
+        existing.copy(
+            name = "Lunch",
+            description = "By the lake",
+            endTime = later.toFirebaseTimestamp(),
+        ),
+        updated,
+    )
+    assertEquals(listOf(updated), repository.observeActivities("trip-1").first())
+  }
+
+  @Test
+  fun invalidEditIsRejectedAndTheActivityIsKept() = runBlocking {
+    val repository = FakeActivityRepository()
+    val existing = repository.createActivity("trip-1", "a", draft)
+
+    val error =
+        assertThrows(ActivityChangeException.Validation::class.java) {
+          runBlocking { repository.updateActivity("trip-1", "a", draft.copy(startTime = null)) }
+        }
+
+    assertEquals(listOf(ActivityDraftError.MissingStartTime), error.errors)
+    assertEquals(listOf(existing), repository.observeActivities("trip-1").first())
+  }
+
+  @Test
+  fun editingAMissingActivityFailsWithoutCreatingIt() = runBlocking {
+    val repository = FakeActivityRepository()
+
+    assertThrows(ActivityChangeException.NotFound::class.java) {
+      runBlocking { repository.updateActivity("trip-1", "a", draft) }
+    }
+    assertTrue(repository.observeActivities("trip-1").first().isEmpty())
+  }
+
+  @Test
+  fun suggestionsCannotBeEditedOrRemovedAsAcceptedActivities() = runBlocking {
+    val repository = FakeActivityRepository()
+    val (suggestion) = repository.createSuggestionWithVote("trip-1", "s", draft)
+
+    listOf<suspend () -> Unit>(
+            { repository.updateActivity("trip-1", "s", draft.copy(name = "Other")) },
+            { repository.deleteActivity("trip-1", "s") },
+        )
+        .forEach { change ->
+          val error =
+              assertThrows(ActivityChangeException.NotAccepted::class.java) {
+                runBlocking { change() }
+              }
+          assertEquals(ActivityType.SUGGESTION, error.existing)
+        }
+    assertEquals(listOf(suggestion), repository.observeActivities("trip-1").first())
+  }
+
+  @Test
+  fun removingAnActivityTwiceLeavesTheOtherActivities() = runBlocking {
+    val repository = FakeActivityRepository()
+    repository.createActivity("trip-1", "a", draft)
+    val kept = repository.createActivity("trip-1", "b", draft)
+    val otherTrip = repository.createActivity("trip-2", "a", draft)
+
+    repository.deleteActivity("trip-1", "a")
+    repository.deleteActivity("trip-1", "a")
+
+    assertEquals(listOf(kept), repository.observeActivities("trip-1").first())
+    assertEquals(listOf(otherTrip), repository.observeActivities("trip-2").first())
+  }
+
+  @Test
+  fun changesRequireASignedInUserAndValidIds() {
+    val signedOut = FakeActivityRepository(currentUserId = null)
+    assertThrows(ActivityChangeException.NotAuthenticated::class.java) {
+      runBlocking { signedOut.updateActivity("trip-1", "a", draft) }
+    }
+    assertThrows(ActivityChangeException.NotAuthenticated::class.java) {
+      runBlocking { signedOut.deleteActivity("trip-1", "a") }
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      runBlocking { FakeActivityRepository().deleteActivity("trip-1", "a/b") }
+    }
+  }
+
+  @Test
+  fun configuredFailureIsReportedAsChangeException() {
+    val wrapped = FakeActivityRepository(failure = IOException("disk"))
+    assertThrows(ActivityChangeException.Unknown::class.java) {
+      runBlocking { wrapped.deleteActivity("trip-1", "a") }
+    }
+    val failure = ActivityChangeException.Network()
+    val error =
+        assertThrows(ActivityChangeException.Network::class.java) {
+          runBlocking {
+            FakeActivityRepository(failure = failure).updateActivity("trip-1", "a", draft)
+          }
+        }
+    assertSame(failure, error)
+    assertThrows(CancellationException::class.java) {
+      runBlocking {
+        FakeActivityRepository(failure = CancellationException("stop"))
+            .deleteActivity("trip-1", "a")
+      }
+    }
   }
 }

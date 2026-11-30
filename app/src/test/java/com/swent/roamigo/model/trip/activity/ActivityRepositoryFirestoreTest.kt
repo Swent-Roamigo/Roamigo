@@ -737,6 +737,137 @@ class ActivityRepositoryFirestoreTest {
     return { failure }
   }
 
+  @Test
+  fun update_replacesTheDetailsAndKeepsTypeAuthorAndCreation() = runTest {
+    val created = Timestamp(1_800_000_000, 0)
+    stored = draft.toActivity("activity-1", "trip-1", "bob", created)
+    val changes = draft.copy(name = "Lunch", description = null, endTime = null)
+
+    val updated = repository.updateActivity("trip-1", "activity-1", changes)
+
+    val expected = stored!!.copy(name = "Lunch", description = null, endTime = null)
+    assertEquals(expected, updated)
+    assertEquals(listOf(expected.toFirestoreData()), stagedWrites)
+  }
+
+  @Test
+  fun update_rejectsMissingActivitiesSuggestionsAndInvalidDraftsWithoutWriting() = runTest {
+    val missing = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+    assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
+
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
+    val invalid = runCatching {
+      repository.updateActivity(
+          "trip-1",
+          "activity-1",
+          draft.copy(startTime = null, endTime = null),
+      )
+    }
+    assertEquals(
+        listOf(ActivityDraftError.MissingStartTime),
+        (invalid.exceptionOrNull() as ActivityChangeException.Validation).errors,
+    )
+
+    stored = stored!!.copy(activityType = ActivityType.SUGGESTION, linkedVoteId = "vote")
+    val suggestion = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+    assertEquals(
+        ActivityType.SUGGESTION,
+        (suggestion.exceptionOrNull() as ActivityChangeException.NotAccepted).existing,
+    )
+    assertTrue(stagedWrites.isEmpty())
+  }
+
+  @Test
+  fun delete_removesAnAcceptedActivity() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
+
+    repository.deleteActivity("trip-1", "activity-1")
+
+    verify(transaction).delete(document)
+  }
+
+  @Test
+  fun delete_ofAMissingActivitySucceedsWithoutWriting() = runTest {
+    repository.deleteActivity("trip-1", "activity-1")
+
+    verify(transaction).get(document)
+    verify(transaction, never()).delete(any(DocumentReference::class.java))
+  }
+
+  @Test
+  fun delete_keepsSuggestions() = runTest {
+    stored =
+        draft
+            .toActivity("activity-1", "trip-1", "bob", Timestamp.now(), ActivityType.SUGGESTION)
+            .copy(linkedVoteId = "vote")
+
+    val error = runCatching { repository.deleteActivity("trip-1", "activity-1") }
+
+    assertTrue(error.exceptionOrNull() is ActivityChangeException.NotAccepted)
+    verify(transaction, never()).delete(any(DocumentReference::class.java))
+  }
+
+  @Test
+  fun changes_mapFirestoreFailuresAndKeepUnexpectedCauses() = runTest {
+    val expected =
+        mapOf(
+            Code.UNAUTHENTICATED to ActivityChangeException.NotAuthenticated::class.java,
+            Code.PERMISSION_DENIED to ActivityChangeException.PermissionDenied::class.java,
+            Code.UNAVAILABLE to ActivityChangeException.Network::class.java,
+            Code.DEADLINE_EXCEEDED to ActivityChangeException.Network::class.java,
+            Code.ABORTED to ActivityChangeException.Unknown::class.java,
+        )
+    expected.forEach { (code, type) ->
+      transactionFailure = FirebaseFirestoreException("failure", code)
+
+      val update = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+      val delete = runCatching { repository.deleteActivity("trip-1", "activity-1") }
+
+      assertEquals(code.name, type, update.exceptionOrNull()?.javaClass)
+      assertEquals(code.name, type, delete.exceptionOrNull()?.javaClass)
+    }
+
+    val cause = IOException("disk")
+    transactionFailure = cause
+    val unknown = runCatching { repository.deleteActivity("trip-1", "activity-1") }
+    assertTrue(unknown.exceptionOrNull() is ActivityChangeException.Unknown)
+    assertSame(cause, unknown.exceptionOrNull()?.cause)
+  }
+
+  @Test
+  fun changes_reportAMalformedStoredActivityAsUnknown() = runTest {
+    `when`(transaction.get(document)).thenAnswer { snapshot(stored, mapOf("name" to 42)) }
+    stored = draft.toActivity("activity-1", "trip-1", "bob", Timestamp.now())
+
+    val error = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+
+    assertTrue(error.exceptionOrNull() is ActivityChangeException.Unknown)
+    assertTrue(stagedWrites.isEmpty())
+  }
+
+  @Test
+  fun changes_doNotWrapCancellation() = runTest {
+    transactionFailure = CancellationException("cancelled")
+
+    val update = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
+    val delete = runCatching { repository.deleteActivity("trip-1", "activity-1") }
+
+    assertTrue(update.exceptionOrNull() is CancellationException)
+    assertTrue(delete.exceptionOrNull() is CancellationException)
+  }
+
+  @Test
+  fun changes_whenSignedOutOrWithInvalidIdsSendNoRequest() = runTest {
+    userId = null
+    val signedOut = runCatching { repository.deleteActivity("trip-1", "activity-1") }
+    assertTrue(signedOut.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+    userId = "alice"
+    val invalid = runCatching { repository.updateActivity("trip-1", "a/b", draft) }
+    assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+
+    verify(db, never()).runTransaction(any<Transaction.Function<Any?>>())
+  }
+
   private fun snapshot(
       activity: Activity?,
       data: Map<String, Any?>? = activity?.toFirestoreData(),

@@ -476,6 +476,15 @@ class ItineraryViewModelTest {
         draft: ActivityDraft,
     ): Activity = throw UnsupportedOperationException()
 
+    override suspend fun updateActivity(
+        tripId: String,
+        activityId: String,
+        draft: ActivityDraft,
+    ): Activity = throw UnsupportedOperationException()
+
+    override suspend fun deleteActivity(tripId: String, activityId: String): Unit =
+        throw UnsupportedOperationException()
+
     override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
       observations++
       if (failNextObservation) {
