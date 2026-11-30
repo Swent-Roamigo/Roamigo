@@ -703,10 +703,16 @@
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
     <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
-    <string name="activity_form_failure_permission">You cannot add activities to this trip.</string>
+    <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>
     <string name="activity_form_failure_unknown">Something went wrong while saving the activity. Try again.</string>
     <string name="activity_form_failure_already_saved">This activity was already saved with the details shown here, so your later changes were not applied. Save to continue.</string>
+    <string name="activity_form_failure_removed">Another member removed this activity, so your changes could not be saved.</string>
+    <string name="activity_edit_loading">Opening the activity…</string>
+    <string name="activity_edit_load_failed">We couldn\'t open this activity. Check your connection and try again.</string>
+    <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
+    <string name="activity_edit_back">Back to the plan</string>
+    <string name="itinerary_edit_activity">Edit activity</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>

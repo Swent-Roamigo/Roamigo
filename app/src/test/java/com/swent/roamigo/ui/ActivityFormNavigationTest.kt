@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,9 +15,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
@@ -25,6 +28,7 @@ import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
@@ -34,10 +38,12 @@ import com.swent.roamigo.ui.placepicker.PlacePickerTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
+import com.swent.roamigo.ui.trip.activity.EditActivityTestTags
 import com.swent.roamigo.ui.trip.activity.pickNoon
 import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.waitForTag
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.first
@@ -198,4 +204,55 @@ class ActivityFormNavigationTest {
     composeRule.onNodeWithTag(AuthenticationScreenTestTags.heading).assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(Route.AUTHENTICATION, currentRoute()) }
   }
+
+  @Test
+  fun tappingAnActivityOfThePlanEditsItAndShowsTheTripAgain() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.runOnIdle { assertEquals(Route.EDIT_ACTIVITY, currentRoute()) }
+    composeRule.onNodeWithTag(ActivityFormTestTags.NAME).assertTextContains("Lunch")
+
+    composeRule.onNodeWithTag(ActivityFormTestTags.NAME).performTextReplacement("Brunch")
+    composeRule.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, currentRoute())
+      val stored = runBlocking { activities.observeActivities(tripId).first() }
+      assertEquals(listOf(lunch.copy(name = "Brunch")), stored)
+    }
+  }
+
+  @Test
+  fun editingAnActivityThatNoLongerExistsSaysSoAndGoesBack() {
+    openTrip()
+    composeRule.runOnIdle {
+      navController.navigate(
+          Route.editActivity(
+              tripId,
+              "removed",
+              ActivityFormTrip(tripName, LocalDate.now(), LocalDate.now()),
+          )
+      )
+    }
+    composeRule.waitForTag(EditActivityTestTags.SCREEN)
+    composeRule.onNodeWithText("no longer in the plan", substring = true).assertIsDisplayed()
+
+    composeRule.onNodeWithTag(EditActivityTestTags.CLOSE).performClick()
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle { assertEquals(Route.TRIP_DETAILS, currentRoute()) }
+  }
+
+  private fun addLunchToday() = runBlocking {
+    val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()
+    activities.createActivity(
+        tripId,
+        "lunch",
+        ActivityDraft("Lunch", null, candidateLocation, noon, null),
+    )
+  }
+
+  private val candidateLocation = TripLocation(38.7, -9.1, "Time Out Market")
 }

@@ -56,6 +56,7 @@ import com.swent.roamigo.ui.map.TripOverviewMapRoute
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.navigation.activityFormDay
 import com.swent.roamigo.ui.navigation.activityFormTrip
+import com.swent.roamigo.ui.navigation.activityId
 import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.navigation.opensMap
 import com.swent.roamigo.ui.navigation.token
@@ -66,6 +67,7 @@ import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
+import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
@@ -275,6 +277,28 @@ fun RoamigoApp(
         )
       }
     }
+    composable(Route.EDIT_ACTIVITY) { entry ->
+      val tripId = entry.tripId()
+      val activityId = entry.activityId()
+      val trip = remember(entry) { entry.activityFormTrip() }
+      val places =
+          placeRepository
+              ?: remember(context) {
+                (context.applicationContext as RoamigoApplication).placeRepository
+              }
+      SignedIn(authRepository, navController) {
+        val leave = dropUnlessResumed { navController.popBackStack() }
+        EditActivityRoute(
+            activityRepository = activityRepository,
+            placeRepository = places,
+            tripId = tripId,
+            activityId = activityId,
+            trip = trip,
+            onClose = leave,
+            onActivitySaved = { leave() },
+        )
+      }
+    }
     composable(Route.MEMBERS) { entry ->
       val tripId = entry.tripId()
       SignedIn(authRepository, navController) { userId ->
@@ -397,6 +421,9 @@ fun RoamigoApp(
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
           onCreateActivity = { trip, day ->
             navController.navigate(Route.newActivity(tripId, trip, day))
+          },
+          onEditActivity = { trip, activityId ->
+            navController.navigate(Route.editActivity(tripId, activityId, trip))
           },
           onMembersClick = { navController.navigate(Route.members(tripId)) },
           onTripsClick = onTripsClick,

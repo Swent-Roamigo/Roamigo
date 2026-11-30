@@ -27,6 +27,9 @@ object Route {
   const val NEW_ACTIVITY =
       "trip/{tripId}/new_activity?tripName={tripName}&startDate={startDate}&endDate={endDate}" +
           "&day={day}"
+  const val EDIT_ACTIVITY =
+      "trip/{tripId}/activity/{activityId}/edit?tripName={tripName}&startDate={startDate}" +
+          "&endDate={endDate}"
   const val MEMBERS = "trip/{tripId}/members"
   const val TRIP_OVERVIEW_MAP = "trip_overview_map"
   const val JOIN = "join/{token}"
@@ -51,6 +54,11 @@ object Route {
       "trip/${Uri.encode(tripId)}/new_activity?tripName=${Uri.encode(trip.name)}" +
           "&startDate=${trip.startDate}&endDate=${trip.endDate}" +
           day?.let { "&day=$it" }.orEmpty()
+
+  /** Opens the activity form to change the activity [activityId] of [trip]. */
+  fun editActivity(tripId: String, activityId: String, trip: ActivityFormTrip): String =
+      "trip/${Uri.encode(tripId)}/activity/${Uri.encode(activityId)}/edit" +
+          "?tripName=${Uri.encode(trip.name)}&startDate=${trip.startDate}&endDate=${trip.endDate}"
 }
 
 // Argument names are written in the route patterns above, so they are read back in one place.
@@ -61,7 +69,11 @@ internal fun NavBackStackEntry.tripId(): String = requireNotNull(arguments?.getS
 /** The invitation token this destination was opened for. */
 internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getString("token"))
 
-/** The trip name and dates given to [Route.newActivity]. */
+/** The activity this destination was opened for. */
+internal fun NavBackStackEntry.activityId(): String =
+    requireNotNull(arguments?.getString("activityId"))
+
+/** The trip name and dates given to [Route.newActivity] or [Route.editActivity]. */
 internal fun NavBackStackEntry.activityFormTrip(): ActivityFormTrip {
   fun argument(name: String): String =
       requireNotNull(arguments?.getString(name)) { "Missing route argument $name" }

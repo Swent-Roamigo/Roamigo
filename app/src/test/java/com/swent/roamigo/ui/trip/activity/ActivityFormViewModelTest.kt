@@ -6,6 +6,7 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityDraftError
@@ -73,9 +74,12 @@ class ActivityFormViewModelTest {
           zone,
       )
 
-  private fun editForm(activity: Activity = storedActivity()) =
+  private fun editForm(
+      activity: Activity = storedActivity(),
+      repository: ActivityRepository = FakeActivityRepository(listOf(activity)),
+  ) =
       ActivityFormViewModel(
-          FakeActivityRepository(listOf(activity)),
+          repository,
           ActivityFormMode.Edit(TRIP_ID, activity),
           trip,
           SavedStateHandle(),
@@ -617,35 +621,116 @@ class ActivityFormViewModelTest {
   }
 
   @Test
-  fun validEditIsReportedAsUnavailableAndNothingIsStored() = runTest {
+  fun validEditIsStoredAndReportedOnce() = runTest {
     val activity = storedActivity()
     val repository = FakeActivityRepository(listOf(activity))
-    val form =
-        ActivityFormViewModel(
-            repository,
-            ActivityFormMode.Edit(TRIP_ID, activity),
-            trip,
-            SavedStateHandle(),
-            zone,
-        )
+    val form = editForm(activity, repository)
+    form.updateName("Lunch")
+    form.save()
+    form.save()
+    assertTrue(form.uiState.value.isSaving)
+    advanceUntilIdle()
+
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+    assertNull(form.consumeResult())
+    assertEquals(listOf(activity.copy(name = "Lunch")), repository.stored())
+    assertTrue(form.uiState.value.isSaved)
+  }
+
+  @Test
+  fun editOfAnActivityRemovedMeanwhileShowsItWasRemoved() = runTest {
+    val activity = storedActivity()
+    val repository = FakeActivityRepository()
+    val form = editForm(activity, repository)
     form.updateName("Lunch")
     form.save()
     advanceUntilIdle()
 
-    assertEquals(ActivityFormResult.EditUnavailable, form.consumeResult())
-    assertEquals(listOf(activity), repository.stored())
-    assertFalse(form.uiState.value.isSaving)
-    assertFalse(form.uiState.value.isSaved)
+    assertEquals(ActivityFormFailure.REMOVED, form.uiState.value.failure)
+    assertNull(form.consumeResult())
+    assertTrue(form.uiState.value.canSave)
+    assertTrue(repository.stored().isEmpty())
+  }
+
+  @Test
+  fun failedEditCanBeRetried() = runTest {
+    val activity = storedActivity()
+    val delegate = FakeActivityRepository(listOf(activity))
+    var failures = 1
+    val repository =
+        object : ActivityRepository by delegate {
+          override suspend fun updateActivity(
+              tripId: String,
+              activityId: String,
+              draft: ActivityDraft,
+          ): Activity {
+            if (failures-- > 0) throw ActivityChangeException.Network()
+            return delegate.updateActivity(tripId, activityId, draft)
+          }
+        }
+    val form = editForm(activity, repository)
+    form.updateName("Lunch")
+    form.save()
+    advanceUntilIdle()
+    assertEquals(ActivityFormFailure.NETWORK, form.uiState.value.failure)
+    assertEquals(listOf(activity), delegate.stored())
+
+    form.save()
+    advanceUntilIdle()
+    assertNull(form.uiState.value.failure)
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+    assertEquals(listOf(activity.copy(name = "Lunch")), delegate.stored())
+  }
+
+  @Test
+  fun editRejectedByTheRepositoryShowsItsErrors() = runTest {
+    val activity = storedActivity()
+    val repository =
+        object : ActivityRepository by FakeActivityRepository(listOf(activity)) {
+          override suspend fun updateActivity(
+              tripId: String,
+              activityId: String,
+              draft: ActivityDraft,
+          ): Activity =
+              throw ActivityChangeException.Validation(listOf(ActivityDraftError.NameTooLong))
+        }
+    val form = editForm(activity, repository)
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(listOf(ActivityFormError.NAME_TOO_LONG), form.uiState.value.errors)
     assertTrue(form.uiState.value.canSave)
   }
 
   @Test
-  fun invalidEditShowsErrorsInsteadOfTheUnavailableResult() {
-    val form = editForm()
+  fun editDeniedByTheRepositoryShowsThePermissionFailure() = runTest {
+    val activity = storedActivity()
+    val form =
+        editForm(
+            activity,
+            FakeActivityRepository(
+                listOf(activity),
+                failure = ActivityChangeException.PermissionDenied(),
+            ),
+        )
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(ActivityFormFailure.PERMISSION_DENIED, form.uiState.value.failure)
+  }
+
+  @Test
+  fun invalidEditShowsErrorsAndIsNotSaved() = runTest {
+    val activity = storedActivity()
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
     form.updateName(" ")
     form.save()
+    advanceUntilIdle()
+
     assertEquals(listOf(ActivityFormError.BLANK_NAME), form.uiState.value.errors)
     assertNull(form.consumeResult())
+    assertEquals(listOf(activity), repository.stored())
   }
 
   @Test
@@ -725,12 +810,13 @@ class ActivityFormViewModelTest {
   }
 
   @Test
-  fun movingTheStartOfAnEditedActivityPastItsOldEndIsValid() {
+  fun movingTheStartOfAnEditedActivityPastItsOldEndIsValid() = runTest {
     val form = editForm(storedActivity(end = Instant.parse("2026-10-13T21:30:00Z")))
     form.updateTime(LocalTime.of(23, 0))
     form.save()
+    advanceUntilIdle()
     assertTrue(form.uiState.value.errors.isEmpty())
-    assertEquals(ActivityFormResult.EditUnavailable, form.consumeResult())
+    assertEquals(ActivityFormResult.Saved(storedActivity().uid), form.consumeResult())
   }
 
   @Test
