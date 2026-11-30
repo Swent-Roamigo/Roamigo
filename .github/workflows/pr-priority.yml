@@ -5,18 +5,22 @@ on:
   pull_request:
     # synchronize keeps the required check present on every new head commit.
     types: [opened, edited, reopened, synchronize]
-  # Board changes trigger no workflow, so labels are resynced hourly or on demand.
+  # Board changes trigger no workflow, so outdated checks are re-run hourly or on demand.
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
+  # actions: write lets the hourly run re-run pull request checks.
+  actions: write
   contents: read
   issues: write
   pull-requests: write
 
+# Only pull request runs edit labels. The hourly run re-runs them instead of writing itself,
+# so every label change for a pull request happens in that pull request's group.
 concurrency:
-  group: pr-priority-${{ github.event.pull_request.number || 'all' }}
+  group: pr-priority-${{ github.event.pull_request.number || 'hourly' }}
   cancel-in-progress: true
 
 jobs:

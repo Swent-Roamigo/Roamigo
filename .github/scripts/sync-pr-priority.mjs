@@ -18,22 +18,15 @@ if (prNumber !== null) {
   if (error) {
     console.log(`::error::${error}`);
     if (process.env.GITHUB_STEP_SUMMARY) {
-      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${error}\n\nFix it, then re-run this check.\n`);
+      appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        `${error}\n\nFix it: this check re-runs within the hour, or re-run it now.\n`,
+      );
     }
     process.exit(1);
   }
 } else {
-  // Scheduled run: board changes trigger no workflow, so resync every open pull request.
-  let hasFailures = false;
-  for (const pr of await sync.openPullRequests()) {
-    // One API failure must not stop the other pull requests from syncing, but it still fails the run.
-    try {
-      const error = await sync.syncPullRequest(pr);
-      if (error) console.log(`::warning::${error}`);
-    } catch (error) {
-      hasFailures = true;
-      console.log(`::error::#${pr.number}: ${error.message}`);
-    }
-  }
-  if (hasFailures) process.exitCode = 1;
+  // Scheduled run: board changes trigger no workflow, so re-run the checks that no longer match.
+  // API failures on some pull requests still fail the run once the others are done.
+  if ((await sync.resyncOpenPullRequests()) > 0) process.exitCode = 1;
 }
