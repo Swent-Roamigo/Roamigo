@@ -18,7 +18,6 @@ internal class HttpStatusException(val code: Int) : IOException("HTTP $code")
 internal suspend fun OkHttpClient.getJson(
     url: HttpUrl,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    missingBodyMessage: String = "Empty response",
     onSuccessStatus: () -> Unit = {},
 ): JSONObject =
     withContext(ioDispatcher) {
@@ -27,6 +26,7 @@ internal suspend fun OkHttpClient.getJson(
       newCall(request).await().use { response ->
         if (!response.isSuccessful) throw HttpStatusException(response.code)
         onSuccessStatus()
-        JSONObject(response.body?.string() ?: throw IOException(missingBodyMessage))
+        // OkHttp guarantees a body on responses delivered to Callback.onResponse.
+        JSONObject(checkNotNull(response.body).string())
       }
     }

@@ -45,7 +45,7 @@ class GeoNamesCountryCodeLookup(
 
     val json =
         try {
-          client.getJson(url, ioDispatcher, missingBodyMessage = "Empty GeoNames response")
+          client.getJson(url, ioDispatcher)
         } catch (error: HttpStatusException) {
           throw IOException("GeoNames HTTP ${error.code}")
         }
