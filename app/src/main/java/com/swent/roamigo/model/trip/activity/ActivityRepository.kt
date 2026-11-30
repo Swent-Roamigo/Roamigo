@@ -78,6 +78,16 @@ interface ActivityRepository {
   suspend fun deleteActivity(tripId: String, activityId: String)
 
   /**
+   * Reads the accepted activity [activityId] of the trip [tripId] once.
+   *
+   * @return the activity, or `null` when the trip has no activity with this ID or it is a
+   *   suggestion.
+   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
+   * @throws Exception if the stored data cannot be read or the current user may not see the trip.
+   */
+  suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
+
+  /**
    * Observes the activities of a trip, emitting the full list again after every change.
    *
    * Collection fails if the stored data cannot be read or the current user may not see the trip.

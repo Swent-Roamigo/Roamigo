@@ -92,6 +92,15 @@ class FakeActivityRepository(
     }
   }
 
+  override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+    failure?.let { throw it }
+    validDocumentId(tripId)
+    validDocumentId(activityId)
+    return stored.value.activities.find {
+      it.tripId == tripId && it.uid == activityId && it.activityType == ActivityType.ACCEPTED
+    }
+  }
+
   private fun requireChangeAllowed(tripId: String, activityId: String) {
     throwConfiguredFailure<ActivityChangeException> { ActivityChangeException.Unknown(it) }
     currentUserId ?: throw ActivityChangeException.NotAuthenticated()

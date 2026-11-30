@@ -485,6 +485,9 @@ class ItineraryViewModelTest {
     override suspend fun deleteActivity(tripId: String, activityId: String): Unit =
         throw UnsupportedOperationException()
 
+    override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? =
+        throw UnsupportedOperationException()
+
     override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
       observations++
       if (failNextObservation) {

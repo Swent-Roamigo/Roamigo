@@ -438,6 +438,23 @@ class FakeActivityRepositoryTest {
   }
 
   @Test
+  fun getAcceptedReturnsOnlyAnAcceptedActivityOfThatTrip() =
+      runBlocking<Unit> {
+        val repository = FakeActivityRepository()
+        val accepted = repository.createActivity("trip-1", "a", draft)
+        repository.createSuggestionWithVote("trip-1", "s", draft)
+
+        assertEquals(accepted, repository.getAcceptedActivity("trip-1", "a"))
+        assertNull(repository.getAcceptedActivity("trip-1", "s"))
+        assertNull(repository.getAcceptedActivity("trip-2", "a"))
+        assertThrows(IOException::class.java) {
+          runBlocking {
+            FakeActivityRepository(failure = IOException("disk")).getAcceptedActivity("trip-1", "a")
+          }
+        }
+      }
+
+  @Test
   fun removingAnActivityTwiceLeavesTheOtherActivities() = runBlocking {
     val repository = FakeActivityRepository()
     repository.createActivity("trip-1", "a", draft)

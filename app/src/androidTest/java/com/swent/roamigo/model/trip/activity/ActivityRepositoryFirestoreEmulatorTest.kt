@@ -533,6 +533,20 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun membersReadOneAcceptedActivityAndNonMembersAreDenied() = runBlocking {
+    addBobToTrip()
+    val accepted = alice.repository.createActivity(tripId, "activity-1", draft)
+    val (suggestion) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+
+    assertEquals(accepted, bob.repository.getAcceptedActivity(tripId, accepted.uid))
+    assertNull(bob.repository.getAcceptedActivity(tripId, suggestion.uid))
+    assertNull(bob.repository.getAcceptedActivity(tripId, "missing"))
+
+    val outsider = signInUser()
+    assertPermissionDenied { outsider.repository.getAcceptedActivity(tripId, accepted.uid) }
+  }
+
+  @Test
   fun editingARemovedActivityDoesNotRecreateIt() = runBlocking {
     alice.repository.createActivity(tripId, "activity-1", draft)
     alice.repository.deleteActivity(tripId, "activity-1")
