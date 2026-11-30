@@ -21,6 +21,8 @@ data class PlacePickerUiState(
     val mapInitialCenter: MapCoordinate? = null,
     val mapError: Boolean = false,
     val mapLoadAttempt: Int = 0,
+    /** True while the search only returns places in the trip's countries. */
+    val limitedToCountries: Boolean = false,
 ) {
   val canConfirm: Boolean
     get() =

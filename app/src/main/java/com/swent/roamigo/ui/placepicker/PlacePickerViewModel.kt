@@ -64,6 +64,8 @@ class PlacePickerViewModel(
               finished = savedStateHandle["finished"] ?: false,
               isMapMode = savedStateHandle["mapMode"] ?: false,
               manualDraft = restoredDraft,
+              limitedToCountries =
+                  countryCodes.isNotEmpty() && savedStateHandle.get<Boolean>("everywhere") != true,
               mapInitialCenter =
                   restoredDraft.point
                       ?: selection?.let { MapCoordinate(it.latitude, it.longitude) }
@@ -145,7 +147,7 @@ class PlacePickerViewModel(
   private suspend fun executeSearch(query: String, request: Long) {
     try {
       session.revision++
-      val results = repository.searchPlaces(query, proximity, countryCodes)
+      val results = repository.searchPlaces(query, proximity, searchedCountries())
       if (request == generation) showSearchResults(results)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -157,6 +159,23 @@ class PlacePickerViewModel(
         }
       }
     }
+  }
+
+  /** The trip's countries, until the user asked to look everywhere. */
+  private fun searchedCountries(): Set<String> =
+      if (savedStateHandle.get<Boolean>("everywhere") == true) emptySet() else countryCodes
+
+  /**
+   * Searches again without the country limit, for a place the trip's countries do not have (a stop
+   * just across a border, or a country the destination list does not mention).
+   */
+  fun searchEverywhere() {
+    val state = uiState.value
+    if (state.finished || state.isMapMode || state.resolvingCandidateId != null) return
+    if (!state.limitedToCountries) return
+    savedStateHandle["everywhere"] = true
+    _uiState.update { it.copy(limitedToCountries = false) }
+    search(debounce = false)
   }
 
   private fun showSearchResults(results: List<PlaceCandidate>) {
