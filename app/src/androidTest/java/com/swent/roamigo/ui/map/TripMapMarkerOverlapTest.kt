@@ -7,6 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -14,8 +18,10 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.mapbox.maps.ScreenCoordinate
 import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.resources.C
@@ -138,6 +144,84 @@ class TripMapMarkerOverlapTest {
     composeRule.onNodeWithTag(C.Tag.photo_viewer).assertExists()
   }
 
+  @Test
+  fun popupStaysInFrontOfAPhotoGroupAddedAfterIt() {
+    showCrowdedSpot()
+    tripContentTags.forEach(::waitForTag)
+    composeRule.onNodeWithTag(TripMarkerTestTags.markerFor(ACTIVITY_ID)).performClick()
+    waitForTag(C.Tag.trip_map_activity_directions)
+
+    // Mapbox breaks priority ties by fewer anchor options, then by the order annotations were
+    // added. A group added after the popup, with a single anchor, wins both unless the popup's
+    // priority keeps it in front.
+    val directions = bounds(C.Tag.trip_map_activity_directions)
+    val underDirections = coordinateAt(Offset(directions.center.x, directions.top))
+    composeRule.runOnIdle {
+      tripState.value =
+          loaded.copy(photoMarkers = loaded.photoMarkers + group(underDirections, photo("late", 3)))
+    }
+    waitForTag(photoMarkerTag(underDirections))
+    val overlap = directions.intersect(bounds(photoMarkerTag(underDirections)))
+    assertFalse("The new group must lie under Directions, got $overlap", overlap.isEmpty)
+
+    tapThroughWindow(overlap.center)
+
+    composeRule.runOnIdle {
+      assertEquals(
+          listOf(loaded.activityMarkers.first { it.id == ACTIVITY_ID }),
+          directionsRequests,
+      )
+      assertNull(loaded.selectedPhotoCoordinate)
+    }
+  }
+
+  @Test
+  fun tapOnAPinOverAMemberSelectsThePin() {
+    showCrowdedSpot()
+    tripContentTags.forEach(::waitForTag)
+    waitForTag(MEMBER_TAG)
+    val overlap = bounds(TripMarkerTestTags.markerFor(ACTIVITY_ID)).intersect(bounds(MEMBER_TAG))
+    assertFalse("The pin must cover the member, got $overlap", overlap.isEmpty)
+
+    // Above the user's dot, which sits at the bottom of both.
+    tapThroughWindow(Offset(overlap.center.x, overlap.top + overlap.height / 4))
+
+    assertAPinIsSelected()
+  }
+
+  @Test
+  fun tapOnAPinOverTheUsersDotSelectsThePin() {
+    showCrowdedSpot()
+    tripContentTags.forEach(::waitForTag)
+    waitForTag(C.Tag.trip_map_my_location)
+    val overlap =
+        bounds(TripMarkerTestTags.markerFor(ACTIVITY_ID))
+            .intersect(bounds(C.Tag.trip_map_my_location))
+    assertFalse("The pin must cover the dot, got $overlap", overlap.isEmpty)
+
+    tapThroughWindow(overlap.center)
+
+    assertAPinIsSelected()
+  }
+
+  @Test
+  fun usersDotIsDrawnInFrontOfTheMembers() {
+    showCrowdedSpot()
+    waitForTag(MEMBER_TAG)
+    waitForTag(C.Tag.trip_map_my_location)
+
+    // Neither marker is clickable, so a tap cannot tell which one is in front. Mapbox stacks the
+    // annotation views in drawing order, the frontmost last.
+    val order = composeRule.runOnIdle {
+      composeRule.findMapView().descendants.filterIsInstance<ViewRootForTest>().toList()
+    }
+    assertTrue(
+        "The dot must be drawn after the member",
+        order.indexOfFirst { it.hosts(MEMBER_TAG) } <
+            order.indexOfFirst { it.hosts(C.Tag.trip_map_my_location) },
+    )
+  }
+
   /**
    * Shows an activity pin and a photo group at [HERE], a suggestion pin and another photo group
    * about 1 m away, and a member and the user's own location at [HERE].
@@ -219,6 +303,34 @@ class TripMapMarkerOverlapTest {
       }
     }
     composeRule.waitForIdle()
+  }
+
+  private fun assertAPinIsSelected() {
+    composeRule.runOnIdle {
+      assertTrue(
+          "A pin must take the tap, got ${loaded.selectedActivityId}",
+          loaded.selectedActivityId in setOf(ACTIVITY_ID, SUGGESTION_ID),
+      )
+    }
+  }
+
+  private fun ViewRootForTest.hosts(tag: String) =
+      semanticsOwner.getAllSemanticsNodes(mergingEnabled = false).any {
+        it.config.getOrNull(SemanticsProperties.TestTag) == tag
+      }
+
+  /** The coordinate shown at [point], in window coordinates. */
+  private fun coordinateAt(point: Offset): MapCoordinate = composeRule.runOnIdle {
+    val mapView = composeRule.findMapView()
+    val mapOrigin = IntArray(2).also(mapView::getLocationInWindow)
+    val coordinate =
+        mapView.mapboxMap.coordinateForPixel(
+            ScreenCoordinate(
+                (point.x - mapOrigin[0]).toDouble(),
+                (point.y - mapOrigin[1]).toDouble(),
+            )
+        )
+    MapCoordinate(coordinate.latitude(), coordinate.longitude())
   }
 
   /** Taps the map near its left edge, away from the centered markers and the popup. */
