@@ -62,12 +62,18 @@ const issuePriority = async (number) => {
 };
 
 const ensureLabelExists = async (name) => {
-  if (await rest("GET", `/repos/${owner}/${repo}/labels/${name}`)) return;
-  await rest("POST", `/repos/${owner}/${repo}/labels`, {
-    name,
-    color: labelColors[name],
-    description: `Priority ${name}, copied from the linked issue on the Scrum board`,
-  });
+  const labelPath = `/repos/${owner}/${repo}/labels/${name}`;
+  if (await rest("GET", labelPath)) return;
+  try {
+    await rest("POST", `/repos/${owner}/${repo}/labels`, {
+      name,
+      color: labelColors[name],
+      description: `Priority ${name}, copied from the linked issue on the Scrum board`,
+    });
+  } catch (error) {
+    // Another run may create the label between the lookup and the creation.
+    if (!(await rest("GET", labelPath))) throw error;
+  }
 };
 
 /** Applies the linked issues' priority to one pull request; returns an error message or null. */
