@@ -12,6 +12,14 @@ data class Notification(
 )
 
 sealed interface NotificationEvent {
+  data class TripInvitationReceived(
+      val invitationId: String,
+      val requestId: String,
+      val inviterUserId: String,
+      val tripName: String?,
+      val inviterName: String?,
+  ) : NotificationEvent
+
   data class TripVoteCreated(
       val tripId: String,
       val voteId: String,
