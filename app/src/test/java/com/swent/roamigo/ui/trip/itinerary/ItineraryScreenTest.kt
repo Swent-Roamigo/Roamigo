@@ -12,9 +12,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -107,10 +107,14 @@ class ItineraryScreenTest {
   fun activitiesCannotBeOpenedWhenThePlanCannotChange() {
     show(ready(), onOpenActivity = null)
 
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lx.id)).assertIsDisplayed()
+    // The row itself and everything inside it, wherever a click action could be added.
     composeRule
-        .onNodeWithTag(C.Tag.itineraryActivity(lx.id))
-        .onChildren()
-        .filter(hasClickAction())
+        .onAllNodes(
+            hasClickAction() and
+                (hasTestTag(C.Tag.itineraryActivity(lx.id)) or
+                    hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(lx.id))))
+        )
         .assertCountEquals(0)
   }
 
