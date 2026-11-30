@@ -131,8 +131,7 @@ fun ActivityFormRoute(
         dismissLabel = stringResource(R.string.activity_form_delete_keep),
         onConfirm = {
           confirmingDelete = false
-          // A delete during a save would race the write, so the form must be idle.
-          if (state.canSave) onDelete()
+          onDelete()
         },
         onDismiss = { confirmingDelete = false },
         confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
