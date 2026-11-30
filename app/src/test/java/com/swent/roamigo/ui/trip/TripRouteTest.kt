@@ -606,6 +606,7 @@ class TripRouteTest {
 
   private fun showRoute(
       fromHistory: Boolean,
+      ended: Boolean = fromHistory,
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
@@ -620,7 +621,7 @@ class TripRouteTest {
     val trip =
         trip(
             endDate =
-                if (fromHistory) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
+                if (ended) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
                 else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
             destinations = destinations,
         )
@@ -679,15 +680,26 @@ class TripRouteTest {
     }
   }
 
+  // Each test sets only one of the two read-only reasons, so neither can hide the other's removal.
   @Test
-  fun activitiesOfAnEndedTripCannotBeOpenedForEditing() {
+  fun activitiesOfAnEndedTripOpenedNormallyCannotBeOpenedForEditing() {
+    assertActivitiesCannotBeEdited(fromHistory = false, ended = true)
+  }
+
+  @Test
+  fun activitiesOfAnActiveTripOpenedFromHistoryCannotBeOpenedForEditing() {
+    assertActivitiesCannotBeEdited(fromHistory = true, ended = false)
+  }
+
+  private fun assertActivitiesCannotBeEdited(fromHistory: Boolean, ended: Boolean) {
     val activities = FakeActivityRepository(currentUserId = "member")
-    val lunch = runBlocking {
-      activities.createActivity("trip-id", "lunch", lunchOn(today().minusDays(1)))
-    }
+    // The plan opens on today while the trip runs, and on its last day once it has ended.
+    val day = if (ended) today().minusDays(1) else today()
+    val lunch = runBlocking { activities.createActivity("trip-id", "lunch", lunchOn(day)) }
     val opened = mutableListOf<String>()
     showRoute(
-        fromHistory = true,
+        fromHistory = fromHistory,
+        ended = ended,
         activityRepository = activities,
         onEditActivity = { _, id -> opened += id },
     )
