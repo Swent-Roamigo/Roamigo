@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
@@ -50,6 +51,56 @@ class PlacePickerViewModelTest {
   }
 
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+
+  @Test
+  fun aSearchThatNeverAnswersEndsWithAnErrorAndDoesNotBlockTheNextSearch() =
+      runTest(dispatcher) {
+        var answering = false
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> if (answering) listOf(candidate) else awaitCancellation() }
+            )
+        val vm = picker(repo)
+
+        vm.updateQuery("big ben")
+        runCurrent()
+        advanceTimeBy(300 + PLACE_REQUEST_TIMEOUT_MILLIS - 1)
+        runCurrent()
+        assertEquals(PlaceSearchStatus.LOADING, vm.uiState.value.searchStatus)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertEquals(PlaceSearchStatus.ERROR, vm.uiState.value.searchStatus)
+        assertEquals(PlacePickerError.UNAVAILABLE, vm.uiState.value.searchError)
+        // The search that gave up no longer holds the lock that every other search waits on.
+        answering = true
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(PlaceSearchStatus.RESULTS, vm.uiState.value.searchStatus)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun aPlaceThatNeverResolvesEndsWithAnErrorInsteadOfCheckingForever() =
+      runTest(dispatcher) {
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(candidate) },
+                resolve = { awaitCancellation() },
+            )
+        val vm = picker(repo)
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+
+        vm.selectCandidate(candidate)
+        runCurrent()
+        assertEquals(candidate.id, vm.uiState.value.resolvingCandidateId)
+        advanceTimeBy(PLACE_REQUEST_TIMEOUT_MILLIS)
+        runCurrent()
+
+        assertEquals(null, vm.uiState.value.resolvingCandidateId)
+        assertEquals(PlacePickerError.UNAVAILABLE, vm.uiState.value.resolutionError)
+      }
 
   @Test
   fun searchEverywhereRepeatsTheSearchWithoutTheCountryLimitAndKeepsTheProximity() =
@@ -892,7 +943,10 @@ class PlacePickerViewModelTest {
         val repo = repository().apply { search = { _, _ -> awaitCancellation() } }
         val vm = picker(repo, handle, original)
         vm.updateQuery("café")
-        advanceUntilIdle()
+        // Past the typing delay only: the search is in flight when the picker is lost. Idling
+        // would also run out the time the request is given, which ends it with an error instead.
+        advanceTimeBy(300)
+        runCurrent()
         vm.enterMap()
         stores.last().clear()
         val restoredRepo = repository()

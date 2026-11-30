@@ -32,8 +32,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_MANUAL_PLACE_NAME_LENGTH = 256
+
+/** A little above the repository's own 12 second limit, which this only backs up. */
+internal const val PLACE_REQUEST_TIMEOUT_MILLIS = 15_000L
 
 /**
  * Owns one picker draft. No candidate or in-flight operation is restored across provider sessions.
@@ -147,7 +151,7 @@ class PlacePickerViewModel(
   private suspend fun executeSearch(query: String, request: Long) {
     try {
       session.revision++
-      val results = repository.searchPlaces(query, proximity, searchedCountries())
+      val results = withinTimeout { repository.searchPlaces(query, proximity, searchedCountries()) }
       if (request == generation) showSearchResults(results)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -160,6 +164,15 @@ class PlacePickerViewModel(
       }
     }
   }
+
+  /**
+   * Ends a request that never answers with the usual "could not reach place search" error. The
+   * repository has its own timeout, but a name lookup that blocks (no DNS, a captive network) can
+   * outlast it, and the spinner would stay while every later search waited behind this one.
+   */
+  private suspend fun <T : Any> withinTimeout(request: suspend () -> T): T =
+      withTimeoutOrNull(PLACE_REQUEST_TIMEOUT_MILLIS) { request() }
+          ?: throw PlaceSearchException.Unavailable("The place search did not answer in time")
 
   /** The trip's countries, until the user asked to look everywhere. */
   private fun searchedCountries(): Set<String> =
@@ -233,7 +246,7 @@ class PlacePickerViewModel(
     }
     session.revision++
     try {
-      val place = repository.resolvePlace(candidate)
+      val place = withinTimeout { repository.resolvePlace(candidate) }
       val location = place.validatedLocation() ?: throw PlaceSearchException.InvalidPlace()
       if (request == generation) showResolvedPlace(place, candidate, location)
     } catch (cancelled: CancellationException) {
