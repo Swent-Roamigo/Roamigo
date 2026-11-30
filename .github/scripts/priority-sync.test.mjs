@@ -21,10 +21,12 @@ const json = (status, body) => ({
  */
 function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201 } = {}) {
   const calls = [];
+  const graphqlCalls = [];
   const lookups = [...labelExists];
   const fetchImpl = async (url, { method, body }) => {
     const path = url.replace("https://api.github.com", "");
     if (path === "/graphql") {
+      graphqlCalls.push(JSON.parse(body));
       const items = issues[JSON.parse(body).variables.number];
       return json(200, {
         data: {
@@ -39,16 +41,17 @@ function fakeGitHub({ issues = {}, labelExists = [true], labelCreation = 201 } =
     if (method === "POST" && path === "/repos/Swent-Roamigo/Roamigo/labels") return json(labelCreation, {});
     return json(method === "DELETE" ? 204 : 200, {});
   };
-  return { calls, sync: createPrioritySync({ projectToken: "p", repoToken: "r", fetchImpl, log: () => {} }) };
+  return { calls, graphqlCalls, sync: createPrioritySync({ projectToken: "p", repoToken: "r", fetchImpl, log: () => {} }) };
 }
 
 const item = (project, priority) => ({ project, fieldValueByName: priority ? { name: priority } : null });
 
 test("fails a pull request that links no issue without calling the API", async () => {
-  const { calls, sync } = fakeGitHub();
+  const { calls, graphqlCalls, sync } = fakeGitHub();
   const error = await sync.syncPullRequest({ number: 5, body: "Overlaps with #406", labels: [] });
   assert.match(error, /#5 links no issue/);
   assert.deepEqual(calls, []);
+  assert.deepEqual(graphqlCalls, []);
 });
 
 test("fails when the only priority is on another project", async () => {
