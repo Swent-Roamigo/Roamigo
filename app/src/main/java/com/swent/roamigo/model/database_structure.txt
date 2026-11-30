@@ -75,7 +75,11 @@ trips/{tripId}
         // Accepted activities are created independently. New suggestions and their initial votes
         // are both created in one transaction. A same-author retry of a valid pair returns the
         // original stored documents regardless of draft changes. Partial/conflicting pairs fail.
-        // Legacy suggestions may lack linkedVoteId. Client updates and deletes are denied.
+        // Legacy suggestions may lack linkedVoteId.
+        // Any trip member can edit an accepted activity: only name, description, location,
+        // startTime and endTime change, with the same checks as on creation, while the type,
+        // author, creation time and field set stay. Any member can also delete an accepted
+        // activity. Suggestions cannot be updated or deleted by clients.
     votes/{voteId}
         uid: string                // same as the document ID
         tripId: string             // same as the parent trip ID
