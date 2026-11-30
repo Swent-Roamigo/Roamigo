@@ -303,6 +303,68 @@ test('concurrent sends are idempotent and keep expiry unchanged', async () => {
   assert.equal(docs.size, 1);
 });
 
+test('only a new direct invitation generation adds to the invited friend’s inbox', async () => {
+  const ref = await trip();
+  const [recipient, outsider] = await Promise.all([account(), account()]);
+  const inbox = user => db.collection(`users/${user.uid}/notifications`)
+    .where('type', '==', 'TRIP_INVITATION_RECEIVED');
+
+  await link(ref);
+  failed(await call('sendDirectTripInvitation', {
+    tripId: ref.id, inviteeUserId: recipient.uid,
+  }, owner), 'PERMISSION_DENIED');
+  assert.equal((await inbox(recipient).get()).size, 0);
+
+  await seedAcceptedFriend(recipient);
+  await db.doc(`users/${owner.uid}`).set({displayName: 'Olivia'});
+  const [sent, concurrentSend] = await Promise.all([
+    sendDirect(ref, recipient), sendDirect(ref, recipient),
+  ]);
+  assert.deepEqual(concurrentSend, sent);
+
+  const entries = await inbox(recipient).get();
+  assert.equal(entries.size, 1);
+  const [entry] = entries.docs;
+  const createdAt = entry.get('createdAt');
+  assert.ok(createdAt instanceof Timestamp);
+  assert.deepEqual(entry.data(), {
+    type: 'TRIP_INVITATION_RECEIVED',
+    invitationId: sent.invitationId,
+    requestId: sent.requestId,
+    inviterUserId: owner.uid,
+    tripName: 'Lisbon',
+    inviterName: 'Olivia',
+    recipientUserId: recipient.uid,
+    createdAt,
+    isRead: false,
+  });
+
+  const notificationUrl = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/demo-roamigo/databases/(default)/documents/${entry.ref.path}`;
+  for (const [account, status] of [[recipient, 200], [outsider, 403], [owner, 403]]) {
+    const response = await fetch(notificationUrl, {
+      headers: {Authorization: `Bearer ${account.token}`},
+    });
+    assert.equal(response.status, status, await response.text());
+  }
+  await entry.ref.update({isRead: true});
+  assert.deepEqual(await sendDirect(ref, recipient), sent);
+  assert.equal((await inbox(recipient).get()).size, 1);
+  assert.deepEqual((await entry.ref.get()).data(), {...entry.data(), isRead: true});
+
+  await db.doc(`directTripInvitations/${sent.invitationId}`).update({
+    expirationTime: Timestamp.fromMillis(Date.now() - 1000),
+  });
+  const replacement = await sendDirect(ref, recipient);
+  assert.equal(replacement.invitationId, sent.invitationId);
+  assert.notEqual(replacement.requestId, sent.requestId);
+  const replacedInbox = await inbox(recipient).get();
+  assert.equal(replacedInbox.size, 2);
+  assert.equal(replacedInbox.docs.find(doc => doc.get('requestId') === replacement.requestId)
+    .get('isRead'), false);
+  assert.equal((await inbox(owner).get()).size, 0);
+  assert.equal((await inbox(outsider).get()).size, 0);
+});
+
 test('recipient-only and owner-only listing preserves trip privacy', async () => {
   const ref = await trip();
   const recipient = await account();

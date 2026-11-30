@@ -5,6 +5,7 @@ import {
 } from "firebase-functions/v2/https";
 import {FieldPath, getFirestore, Timestamp} from "firebase-admin/firestore";
 import {callableOptions, documentId, isDocumentId} from "./callable.js";
+import {createNotification} from "./notifications.js";
 import {
   addTripMember, ensureProfile, INVITATION_LIFETIME_MS, MAX_MEMBERS,
   requireOwner, userIdOf,
@@ -15,6 +16,10 @@ const PAGE_SIZE = 20;
 
 function hash(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function previewName(value: unknown): string | null {
+  return typeof value === "string" ? value.trim() || null : null;
 }
 
 function invitationId(tripId: string, inviteeId: string): string {
@@ -197,6 +202,7 @@ export const sendDirectTripInvitation = onCall(callableOptions, async (request) 
     const expires = Timestamp.fromMillis(
       now.toMillis() + INVITATION_LIFETIME_MS,
     );
+    const inviter = (await tx.get(db.doc(`users/${senderId}`))).data();
 
     tx.set(inviteRef, {
       tripId,
@@ -207,6 +213,14 @@ export const sendDirectTripInvitation = onCall(callableOptions, async (request) 
       expirationTime: expires,
       respondedAt: null,
     });
+    await createNotification(db, inviteeId, [id, requestId], {
+      type: "TRIP_INVITATION_RECEIVED",
+      invitationId: id,
+      requestId,
+      inviterUserId: senderId,
+      tripName: previewName(trip!.name),
+      inviterName: previewName(inviter?.displayName) ?? previewName(request.auth?.token.name),
+    }, tx);
 
     return {
       invitationId: id,
