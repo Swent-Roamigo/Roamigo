@@ -154,6 +154,21 @@ class ActivityFormNavigationTest {
   }
 
   @Test
+  fun aTripThatCannotBeFoundSearchesEverywhere() {
+    openTrip { trips ->
+      object : TripRepository by trips {
+        override suspend fun getTrip(tripId: String): Trip? = null
+      }
+    }
+    chooseAddAnActivity()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+
+    composeRule.pickPlace(candidate)
+
+    composeRule.runOnIdle { assertEquals(null, places.searchRequests.last().second) }
+  }
+
+  @Test
   fun leavingTheFormBeforeTheTripLoadsStopsLookingForItsDestination() {
     var cancelled = 0
     val neverLoads = CompletableDeferred<Trip?>()

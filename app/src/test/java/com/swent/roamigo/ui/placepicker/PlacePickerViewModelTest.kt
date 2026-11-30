@@ -155,6 +155,28 @@ class PlacePickerViewModelTest {
       }
 
   @Test
+  fun searchEverywhereIsIgnoredWhileAPlaceIsBeingChecked() =
+      runTest(dispatcher) {
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(candidate) },
+                resolve = { awaitCancellation() },
+            )
+        val vm = picker(repo, countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        vm.selectCandidate(candidate)
+        runCurrent()
+        assertEquals(candidate.id, vm.uiState.value.resolvingCandidateId)
+
+        vm.searchEverywhere()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.limitedToCountries)
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
   fun aRestoredPickerRemembersThatTheUserSearchedEverywhere() =
       runTest(dispatcher) {
         val handle = SavedStateHandle()

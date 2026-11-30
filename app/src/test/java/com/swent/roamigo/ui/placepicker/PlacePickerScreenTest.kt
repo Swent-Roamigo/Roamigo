@@ -138,6 +138,52 @@ class PlacePickerScreenTest {
   }
 
   @Test
+  fun theFirstTapOnAGivenTextSelectsAllOfItAndLaterTapsMoveTheCursor() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+    val all = TextRange(0, "Eiffel Tower visit".length)
+
+    // A tap only moves the cursor; the first one selects everything instead.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInputSelection(TextRange(3))
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, all))
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInputSelection(TextRange(3))
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
+  }
+
+  @Test
+  fun aQueryLongerThanTheProviderTakesIsCutInTheField() {
+    val repo = FakePlaceRepository(search = { _, _ -> emptyList() })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}) }
+      }
+    }
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .performTextInput("a".repeat(MAX_PLACE_QUERY_LENGTH + 20))
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText,
+                AnnotatedString("a".repeat(MAX_PLACE_QUERY_LENGTH)),
+            )
+        )
+  }
+
+  @Test
   fun textTheUserTypedIsNotSelectedWhenTheFieldIsFocusedAgain() {
     val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
     compose.setContent {
@@ -222,7 +268,7 @@ class PlacePickerScreenTest {
               listOf(
                   PlaceCandidate("near", "Eiffel Tower", "Paris", distanceMeters = 350),
                   PlaceCandidate("far", "Sacré-Cœur", "Paris", distanceMeters = 3570),
-                  PlaceCandidate("none", "Café Romand", "Lausanne"),
+                  PlaceCandidate("none", "Café Romand", null),
               )
             }
         )

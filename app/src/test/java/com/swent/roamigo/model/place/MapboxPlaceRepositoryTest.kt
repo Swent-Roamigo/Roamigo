@@ -149,6 +149,30 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun aSuggestionThatIsNotAnObjectIsSkipped() = runTest {
+    val repository = repository {
+      200 to """{"suggestions":[1,null,{"name":"Cafe","mapbox_id":"id-1"}]}"""
+    }
+
+    assertEquals(listOf("Cafe"), repository.searchPlaces("cafe").map { it.name })
+  }
+
+  @Test
+  fun aPlaceWithAnIconOrACategoryIsNotTakenForAListing() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Rental","mapbox_id":"a","feature_type":"poi"},
+          {"name":"Museum by icon","mapbox_id":"b","feature_type":"poi","maki":"museum"},
+          {"name":"Cafe by category","mapbox_id":"c","feature_type":"poi","maki":"marker",
+           "poi_category_ids":["cafe"]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("place")
+
+    // Only the one with neither an icon nor a category is moved to the end.
+    assertEquals(listOf("Museum by icon", "Cafe by category", "Rental"), found.map { it.name })
+  }
+
+  @Test
   fun suggestSendsNoCountryWithoutOneAndIgnoresMalformedCodes() = runTest {
     val repository = repository { 200 to """{"suggestions":[]}""" }
 
