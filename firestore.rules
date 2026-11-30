@@ -498,8 +498,11 @@ service cloud.firestore {
                 || createsLinkedVote(request.resource.data, tripId, activityId));
         allow update: if isMember(tripId)
             && isValidActivityEdit(resource.data, request.resource.data);
-        // Suggestions stay, since their linked vote would otherwise point to nothing.
-        allow delete: if isMember(tripId) && resource.data.activityType == 'ACCEPTED';
+        // Suggestions stay, since their linked vote would otherwise point to nothing. Deleting a
+        // missing activity changes nothing, and allowing it lets a removal that commits after
+        // another member's removal end in a retried conflict instead of a denial.
+        allow delete: if isMember(tripId)
+            && (resource == null || resource.data.activityType == 'ACCEPTED');
       }
 
       match /photos/{photoId} {

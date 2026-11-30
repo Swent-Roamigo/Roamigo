@@ -3,9 +3,11 @@ package com.swent.roamigo.model.trip.activity
 
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.Activity
@@ -82,15 +84,29 @@ class ActivityRepositoryFirestore(
     val document = activities(tripId).document(validDocumentId(activityId))
     // Reading and writing in one transaction makes concurrent edits replace each other whole, and
     // never recreates an activity another member removed meanwhile.
-    return changeInTransaction { transaction ->
-      val existing = transaction.get(document)
-      if (!existing.exists()) throw ActivityChangeException.NotFound()
-      val updated =
-          activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
-      transaction.set(document, updated.toFirestoreData())
-      updated
+    return try {
+      changeInTransaction { transaction ->
+        val existing = transaction.get(document)
+        if (!existing.exists()) throw ActivityChangeException.NotFound()
+        val updated =
+            activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
+        transaction.set(document, updated.toFirestoreData())
+        updated
+      }
+    } catch (denied: ActivityChangeException.PermissionDenied) {
+      // An edit committed after another member removed the activity is checked as a creation,
+      // which the rules deny without a retry. A server read tells it apart from a real denial.
+      throw if (isMissingOnServer(document)) ActivityChangeException.NotFound() else denied
     }
   }
+
+  /** Whether the server confirms that [document] does not exist; `false` if it cannot be read. */
+  private suspend fun isMissingOnServer(document: DocumentReference): Boolean =
+      try {
+        !document.get(Source.SERVER).await().exists()
+      } catch (_: FirebaseFirestoreException) {
+        false
+      }
 
   override suspend fun deleteActivity(tripId: String, activityId: String) {
     currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
@@ -105,11 +121,19 @@ class ActivityRepositoryFirestore(
   }
 
   override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
-    val snapshot = activities(tripId).document(validDocumentId(activityId)).get().await()
+    val document = activities(tripId).document(validDocumentId(activityId))
+    // A server read, so a cached copy is never shown for editing as if it were current.
+    val snapshot = document.get(Source.SERVER).await()
     if (!snapshot.exists()) return null
-    return activityFromFirestore(snapshot.id, tripId, snapshot.requireData()).takeIf {
-      it.activityType == ActivityType.ACCEPTED
-    }
+    // IllegalArgumentException means a bad ID from the caller, so malformed data is reported as a
+    // read failure instead.
+    val activity =
+        try {
+          activityFromFirestore(snapshot.id, tripId, snapshot.requireData())
+        } catch (malformed: IllegalArgumentException) {
+          throw IllegalStateException("Malformed activity ${snapshot.id}", malformed)
+        }
+    return activity.takeIf { it.activityType == ActivityType.ACCEPTED }
   }
 
   /**

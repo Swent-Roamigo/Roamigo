@@ -57,7 +57,8 @@ interface ActivityRepository {
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
    * @throws ActivityChangeException.Validation if [draft] is invalid, including when it has no
    *   start time. Nothing is saved.
-   * @throws ActivityChangeException.NotFound if the activity does not exist, or was removed.
+   * @throws ActivityChangeException.NotFound if the activity does not exist, or was removed,
+   *   including by another member while this edit was being saved.
    * @throws ActivityChangeException.NotAccepted if [activityId] is a suggestion.
    * @throws ActivityChangeException for any other failure, using the matching subtype.
    */
@@ -67,7 +68,8 @@ interface ActivityRepository {
    * Removes the accepted activity [activityId] from the trip [tripId].
    *
    * Any trip member may remove any accepted activity. Removing an activity that no longer exists
-   * succeeds without writing, so a retry after a lost answer is safe.
+   * succeeds without writing, so a retry after a lost answer is safe, and so does removing it while
+   * another member removes it too.
    *
    * @param tripId the trip the activity belongs to.
    * @param activityId the identifier of the activity to remove.
@@ -78,12 +80,17 @@ interface ActivityRepository {
   suspend fun deleteActivity(tripId: String, activityId: String)
 
   /**
-   * Reads the accepted activity [activityId] of the trip [tripId] once.
+   * Reads the accepted activity [activityId] of the trip [tripId] once, from the server.
+   *
+   * A cached copy is never returned, so the result can be edited as the current version. Reading
+   * fails while the server cannot be reached.
    *
    * @return the activity, or `null` when the trip has no activity with this ID or it is a
    *   suggestion.
-   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
-   * @throws Exception if the stored data cannot be read or the current user may not see the trip.
+   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID. This
+   *   is a caller bug.
+   * @throws IllegalStateException if the stored activity is malformed.
+   * @throws Exception if the server cannot be reached or the current user may not see the trip.
    */
   suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
 
