@@ -12,7 +12,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -229,6 +232,27 @@ class ActivityFormRouteTest {
     pressBack()
     compose.onNodeWithText("Discard your changes?").assertDoesNotExist()
     compose.runOnIdle { assertEquals(1, closed) }
+  }
+
+  @Test
+  fun anActivityRemovedMeanwhileDisablesSavingAndLeavesWithoutAsking() {
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()))
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Late ")
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    compose.waitUntil(5_000) {
+      compose.onAllNodesWithTag(ActivityFormTestTags.FAILURE).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose
+        .onNodeWithTag(ActivityFormTestTags.FAILURE)
+        .assertTextContains("removed", substring = true)
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
+    pressBack()
+    compose.onNodeWithText("Discard your changes?").assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(1, closed)
+      assertTrue(saved.isEmpty())
+    }
   }
 
   @Test

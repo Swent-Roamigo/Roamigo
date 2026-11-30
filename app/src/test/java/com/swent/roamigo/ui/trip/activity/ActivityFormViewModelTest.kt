@@ -648,7 +648,14 @@ class ActivityFormViewModelTest {
 
     assertEquals(ActivityFormFailure.REMOVED, form.uiState.value.failure)
     assertNull(form.consumeResult())
-    assertTrue(form.uiState.value.canSave)
+    // Nothing is left to save: later edits and saves are ignored instead of failing again.
+    assertFalse(form.uiState.value.canSave)
+    form.updateName("Dinner")
+    form.save()
+    advanceUntilIdle()
+    assertEquals("Lunch", form.uiState.value.fields.name)
+    assertFalse(form.uiState.value.isSaving)
+    assertEquals(ActivityFormFailure.REMOVED, form.uiState.value.failure)
     assertTrue(repository.stored().isEmpty())
   }
 

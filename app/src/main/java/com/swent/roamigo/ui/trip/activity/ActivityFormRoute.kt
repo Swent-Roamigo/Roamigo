@@ -60,10 +60,11 @@ fun ActivityFormRoute(
       null -> Unit
     }
   }
-  // Leaving would lose the user's changes, so ask first. Nothing can be left during a save.
+  // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a
+  // save, and once saved or removed there is nothing left to lose.
   val close: () -> Unit = {
     if (!state.isSaving) {
-      if (state.isDirty && !state.isSaved) confirmingDiscard = true else onClose()
+      if (state.isDirty && state.canSave) confirmingDiscard = true else onClose()
     }
   }
 

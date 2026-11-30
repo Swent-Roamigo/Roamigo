@@ -117,7 +117,10 @@ enum class ActivityFormFailure(@StringRes val message: Int) {
    */
   ALREADY_SAVED(R.string.activity_form_failure_already_saved),
 
-  /** Another member removed the edited activity, so there is nothing left to save. */
+  /**
+   * Another member removed the edited activity, so there is nothing left to save. The form stops
+   * accepting changes and can be left without confirming.
+   */
   REMOVED(R.string.activity_form_failure_removed),
 }
 
@@ -173,9 +176,12 @@ data class ActivityFormUiState(
   val isSaved: Boolean
     get() = saveStatus == ActivityFormSaveStatus.SAVED
 
-  /** Whether the user can edit the fields and save. */
+  /**
+   * Whether the user can edit the fields and save. Once the edited activity was removed by another
+   * member, nothing can be saved any more.
+   */
   val canSave: Boolean
-    get() = saveStatus == ActivityFormSaveStatus.IDLE
+    get() = saveStatus == ActivityFormSaveStatus.IDLE && failure != ActivityFormFailure.REMOVED
 
   /** Returns the first problem shown under [field], or `null`. */
   fun errorFor(field: ActivityFormField): ActivityFormError? = errors.firstOrNull {
