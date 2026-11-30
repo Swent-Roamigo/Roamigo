@@ -41,10 +41,12 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.pickNoon
 import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.waitForTag
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -53,6 +55,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLooper
 
 /** Opening the activity form from a trip, through the app's real navigation graph. */
 @RunWith(AndroidJUnit4::class)
@@ -286,9 +289,16 @@ class ActivityFormNavigationTest {
     composeRule.onNodeWithText("Undo").performClick()
     composeRule.waitForTag(C.Tag.itineraryActivity(lunch.uid))
     composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    // Run past the Undo window, so a timer that Undo failed to cancel would remove it now.
+    ShadowLooper.idleMainLooper(UNDO_WINDOW_ELAPSED.toMillis(), TimeUnit.MILLISECONDS)
     composeRule.runOnIdle {
       assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
     }
+  }
+
+  private companion object {
+    // Longer than any accessibility-adjusted Undo window.
+    val UNDO_WINDOW_ELAPSED: Duration = Duration.ofMinutes(1)
   }
 
   private fun addLunchToday() = runBlocking {
