@@ -16,12 +16,16 @@ class FakePhotoRepositoryTest {
 
   private fun repository() = FakePhotoRepository(File(folder.root, "photos"), "me")
 
+  /** A photo with content, which is what a real photo file is; an empty one is refused. */
+  private fun FakePhotoRepository.takePhoto(content: String = "jpeg"): File =
+      newPhotoFile().also { it.writeText(content) }
+
   @Test
   fun keepsSavedPhotosPerTrip() = runTest {
     val repository = repository()
-    val file = repository.newPhotoFile().also { it.writeText("jpeg") }
+    val file = repository.takePhoto()
     repository.savePhoto("trip", file, 7L, PhotoCoordinates(46.5, 6.6))
-    repository.savePhoto("other", repository.newPhotoFile().also { it.writeText("jpeg") }, 8L, null)
+    repository.savePhoto("other", repository.takePhoto(), 8L, null)
 
     val photos = repository.pendingPhotos("trip").first()
 
@@ -89,7 +93,7 @@ class FakePhotoRepositoryTest {
   @Test
   fun discardsAFile() {
     val repository = repository()
-    val file = repository.newPhotoFile().also { it.writeText("x") }
+    val file = repository.takePhoto("x")
 
     repository.discard(file)
 
@@ -99,7 +103,7 @@ class FakePhotoRepositoryTest {
   @Test
   fun hasUsableDefaults() = runTest {
     val repository = FakePhotoRepository()
-    val file = repository.newPhotoFile().also { it.writeText("jpeg") }
+    val file = repository.takePhoto()
     repository.savePhoto("trip", file, 1L, null)
 
     assertEquals("alex", repository.pendingPhotos("trip").first().single().userId)
