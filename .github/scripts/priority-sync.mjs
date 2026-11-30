@@ -75,7 +75,9 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
     }
   };
 
-  /** Applies the linked issues' priority to one pull request; returns an error message or null. */
+  /** Labels to add to and remove from the pull request so that it carries only `priority`. */
+  const labelChangesFor = (pr, priority) => labelChanges(pr.labels.map((label) => label.name), priority);
+
   /** Priority the pull request should carry, or null with the reason it has none. */
   const expectedPriority = async (pr) => {
     const issues = linkedIssueNumbers(pr.body);
@@ -98,7 +100,7 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
   const syncPullRequest = async (pr) => {
     const { priority, error } = await expectedPriority(pr);
     // A pull request without a priority loses its old label so filters never show a stale one.
-    const { add, remove } = labelChanges(pr.labels.map((label) => label.name), priority);
+    const { add, remove } = labelChangesFor(pr, priority);
     for (const name of remove) await rest("DELETE", `/repos/${owner}/${repo}/issues/${pr.number}/labels/${name}`);
     if (add.length > 0) {
       await ensureLabelExists(priority);
@@ -127,7 +129,7 @@ export function createPrioritySync({ projectToken, repoToken, fetchImpl = fetch,
     // A running check reads the board itself, and a head without a run has no check to fix.
     if (!run || run.status !== "completed") return false;
     const { priority, error } = await expectedPriority(pr);
-    const { add, remove } = labelChanges(pr.labels.map((label) => label.name), priority);
+    const { add, remove } = labelChangesFor(pr, priority);
     const outdatedResult = (run.conclusion === "success") !== (error === null);
     if (add.length === 0 && remove.length === 0 && !outdatedResult) return false;
     await rest("POST", `/repos/${owner}/${repo}/actions/runs/${run.id}/rerun`);
