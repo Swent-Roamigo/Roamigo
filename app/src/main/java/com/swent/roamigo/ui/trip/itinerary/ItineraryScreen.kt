@@ -111,13 +111,7 @@ fun ItineraryRoute(
   val removals = activityRemovals?.uiState?.collectAsStateWithLifecycle()?.value
   val hidden = removals?.hiddenActivityIds(tripId).orEmpty()
   LaunchedEffect(model, hidden) { model.hideActivities(hidden) }
-  // A failure is told first, since its activity just came back; then the latest undoable removal.
-  val removalMessage =
-      removals?.failedRemoval?.takeIf { it.tripId == tripId }?.let { RemovalMessage.Failed(it) }
-          ?: removals
-              ?.pending
-              ?.lastOrNull { it.tripId == tripId }
-              ?.let { RemovalMessage.Undoable(it) }
+  val removalMessage = removals?.messageFor(tripId)
   ItineraryScreen(
       when (tripError) {
         TripLoadError.NOT_FOUND -> ItineraryUiState.TripNotFound
@@ -139,15 +133,6 @@ fun ItineraryRoute(
       onUndoRemoval = { activityRemovals?.undo(it) },
       onRemovalMessageShown = { activityRemovals?.consumeFailure() },
   )
-}
-
-/** What the plan tells about a removed activity. */
-sealed interface RemovalMessage {
-  /** The removal of [removal] can still be undone. */
-  data class Undoable(val removal: PendingActivityRemoval) : RemovalMessage
-
-  /** The removal of [removal] could not be stored, so its activity is back in the plan. */
-  data class Failed(val removal: PendingActivityRemoval) : RemovalMessage
 }
 
 /** Why the trip around the plan could not be loaded. */

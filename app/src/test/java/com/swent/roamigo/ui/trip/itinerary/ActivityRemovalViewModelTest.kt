@@ -125,4 +125,27 @@ class ActivityRemovalViewModelTest {
     assertEquals(lunch, removals.consumeFailure())
     assertNull(removals.consumeFailure())
   }
+
+  @Test
+  fun eachPlanIsToldItsFailureFirstThenItsLatestUndoableRemoval() {
+    val dinner = lunch.copy(activityId = "dinner", name = "Dinner")
+    val otherTrip = lunch.copy(tripId = "trip-2")
+
+    assertNull(ActivityRemovalUiState().messageFor("trip-1"))
+    assertEquals(
+        RemovalMessage.Undoable(dinner),
+        ActivityRemovalUiState(pending = listOf(lunch, dinner, otherTrip)).messageFor("trip-1"),
+    )
+    assertEquals(
+        RemovalMessage.Failed(lunch),
+        ActivityRemovalUiState(pending = listOf(dinner), failedRemoval = lunch)
+            .messageFor("trip-1"),
+    )
+    // Another trip's failure waits for that trip's plan instead of hiding this one's Undo.
+    assertEquals(
+        RemovalMessage.Undoable(dinner),
+        ActivityRemovalUiState(pending = listOf(dinner), failedRemoval = otherTrip)
+            .messageFor("trip-1"),
+    )
+  }
 }
