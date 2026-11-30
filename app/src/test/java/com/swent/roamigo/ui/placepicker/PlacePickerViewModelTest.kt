@@ -52,6 +52,76 @@ class PlacePickerViewModelTest {
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
 
   @Test
+  fun searchEverywhereRepeatsTheSearchWithoutTheCountryLimitAndKeepsTheProximity() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo, proximity = PlaceProximity(51.5, -0.12), countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.limitedToCountries)
+
+        vm.searchEverywhere()
+        runCurrent()
+
+        assertFalse(vm.uiState.value.limitedToCountries)
+        assertEquals(listOf(setOf("GB"), emptySet<String>()), repo.searchCountries)
+        assertEquals(PlaceProximity(51.5, -0.12), repo.searchRequests.last().second)
+        // The choice lasts: the next search is not limited again.
+        vm.updateQuery("tower bridge")
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), repo.searchCountries.last())
+      }
+
+  @Test
+  fun searchEverywhereDoesNothingWhenTheSearchWasNeverLimited() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo)
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.limitedToCountries)
+
+        vm.searchEverywhere()
+        advanceUntilIdle()
+
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
+  fun searchEverywhereIsIgnoredOnceAPlaceIsBeingResolvedOrTheMapIsOpen() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo, countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        vm.enterMap()
+
+        vm.searchEverywhere()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.limitedToCountries)
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
+  fun aRestoredPickerRemembersThatTheUserSearchedEverywhere() =
+      runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = picker(repository(), handle = handle, countryCodes = setOf("GB"))
+        first.updateQuery("big ben")
+        advanceUntilIdle()
+        first.searchEverywhere()
+        advanceUntilIdle()
+
+        val restoredRepo = repository()
+        val restored = picker(restoredRepo, handle = handle, countryCodes = setOf("GB"))
+        advanceUntilIdle()
+
+        assertFalse(restored.uiState.value.limitedToCountries)
+        assertEquals(listOf(emptySet<String>()), restoredRepo.searchCountries)
+      }
+
+  @Test
   fun aGivenTextIsSearchedAtOnceWithoutWaitingForTyping() =
       runTest(dispatcher) {
         val repo = repository()

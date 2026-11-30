@@ -82,5 +82,6 @@ fun PlacePickerRoute(
           cancel,
           modifier,
           onChooseOnMap = picker::enterMap,
+          onSearchEverywhere = picker::searchEverywhere,
       )
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -102,6 +103,115 @@ class PlacePickerScreenTest {
         assertNotSame(models[opening], models[opening + 1])
       }
     }
+  }
+
+  @Test
+  fun typingReplacesTheGivenTextBecauseItIsSelectedWhenTheFieldIsFocused() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).requestFocus()
+    compose.waitForIdle()
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.TextSelectionRange,
+                TextRange(0, "Eiffel Tower visit".length),
+            )
+        )
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("Louvre")
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText,
+                AnnotatedString("Louvre"),
+            )
+        )
+  }
+
+  @Test
+  fun textTheUserTypedIsNotSelectedWhenTheFieldIsFocusedAgain() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}) }
+      }
+    }
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("cafe")
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).requestFocus()
+    compose.waitForIdle()
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.TextSelectionRange,
+                TextRange("cafe".length),
+            )
+        )
+  }
+
+  @Test
+  fun aSearchLimitedToCountriesOffersToLookEverywhereOnceAndThenSearchesWider() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(repo, {}, {}, countryCodes = setOf("CH"), initialQuery = "cafe")
+        }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).performClick()
+    compose.waitUntil(5_000) {
+      compose
+          .onAllNodesWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE)
+          .fetchSemanticsNodes()
+          .isEmpty()
+    }
+
+    compose.runOnIdle {
+      assertEquals(listOf(setOf("CH"), emptySet<String>()), repo.searchCountries)
+    }
+  }
+
+  @Test
+  fun noResultsInTheTripsCountriesAlsoOffersToLookEverywhere() {
+    val repo = FakePlaceRepository(search = { _, _ -> emptyList() })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(repo, {}, {}, countryCodes = setOf("CH"), initialQuery = "cafe")
+        }
+      }
+    }
+    awaitTag(PlacePickerTestTags.EMPTY)
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
+  }
+
+  @Test
+  fun aSearchWithoutACountryLimitDoesNotOfferToLookEverywhere() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "cafe") }
+      }
+    }
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertDoesNotExist()
   }
 
   @Test
