@@ -155,6 +155,43 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
+  fun anAnswerWithoutArticlesGivesNoPhoto() = runTest {
+    val repository = repository { 200 to """{"batchcomplete":""}""" }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+  }
+
+  @Test
+  fun anArticleWhosePhotoHasNoSourceOrNoFileIsSkipped() = runTest {
+    val noSource =
+        """"1":{"title":"Sagrada Família","index":1,"thumbnail":{"source":" "},"pageimage":"a.jpg"}"""
+    val noFile =
+        """"2":{"title":"Sagrada Família","index":2,"thumbnail":{"source":"https://x/b.jpg"}}"""
+    val repository = repository { 200 to pages(noSource, noFile) }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+  }
+
+  @Test
+  fun anOtherwiseFailedAnswerGivesNoPhotoAndIsNotRemembered() = runTest {
+    var status = 403
+    val repository = repository { status to sagrada }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+    status = 200
+
+    assertEquals(
+        "https://upload.wikimedia.org/2.jpg",
+        repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)?.imageUrl,
+    )
+  }
+
+  @Test
+  fun theRepositoryBuiltWithItsDefaultsAsksNothingForABlankName() = runTest {
+    assertNull(WikipediaPlacePhotoRepository().findPhoto("", " ", 0.0, 0.0))
+  }
+
+  @Test
   fun theRequestAsksForArticlesWithin300MetresAndNamesItself() = runTest {
     repository { 200 to sagrada }.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
 
