@@ -43,4 +43,9 @@ class PlaceSearchAreaTest {
         placeSearchAreaOf(listOf(unknown)),
     )
   }
+
+  @Test
+  fun anAreaWithoutCountriesDoesNotLimitTheSearchToAny() {
+    assertEquals(emptySet<String>(), PlaceSearchArea(PlaceProximity(51.5, -0.12)).countryCodes)
+  }
 }

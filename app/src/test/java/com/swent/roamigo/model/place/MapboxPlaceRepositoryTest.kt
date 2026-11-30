@@ -133,6 +133,22 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun everyOptionOfASearchCanBeLeftOutWhenCallingThroughTheInterface() = runTest {
+    val places: PlaceRepository = repository { 200 to """{"suggestions":[]}""" }
+
+    places.searchPlaces("big ben")
+    places.searchPlaces("big ben", PlaceProximity(51.5, -0.12))
+    places.searchPlaces("big ben", countryCodes = setOf("GB"))
+
+    assertEquals(null, requests[0].url.queryParameter("proximity"))
+    assertEquals(null, requests[0].url.queryParameter("country"))
+    assertEquals("-0.12,51.5", requests[1].url.queryParameter("proximity"))
+    assertEquals(null, requests[1].url.queryParameter("country"))
+    assertEquals(null, requests[2].url.queryParameter("proximity"))
+    assertEquals("gb", requests[2].url.queryParameter("country"))
+  }
+
+  @Test
   fun suggestSendsNoCountryWithoutOneAndIgnoresMalformedCodes() = runTest {
     val repository = repository { 200 to """{"suggestions":[]}""" }
 
