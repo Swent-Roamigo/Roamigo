@@ -39,6 +39,7 @@ import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchArea
 import com.swent.roamigo.model.place.placeSearchAreaOf
@@ -99,6 +100,8 @@ import kotlinx.coroutines.launch
  *   through a single instance.
  * @param weatherRepository Forecasts the weather of a trip; the trip screen shows no forecast
  *   without one, so tests that do not care about it never reach the network.
+ * @param placePhotoRepository Finds a photo for the place of each activity of the plan; `null`
+ *   shows the place icon only, as the tests do.
  * @param placeRepository Searches places for the activity form; the app-wide instance of
  *   [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
@@ -117,6 +120,7 @@ fun RoamigoApp(
     connectivityRepository: ConnectivityRepository? = null,
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository? = null,
+    placePhotoRepository: PlacePhotoRepository? = null,
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
@@ -403,6 +407,7 @@ fun RoamigoApp(
           connectivityRepository = connectivityRepository,
           locationRepository = locationRepository,
           weatherRepository = weatherRepository,
+          placePhotoRepository = placePhotoRepository,
           onBack = {
             if (fromHistory) navController.popBackStack()
             else navController.popBackStack(Route.TRIPS, inclusive = false)

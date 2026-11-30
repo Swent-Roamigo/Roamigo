@@ -46,10 +46,14 @@ sealed interface ItineraryUiState {
  * @property id the activity ID, used to identify the row.
  * @property locationName the name of the activity's place, shown under its name.
  * @property startTime the local start time in the plan's zone.
+ * @property latitude where the activity's place is, to look its photo up.
+ * @property longitude where the activity's place is, to look its photo up.
  */
 data class ItineraryActivity(
     val id: String,
     val name: String,
     val locationName: String,
     val startTime: LocalTime,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
 )

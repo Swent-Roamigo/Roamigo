@@ -96,6 +96,20 @@ class ItineraryViewModelTest {
       }
 
   @Test
+  fun eachRowKeepsTheCoordinatesOfItsPlaceToLookItsPhotoUp() =
+      runTest(dispatcher) {
+        repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
+        createViewModel()
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        val row = ready().activities.single()
+
+        assertEquals(38.7, row.latitude, 0.0)
+        assertEquals(-9.1, row.longitude, 0.0)
+      }
+
+  @Test
   fun offersEveryTripDayAndDaysOutsideTheTripThatHaveActivities() =
       runTest(dispatcher) {
         val outside = DAY_1.plusDays(5)
@@ -475,6 +489,18 @@ class ItineraryViewModelTest {
         activityId: String,
         draft: ActivityDraft,
     ): Activity = throw UnsupportedOperationException()
+
+    override suspend fun updateActivity(
+        tripId: String,
+        activityId: String,
+        draft: ActivityDraft,
+    ): Activity = throw UnsupportedOperationException()
+
+    override suspend fun deleteActivity(tripId: String, activityId: String): Unit =
+        throw UnsupportedOperationException()
+
+    override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? =
+        throw UnsupportedOperationException()
 
     override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
       observations++

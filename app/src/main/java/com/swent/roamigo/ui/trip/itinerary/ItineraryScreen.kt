@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -29,11 +31,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -44,9 +50,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
@@ -85,7 +95,9 @@ fun ItineraryRoute(
     tripError: TripLoadError? = null,
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
+    placePhotos: PlacePhotoRepository? = null,
 ) {
+  val photoOf = remember(placePhotos) { placePhotos?.let(::photoLookup) }
   val model: ItineraryViewModel =
       viewModel(
           key = "itinerary_$tripId",
@@ -113,8 +125,14 @@ fun ItineraryRoute(
       onOpenVotes = onOpenVotes,
       modifier = modifier,
       forecast = forecast,
+      photoOf = photoOf,
   )
 }
+
+private fun photoLookup(photos: PlacePhotoRepository): suspend (ItineraryActivity) -> PlacePhoto? =
+    {
+      photos.findPhoto(it.locationName, it.name, it.latitude, it.longitude)
+    }
 
 /** Why the trip around the plan could not be loaded. */
 enum class TripLoadError {
@@ -138,6 +156,7 @@ fun ItineraryScreen(
     onOpenVotes: () -> Unit,
     modifier: Modifier = Modifier,
     forecast: TripForecastUi? = null,
+    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)? = null,
 ) {
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
     when (state) {
@@ -162,7 +181,15 @@ fun ItineraryScreen(
               Modifier.align(Alignment.Center),
           )
       is ItineraryUiState.Ready ->
-          ItineraryContent(state, onSelectDay, onRetry, onAddActivity, onOpenVotes, forecast)
+          ItineraryContent(
+              state,
+              onSelectDay,
+              onRetry,
+              onAddActivity,
+              onOpenVotes,
+              forecast,
+              photoOf,
+          )
     }
   }
 }
@@ -175,6 +202,7 @@ private fun ItineraryContent(
     onAddActivity: ((LocalDate?) -> Unit)?,
     onOpenVotes: () -> Unit,
     forecast: TripForecastUi?,
+    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
 ) {
   val timeFormatter = rememberTimeFormatter()
   val startTimes =
@@ -214,7 +242,7 @@ private fun ItineraryContent(
           item { EmptyPlan(stringResource(R.string.itinerary_empty_day), addOnSelectedDay) }
       else ->
           itemsIndexed(state.activities, key = { _, activity -> activity.id }) { index, activity ->
-            ActivityRow(activity, startTimes[index], timeColumnWidth)
+            ActivityRow(activity, startTimes[index], timeColumnWidth, photoOf)
           }
     }
     if (state.waitingSuggestions > 0) {
@@ -320,7 +348,12 @@ private fun DayChips(
 }
 
 @Composable
-private fun ActivityRow(activity: ItineraryActivity, startTime: String, timeWidth: Dp) {
+private fun ActivityRow(
+    activity: ItineraryActivity,
+    startTime: String,
+    timeWidth: Dp,
+    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
+) {
   Surface(
       modifier =
           Modifier.fillMaxWidth()
@@ -344,6 +377,46 @@ private fun ActivityRow(activity: ItineraryActivity, startTime: String, timeWidt
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      PlaceThumbnail(activity, photoOf)
+    }
+  }
+}
+
+/**
+ * The photo of the activity's place, which opens the page with its author and license, or a place
+ * icon while it loads and when there is none.
+ */
+@Composable
+private fun PlaceThumbnail(
+    activity: ItineraryActivity,
+    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
+) {
+  val photo by
+      produceState<PlacePhoto?>(null, activity.id, photoOf) { value = photoOf?.invoke(activity) }
+  val uriHandler = LocalUriHandler.current
+  Box(
+      Modifier.size(56.dp).clip(MaterialTheme.shapes.small),
+      contentAlignment = Alignment.Center,
+  ) {
+    // Always drawn: the photo covers it once loaded, and it stays when the photo is still loading
+    // or cannot be loaded, so the box is never blank.
+    Icon(
+        Icons.Filled.Place,
+        contentDescription = null,
+        modifier = Modifier.testTag(C.Tag.itinerary_place_icon),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    photo?.let { found ->
+      AsyncImage(
+          model = found.imageUrl,
+          contentDescription =
+              stringResource(R.string.itinerary_photo_credit, activity.locationName),
+          contentScale = ContentScale.Crop,
+          modifier =
+              Modifier.fillMaxSize().clickable(role = Role.Button) {
+                uriHandler.openUri(found.sourceUrl)
+              },
+      )
     }
   }
 }

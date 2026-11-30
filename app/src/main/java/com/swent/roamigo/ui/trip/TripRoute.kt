@@ -28,6 +28,7 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
@@ -73,6 +74,7 @@ internal fun TripRoute(
     connectivityRepository: ConnectivityRepository?,
     locationRepository: LocationRepository?,
     weatherRepository: WeatherRepository? = null,
+    placePhotoRepository: PlacePhotoRepository? = null,
     onBack: () -> Unit,
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
@@ -197,6 +199,7 @@ internal fun TripRoute(
                 tripEndDate = header?.endDate,
                 onAddActivity = if (readOnly) null else openActivityForm,
                 onOpenVotes = { openTab(TripSection.Votes) },
+                placePhotos = placePhotoRepository,
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {
                       if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED

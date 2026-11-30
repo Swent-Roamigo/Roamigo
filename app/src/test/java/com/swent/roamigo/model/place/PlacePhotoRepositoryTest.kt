@@ -1,0 +1,231 @@
+package com.swent.roamigo.model.place
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import java.io.IOException
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PlacePhotoRepositoryTest {
+  private val requests = mutableListOf<Request>()
+  private var now = 0L
+
+  private fun repository(respond: (Request) -> Pair<Int, String>): WikipediaPlacePhotoRepository {
+    val client =
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+              requests += chain.request()
+              val (code, body) = respond(chain.request())
+              Response.Builder()
+                  .request(chain.request())
+                  .protocol(Protocol.HTTP_1_1)
+                  .code(code)
+                  .message("test")
+                  .body(body.toResponseBody("application/json".toMediaType()))
+                  .build()
+            }
+            .build()
+    return WikipediaPlacePhotoRepository(client) { now }
+  }
+
+  private fun page(title: String, index: Int, photo: Boolean = true) =
+      """"$index":{"title":"$title","index":$index""" +
+          (if (photo)
+              ""","thumbnail":{"source":"https://upload.wikimedia.org/$index.jpg"},""" +
+                  """"pageimage":"File $index.jpg""""
+          else "") +
+          "}"
+
+  private fun pages(vararg pages: String) = """{"query":{"pages":{${pages.joinToString(",")}}}}"""
+
+  private val sagrada = pages(page("Sagrada Família station", 1), page("Sagrada Família", 2))
+
+  @Test
+  fun aPlaceTakesThePhotoOfItsOwnArticleAndLinksItsFilePage() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    val photo = repository.findPhoto("Basilica of the Sagrada Familia", "Visit", 41.4036, 2.1744)
+
+    // Of the two articles that match, the one with the larger share of its words wins, even though
+    // the other is listed first.
+    assertEquals(
+        PlacePhoto(
+            imageUrl = "https://upload.wikimedia.org/2.jpg",
+            sourceUrl = "https://en.wikipedia.org/wiki/File:File%202.jpg",
+        ),
+        photo,
+    )
+  }
+
+  @Test
+  fun aStreetWhoseNearestArticlesAreItsNeighboursGetsNoPhoto() = runTest {
+    val repository = repository { 200 to pages(page("Ciutat Vella", 1), page("Liceu", 2)) }
+
+    assertNull(repository.findPhoto("La Rambla", "La Rambla", 41.3797, 2.1735))
+  }
+
+  @Test
+  fun aPlaceNextToAFamousOneDoesNotGetItsPhotoForSharingAWord() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    assertNull(repository.findPhoto("Casa Lolea", "Tapas", 41.3917, 2.1649))
+  }
+
+  @Test
+  fun whenTwoArticlesMatchEquallyTheNearestIsChosen() = runTest {
+    val repository = repository { 200 to pages(page("Park Güell", 1), page("Park Guell", 2)) }
+
+    val photo = repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+
+    assertEquals("https://upload.wikimedia.org/1.jpg", photo?.imageUrl)
+  }
+
+  @Test
+  fun anArticleWithoutAPhotoIsSkipped() = runTest {
+    val repository = repository {
+      200 to pages(page("Potemkin Stairs", 1, photo = false), page("Odesa Funicular", 2))
+    }
+
+    val photo = repository.findPhoto("Potemkin Stairs", "Potemkin", 46.489, 30.7421)
+
+    assertNull(photo)
+  }
+
+  @Test
+  fun theSameQuestionIsAskedOnceWhateverTheAnswer() = runTest {
+    val withPhoto = repository { 200 to sagrada }
+    val withoutPhoto = repository { 200 to pages(page("Liceu", 1)) }
+
+    withPhoto.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+    withPhoto.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+    withoutPhoto.findPhoto("La Rambla", "La Rambla", 41.3797, 2.1735)
+    withoutPhoto.findPhoto("La Rambla", "La Rambla", 41.3797, 2.1735)
+
+    assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun aThrottledAnswerGivesNoPhotoAndPausesTheLookupsForTenMinutes() = runTest {
+    val repository = repository { 429 to "" }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+    now = 9 * 60_000L
+    assertNull(repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527))
+    assertEquals(1, requests.size)
+    now = 11 * 60_000L
+    repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+
+    assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun aFailureGivesNoPhotoAndIsNotRemembered() = runTest {
+    var broken = true
+    val repository = repository {
+      if (broken) throw IOException("offline")
+      200 to sagrada
+    }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+    broken = false
+
+    assertEquals(
+        "https://upload.wikimedia.org/2.jpg",
+        repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)?.imageUrl,
+    )
+  }
+
+  @Test
+  fun anAnswerThatIsNotJsonGivesNoPhoto() = runTest {
+    val repository = repository { 200 to "<html>oops</html>" }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+  }
+
+  @Test
+  fun anAnswerWithoutArticlesGivesNoPhoto() = runTest {
+    val repository = repository { 200 to """{"batchcomplete":""}""" }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+  }
+
+  @Test
+  fun anArticleWhosePhotoHasNoSourceOrNoFileIsSkipped() = runTest {
+    val noSource =
+        """"1":{"title":"Sagrada Família","index":1,"thumbnail":{"source":" "},"pageimage":"a.jpg"}"""
+    val noFile =
+        """"2":{"title":"Sagrada Família","index":2,"thumbnail":{"source":"https://x/b.jpg"}}"""
+    val repository = repository { 200 to pages(noSource, noFile) }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+  }
+
+  @Test
+  fun anOtherwiseFailedAnswerGivesNoPhotoAndIsNotRemembered() = runTest {
+    var status = 403
+    val repository = repository { status to sagrada }
+
+    assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
+    status = 200
+
+    assertEquals(
+        "https://upload.wikimedia.org/2.jpg",
+        repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)?.imageUrl,
+    )
+  }
+
+  @Test
+  fun theRepositoryBuiltWithItsDefaultsAsksNothingForABlankName() = runTest {
+    assertNull(WikipediaPlacePhotoRepository().findPhoto("", " ", 0.0, 0.0))
+  }
+
+  @Test
+  fun theRequestAsksForArticlesWithin300MetresAndNamesItself() = runTest {
+    repository { 200 to sagrada }.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+
+    val request = requests.single()
+    assertEquals("300", request.url.queryParameter("ggsradius"))
+    assertEquals("8", request.url.queryParameter("ggslimit"))
+    assertEquals("41.4036|2.1744", request.url.queryParameter("ggscoord"))
+    assertEquals(DESTINATION_USER_AGENT, request.header("User-Agent"))
+  }
+
+  @Test
+  fun aBlankPlaceAndActivityNameMatchNothingAndAskNothing() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    assertNull(repository.findPhoto(" ", "", 41.4036, 2.1744))
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun aTitleMatchesWhenHalfOfItsWordsAreInTheNamesIgnoringCaseAndAccents() {
+    assertTrue(titleMatches("Sagrada Família", "Basilica of the Sagrada Familia"))
+    assertTrue(titleMatches("Casa Batlló", "Batlló House", "Casa Batllo"))
+    assertTrue(titleMatches("Park Güell", "park guell"))
+    assertTrue(titleMatches("Potemkin Stairs", "Potemkin Stairs"))
+    assertTrue(titleMatches("Sagrada Família station", "Sagrada Familia"))
+    // A shared word is not enough for a title of two or more words: a bar next door is not the
+    // building with the same first word.
+    assertFalse(titleMatches("Casa Batlló", "Batlló House"))
+    assertFalse(titleMatches("Casa Batlló", "Casa Lolea"))
+    assertFalse(titleMatches("The Shard", "The Ivy"))
+    assertFalse(titleMatches("Plaça Reial", "Plaça Major"))
+    assertFalse(titleMatches("Ciutat Vella", "La Rambla"))
+    assertFalse(titleMatches("Liceu", "La Rambla"))
+    assertFalse(titleMatches("Sagrada Família", ""))
+    assertFalse(titleMatches("Sagrada Família"))
+  }
+}
