@@ -163,13 +163,13 @@ fun ItineraryScreen(
     onRemovalMessageShown: () -> Unit = {},
 ) {
   val snackbars = remember { SnackbarHostState() }
-  val removedText =
-      (removalMessage as? RemovalMessage.Undoable)?.let {
-        stringResource(R.string.itinerary_activity_removed, it.removal.name)
-      }
-  val failedText =
-      (removalMessage as? RemovalMessage.Failed)?.let {
-        stringResource(R.string.itinerary_removal_failed, it.removal.name)
+  val removalText =
+      when (removalMessage) {
+        is RemovalMessage.Undoable ->
+            stringResource(R.string.itinerary_activity_removed, removalMessage.removal.name)
+        is RemovalMessage.Failed ->
+            stringResource(R.string.itinerary_removal_failed, removalMessage.removal.name)
+        null -> null
       }
   val undoLabel = stringResource(R.string.itinerary_undo)
   val currentOnUndo by rememberUpdatedState(onUndoRemoval)
@@ -177,21 +177,18 @@ fun ItineraryScreen(
   // The Undo snackbar stays until the removal is stored or undone: the message then changes and
   // this effect is cancelled, which dismisses it.
   LaunchedEffect(removalMessage) {
-    when (removalMessage) {
-      is RemovalMessage.Undoable -> {
-        val result =
-            snackbars.showSnackbar(
-                removedText!!,
-                actionLabel = undoLabel,
-                duration = SnackbarDuration.Indefinite,
-            )
-        if (result == SnackbarResult.ActionPerformed) currentOnUndo(removalMessage.removal)
-      }
-      is RemovalMessage.Failed -> {
-        snackbars.showSnackbar(failedText!!, withDismissAction = true)
-        currentOnShown()
-      }
-      null -> Unit
+    val text = removalText ?: return@LaunchedEffect
+    if (removalMessage is RemovalMessage.Undoable) {
+      val result =
+          snackbars.showSnackbar(
+              text,
+              actionLabel = undoLabel,
+              duration = SnackbarDuration.Indefinite,
+          )
+      if (result == SnackbarResult.ActionPerformed) currentOnUndo(removalMessage.removal)
+    } else {
+      snackbars.showSnackbar(text, withDismissAction = true)
+      currentOnShown()
     }
   }
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
