@@ -101,8 +101,8 @@ fun ItineraryRoute(
   val model: ItineraryViewModel =
       viewModel(
           key = "itinerary_$tripId",
-          // Filtering in the ViewModel keeps the plan up to date while the edit form is open, so
-          // a removed row is not shown again for a frame when the user comes back.
+          // The ViewModel follows the removals itself, so a removal made from the edit form is
+          // applied with the plan's state rather than by an effect after the first frame.
           factory =
               ItineraryViewModel.factory(
                   tripId,
