@@ -123,18 +123,22 @@ fun TripMembersScreen(
         verticalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
       when (state) {
-        TripMembersUiState.Loading -> item { CircularProgressIndicator() }
+        TripMembersUiState.Loading -> item(key = "loading") { CircularProgressIndicator() }
         TripMembersUiState.Error -> {
-          item {
+          item(key = "error") {
             Text(
                 stringResource(R.string.trip_members_load_error),
                 color = MaterialTheme.colorScheme.error,
             )
           }
-          item { TextButton(onClick = onRetry) { Text(stringResource(R.string.trip_map_retry)) } }
+          item(key = "retry") {
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.trip_map_retry)) }
+          }
         }
         is TripMembersUiState.Loaded ->
-            items(state.members) { MemberRow(it, isYou = it.userId == currentUserId) }
+            items(state.members, key = { it.userId }) {
+              MemberRow(it, isYou = it.userId == currentUserId)
+            }
       }
     }
   }

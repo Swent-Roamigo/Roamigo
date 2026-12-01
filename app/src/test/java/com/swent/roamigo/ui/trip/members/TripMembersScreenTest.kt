@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class TripMembersScreenTest {
@@ -118,5 +119,29 @@ class TripMembersScreenTest {
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertTextEquals("Invite").performClick()
 
     composeRule.runOnIdle { assertEquals(1, invites) }
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w796dp-h340dp-land-xhdpi")
+  fun landscapeKeepsInviteVisibleAndTheLastMemberReachable() {
+    assertInviteVisibleAndLastMemberReachable()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp-xhdpi")
+  fun smallDisplayKeepsInviteVisibleAndTheLastMemberReachable() {
+    assertInviteVisibleAndLastMemberReachable()
+  }
+
+  private fun assertInviteVisibleAndLastMemberReachable() {
+    val members = List(30) { TripMemberUiModel("m$it", "Member $it", isOrganiser = it == 0) }
+    show(TripMembersUiState.Loaded(members))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_members_list)
+        .performScrollToNode(hasTestTag(C.Tag.trip_members_row_prefix + "m29"))
+    composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m29").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
   }
 }
