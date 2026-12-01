@@ -35,6 +35,7 @@ import androidx.navigation.navDeepLink
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
+import com.swent.roamigo.model.authentication.observeForAccount
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
@@ -85,13 +86,8 @@ import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -642,29 +638,16 @@ internal fun ProvidePendingFriendRequests(
   )
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 private fun observePendingFriendRequests(
     authRepository: AuthRepository,
     friendRepository: FriendRepository,
 ): Flow<Boolean> =
     authRepository
-        .observeCurrentUser()
-        .map { it?.uid }
-        .distinctUntilChanged()
-        .flatMapLatest { userId ->
-          flow {
-            emit(false)
-            if (userId != null) {
-              emitAll(
-                  friendRepository.observeIncomingRequests().map { requests ->
-                    requests.any { it.recipientUserId == userId }
-                  }
-              )
-            }
+        .observeForAccount(defaultValue = false) { userId ->
+          friendRepository.observeIncomingRequests().map { requests ->
+            requests.any { it.recipientUserId == userId }
           }
-              .catch { emit(false) }
         }
-        .catch { emit(false) }
         .distinctUntilChanged()
 
 private suspend fun publishProfileSafely(userRepository: UserRepository) {
