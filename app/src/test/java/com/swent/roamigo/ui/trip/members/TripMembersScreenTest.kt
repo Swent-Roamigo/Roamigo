@@ -1,12 +1,16 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.members
 
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -14,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class TripMembersScreenTest {
@@ -69,6 +74,30 @@ class TripMembersScreenTest {
   }
 
   @Test
+  fun onlyBuildsTheRowsNearTheVisibleOnes() {
+    val members = List(300) { TripMemberUiModel("m$it", "Member $it", isOrganiser = it == 0) }
+    show(TripMembersUiState.Loaded(members))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m0").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m299").assertDoesNotExist()
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_members_list)
+        .performScrollToNode(hasTestTag(C.Tag.trip_members_row_prefix + "m299"))
+    composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m299").assertIsDisplayed()
+  }
+
+  @Test
+  fun showsAProgressIndicatorWhileTheMembersLoad() {
+    show(TripMembersUiState.Loading)
+
+    composeRule
+        .onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Retry").assertDoesNotExist()
+  }
+
+  @Test
   fun backAndRetryAreForwardedToTheCaller() {
     show(TripMembersUiState.Error)
 
@@ -90,5 +119,29 @@ class TripMembersScreenTest {
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertTextEquals("Invite").performClick()
 
     composeRule.runOnIdle { assertEquals(1, invites) }
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w796dp-h340dp-land-xhdpi")
+  fun landscapeKeepsInviteVisibleAndTheLastMemberReachable() {
+    assertInviteVisibleAndLastMemberReachable()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp-xhdpi")
+  fun smallDisplayKeepsInviteVisibleAndTheLastMemberReachable() {
+    assertInviteVisibleAndLastMemberReachable()
+  }
+
+  private fun assertInviteVisibleAndLastMemberReachable() {
+    val members = List(30) { TripMemberUiModel("m$it", "Member $it", isOrganiser = it == 0) }
+    show(TripMembersUiState.Loaded(members))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_members_list)
+        .performScrollToNode(hasTestTag(C.Tag.trip_members_row_prefix + "m29"))
+    composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m29").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
   }
 }
