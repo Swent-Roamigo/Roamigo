@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
@@ -35,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -44,7 +45,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -266,9 +266,6 @@ private fun rowAction(@StringRes label: Int, onClick: () -> Unit): @Composable (
 private fun ProfileNotificationsRow(unreadCount: Int, onClick: () -> Unit) {
   val unreadDescription =
       pluralStringResource(R.plurals.notifications_unread_count, unreadCount, unreadCount)
-  val chevron =
-      if (LocalLayoutDirection.current == LayoutDirection.Ltr) R.drawable.ic_c2_chevron_right
-      else R.drawable.ic_c2_chevron_left
   Surface(
       onClick = onClick,
       modifier =
@@ -308,8 +305,9 @@ private fun ProfileNotificationsRow(unreadCount: Int, onClick: () -> Unit) {
         }
       }
       Icon(
-          painterResource(chevron),
+          Icons.AutoMirrored.Filled.KeyboardArrowRight,
           contentDescription = null,
+          modifier = Modifier.size(18.dp).testTag(C.Tag.profile_notifications_chevron),
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
