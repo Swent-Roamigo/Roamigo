@@ -200,6 +200,12 @@ class TripMapScreenOverlayTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_show_all_locations).assertDoesNotExist()
   }
 
+  /**
+   * Regression test for the banner stack: it grows and shrinks back, and no banners overlap. It
+   * reads the banners' on-screen bounds, not the `bannersHeight` that [TripMapScreen] measures, so
+   * it would also pass on main. The ornament placement is covered by `TripMapOrnamentPaddingTest`
+   * (the spacing rule) and `TripMapOrnamentsTest` (the real Mapbox map).
+   */
   @Test
   fun bannerStackGrowsWhenTheOfflineBannerAppearsAndShrinksBackWhenItGoes() {
     setContent(loadedState)
@@ -224,7 +230,11 @@ class TripMapScreenOverlayTest {
     assertEquals(onlineHeight, bannerStackHeight())
   }
 
-  // Text is measured with the font scale only by Robolectric's native graphics.
+  /**
+   * Same banner stack regression test with a large font scale, which only Robolectric's native
+   * graphics apply to text. It also reads the banners' bounds, not `bannersHeight`, so it would
+   * pass on main too; `TripMapOrnamentPaddingTest` and `TripMapOrnamentsTest` cover the ornaments.
+   */
   @Test
   @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun bannerStackGrowsWithALargeFontScaleAndShrinksBackWithTheDefaultOne() {
