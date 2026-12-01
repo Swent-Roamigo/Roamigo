@@ -34,7 +34,8 @@ sealed class InvitationException(message: String, cause: Throwable? = null) :
     Exception(message, cause) {
 
   /**
-   * Unknown, revoked or expired. The server answers all three alike, so tokens cannot be probed.
+   * The invitation or request is invalid, unknown, expired, revoked or obsolete. The backend
+   * intentionally does not distinguish unusable invitation tokens.
    */
   class Invalid(cause: Throwable? = null) : InvitationException("Invitation not valid", cause)
 
@@ -44,8 +45,12 @@ sealed class InvitationException(message: String, cause: Throwable? = null) :
   /** The authenticated user is not authorized to perform this operation. */
   class NotAllowed(cause: Throwable? = null) : InvitationException("Not allowed", cause)
 
-  /** The current trip or invitation state prevents the requested operation. */
-  class Conflict(cause: Throwable? = null) : InvitationException("Invitation state changed", cause)
+  /**
+   * The current trip state prevents the operation. Sending a direct invitation to an existing trip
+   * member currently fails with this exception.
+   */
+  class Conflict(cause: Throwable? = null) :
+      InvitationException("Invitation conflicts with current trip membership", cause)
 
   /** The request did not get an answer, or failed for a reason the user cannot fix. */
   class Unavailable(cause: Throwable? = null) : InvitationException("Unavailable", cause)
@@ -72,7 +77,18 @@ interface TripInvitationService {
   /** Revokes every link of [tripId]. Members who already joined stay on the trip. */
   suspend fun revokeLinks(tripId: String)
 
-  /** Sends or retrieves the current eligible invitation for this friend and trip. */
+  /**
+   * Sends or retrieves the current eligible invitation for this friend and trip.
+   *
+   * Callers should only offer invitations to established friends who are not already trip members,
+   * excluding the organizer themselves.
+   *
+   * Throws [InvitationException.Conflict] if the invitee is already a member,
+   * [InvitationException.NotAllowed] if ownership or friendship requirements are not met, and
+   * [InvitationException.Invalid] for invalid arguments, including self-invitations.
+   *
+   * Eligibility is always revalidated by the backend.
+   */
   suspend fun sendDirectInvitation(
       tripId: String,
       inviteeUserId: String,
@@ -220,18 +236,15 @@ internal class TripInvitationServiceFunctions(
       }
 
   /**
-   * Keeps a multi-call operation within the same authenticated session. Parsing and pagination run
-   * outside the main thread.
+   * Keeps a multi-call operation within the same authenticated session. Each callable checks the
+   * session before and after its request.
    */
   private suspend fun <T> directOperation(block: suspend (FirebaseUser) -> T): T {
     val user = currentUser() ?: throw InvitationException.NotAllowed()
 
-    val result =
-        withContext(dispatcher) {
-          ensureSession(user)
-          block(user).also { ensureSession(user) }
-        }
+    val result = withContext(dispatcher) { block(user) }
 
+    // The account may have changed while returning to the caller's dispatcher.
     ensureSession(user)
     return result
   }
@@ -254,14 +267,10 @@ internal class TripInvitationServiceFunctions(
         try {
           call(name, arguments)
         } catch (exception: CancellationException) {
-          throw exception
+          // A Firebase task can be cancelled while the caller is still active.
+          currentCoroutineContext().ensureActive()
+          throw InvitationException.Unavailable(exception)
         } catch (exception: InvitationException) {
-          val cause = exception.cause as? FirebaseFunctionsException
-
-          if (cause?.code == FirebaseFunctionsException.Code.UNAUTHENTICATED) {
-            throw InvitationException.NotAllowed(cause)
-          }
-
           throw exception
         } catch (exception: Exception) {
           throw InvitationException.Unavailable(exception)
@@ -320,6 +329,10 @@ internal class TripInvitationServiceFunctions(
     return result
   }
 
+  // Direct invitation responses have a stricter contract than public links:
+  // their identifiers, generation and expiration are required.
+  // Validate these fields at the service boundary rather than exposing
+  // incomplete or malformed invitations to callers.
   private fun Map<*, *>.invitationKey(): DirectInvitationKey {
     val id = string("invitationId")
 
@@ -364,11 +377,15 @@ internal fun invitationExceptionFor(
     cause: Throwable? = null,
 ): InvitationException =
     when (code) {
-      // Unknown, expired, obsolete or malformed invitations cannot be used.
       FirebaseFunctionsException.Code.NOT_FOUND,
       FirebaseFunctionsException.Code.INVALID_ARGUMENT -> InvitationException.Invalid(cause)
+
       FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> InvitationException.Full(cause)
-      FirebaseFunctionsException.Code.PERMISSION_DENIED -> InvitationException.NotAllowed(cause)
+
+      FirebaseFunctionsException.Code.PERMISSION_DENIED,
+      FirebaseFunctionsException.Code.UNAUTHENTICATED -> InvitationException.NotAllowed(cause)
+
       FirebaseFunctionsException.Code.FAILED_PRECONDITION -> InvitationException.Conflict(cause)
+
       else -> InvitationException.Unavailable(cause)
     }

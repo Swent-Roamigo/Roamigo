@@ -157,7 +157,7 @@ class TripInvitationServiceTest {
     )
     assertTrue(
         invitationExceptionFor(FirebaseFunctionsException.Code.UNAUTHENTICATED)
-            is InvitationException.Unavailable
+            is InvitationException.NotAllowed
     )
     assertEquals(
         cause,

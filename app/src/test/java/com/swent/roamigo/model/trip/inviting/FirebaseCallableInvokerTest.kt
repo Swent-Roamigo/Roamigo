@@ -65,6 +65,8 @@ class FirebaseCallableInvokerTest {
             FirebaseFunctionsException.Code.UNAVAILABLE to
                 InvitationException.Unavailable::class.java,
             FirebaseFunctionsException.Code.ABORTED to InvitationException.Unavailable::class.java,
+            FirebaseFunctionsException.Code.UNAUTHENTICATED to
+                InvitationException.NotAllowed::class.java,
         )
 
     for ((code, expected) in cases) {

@@ -483,24 +483,41 @@ class DirectTripInvitationServiceTest {
       }
 
   @Test
-  fun cancellationIsNotConvertedIntoAnInvitationFailure() =
+  fun cancelledRequestWhileCallerIsActiveBecomesUnavailable() =
       runTest(dispatcher) {
-        onCall = { _, _ -> throw CancellationException("Cancelled") }
+        val error = CancellationException("Firebase task cancelled")
 
-        assertTrue(failureOf { service.listIncomingInvitations() } is CancellationException)
+        onCall = { _, _ -> throw error }
+
+        val failure = failureOf { service.listIncomingInvitations() }
+
+        assertTrue(failure is InvitationException.Unavailable)
+
+        assertSame(
+            error,
+            generateSequence(failure) { it.cause }.last(),
+        )
       }
 
   @Test
   fun cancellingAnInFlightOperationPreventsFurtherPageRequests() =
       runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
+        var observedFailure: Exception? = null
 
         onCall = { _, _ ->
           gate.await()
           page(cursor = firstId)
         }
 
-        val job = launch { service.listIncomingInvitations() }
+        val job = launch {
+          try {
+            service.listIncomingInvitations()
+          } catch (error: Exception) {
+            observedFailure = error
+            throw error
+          }
+        }
 
         runCurrent()
 
@@ -509,6 +526,7 @@ class DirectTripInvitationServiceTest {
         job.cancelAndJoin()
 
         assertTrue(job.isCancelled)
+        assertTrue(observedFailure is CancellationException)
         assertEquals(1, calls.size)
       }
 
