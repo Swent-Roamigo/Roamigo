@@ -30,6 +30,8 @@ data class PendingActivityRemoval(val tripId: String, val activityId: String, va
  * The removals the plan hides, and what it tells about them.
  *
  * @property pending the removals that can still be undone, oldest first. The plan hides them.
+ * @property storing the removals whose Undo window ended and that are being stored. They can no
+ *   longer be undone, since the delete may already be committed, and the plan keeps hiding them.
  * @property removed the removals already stored. The plan keeps hiding them, so an activity does
  *   not reappear before its live update arrives.
  * @property failedRemoval a removal that could not be stored, so its activity is shown again; kept
@@ -37,12 +39,15 @@ data class PendingActivityRemoval(val tripId: String, val activityId: String, va
  */
 data class ActivityRemovalUiState(
     val pending: List<PendingActivityRemoval> = emptyList(),
+    val storing: List<PendingActivityRemoval> = emptyList(),
     val removed: List<PendingActivityRemoval> = emptyList(),
     val failedRemoval: PendingActivityRemoval? = null,
 ) {
   /** The activities of [tripId] the plan must not show. */
   fun hiddenActivityIds(tripId: String): Set<String> =
-      (pending + removed).filter { it.tripId == tripId }.mapTo(mutableSetOf()) { it.activityId }
+      (pending + storing + removed)
+          .filter { it.tripId == tripId }
+          .mapTo(mutableSetOf()) { it.activityId }
 
   /**
    * What the plan of [tripId] tells: a failure first, since its activity just came back, then the
@@ -89,6 +94,7 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
     _uiState.update { it.copy(pending = it.pending + removal) }
     timers[key] = viewModelScope.launch {
       delay(undoWindowMillis)
+      _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
       try {
         repository.deleteActivity(removal.tripId, removal.activityId)
         finish(removal, failed = false)
@@ -100,10 +106,13 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
     }
   }
 
-  /** Restores the pending removal of [removal]'s activity, which is then never removed. */
+  /**
+   * Restores the pending removal of [removal]'s activity, which is then never removed. Does nothing
+   * once the window ended: cancelling then would not stop a delete Firestore may already commit.
+   */
   fun undo(removal: PendingActivityRemoval) {
-    val timer = timers.remove(removal.key()) ?: return
-    timer.cancel()
+    if (removal !in _uiState.value.pending) return
+    timers.remove(removal.key())?.cancel()
     _uiState.update { it.copy(pending = it.pending - removal) }
   }
 
@@ -115,7 +124,7 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
     timers.remove(removal.key())
     _uiState.update {
       it.copy(
-          pending = it.pending - removal,
+          storing = it.storing - removal,
           removed = if (failed) it.removed else it.removed + removal,
           failedRemoval = if (failed) removal else it.failedRemoval,
       )

@@ -158,7 +158,33 @@ class ActivityRemovalViewModelTest {
     runCurrent()
 
     assertNull(removals.consumeFailure())
-    assertEquals(listOf(lunch), removals.uiState.value.pending)
+    assertEquals(listOf(lunch), removals.uiState.value.storing)
+  }
+
+  @Test
+  fun undoWhileTheRemovalIsStoredNoLongerOffersToStopIt() = runTest {
+    addLunch()
+    val gate = CompletableDeferred<Unit>()
+    val slow =
+        object : ActivityRepository by repository {
+          override suspend fun deleteActivity(tripId: String, activityId: String) {
+            gate.await()
+            repository.deleteActivity(tripId, activityId)
+          }
+        }
+    val removals = ActivityRemovalViewModel(slow)
+    removals.remove(lunch, undoWindowMillis = 0)
+    runCurrent()
+    // The window ended: the plan keeps hiding the activity but no longer offers Undo.
+    assertNull(removals.uiState.value.messageFor("trip-1"))
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
+
+    removals.undo(lunch)
+    gate.complete(Unit)
+    runCurrent()
+
+    assertTrue(storedIds().isEmpty())
+    assertEquals(ActivityRemovalUiState(removed = listOf(lunch)), removals.uiState.value)
   }
 
   @Test
