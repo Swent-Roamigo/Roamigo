@@ -139,6 +139,41 @@ class NotificationRepositoryFirestoreTest {
   }
 
   @Test
+  fun invitationNamesAreTrimmedAndUnusableNamesAreOmitted() = runTest {
+    val snapshot = async { repository().observeNotifications().first() }
+    runCurrent()
+    emit(
+        document("missing-name", invitationFields - "inviterName" + ("tripName" to "  ")),
+        document(
+            "invalid-name",
+            invitationFields + mapOf("tripName" to 7L, "inviterName" to "  Olivia  "),
+        ),
+    )
+
+    assertEquals(
+        mapOf(
+            "missing-name" to
+                NotificationEvent.TripInvitationReceived(
+                    "invitation-id",
+                    "request-id",
+                    "inviter",
+                    null,
+                    null,
+                ),
+            "invalid-name" to
+                NotificationEvent.TripInvitationReceived(
+                    "invitation-id",
+                    "request-id",
+                    "inviter",
+                    null,
+                    "Olivia",
+                ),
+        ),
+        snapshot.await().associate { it.uid to it.event },
+    )
+  }
+
+  @Test
   fun unreadCountIgnoresLegacyRequestsAndWaitsForAcknowledgedReads() = runTest {
     val counts = mutableListOf<Int>()
     val collection = launch { repository().observeUnreadCount().take(2).toList(counts) }
