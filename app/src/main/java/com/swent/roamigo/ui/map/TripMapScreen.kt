@@ -798,10 +798,14 @@ private fun SharingChip(
       modifier =
           modifier
               .testTag(C.Tag.trip_map_sharing_banner)
+              // Before the clip and the clickable, so the ripple matches the pill while the touch
+              // target still reaches 48dp.
+              .minimumInteractiveComponentSize()
               .then(
                   if (isStarting) {
                     // A disabled clickable still exposes its click action, so it is left out.
-                    Modifier.semantics {
+                    // Merged like the clickable states, so TalkBack reads the title with them.
+                    Modifier.semantics(mergeDescendants = true) {
                       role = Role.Button
                       disabled()
                     }
@@ -813,8 +817,7 @@ private fun SharingChip(
                             onClick = if (isSharing) onPauseSharing else onTurnOnSharing,
                         )
                   }
-              )
-              .minimumInteractiveComponentSize(),
+              ),
       shape = CircleShape,
       color = if (isOff) WarningSurface else MaterialTheme.colorScheme.surface,
       border = if (isOff) BorderStroke(1.dp, WarningBorder) else null,

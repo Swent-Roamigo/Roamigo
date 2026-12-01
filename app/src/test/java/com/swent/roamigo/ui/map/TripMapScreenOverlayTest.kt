@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -230,6 +231,8 @@ class TripMapScreenOverlayTest {
         .onNodeWithTag(C.Tag.trip_map_sharing_banner)
         .assertIsNotEnabled()
         .assertHasNoClickAction()
+        // Merged with its title, so TalkBack reads the state and "disabled" together.
+        .assertTextEquals(context.getString(R.string.trip_map_sharing_starting_title))
   }
 
   @Test
