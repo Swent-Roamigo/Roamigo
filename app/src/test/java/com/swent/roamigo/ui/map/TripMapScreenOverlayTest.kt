@@ -49,6 +49,8 @@ class TripMapScreenOverlayTest {
   private val uiState = mutableStateOf<TripMapUiState>(TripMapUiState.Loading)
   private val isSharing = mutableStateOf(false)
   private val locationErrorMessage = mutableStateOf<Int?>(null)
+  private val locationErrorActionLabel = mutableStateOf<Int?>(null)
+  private var onLocationErrorAction: () -> Unit = {}
   private lateinit var cameraState: TripMapCameraState
   private val loadedState =
       TripMapUiState.Loaded(
@@ -192,6 +194,30 @@ class TripMapScreenOverlayTest {
   }
 
   @Test
+  fun locationErrorActionInvokesTheCallback() {
+    var actions = 0
+    locationErrorActionLabel.value = R.string.trip_map_turn_on_location
+    onLocationErrorAction = { actions++ }
+    setContent(TripMapUiState.Loading)
+    showError(R.string.trip_map_error_location_disabled)
+    assertSnackbarShows(R.string.trip_map_error_location_disabled)
+
+    composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
+
+    composeRule.runOnIdle { assertEquals(1, actions) }
+    assertNoSnackbarText(R.string.trip_map_error_location_disabled)
+  }
+
+  @Test
+  fun locationErrorWithoutActionShowsNoActionButton() {
+    setContent(TripMapUiState.Loading)
+    showError(R.string.trip_map_error_sharing_failed)
+
+    assertSnackbarShows(R.string.trip_map_error_sharing_failed)
+    assertNoSnackbarText(R.string.trip_map_turn_on_location)
+  }
+
+  @Test
   fun dismissedLocationErrorIsNotShownAgainWhileItStays() {
     setContent(TripMapUiState.Loading)
     showError(R.string.trip_map_error_sharing_failed)
@@ -265,6 +291,8 @@ class TripMapScreenOverlayTest {
             onPauseSharing = {},
             readOnly = readOnly,
             locationErrorMessage = locationErrorMessage.value,
+            locationErrorActionLabel = locationErrorActionLabel.value,
+            onLocationErrorAction = onLocationErrorAction,
             isOffline = isOffline,
             cameraState = rememberedCameraState,
         )

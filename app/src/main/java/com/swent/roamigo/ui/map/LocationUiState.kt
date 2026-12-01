@@ -40,12 +40,18 @@ sealed interface LocationEffect {
 
   /** Open the app's page in the system settings. */
   data object OpenSettings : LocationEffect
+
+  /** Open the system settings where the user turns the device location on. */
+  data object OpenLocationSettings : LocationEffect
 }
 
 /** Why the last start or stop of the location sharing failed. */
 enum class LocationSharingError {
   /** Sharing was asked for without a granted location permission. */
   PermissionRequired,
+
+  /** Sharing could not start because location is turned off on the device. */
+  LocationDisabled,
 
   /** The repository could not start or stop the sharing. */
   RequestFailed,
@@ -96,10 +102,23 @@ data class LocationUiState(
         when {
           sharingError == LocationSharingError.PermissionRequired ->
               R.string.trip_map_error_permission_required
+          sharingError == LocationSharingError.LocationDisabled ->
+              R.string.trip_map_error_location_disabled
           sharingError == LocationSharingError.RequestFailed ->
               R.string.trip_map_error_sharing_failed
           observationErrorMessage != null -> R.string.trip_map_error_locations_unavailable
           else -> null
+        }
+
+  /**
+   * Label of the action that fixes the error shown by [errorMessageRes], or null if the user cannot
+   * fix it from the map. Only the device location being off has one: turning it on.
+   */
+  @get:StringRes
+  val errorActionLabelRes: Int?
+    get() =
+        R.string.trip_map_turn_on_location.takeIf {
+          sharingError == LocationSharingError.LocationDisabled
         }
 
   /**

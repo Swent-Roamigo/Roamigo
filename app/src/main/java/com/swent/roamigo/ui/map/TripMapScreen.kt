@@ -41,6 +41,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -166,6 +168,8 @@ fun TripMapRoute(
                     Uri.fromParts("package", context.packageName, null),
                 )
             )
+        LocationEffect.OpenLocationSettings ->
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
       }
     }
   }
@@ -182,6 +186,8 @@ fun TripMapRoute(
       staleMemberIds = locationUiState.staleMemberIds,
       myLocation = locationUiState.shownMyLocation,
       locationErrorMessage = locationUiState.errorMessageRes,
+      locationErrorActionLabel = locationUiState.errorActionLabelRes,
+      onLocationErrorAction = { locationViewModel?.onOpenLocationSettings() },
       isOffline = locationUiState.isOffline,
       onRetry = tripMapViewModel::retryTrip,
       onRetryActivities = tripMapViewModel::retryActivities,
@@ -243,6 +249,9 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  *   passes it only while the user shares their location.
  * @param locationErrorMessage message telling why the last location request failed, shown once in a
  *   snackbar, or null if none. The snackbar is dismissed when it becomes null.
+ * @param locationErrorActionLabel label of the snackbar action fixing [locationErrorMessage], or
+ *   null if it has none.
+ * @param onLocationErrorAction called when the user taps the snackbar action.
  * @param isOffline whether member locations cannot be refreshed because the device is offline.
  * @param nowMillis current time, in milliseconds since the epoch, used to tell how old each member
  *   location is. Refreshed every second by default while member locations are shown.
@@ -286,6 +295,8 @@ fun TripMapScreen(
     staleMemberIds: Set<String> = emptySet(),
     myLocation: MemberLocation? = null,
     @StringRes locationErrorMessage: Int? = null,
+    @StringRes locationErrorActionLabel: Int? = null,
+    onLocationErrorAction: () -> Unit = {},
     isOffline: Boolean = false,
     nowMillis: Long = rememberCurrentTimeMillis(isTicking = memberLocations.isNotEmpty()),
     isStartingSharing: Boolean = false,
@@ -302,16 +313,22 @@ fun TripMapScreen(
   val resources = LocalResources.current
   // Saved so that an error already shown is not shown again after a configuration change.
   var shownErrorMessage by rememberSaveable { mutableStateOf<Int?>(null) }
+  // The snackbar may outlive the recomposition that showed it.
+  val currentOnLocationErrorAction by rememberUpdatedState(onLocationErrorAction)
   LaunchedEffect(locationErrorMessage) {
     if (locationErrorMessage == null) {
       shownErrorMessage = null
       snackbarHostState.currentSnackbarData?.dismiss()
     } else if (locationErrorMessage != shownErrorMessage) {
       shownErrorMessage = locationErrorMessage
-      snackbarHostState.showSnackbar(
-          message = resources.getString(locationErrorMessage),
-          withDismissAction = true,
-      )
+      // With an action, the snackbar stays until the user answers it.
+      val result =
+          snackbarHostState.showSnackbar(
+              message = resources.getString(locationErrorMessage),
+              actionLabel = locationErrorActionLabel?.let(resources::getString),
+              withDismissAction = true,
+          )
+      if (result == SnackbarResult.ActionPerformed) currentOnLocationErrorAction()
     }
   }
 

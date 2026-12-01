@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.location.DeviceLocation
+import com.swent.roamigo.model.location.LocationDisabledException
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.location.MemberLocation
@@ -231,6 +232,16 @@ class LocationViewModel(
   }
 
   /**
+   * The user wants to turn the device location on after [LocationSharingError.LocationDisabled].
+   * The error is cleared and the screen is asked to open the location settings. Sharing does not
+   * start by itself on return: the user turns it on again once the location is on.
+   */
+  fun onOpenLocationSettings() {
+    _uiState.update { state -> state.copy(sharingError = null) }
+    _effects.trySend(LocationEffect.OpenLocationSettings)
+  }
+
+  /**
    * Updates the permission state after the permission is checked again without a request, for
    * example when the screen resumes. A recheck never reports [LocationPermissionState.Revoked] and
    * never starts sharing: only [startSharing] does.
@@ -337,6 +348,10 @@ class LocationViewModel(
         _uiState.update { state -> state.copy(sharingError = null) }
         try {
           request()
+        } catch (exception: LocationDisabledException) {
+          _uiState.update { state ->
+            state.copy(sharingError = LocationSharingError.LocationDisabled)
+          }
         } catch (exception: LocationSharingException) {
           onSharingRequestFailed(exception)
         } catch (exception: IllegalStateException) {

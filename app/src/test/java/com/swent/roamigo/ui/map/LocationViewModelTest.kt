@@ -8,6 +8,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.DeviceLocation
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationDisabledException
 import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.ui.map.LocationPermissionState.Denied
@@ -610,6 +611,68 @@ class LocationViewModelTest {
     assertEquals(R.string.trip_map_error_sharing_failed, viewModel.uiState.value.errorMessageRes)
     assertFalse(viewModel.uiState.value.isSharing)
     assertEquals(0, repository.getCurrentLocationCalls)
+  }
+
+  @Test
+  fun startSharing_whenLocationIsDisabled_setsLocationDisabledWithTurnOnAction() = runLocationTest {
+    repository.startSharingError = LocationDisabledException()
+    val viewModel = createViewModel(hasPermission = true)
+
+    viewModel.startSharing()
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value
+    assertEquals(LocationSharingError.LocationDisabled, state.sharingError)
+    assertEquals(R.string.trip_map_error_location_disabled, state.errorMessageRes)
+    assertEquals(R.string.trip_map_turn_on_location, state.errorActionLabelRes)
+    assertFalse(state.isSharing)
+    assertFalse(state.isStartingSharing)
+  }
+
+  @Test
+  fun startSharing_whenRepositoryFails_hasNoErrorAction() = runLocationTest {
+    repository.startSharingError = LocationSharingException("Could not publish the location")
+    val viewModel = createViewModel(hasPermission = true)
+
+    viewModel.startSharing()
+    advanceUntilIdle()
+
+    assertNull(viewModel.uiState.value.errorActionLabelRes)
+  }
+
+  @Test
+  fun openLocationSettings_clearsErrorAndEmitsEffect() = runLocationTest {
+    repository.startSharingError = LocationDisabledException()
+    val viewModel = createViewModel(hasPermission = true)
+    val effects = collectEffects(viewModel)
+    viewModel.startSharing()
+    advanceUntilIdle()
+
+    viewModel.onOpenLocationSettings()
+    runCurrent()
+
+    assertNull(viewModel.uiState.value.sharingError)
+    assertNull(viewModel.uiState.value.errorMessageRes)
+    assertEquals(listOf<LocationEffect>(LocationEffect.OpenLocationSettings), effects)
+  }
+
+  @Test
+  fun startSharing_afterLocationIsTurnedOn_startsSharing() = runLocationTest {
+    repository.currentLocation = LAUSANNE
+    repository.startSharingError = LocationDisabledException()
+    val viewModel = createViewModel(hasPermission = true)
+    viewModel.startSharing()
+    advanceUntilIdle()
+    viewModel.onOpenLocationSettings()
+
+    // The user turned the location on in the settings and came back.
+    repository.startSharingError = null
+    viewModel.startSharing()
+    runCurrent()
+
+    assertTrue(viewModel.uiState.value.isSharing)
+    assertNull(viewModel.uiState.value.sharingError)
+    assertEquals(listOf(TRIP_ID, TRIP_ID), repository.startSharingCalls)
   }
 
   @Test
