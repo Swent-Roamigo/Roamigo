@@ -36,8 +36,7 @@ import com.swent.roamigo.ui.theme.Spacing
  * @param trip the trip shown in the form header.
  * @param onClose called when the user leaves without saving, or when the activity cannot be opened.
  * @param onActivitySaved called once with the ID of the changed activity.
- * @param onActivityDeleted called once the user confirmed deleting the activity, or `null` when the
- *   form cannot delete.
+ * @param onActivityDeleted called once the user confirmed deleting the activity.
  */
 @Composable
 fun EditActivityRoute(
@@ -48,8 +47,8 @@ fun EditActivityRoute(
     trip: ActivityFormTrip,
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
+    onActivityDeleted: (Activity) -> Unit,
     modifier: Modifier = Modifier,
-    onActivityDeleted: ((Activity) -> Unit)? = null,
 ) {
   val loader: EditActivityViewModel =
       viewModel(factory = EditActivityViewModel.factory(activityRepository, tripId, activityId))
@@ -64,7 +63,7 @@ fun EditActivityRoute(
             onClose = onClose,
             onActivitySaved = onActivitySaved,
             modifier = modifier,
-            onDelete = onActivityDeleted?.let { delete -> { delete(current.activity) } },
+            onDelete = { onActivityDeleted(current.activity) },
         )
     is EditActivityUnavailable ->
         EditActivityScreen(current, onRetry = loader::load, onClose = onClose, modifier)
