@@ -313,12 +313,11 @@ class NotificationsViewModelTest {
       )[NotificationsViewModel::class.java]
 
   private fun notification(id: String, second: Long = 0) =
-      Notification(
+      notificationFixture(
           uid = id,
           recipientUserId = account.uid,
           event = NotificationEvent.FriendRequestReceived("request-$id", "sender"),
           createdAt = Instant.ofEpochSecond(second),
-          isRead = false,
       )
 
   private class ControlledNotifications : NotificationRepository {

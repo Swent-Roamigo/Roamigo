@@ -42,7 +42,9 @@ import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.photos.PhotosRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
-import com.swent.roamigo.ui.trip.details.TripDetailsRoute
+import com.swent.roamigo.ui.trip.details.rememberTripForecast
+import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
+import com.swent.roamigo.ui.trip.itinerary.TripLoadError
 import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
 import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
@@ -75,12 +77,12 @@ internal fun TripRoute(
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
-    onCreateActivity: (ActivityFormTrip) -> Unit,
+    onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
-    onInviteClick: () -> Unit = rememberNotImplementedAction(),
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
@@ -155,29 +157,32 @@ internal fun TripRoute(
       }
   val tabState = rememberSaveableStateHolder()
   BackHandler(onBack = onBack)
+  // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
+  val formTrip = header?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
+  val openActivityForm: (LocalDate?) -> Unit = { day ->
+    formTrip?.let { onCreateActivity(it, day) }
+  }
+  val editActivity: ((String) -> Unit)? =
+      if (readOnly || onEditActivity == null) null
+      else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
   if (showAdd) {
     AddToTripSheet(
         onDismiss = { showAdd = false },
-        // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
-        onActivity = {
-          header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate)) }
-        },
+        onActivity = { openActivityForm(null) },
         onSuggestion = notImplemented,
         onVote = onCreateVote,
     )
   }
-  val showMapTab = {
-    if (authRepository.getCurrentUser() == null) onAuthenticationRequired()
-    else tab = TripSection.Map
+  val openTab = { section: TripSection ->
+    if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
   }
+  val showMapTab = { openTab(TripSection.Map) }
   TripScreen(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
       onBack = onBack,
-      onTabSelected = { section ->
-        if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
-      },
+      onTabSelected = openTab,
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
       onAddClick = if (readOnly) null else ({ showAdd = true }),
@@ -189,17 +194,27 @@ internal fun TripRoute(
     tabState.SaveableStateProvider(tab.name) {
       when (tab) {
         TripSection.Detail ->
-            TripDetailsRoute(
+            ItineraryRoute(
                 tripId = tripId,
-                tripRepository = tripRepository,
-                onBack = onBack,
+                activityRepository = activityRepository,
+                voteRepository = voteRepository,
+                tripStartDate = header?.startDate,
+                tripEndDate = header?.endDate,
+                onAddActivity = if (readOnly) null else openActivityForm,
+                onOpenActivity = editActivity,
+                onOpenVotes = { openTab(TripSection.Votes) },
+                tripError =
+                    (tripState as? TripMapUiState.Error)?.let {
+                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                    },
                 onRetryTrip = tripModel::retryTrip,
-                onVotesClick = { tab = TripSection.Votes },
-                onTripMapClick = showMapTab,
-                onPhotosClick = { tab = TripSection.Photos },
-                onMembersClick = onMembersClick,
-                onInviteClick = onInviteClick,
-                weatherRepository = weatherRepository,
+                forecast =
+                    rememberTripForecast(
+                        loaded?.trip?.destinations?.firstOrNull(),
+                        header?.startDate,
+                        header?.endDate,
+                        weatherRepository,
+                    ),
             )
         // Keep the map and its camera state when trip loading changes action availability.
         TripSection.Map ->

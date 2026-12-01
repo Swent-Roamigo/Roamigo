@@ -1,0 +1,410 @@
+// AI assistance was used for implementation support.
+package com.swent.roamigo.ui.trip.itinerary
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.swent.roamigo.R
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.components.rememberTimeFormatter
+import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.details.ForecastUiState
+import com.swent.roamigo.ui.trip.details.TripForecastCard
+import com.swent.roamigo.ui.trip.details.TripForecastUi
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/**
+ * Shows the live plan of [tripId].
+ *
+ * @param tripStartDate first day of the trip, or `null` while the trip is loading.
+ * @param tripEndDate last day of the trip, or `null` while the trip is loading.
+ * @param onAddActivity opens the activity form on the given day (the trip's first day when `null`),
+ *   or is `null` when the trip is read-only.
+ * @param onOpenVotes opens the trip's votes, where waiting suggestions are decided.
+ * @param onOpenActivity opens the activity with the given ID to edit it, or is `null` when the plan
+ *   cannot be changed.
+ * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
+ * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
+ * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
+ *   none to show.
+ */
+@Composable
+fun ItineraryRoute(
+    tripId: String,
+    activityRepository: ActivityRepository,
+    voteRepository: VoteRepository,
+    tripStartDate: LocalDate?,
+    tripEndDate: LocalDate?,
+    onAddActivity: ((LocalDate?) -> Unit)?,
+    onOpenVotes: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenActivity: ((String) -> Unit)? = null,
+    tripError: TripLoadError? = null,
+    onRetryTrip: () -> Unit = {},
+    forecast: TripForecastUi? = null,
+) {
+  val model: ItineraryViewModel =
+      viewModel(
+          key = "itinerary_$tripId",
+          factory = ItineraryViewModel.factory(tripId, activityRepository, voteRepository),
+      )
+  LaunchedEffect(model, tripStartDate, tripEndDate) {
+    if (tripStartDate != null && tripEndDate != null) {
+      model.setTripDates(tripStartDate, tripEndDate)
+    }
+  }
+  val state by model.uiState.collectAsStateWithLifecycle()
+  ItineraryScreen(
+      when (tripError) {
+        TripLoadError.NOT_FOUND -> ItineraryUiState.TripNotFound
+        TripLoadError.FAILED -> ItineraryUiState.Error
+        null -> state
+      },
+      onSelectDay = model::selectDay,
+      onRetry = {
+        model.retry()
+        // Reloading the trip also restarts the map's listeners, so only do it when the trip failed.
+        if (tripError == TripLoadError.FAILED) onRetryTrip()
+      },
+      onAddActivity = onAddActivity,
+      onOpenVotes = onOpenVotes,
+      modifier = modifier,
+      onOpenActivity = onOpenActivity,
+      forecast = forecast,
+  )
+}
+
+/** Why the trip around the plan could not be loaded. */
+enum class TripLoadError {
+  /** The trip doesn't exist or isn't visible to the user, so retrying cannot help. */
+  NOT_FOUND,
+
+  /** Loading failed, for example while offline, so retrying can help. */
+  FAILED,
+}
+
+/**
+ * Renders the day chips and the selected day's activities, as in Figma UX-02, below the trip's
+ * [forecast] when there is one.
+ */
+@Composable
+fun ItineraryScreen(
+    state: ItineraryUiState,
+    onSelectDay: (LocalDate) -> Unit,
+    onRetry: () -> Unit,
+    onAddActivity: ((LocalDate?) -> Unit)?,
+    onOpenVotes: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenActivity: ((String) -> Unit)? = null,
+    forecast: TripForecastUi? = null,
+) {
+  Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
+    when (state) {
+      ItineraryUiState.Loading ->
+          Column(
+              Modifier.align(Alignment.Center),
+              horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            CircularProgressIndicator()
+            Text(stringResource(R.string.itinerary_loading))
+          }
+      ItineraryUiState.Error ->
+          PlanUnavailable(
+              stringResource(R.string.itinerary_load_failed),
+              onRetry,
+              Modifier.align(Alignment.Center),
+          )
+      ItineraryUiState.TripNotFound ->
+          PlanUnavailable(
+              stringResource(R.string.itinerary_trip_not_found),
+              onRetry = null,
+              Modifier.align(Alignment.Center),
+          )
+      is ItineraryUiState.Ready ->
+          ItineraryContent(
+              state,
+              onSelectDay,
+              onRetry,
+              onAddActivity,
+              onOpenVotes,
+              onOpenActivity,
+              forecast,
+          )
+    }
+  }
+}
+
+@Composable
+private fun ItineraryContent(
+    state: ItineraryUiState.Ready,
+    onSelectDay: (LocalDate) -> Unit,
+    onRetry: () -> Unit,
+    onAddActivity: ((LocalDate?) -> Unit)?,
+    onOpenVotes: () -> Unit,
+    onOpenActivity: ((String) -> Unit)?,
+    forecast: TripForecastUi?,
+) {
+  val timeFormatter = rememberTimeFormatter()
+  val startTimes =
+      remember(state.activities, timeFormatter) {
+        state.activities.map { timeFormatter.format(it.startTime) }
+      }
+  val timeColumnWidth = widestTextWidth(startTimes, MaterialTheme.typography.labelLarge)
+  // Chips and rows share one scrolling list so rows stay reachable in landscape.
+  LazyColumn(
+      Modifier.fillMaxSize().testTag(C.Tag.itinerary_list),
+      contentPadding = PaddingValues(vertical = Spacing.medium),
+      verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+  ) {
+    // A hidden card draws nothing, but an empty item would still add a gap above the chips.
+    if (forecast != null && forecast.state != ForecastUiState.Hidden) {
+      item {
+        TripForecastCard(
+            forecast.state,
+            forecast.city,
+            forecast.onRetry,
+            Modifier.padding(horizontal = Spacing.screenPadding),
+        )
+      }
+    }
+    if (state.refreshFailed) {
+      item { RefreshFailedBanner(onRetry) }
+    }
+    if (state.days.isNotEmpty()) {
+      item { DayChips(state.days, state.selectedDay, onSelectDay) }
+    }
+    // Adding from an empty day starts on the day the user is looking at.
+    val addOnSelectedDay = onAddActivity?.let { add -> { add(state.selectedDay) } }
+    when {
+      !state.hasActivities ->
+          item { EmptyPlan(stringResource(R.string.itinerary_empty_trip), addOnSelectedDay) }
+      state.activities.isEmpty() ->
+          item { EmptyPlan(stringResource(R.string.itinerary_empty_day), addOnSelectedDay) }
+      else ->
+          itemsIndexed(state.activities, key = { _, activity -> activity.id }) { index, activity ->
+            ActivityRow(
+                activity,
+                startTimes[index],
+                timeColumnWidth,
+                onClick = onOpenActivity?.let { open -> { open(activity.id) } },
+            )
+          }
+    }
+    if (state.waitingSuggestions > 0) {
+      item { WaitingSuggestionsRow(state.waitingSuggestions, onOpenVotes) }
+    }
+  }
+}
+
+/** Explains why the plan can't be shown, with Retry when [onRetry] can help. */
+@Composable
+private fun PlanUnavailable(
+    message: String,
+    onRetry: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+  Column(
+      modifier.padding(Spacing.screenPadding),
+      horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Text(message, textAlign = TextAlign.Center)
+    if (onRetry != null) {
+      Button(onClick = onRetry, modifier = Modifier.testTag(C.Tag.itinerary_retry)) {
+        Text(stringResource(R.string.itinerary_retry))
+      }
+    }
+  }
+}
+
+@Composable
+private fun WaitingSuggestionsRow(count: Int, onOpenVotes: () -> Unit) {
+  Surface(
+      modifier =
+          Modifier.fillMaxWidth()
+              .padding(horizontal = Spacing.screenPadding)
+              .testTag(C.Tag.itinerary_waiting_suggestions),
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.surfaceVariant,
+  ) {
+    Row(
+        Modifier.clickable(role = Role.Button, onClick = onOpenVotes).padding(Spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+          pluralStringResource(R.plurals.itinerary_waiting_suggestions, count, count),
+          Modifier.weight(1f),
+          style = MaterialTheme.typography.bodyMedium,
+      )
+      Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+    }
+  }
+}
+
+@Composable
+private fun RefreshFailedBanner(onRetry: () -> Unit) {
+  Row(
+      Modifier.fillMaxWidth().padding(horizontal = Spacing.screenPadding),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        stringResource(R.string.itinerary_refresh_failed),
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+    TextButton(onClick = onRetry, modifier = Modifier.testTag(C.Tag.itinerary_retry)) {
+      Text(stringResource(R.string.itinerary_retry))
+    }
+  }
+}
+
+@Composable
+private fun DayChips(
+    days: List<LocalDate>,
+    selected: LocalDate?,
+    onSelectDay: (LocalDate) -> Unit,
+) {
+  val locale = LocalConfiguration.current.locales[0]
+  val shortFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEE d", locale) }
+  val fullFormatter =
+      remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale) }
+  val listState = rememberLazyListState()
+  val selectedIndex = days.indexOf(selected)
+  LaunchedEffect(selectedIndex) {
+    // Keep the previous day in view so the row shows where the selection sits in the trip.
+    if (selectedIndex >= 0) listState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
+  }
+  LazyRow(
+      state = listState,
+      contentPadding = PaddingValues(horizontal = Spacing.screenPadding),
+      horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    items(days, key = { it.toEpochDay() }) { day ->
+      val fullDate = fullFormatter.format(day)
+      FilterChip(
+          selected = day == selected,
+          onClick = { onSelectDay(day) },
+          label = { Text(shortFormatter.format(day)) },
+          modifier =
+              Modifier.testTag(C.Tag.itineraryDay(day)).semantics { contentDescription = fullDate },
+      )
+    }
+  }
+}
+
+@Composable
+private fun ActivityRow(
+    activity: ItineraryActivity,
+    startTime: String,
+    timeWidth: Dp,
+    onClick: (() -> Unit)?,
+) {
+  val editLabel = stringResource(R.string.activity_edit)
+  Surface(
+      modifier =
+          Modifier.fillMaxWidth()
+              .padding(horizontal = Spacing.screenPadding)
+              .testTag(C.Tag.itineraryActivity(activity.id))
+              .semantics(mergeDescendants = true) {},
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.surfaceVariant,
+  ) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (onClick == null) Modifier
+                else
+                    Modifier.clickable(
+                        onClickLabel = editLabel,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+            )
+            .padding(Spacing.medium),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(startTime, Modifier.width(timeWidth), style = MaterialTheme.typography.labelLarge)
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        Text(activity.name, style = MaterialTheme.typography.titleSmall)
+        Text(
+            activity.locationName,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+/** Width of the widest of [texts] in [style], so a column of them lines up what follows. */
+@Composable
+private fun widestTextWidth(texts: List<String>, style: TextStyle): Dp {
+  val measurer = rememberTextMeasurer()
+  val density = LocalDensity.current
+  return remember(texts, style, density) {
+    with(density) { (texts.maxOfOrNull { measurer.measure(it, style).size.width } ?: 0).toDp() }
+  }
+}
+
+@Composable
+private fun EmptyPlan(message: String, onAddActivity: (() -> Unit)?) {
+  Column(
+      Modifier.fillMaxWidth().padding(Spacing.screenPadding),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+  ) {
+    Text(message, textAlign = TextAlign.Center)
+    if (onAddActivity != null) {
+      Button(onClick = onAddActivity, modifier = Modifier.testTag(C.Tag.itinerary_add_activity)) {
+        Text(stringResource(R.string.trip_add_activity))
+      }
+    }
+  }
+}

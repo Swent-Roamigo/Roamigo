@@ -194,6 +194,10 @@
     <string name="trip_map_photos_empty">No photos with a location yet</string>
     <string name="trip_map_photos_error">Unable to load photos.</string>
     <string name="trip_map_retry_photos">Retry loading photos</string>
+    <string name="trip_map_activity_marker_open">Show directions and details</string>
+    <string name="trip_map_activity_directions">Directions</string>
+    <string name="trip_map_activity_details">Details</string>
+    <string name="trip_map_directions_no_app">No app available to show directions</string>
 
     <!-- Vote creation -->
     <string name="vote_new">New vote</string>
@@ -270,7 +274,6 @@
     <string name="friends_decline_failed">Could not decline the request. Please try again.</string>
     <string name="friends_remove_failed">Could not remove the friend. Please try again.</string>
     <string name="friends_no_matches">No matching friends or requests.</string>
-    <string name="friends_privacy_subtitle">Maps are visible to friends only</string>
     <string name="profile_log_out_title">Log out of Roamigo?</string>
     <string name="profile_log_out_message">Your trips stay saved. Trips you opened offline will need a connection after you sign in again.</string>
     <string name="profile_log_out_cancel">Stay signed in</string>
@@ -279,7 +282,6 @@
         <item quantity="one">%d friend</item>
         <item quantity="other">%d friends</item>
     </plurals>
-    <string name="friends_view_map">View map</string>
     <string name="friends_view_map_accessibility">View map for %1$s</string>
     <string name="friends_pending">Pending</string>
     <string name="friends_request_sent">request sent</string>
@@ -407,6 +409,22 @@
         <item quantity="one">%1$d friend · heatmaps visible to friends only</item>
         <item quantity="other">%1$d friends · heatmaps visible to friends only</item>
     </plurals>
+    <!-- In-app notifications -->
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_back">Back</string>
+    <string name="notifications_loading">Loading notifications…</string>
+    <string name="notifications_empty">No notifications yet</string>
+    <string name="notifications_load_failed">Could not load notifications</string>
+    <string name="notifications_retry">Retry</string>
+    <string name="notifications_friend_request">Friend request</string>
+    <string name="notifications_trip_vote">New trip vote</string>
+    <string name="notifications_read">Read</string>
+    <string name="notifications_unread">Unread</string>
+    <string name="notifications_open">Open notification</string>
+    <string name="notifications_mark_read">Mark %1$s as read</string>
+    <string name="notifications_marking_read">Marking %1$s as read</string>
+    <string name="notifications_mark_read_failed">Could not mark as read</string>
+
     <!-- Trip Votes tab -->
     <string name="votes_title">Votes</string>
     <string name="votes_trip_summary">%1$s · %2$s</string>
@@ -481,11 +499,22 @@
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
-    <string name="trip_details_itinerary">Itinerary</string>
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>
     <string name="trip_add_activity">Add an activity</string>
+    <!-- Itinerary (Plan tab) -->
+    <string name="itinerary_loading">Loading the plan…</string>
+    <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
+    <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
+    <string name="itinerary_refresh_failed">The plan may be out of date.</string>
+    <string name="itinerary_retry">Retry</string>
+    <string name="itinerary_empty_trip">Nothing planned yet. Add the first activity for the group.</string>
+    <string name="itinerary_empty_day">Nothing planned this day.</string>
+    <plurals name="itinerary_waiting_suggestions">
+        <item quantity="one">%1$d suggestion waiting for votes</item>
+        <item quantity="other">%1$d suggestions waiting for votes</item>
+    </plurals>
     <string name="trip_add_activity_hint">Put something in the plan for a day</string>
     <string name="trip_add_suggestion">Suggest a place</string>
     <string name="trip_add_suggestion_hint">The group can vote on it</string>
@@ -498,17 +527,8 @@
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
-    <string name="trip_details_places">Places to visit</string>
-    <string name="trip_details_live_votes">Live votes</string>
-    <string name="trip_details_photos">Trip photos</string>
     <string name="trip_details_unavailable">Not available yet</string>
     <string name="trip_details_unavailable_count">—</string>
-    <string name="trip_details_invite">Invite</string>
-    <string name="trip_details_map">Open trip map</string>
-    <string name="trip_details_loading">Loading trip details…</string>
-    <string name="trip_details_load_failed">Unable to load trip details.</string>
-    <string name="trip_details_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
-    <string name="trip_details_retry">Retry</string>
     <string name="trip_details_back">Back</string>
     <string name="trip_details_subtitle">%1$s · %2$s</string>
     <plurals name="trip_details_travelers">
@@ -518,10 +538,6 @@
     <plurals name="trip_details_member_count">
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>
-    </plurals>
-    <plurals name="trip_details_suggestions">
-        <item quantity="one">%1$d suggested place</item>
-        <item quantity="other">%1$d suggested places</item>
     </plurals>
     <string name="votes_cast_vote">Vote</string>
     <string name="votes_change_vote">Change vote</string>
@@ -670,7 +686,8 @@
 
     <!-- Activity form -->
     <string name="activity_form_title_new">New activity</string>
-    <string name="activity_form_title_edit">Edit activity</string>
+    <!-- Both the form title and the plan row action that opens it. -->
+    <string name="activity_edit">Edit activity</string>
     <string name="activity_form_subtitle">%1$s · %2$s</string>
     <string name="activity_form_close">Close</string>
     <string name="activity_form_name">Activity</string>
@@ -703,10 +720,16 @@
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
     <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
-    <string name="activity_form_failure_permission">You cannot add activities to this trip.</string>
+    <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>
     <string name="activity_form_failure_unknown">Something went wrong while saving the activity. Try again.</string>
     <string name="activity_form_failure_already_saved">This activity was already saved with the details shown here, so your later changes were not applied. Save to continue.</string>
+    <string name="activity_form_failure_removed">Another member removed this activity, so your changes could not be saved.</string>
+    <string name="activity_edit_loading">Opening the activity…</string>
+    <string name="activity_edit_load_failed">We couldn\'t open this activity. Check your connection and try again.</string>
+    <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
+    <string name="activity_edit_retry">Retry</string>
+    <string name="activity_edit_back">Back to the plan</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
@@ -740,4 +763,9 @@
     <string name="weather_busy_title">The weather service is busy.</string>
     <string name="weather_busy_body">It was asked too often for now. Try again in a minute.</string>
     <string name="weather_retry">Retry</string>
+    <string name="weather_chip_today">Today</string>
+    <plurals name="weather_chip_description">
+        <item quantity="one">%1$s: %2$s, high of %3$d degree</item>
+        <item quantity="other">%1$s: %2$s, high of %3$d degrees</item>
+    </plurals>
 </resources>

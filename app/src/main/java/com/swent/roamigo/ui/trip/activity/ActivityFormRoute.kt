@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -26,12 +28,12 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * Connects the activity form in [mode] to its repositories. The place is chosen with the full
  * screen place picker, which leaves the rest of the form untouched.
  *
- * Saving and deleting in Edit mode give the unfinished-action feedback until the repository can
- * update and delete activities (#239).
+ * Deleting in Edit mode gives the unfinished-action feedback until removal with Undo exists (#271).
  *
  * @param trip the trip shown in the header, whose dates decide the outside-trip warning.
  * @param onClose called when the user leaves, after confirming if they changed something.
- * @param onActivitySaved called once with the ID of the stored activity.
+ * @param onActivitySaved called once with the ID of the created or changed activity, when the
+ *   screen is resumed.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -55,17 +57,23 @@ fun ActivityFormRoute(
   var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
-  LaunchedEffect(state.pendingResult) {
-    when (val result = form.consumeResult()) {
-      is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
-      ActivityFormResult.EditUnavailable -> notImplemented()
-      null -> Unit
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  // The caller ignores navigation while the screen is not resumed, so a save that ends while the
+  // app is in the background is kept until the user returns rather than consumed and lost.
+  LaunchedEffect(state.pendingResult, lifecycle) {
+    if (state.pendingResult == null) return@LaunchedEffect
+    lifecycle.withResumed {
+      when (val result = form.consumeResult()) {
+        is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
+        null -> Unit
+      }
     }
   }
-  // Leaving would lose the user's changes, so ask first. Nothing can be left during a save.
+  // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a
+  // save, and once saved or removed there is nothing left to lose.
   val close: () -> Unit = {
     if (!state.isSaving) {
-      if (state.isDirty && !state.isSaved) confirmingDiscard = true else onClose()
+      if (state.isDirty && state.canSave) confirmingDiscard = true else onClose()
     }
   }
 

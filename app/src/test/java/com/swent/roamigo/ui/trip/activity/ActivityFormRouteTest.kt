@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.activity
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -12,14 +13,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.place.FakePlaceRepository
@@ -41,6 +49,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,22 +73,44 @@ class ActivityFormRouteTest {
       mode: ActivityFormMode = ActivityFormMode.Create(TRIP_ID, day),
       modifier: Modifier = Modifier,
       viewModelFactory: ViewModelProvider.Factory? = null,
+      repository: ActivityRepository = activities,
+      lifecycleOwner: LifecycleOwner? = null,
   ) {
     compose.setContent {
-      RoamigoTheme {
-        ActivityFormRoute(
-            activityRepository = activities,
-            placeRepository = places,
-            mode = mode,
-            trip = trip,
-            onClose = { closed++ },
-            onActivitySaved = { saved += it },
-            modifier = modifier,
-            viewModelFactory = viewModelFactory,
-        )
+      CompositionLocalProvider(
+          LocalLifecycleOwner provides (lifecycleOwner ?: LocalLifecycleOwner.current)
+      ) {
+        RoamigoTheme {
+          ActivityFormRoute(
+              activityRepository = repository,
+              placeRepository = places,
+              mode = mode,
+              trip = trip,
+              onClose = { closed++ },
+              onActivitySaved = { saved += it },
+              modifier = modifier,
+              viewModelFactory = viewModelFactory,
+          )
+        }
       }
     }
   }
+
+  /** A form filled through the injected factory, so the test starts from a valid draft. */
+  private fun filledCreateForm(repository: ActivityRepository): ActivityFormViewModel =
+      ActivityFormViewModel(
+              repository,
+              ActivityFormMode.Create(TRIP_ID, day),
+              trip,
+              SavedStateHandle(),
+          )
+          .apply {
+            updateName("Dinner")
+            updateTime(LocalTime.NOON)
+            updatePlace(place)
+          }
+
+  private fun ActivityFormViewModel.factory() = viewModelFactory { initializer { this@factory } }
 
   private fun pressBack() {
     compose.waitForIdle()
@@ -164,8 +195,10 @@ class ActivityFormRouteTest {
   }
 
   @Test
-  fun editModeNeverPretendsToSaveOrDelete() {
-    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()))
+  fun editModeSavesTheChangesButDoesNotPretendToDelete() {
+    val activity = storedActivity()
+    val stored = FakeActivityRepository(listOf(activity))
+    show(ActivityFormMode.Edit(TRIP_ID, activity), repository = stored)
     compose
         .onNodeWithTag(ActivityFormTestTags.DELETE)
         .assert(SemanticsMatcher.expectValue(NotImplemented, true))
@@ -175,10 +208,14 @@ class ActivityFormRouteTest {
 
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Late ")
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+    compose.waitUntil { saved.isNotEmpty() }
     compose.runOnIdle {
-      assertEquals("Not implemented yet", ShadowToast.getTextOfLatestToast())
-      assertTrue(saved.isEmpty())
-      assertTrue(runBlocking { activities.observeActivities(TRIP_ID).first() }.isEmpty())
+      assertNull(ShadowToast.getTextOfLatestToast())
+      assertEquals(listOf(activity.uid), saved)
+      assertEquals(
+          listOf(activity.copy(name = "Late ${activity.name}")),
+          runBlocking { stored.observeActivities(TRIP_ID).first() },
+      )
     }
   }
 
@@ -196,18 +233,8 @@ class ActivityFormRouteTest {
             return activities.createActivity(tripId, activityId, draft)
           }
         }
-    // A form filled through the injected factory, so the test starts from a valid draft.
-    val form =
-        ActivityFormViewModel(
-            gated,
-            ActivityFormMode.Create(TRIP_ID, day),
-            trip,
-            SavedStateHandle(),
-        )
-    form.updateName("Dinner")
-    form.updateTime(LocalTime.NOON)
-    form.updatePlace(place)
-    show(viewModelFactory = viewModelFactory { initializer { form } })
+    val form = filledCreateForm(gated)
+    show(viewModelFactory = form.factory())
 
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
     compose.waitUntil(5_000) { form.uiState.value.isSaving }
@@ -221,6 +248,51 @@ class ActivityFormRouteTest {
     pressBack()
     compose.onNodeWithText("Discard your changes?").assertDoesNotExist()
     compose.runOnIdle { assertEquals(1, closed) }
+  }
+
+  @Test
+  fun aSaveEndingInTheBackgroundIsReportedOnceTheFormIsResumed() {
+    val owner = ManualLifecycleOwner()
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.STARTED }
+    val form = filledCreateForm(activities)
+    show(viewModelFactory = form.factory(), lifecycleOwner = owner)
+
+    form.save()
+    compose.waitUntil(5_000) { form.uiState.value.isSaved }
+    compose.waitForIdle()
+    assertTrue(saved.isEmpty())
+
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+    compose.waitUntil(5_000) { saved.isNotEmpty() }
+    compose.runOnUiThread {
+      owner.registry.currentState = Lifecycle.State.STARTED
+      owner.registry.currentState = Lifecycle.State.RESUMED
+    }
+    compose.runOnIdle {
+      val stored = runBlocking { activities.observeActivities(TRIP_ID).first() }.single()
+      assertEquals(listOf(stored.uid), saved)
+    }
+  }
+
+  @Test
+  fun anActivityRemovedMeanwhileDisablesSavingAndLeavesWithoutAsking() {
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()))
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Late ")
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    compose.waitUntil(5_000) {
+      compose.onAllNodesWithTag(ActivityFormTestTags.FAILURE).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose
+        .onNodeWithTag(ActivityFormTestTags.FAILURE)
+        .assertTextContains("removed", substring = true)
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
+    pressBack()
+    compose.onNodeWithText("Discard your changes?").assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(1, closed)
+      assertTrue(saved.isEmpty())
+    }
   }
 
   @Test
@@ -260,5 +332,12 @@ class ActivityFormRouteTest {
 
   private companion object {
     const val HOST = "activity form host"
+  }
+
+  /** Lets a test hold the form below RESUMED, as when the app goes to the background. */
+  private class ManualLifecycleOwner : LifecycleOwner {
+    val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle
+      get() = registry
   }
 }

@@ -61,7 +61,9 @@ import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
 import com.swent.roamigo.ui.map.LocationSharingRestoreViewModel
 import com.swent.roamigo.ui.map.TripOverviewMapRoute
 import com.swent.roamigo.ui.navigation.Route
+import com.swent.roamigo.ui.navigation.activityFormDay
 import com.swent.roamigo.ui.navigation.activityFormTrip
+import com.swent.roamigo.ui.navigation.activityId
 import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.navigation.opensMap
 import com.swent.roamigo.ui.navigation.token
@@ -72,6 +74,7 @@ import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
+import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
@@ -222,6 +225,7 @@ fun RoamigoApp(
           userRepository = userRepository,
           destinationRepository = destinationRepository,
           authRepository = authRepository,
+          weatherRepository = weatherRepository,
           onInviteTrip = { tripId -> inviteTripId = tripId },
           onJoinClick = { joinCodeOpen = true },
           onNewTripClick = { navController.navigate(Route.NEW_TRIP) },
@@ -264,18 +268,33 @@ fun RoamigoApp(
     composable(Route.NEW_ACTIVITY) { entry ->
       val tripId = entry.tripId()
       val trip = remember(entry) { entry.activityFormTrip() }
-      val places =
-          placeRepository
-              ?: remember(context) {
-                (context.applicationContext as RoamigoApplication).placeRepository
-              }
+      val day = remember(entry) { entry.activityFormDay() }
+      val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) {
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
             placeRepository = places,
-            mode = ActivityFormMode.Create(tripId, defaultDate = null),
+            mode = ActivityFormMode.Create(tripId, defaultDate = day),
+            trip = trip,
+            onClose = leave,
+            onActivitySaved = { leave() },
+        )
+      }
+    }
+    composable(Route.EDIT_ACTIVITY) { entry ->
+      val tripId = entry.tripId()
+      val activityId = entry.activityId()
+      val trip = remember(entry) { entry.activityFormTrip() }
+      val places = rememberPlaceRepository(placeRepository)
+      SignedIn(authRepository, navController) {
+        val leave = dropUnlessResumed { navController.popBackStack() }
+        EditActivityRoute(
+            activityRepository = activityRepository,
+            placeRepository = places,
+            tripId = tripId,
+            activityId = activityId,
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
@@ -380,6 +399,10 @@ fun RoamigoApp(
     composable(Route.TRIP_DETAILS) { entry ->
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
+      // A second tap during the transition would stack another form above the first one.
+      val openForm: (String) -> Unit = { route ->
+        if (navController.currentBackStackEntry == entry) navController.navigate(route)
+      }
       TripRoute(
           tripId = tripId,
           fromHistory = fromHistory,
@@ -403,9 +426,11 @@ fun RoamigoApp(
             navController.navigate(Route.vote(tripId, voteId, readOnly))
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
-          onCreateActivity = { trip -> navController.navigate(Route.newActivity(tripId, trip)) },
+          onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
+          onEditActivity = { trip, activityId ->
+            openForm(Route.editActivity(tripId, activityId, trip))
+          },
           onMembersClick = { navController.navigate(Route.members(tripId)) },
-          onInviteClick = { inviteTripId = tripId },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
@@ -583,6 +608,14 @@ private fun IgnoreSystemBackWhileNavigating(navController: NavHostController) {
  * Shows [content] for the signed-in user, or sends the user to authentication when the session is
  * gone, so routes that need an account do not each repeat the check.
  */
+/** Returns [injected], or the app-wide place repository when none was injected. */
+@Composable
+private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository {
+  val context = LocalContext.current
+  return injected
+      ?: remember(context) { (context.applicationContext as RoamigoApplication).placeRepository }
+}
+
 @Composable
 private fun SignedIn(
     authRepository: AuthRepository,
