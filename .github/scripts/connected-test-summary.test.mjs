@@ -77,24 +77,46 @@ test('distinguishes a skipped retry from an interrupted retry', async (t) => {
 test('captures sorted unique failures and errors across reports before retry overwrites them', async (t) => {
   const files = fixture(t);
   const firstReport = 'debug/TEST-device-app.xml';
+  const secondReport = 'debug/another-device/TEST-device-app.xml';
+  const malformedReport = 'debug/TEST-malformed.xml';
   files.report(firstReport, `<testsuites><testsuite>
     <testcase classname="example.ZTest" name="fails"><failure>internal stack trace</failure></testcase>
     <testcase classname="example.ATest" name="passes"/>
   </testsuite></testsuites>`);
-  files.report('debug/another-device/TEST-device-app.xml', `<testsuite>
+  files.report(secondReport, `<testsuite>
     <testcase classname="example.ATest" name="errors"><error/></testcase>
     <testcase classname="example.ZTest" name="fails"><failure/></testcase>
   </testsuite>`);
-  files.report('debug/TEST-malformed.xml', '<testsuite>');
+  files.report(malformedReport, '<testsuite>');
   await files.capture();
-  files.report(firstReport, '<testsuites/>');
+  files.report(firstReport, `<testsuite>
+    <testcase classname="example.RetryTest" name="replacementFailure"><failure/></testcase>
+  </testsuite>`);
+  files.report(secondReport, '<testsuite/>');
+  files.report(malformedReport, '<testsuite/>');
 
   const summary = await files.render('failure', 'success');
   assert.deepEqual(summary.split('\n').filter((line) => line.startsWith('- ')), [
     '- example.ATest.errors',
     '- example.ZTest.fails',
   ]);
-  assert.doesNotMatch(summary, /passes|internal stack trace/);
+  assert.doesNotMatch(summary, /replacementFailure|passes|internal stack trace/);
+});
+
+test('displays the first 20 sorted failures and counts the three remaining', async (t) => {
+  const files = fixture(t);
+  const methods = Array.from({ length: 23 }, (_, index) => `fails${String(index + 1).padStart(2, '0')}`);
+  const cases = methods.toReversed().map(
+    (name) => `<testcase classname="example.Test" name="${name}"><failure/></testcase>`,
+  );
+  files.report('debug/TEST-device-app.xml', `<testsuite>${cases.join('\n')}</testsuite>`);
+  await files.capture();
+
+  const summary = await files.render('failure', 'failure');
+  assert.deepEqual(summary.split('\n').filter((line) => line.startsWith('- ')), [
+    ...methods.slice(0, 20).map((name) => `- example.Test.${name}`),
+    '- 3 more. See the diagnostic reports for the full list.',
+  ]);
 });
 
 test('points to diagnostics when reports are missing, empty, or malformed', async (t) => {
