@@ -744,7 +744,7 @@
     <string name="activity_edit_back">Back to the plan</string>
     <string name="itinerary_activity_removed">Removed “%1$s”</string>
     <string name="itinerary_undo">Undo</string>
-    <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Check your connection and try again.</string>
+    <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
