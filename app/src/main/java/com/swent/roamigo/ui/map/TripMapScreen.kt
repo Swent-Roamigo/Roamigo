@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -230,6 +232,10 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  * with a banner telling whether the user shares their location and a button to turn sharing on or
  * pause it. The map stays interactive and visible underneath the loading and error overlays.
  *
+ * The banners at the top of the map are measured, and the Mapbox compass and scale bar are placed
+ * below them, so that the banners never hide the scale or keep the user from tapping the compass
+ * whatever their number, text length or font scale.
+ *
  * Member locations are shown whatever the user's own permission or sharing state, since seeing the
  * group does not depend on sharing with it.
  *
@@ -316,6 +322,9 @@ fun TripMapScreen(
   }
 
   val loaded = uiState as? TripMapUiState.Loaded
+  val density = LocalDensity.current
+  var bannersHeight by remember { mutableStateOf(0.dp) }
+  val ornamentPadding = tripMapOrnamentPadding(bannersHeight)
   val selectedPhotoGroup = loaded?.selectedPhotoGroup
   val selectedActivity = loaded?.selectedActivity
 
@@ -339,12 +348,21 @@ fun TripMapScreen(
             modifier = Modifier.fillMaxSize().testTag(C.Tag.trip_map_map),
             mapViewportState = mapViewportState,
             mapState = mapState,
-            // Top end: the banners are stacked at the top start, and the logo and attribution stay
-            // at the bottom.
+            // The banners are drawn over the top of the map, so the compass and scale bar follow
+            // their measured height instead of Mapbox's fixed margins, which the banners would
+            // cover. They keep their usual sides so that they never collide with each other.
+            compass = {
+              Compass(
+                  modifier = Modifier.testTag(C.Tag.trip_map_compass),
+                  contentPadding = ornamentPadding,
+                  alignment = Alignment.TopEnd,
+              )
+            },
             scaleBar = {
               ScaleBar(
-                  contentPadding = PaddingValues(top = Spacing.medium, end = Spacing.medium),
-                  alignment = Alignment.TopEnd,
+                  modifier = Modifier.testTag(C.Tag.trip_map_scale_bar),
+                  contentPadding = ornamentPadding,
+                  alignment = Alignment.TopStart,
               )
             },
             attribution = {},
@@ -446,6 +464,8 @@ fun TripMapScreen(
               isStartingSharing = isStartingSharing,
               isOffline = isOffline,
               loaded = loaded,
+              modifier =
+                  Modifier.onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
           )
           Box(
               modifier =
@@ -541,9 +561,31 @@ private fun PhotoMarkerAnnotation(marker: PhotoMarkerUiState, onClick: (MapCoord
   }
 }
 
+/** Space between the top of the map and its first banner, and on the sides of the banners. */
+private val TripMapBannersPadding = Spacing.medium
+
 /**
- * The banners stacked at the top of the map, emitted into the caller's column so that the status
- * overlays below them never cover the sharing chip.
+ * Padding of the Mapbox compass and scale bar, given the height of the banners stacked over the top
+ * of the map, so that they stay visible and the compass can be tapped.
+ *
+ * The ornaments sit [Spacing.medium] below the last banner, or [Spacing.medium] from the top of the
+ * map when no banner is shown, and [Spacing.medium] from its sides.
+ *
+ * @param bannersHeight height of the banners, without the padding around them, or zero if none.
+ */
+internal fun tripMapOrnamentPadding(bannersHeight: Dp): PaddingValues {
+  val top =
+      if (bannersHeight > 0.dp) TripMapBannersPadding + bannersHeight + Spacing.medium
+      else Spacing.medium
+  return PaddingValues(start = Spacing.medium, top = top, end = Spacing.medium)
+}
+
+/**
+ * The banners stacked at the top of the map, in their own column placed above the status overlays
+ * so that these never cover the sharing chip.
+ *
+ * [modifier] is applied inside the banners' padding, so a size it measures is the height that
+ * [tripMapOrnamentPadding] expects: zero when no banner is shown.
  */
 @Composable
 private fun TripMapStatusBanners(
@@ -552,23 +594,30 @@ private fun TripMapStatusBanners(
     isStartingSharing: Boolean,
     isOffline: Boolean,
     loaded: TripMapUiState.Loaded?,
+    modifier: Modifier = Modifier,
 ) {
-  if (!readOnly) {
-    SharingChip(
-        isSharing = isSharing,
-        isStartingSharing = isStartingSharing,
-        modifier = Modifier.padding(Spacing.medium),
-    )
-  }
-  if (isOffline) {
-    OfflineBanner(modifier = Modifier.padding(horizontal = Spacing.medium))
-  }
-  if (loaded != null) {
-    PhotosStatusPill(
-        state = loaded.photosLoadState,
-        hasMarkers = loaded.photoMarkers.isNotEmpty(),
-        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
-    )
+  Column(
+      modifier =
+          Modifier.padding(
+                  start = TripMapBannersPadding,
+                  top = TripMapBannersPadding,
+                  end = TripMapBannersPadding,
+              )
+              .then(modifier),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    if (!readOnly) {
+      SharingChip(isSharing = isSharing, isStartingSharing = isStartingSharing)
+    }
+    if (isOffline) {
+      OfflineBanner()
+    }
+    if (loaded != null) {
+      PhotosStatusPill(
+          state = loaded.photosLoadState,
+          hasMarkers = loaded.photoMarkers.isNotEmpty(),
+      )
+    }
   }
 }
 
@@ -642,7 +691,11 @@ private fun TripMapActionButton(
  * is shown once photo markers are displayed, except a failure, which keeps them visible.
  */
 @Composable
-private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifier: Modifier) {
+private fun PhotosStatusPill(
+    state: PhotosLoadState,
+    hasMarkers: Boolean,
+    modifier: Modifier = Modifier,
+) {
   val (tag, text) =
       when (state) {
         PhotosLoadState.LOADING -> C.Tag.trip_map_photos_loading to R.string.trip_map_photos_loading
@@ -680,7 +733,7 @@ private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifi
 
 /** Tells the user that member locations cannot be refreshed while the device is offline. */
 @Composable
-private fun OfflineBanner(modifier: Modifier) {
+private fun OfflineBanner(modifier: Modifier = Modifier) {
   Surface(
       modifier =
           modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {

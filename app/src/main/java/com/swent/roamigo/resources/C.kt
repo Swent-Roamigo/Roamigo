@@ -168,6 +168,8 @@ object C {
     const val heatmap_country_prefix = "heatmap_country_"
 
     const val trip_map_map = "trip_map_map"
+    const val trip_map_compass = "trip_map_compass"
+    const val trip_map_scale_bar = "trip_map_scale_bar"
     const val trip_map_sharing_banner = "trip_map_sharing_banner"
     const val trip_overview_row_prefix = "trip_overview_row_"
     const val trip_map_sharing_button = "trip_map_sharing_button"
