@@ -27,7 +27,6 @@ import androidx.credentials.exceptions.ClearCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -129,6 +128,49 @@ fun RoamigoApp(
     invitationService: TripInvitationService,
     notificationRepository: NotificationRepository,
 ) {
+  ProvidePendingFriendRequests(authRepository, friendRepository) {
+    RoamigoNavigation(
+        voteRepository = voteRepository,
+        friendRepository = friendRepository,
+        tripRepository = tripRepository,
+        activityRepository = activityRepository,
+        userRepository = userRepository,
+        navController = navController,
+        authRepository = authRepository,
+        credentialManager = credentialManager,
+        destinationRepository = destinationRepository,
+        photoRepository = photoRepository,
+        connectivityRepository = connectivityRepository,
+        locationRepository = locationRepository,
+        placeRepository = placeRepository,
+        weatherRepository = weatherRepository,
+        countryCounts = countryCounts,
+        invitationService = invitationService,
+        notificationRepository = notificationRepository,
+    )
+  }
+}
+
+@Composable
+private fun RoamigoNavigation(
+    voteRepository: VoteRepository,
+    friendRepository: FriendRepository,
+    tripRepository: TripRepository,
+    activityRepository: ActivityRepository,
+    userRepository: UserRepository,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    credentialManager: CredentialManager?,
+    destinationRepository: DestinationRepository,
+    photoRepository: PhotoRepository,
+    connectivityRepository: ConnectivityRepository?,
+    locationRepository: LocationRepository,
+    placeRepository: PlaceRepository?,
+    weatherRepository: WeatherRepository?,
+    countryCounts: VisitedCountryCounts,
+    invitationService: TripInvitationService,
+    notificationRepository: NotificationRepository,
+) {
   val context = LocalContext.current
   val manager = credentialManager ?: remember(context) { CredentialManager.create(context) }
   // Obtained outside the NavHost, so that it belongs to the activity: it is created once whatever
@@ -186,7 +228,7 @@ fun RoamigoApp(
       remember(authRepository) {
         if (authRepository.getCurrentUser() == null) Route.AUTHENTICATION else Route.TRIPS
       }
-  val destinations: NavGraphBuilder.() -> Unit = {
+  NavHost(navController = navController, startDestination = startDestination) {
     composable(Route.PERMISSIONS) {
       PermissionsScreen(
           onContinue = {
@@ -563,13 +605,6 @@ fun RoamigoApp(
           onFriendsClick = onFriendsClick,
       )
     }
-  }
-  ProvidePendingFriendRequests(authRepository, friendRepository) {
-    NavHost(
-        navController = navController,
-        startDestination = startDestination,
-        builder = destinations,
-    )
   }
   inviteTripId?.let { tripId ->
     InviteRoute(tripId, invitationService, onDismiss = { inviteTripId = null })
