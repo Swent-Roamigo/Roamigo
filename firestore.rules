@@ -7,8 +7,8 @@ rules_version = '2';
 // create a new trip it owns, together with its own OWNER member document, in one transaction.
 // Trips and members cannot be changed or deleted by clients yet. Joining a trip goes through the
 // invitation callable functions, which write the members as Admin, so no client can add one.
-// Members can create activities, but not change or delete them. Photos can be added by members and
-// read by members, and never changed.
+// Members can create activities, and edit or remove accepted ones, but not suggestions. Photos can
+// be added by members and read by members, and never changed.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -99,18 +99,15 @@ service cloud.firestore {
                   || (activity.endTime is timestamp && activity.endTime >= activity.startTime)));
     }
 
-    // Any trip member can create either type.
-    // The author is the requester, and the ID and trip come from the path.
-    // The field list mirrors Activity.toFirestoreData() in model/trip/TripRepositoryFirestore.kt.
-    function isValidNewActivity(activity) {
-      let fields = [
-            'activityType', 'name', 'description', 'location', 'startTime', 'endTime',
-            'createdByUserId', 'creationTime'
-          ];
-      return hasExactly(activity, activity.activityType == 'SUGGESTION'
-          ? fields.concat(['linkedVoteId']) : fields)
-          && activity.activityType in ['ACCEPTED', 'SUGGESTION']
-          && activity.name is string
+    // The fields of an activity chosen by the user, the only ones an edit may change. Mirrors
+    // ActivityDraft in model/trip/activity/ActivityDraft.kt.
+    function activityDetailFields() {
+      return ['name', 'description', 'location', 'startTime', 'endTime'];
+    }
+
+    // The details chosen by the user, checked on creation and on every edit.
+    function hasValidActivityDetails(activity) {
+      return activity.name is string
           && activity.name.trim().size() > 0
           // Mirrors MAX_ACTIVITY_NAME_LENGTH and MAX_ACTIVITY_DESCRIPTION_LENGTH in
           // model/trip/activity/ActivityDraft.kt.
@@ -118,9 +115,30 @@ service cloud.firestore {
           && (activity.description == null
               || (activity.description is string && activity.description.size() <= 2000))
           && isValidDestination(activity.location)
-          && hasValidSchedule(activity, activity.activityType == 'ACCEPTED')
+          && hasValidSchedule(activity, activity.activityType == 'ACCEPTED');
+    }
+
+    // Any trip member can create either type.
+    // The author is the requester, and the ID and trip come from the path.
+    // The field list mirrors Activity.toFirestoreData() in model/trip/TripRepositoryFirestore.kt.
+    function isValidNewActivity(activity) {
+      let fields = activityDetailFields()
+          .concat(['activityType', 'createdByUserId', 'creationTime']);
+      return hasExactly(activity, activity.activityType == 'SUGGESTION'
+          ? fields.concat(['linkedVoteId']) : fields)
+          && activity.activityType in ['ACCEPTED', 'SUGGESTION']
+          && hasValidActivityDetails(activity)
           && activity.createdByUserId == request.auth.uid
           && activity.creationTime is timestamp;
+    }
+
+    // Any trip member can edit an accepted activity, whoever created it. Only the user's details
+    // change: the type, author and creation time stay, and no field is added or removed.
+    function isValidActivityEdit(before, after) {
+      return before.activityType == 'ACCEPTED'
+          && hasExactly(after, before.keys())
+          && after.diff(before).affectedKeys().hasOnly(activityDetailFields())
+          && hasValidActivityDetails(after);
     }
 
     function isValidVoteOption(option) {
@@ -478,7 +496,13 @@ service cloud.firestore {
         allow create: if isMember(tripId) && isValidNewActivity(request.resource.data)
             && (request.resource.data.activityType == 'ACCEPTED'
                 || createsLinkedVote(request.resource.data, tripId, activityId));
-        allow update, delete: if false;
+        allow update: if isMember(tripId)
+            && isValidActivityEdit(resource.data, request.resource.data);
+        // Suggestions stay, since their linked vote would otherwise point to nothing. Deleting a
+        // missing activity changes nothing, and allowing it lets a removal that commits after
+        // another member's removal end in a retried conflict instead of a denial.
+        allow delete: if isMember(tripId)
+            && (resource == null || resource.data.activityType == 'ACCEPTED');
       }
 
       match /photos/{photoId} {

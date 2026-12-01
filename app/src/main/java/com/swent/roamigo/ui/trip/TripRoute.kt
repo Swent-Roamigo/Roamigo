@@ -78,6 +78,7 @@ internal fun TripRoute(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
@@ -157,9 +158,13 @@ internal fun TripRoute(
   val tabState = rememberSaveableStateHolder()
   BackHandler(onBack = onBack)
   // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
+  val formTrip = header?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
   val openActivityForm: (LocalDate?) -> Unit = { day ->
-    header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate), day) }
+    formTrip?.let { onCreateActivity(it, day) }
   }
+  val editActivity: ((String) -> Unit)? =
+      if (readOnly || onEditActivity == null) null
+      else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
   if (showAdd) {
     AddToTripSheet(
         onDismiss = { showAdd = false },
@@ -196,6 +201,7 @@ internal fun TripRoute(
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
                 onAddActivity = if (readOnly) null else openActivityForm,
+                onOpenActivity = editActivity,
                 onOpenVotes = { openTab(TripSection.Votes) },
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {

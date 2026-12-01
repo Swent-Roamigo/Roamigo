@@ -212,6 +212,19 @@ private val MapCardShape = RoundedCornerShape(20.dp)
 private val SHARING_ICON_SIZE = 20.dp
 private val MyLocationDotBorderWidth = 3.dp
 
+// Stacking order of the trip map annotations: Mapbox draws a higher priority in front. Equal
+// priorities follow the order in which annotations were added, which changes as members start
+// sharing, so each level gets its own value. Live locations stay behind the trip content so that
+// they never cover a pin or a photo group (#474). Pins and photo groups are what the user taps,
+// while member markers are not clickable, so a member or the user's dot at the same spot is drawn
+// behind them and can stay covered until they move away. The user's dot stays in front of the
+// members so that the user can spot themselves among them, and the popup the user opened stays in
+// front of all.
+private const val MEMBER_LOCATION_PRIORITY = -2L
+private const val MY_LOCATION_PRIORITY = -1L
+private const val TRIP_CONTENT_PRIORITY = 0L
+internal const val ACTIVITY_POPUP_PRIORITY = 1L
+
 /**
  * Renders the trip map with its activity markers and the other members' locations for [uiState],
  * with a banner telling whether the user shares their location and a button to turn sharing on or
@@ -349,6 +362,10 @@ fun TripMapScreen(
                         viewAnnotationOptions {
                           geometry(Point.fromLngLat(marker.longitude, marker.latitude))
                           annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
+                          // Pins of nearby activities and suggestions often collide. Mapbox
+                          // would hide all but one of them by default.
+                          allowOverlap(true)
+                          priority(TRIP_CONTENT_PRIORITY)
                         },
                     modifier =
                         Modifier.testTag(TripMarkerTestTags.markerFor(marker.id)).clickable(
@@ -378,6 +395,7 @@ fun TripMapScreen(
                         // Members travel together, so their markers often collide. Mapbox
                         // would hide all but one of them by default.
                         allowOverlap(true)
+                        priority(MEMBER_LOCATION_PRIORITY)
                       }
               ) {
                 MemberLocationMarker(
@@ -393,7 +411,7 @@ fun TripMapScreen(
               }
             }
           }
-          // Declared after the member markers so that it is drawn above them.
+          // Its priority draws the dot above the member markers but behind the trip content.
           if (myLocation != null) {
             ViewAnnotation(
                 options =
@@ -402,12 +420,13 @@ fun TripMapScreen(
                       annotationAnchor { anchor(ViewAnnotationAnchor.CENTER) }
                       // Kept visible next to the members around the user.
                       allowOverlap(true)
+                      priority(MY_LOCATION_PRIORITY)
                     }
             ) {
               MyLocationDot()
             }
           }
-          // Declared last so that the popup is drawn above every marker.
+          // Its priority draws the popup above every marker.
           selectedActivity?.let { activity ->
             key(activity.id) {
               ActivityPopupAnnotation(
@@ -500,14 +519,16 @@ private fun PhotoMarkerAnnotation(marker: PhotoMarkerUiState, onClick: (MapCoord
           viewAnnotationOptions {
             geometry(Point.fromLngLat(marker.coordinate.longitude, marker.coordinate.latitude))
             // Pins and member avatars hang above their point, so a photo group hanging below its
-            // own does not collide with them when taken at the same place. Other collisions keep
-            // Mapbox's default: a hidden group reappears once zooming in separates it.
-            // Touching bounds already count as a collision, hence the gap. Mapbox's positive
-            // offsets point up.
+            // own does not cover them when taken at the same place. The gap keeps their bounds
+            // from touching. Mapbox's positive offsets point up.
             annotationAnchor {
               anchor(ViewAnnotationAnchor.TOP)
               offsetY(-gapPx)
             }
+            // Groups taken close to each other, or where a member stands, still collide. Mapbox
+            // would hide them by default.
+            allowOverlap(true)
+            priority(TRIP_CONTENT_PRIORITY)
           },
       modifier =
           Modifier.testTag(photoMarkerTag(marker.coordinate))

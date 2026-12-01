@@ -17,12 +17,13 @@ import kotlinx.coroutines.flow.map
  * Configurable in-memory implementation of [ActivityRepository] and [SuggestionVoteRepository].
  *
  * Tests and previews can start from existing activities and make writes fail, without depending on
- * Firebase. Created activities are kept in memory and emitted to observers. It does not check trip
- * membership.
+ * Firebase. Created, edited and removed activities are kept in memory and emitted to observers. It
+ * does not check trip membership.
  *
  * @param activities the activities that already exist.
  * @param failure thrown by every operation when set. Creation wraps unexpected failures as
- *   [ActivityCreationException.Unknown] and propagates cancellation.
+ *   [ActivityCreationException.Unknown], edits and removals as [ActivityChangeException.Unknown],
+ *   and every operation propagates cancellation.
  * @param currentUserId the signed-in user who authors created activities, or `null` when signed
  *   out.
  * @param votes existing votes, including fixtures for valid and conflicting pairs.
@@ -62,6 +63,51 @@ class FakeActivityRepository(
     }
   }
 
+  override suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+  ): Activity {
+    requireChangeAllowed(tripId, activityId)
+    synchronized(stored) {
+      val activities = stored.value.activities
+      val index = activities.indexOfFirst { it.tripId == tripId && it.uid == activityId }
+      if (index < 0) throw ActivityChangeException.NotFound()
+      val updated = activities[index].withDetailsOf(draft)
+      stored.value =
+          stored.value.copy(activities = activities.toMutableList().apply { set(index, updated) })
+      return updated
+    }
+  }
+
+  override suspend fun deleteActivity(tripId: String, activityId: String) {
+    requireChangeAllowed(tripId, activityId)
+    synchronized(stored) {
+      val activities = stored.value.activities
+      val existing = activities.find { it.tripId == tripId && it.uid == activityId } ?: return
+      if (existing.activityType != ActivityType.ACCEPTED) {
+        throw ActivityChangeException.NotAccepted(existing.activityType)
+      }
+      stored.value = stored.value.copy(activities = activities - existing)
+    }
+  }
+
+  override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+    failure?.let { throw it }
+    validDocumentId(tripId)
+    validDocumentId(activityId)
+    return stored.value.activities.find {
+      it.tripId == tripId && it.uid == activityId && it.activityType == ActivityType.ACCEPTED
+    }
+  }
+
+  private fun requireChangeAllowed(tripId: String, activityId: String) {
+    throwConfiguredFailure<ActivityChangeException> { ActivityChangeException.Unknown(it) }
+    currentUserId ?: throw ActivityChangeException.NotAuthenticated()
+    validDocumentId(tripId)
+    validDocumentId(activityId)
+  }
+
   override suspend fun createSuggestionWithVote(
       tripId: String,
       suggestionId: String,
@@ -85,13 +131,22 @@ class FakeActivityRepository(
   }
 
   private fun author(): String {
-    when (failure) {
+    throwConfiguredFailure<ActivityCreationException> { ActivityCreationException.Unknown(it) }
+    return currentUserId ?: throw ActivityCreationException.NotAuthenticated()
+  }
+
+  /**
+   * Throws the configured [failure], if any. A cancellation or a failure of type [E] is thrown as
+   * is, and any other failure is wrapped with [wrap]. Callers pass [E] explicitly: inferred from
+   * [wrap], it would be the wrapper's own subtype, and the other failures of [E] would be wrapped.
+   */
+  private inline fun <reified E : Exception> throwConfiguredFailure(wrap: (Exception) -> E) {
+    when (val configured = failure) {
       null -> Unit
       is CancellationException,
-      is ActivityCreationException -> throw failure
-      else -> throw ActivityCreationException.Unknown(failure)
+      is E -> throw configured
+      else -> throw wrap(configured)
     }
-    return currentUserId ?: throw ActivityCreationException.NotAuthenticated()
   }
 
   override fun observeActivities(tripId: String): Flow<List<Activity>> = stored.map { state ->

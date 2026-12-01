@@ -100,7 +100,7 @@ Use a commit body when useful to explain what changed and why, not how the imple
 
 - Keep each pull request focused on one task. Aim for roughly 300 lines of production changes; if larger, consider coherent, independently useful steps. Do not omit validation, tests, or necessary integration just to meet a line target; explain justified larger changes.
 - Do not bundle unrelated changes into the same pull request.
-- Use `.github/pull_request_template.md` when creating a pull request, and replace its issue placeholder with a closing reference such as `Closes #123` only when the issue is completed; otherwise use a non-closing reference.
+- Use `.github/pull_request_template.md` when creating a pull request. Replace its issue placeholder with `Closes #123` when the pull request completes the issue, and with `Part of #123` otherwise. The `PR priority` check copies the linked issue's `Priority` from the Scrum board to a `P0`/`P1`/`P2` label so reviewers know what to take first, and fails when no linked issue has a priority. Do not set or guess these labels yourself; if the issue has no priority, ask the team.
 - Explain what was changed and why. Check the final diff against the description, including changes to model types and any incomplete behavior.
 - Include the relevant tests.
 - Run `./gradlew check` before requesting review.

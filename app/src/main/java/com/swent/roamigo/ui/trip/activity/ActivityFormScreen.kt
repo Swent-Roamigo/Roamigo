@@ -269,8 +269,7 @@ private fun Header(state: ActivityFormUiState, day: String, onClose: () -> Unit)
     Column(Modifier.padding(start = Spacing.small)) {
       Text(
           stringResource(
-              if (state.isEdit) R.string.activity_form_title_edit
-              else R.string.activity_form_title_new
+              if (state.isEdit) R.string.activity_edit else R.string.activity_form_title_new
           ),
           style = MaterialTheme.typography.headlineSmall,
       )

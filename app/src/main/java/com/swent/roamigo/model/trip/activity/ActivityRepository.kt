@@ -10,8 +10,8 @@ import kotlinx.coroutines.flow.Flow
  * Defines the activity data operations required by the presentation layer.
  *
  * Reading a trip's activities once stays on [TripRepository.getActivitiesForTrip]; this interface
- * adds accepted activity creation and live observation. Use [SuggestionVoteRepository] to create
- * suggestions.
+ * adds creating, editing and removing accepted activities, and live observation. Use
+ * [SuggestionVoteRepository] to create suggestions.
  */
 interface ActivityRepository {
 
@@ -44,6 +44,57 @@ interface ActivityRepository {
   suspend fun createActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
 
   /**
+   * Replaces the details of the accepted activity [activityId] in the trip [tripId] with [draft].
+   *
+   * Any trip member may edit any accepted activity. Only the details chosen by the user change: the
+   * type, author and creation time are kept. When members edit concurrently, the last saved edit
+   * wins as a whole, so the stored details always come from one single edit.
+   *
+   * @param tripId the trip the activity belongs to.
+   * @param activityId the identifier of the activity to edit.
+   * @param draft the new details. It must have a start time, like any accepted activity.
+   * @return the activity as stored after the edit.
+   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
+   * @throws ActivityChangeException.Validation if [draft] is invalid, including when it has no
+   *   start time. Nothing is saved.
+   * @throws ActivityChangeException.NotFound if the activity does not exist, or was removed,
+   *   including by another member while this edit was being saved.
+   * @throws ActivityChangeException.NotAccepted if [activityId] is a suggestion.
+   * @throws ActivityChangeException for any other failure, using the matching subtype.
+   */
+  suspend fun updateActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
+
+  /**
+   * Removes the accepted activity [activityId] from the trip [tripId].
+   *
+   * Any trip member may remove any accepted activity. Removing an activity that no longer exists
+   * succeeds without writing, so a retry after a lost answer is safe, and so does removing it while
+   * another member removes it too.
+   *
+   * @param tripId the trip the activity belongs to.
+   * @param activityId the identifier of the activity to remove.
+   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
+   * @throws ActivityChangeException.NotAccepted if [activityId] is a suggestion, which is kept.
+   * @throws ActivityChangeException for any other failure, using the matching subtype.
+   */
+  suspend fun deleteActivity(tripId: String, activityId: String)
+
+  /**
+   * Reads the accepted activity [activityId] of the trip [tripId] once, from the server.
+   *
+   * A cached copy is never returned, so the result can be edited as the current version. Reading
+   * fails while the server cannot be reached.
+   *
+   * @return the activity, or `null` when the trip has no activity with this ID or it is a
+   *   suggestion.
+   * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID. This
+   *   is a caller bug.
+   * @throws IllegalStateException if the stored activity is malformed.
+   * @throws Exception if the server cannot be reached or the current user may not see the trip.
+   */
+  suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
+
+  /**
    * Observes the activities of a trip, emitting the full list again after every change.
    *
    * Collection fails if the stored data cannot be read or the current user may not see the trip.
@@ -58,4 +109,17 @@ internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType)
   if (createdByUserId != authorId) throw ActivityCreationException.PermissionDenied()
   if (activityType != type) throw ActivityCreationException.TypeConflict(type, activityType)
   return this
+}
+
+/** Returns this activity with the details of [draft], keeping its type, author and creation. */
+internal fun Activity.withDetailsOf(draft: ActivityDraft): Activity {
+  if (activityType != ActivityType.ACCEPTED) {
+    throw ActivityChangeException.NotAccepted(activityType)
+  }
+  val errors = draft.validate(startRequired = true)
+  if (errors.isNotEmpty()) throw ActivityChangeException.Validation(errors)
+  // toActivity is the only conversion of a draft, so a new draft field is kept by edits too.
+  return draft
+      .toActivity(uid, tripId, createdByUserId, creationTime, activityType)
+      .copy(linkedVoteId = linkedVoteId)
 }
