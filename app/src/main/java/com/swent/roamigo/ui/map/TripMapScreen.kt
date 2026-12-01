@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,7 +65,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -229,8 +232,9 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
 
 /**
  * Renders the trip map with its activity markers and the other members' locations for [uiState],
- * with a banner telling whether the user shares their location and a button to turn sharing on or
- * pause it. The map stays interactive and visible underneath the loading and error overlays.
+ * with a chip telling whether the user shares their location and a button, both of which turn
+ * sharing on or pause it. The map stays interactive and visible underneath the loading and error
+ * overlays.
  *
  * The banners at the top of the map are measured, and the Mapbox compass and scale bar are placed
  * below them, so that the banners never hide the scale or keep the user from tapping the compass
@@ -241,8 +245,8 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  *
  * @param uiState state of the trip shown.
  * @param isSharing whether the user shares their location with the trip.
- * @param isStartingSharing whether sharing is being turned on: the chip says so and the sharing
- *   button shows a progress indicator and cannot be clicked. Ignored once [isSharing] is true.
+ * @param isStartingSharing whether sharing is being turned on: the chip says so, the sharing button
+ *   shows a progress indicator, and neither can be clicked. Ignored once [isSharing] is true.
  * @param memberLocations locations of the other members currently sharing theirs.
  * @param staleMemberIds identifiers of the members whose location is outdated.
  * @param myLocation the user's own position, shown as a blue dot, or null to hide it. The caller
@@ -462,6 +466,8 @@ fun TripMapScreen(
               readOnly = readOnly,
               isSharing = isSharing,
               isStartingSharing = isStartingSharing,
+              onTurnOnSharing = onTurnOnSharing,
+              onPauseSharing = onPauseSharing,
               isOffline = isOffline,
               loaded = loaded,
               modifier =
@@ -592,6 +598,8 @@ private fun TripMapStatusBanners(
     readOnly: Boolean,
     isSharing: Boolean,
     isStartingSharing: Boolean,
+    onTurnOnSharing: () -> Unit,
+    onPauseSharing: () -> Unit,
     isOffline: Boolean,
     loaded: TripMapUiState.Loaded?,
     modifier: Modifier,
@@ -607,7 +615,12 @@ private fun TripMapStatusBanners(
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
     if (!readOnly) {
-      SharingChip(isSharing = isSharing, isStartingSharing = isStartingSharing)
+      SharingChip(
+          isSharing = isSharing,
+          isStartingSharing = isStartingSharing,
+          onTurnOnSharing = onTurnOnSharing,
+          onPauseSharing = onPauseSharing,
+      )
     }
     if (isOffline) {
       OfflineBanner(modifier = Modifier)
@@ -806,14 +819,19 @@ private fun TripStatusOverlay(uiState: TripMapUiState, onRetry: () -> Unit) {
 }
 
 /**
- * A pill over the map telling whether the user shares their location. The action that changes it is
- * the bottom button, the same shared button as on the other trip tabs. Sharing off is tinted, since
+ * A pill over the map telling whether the user shares their location. Sharing off is tinted, since
  * it is the state the user may want to change.
+ *
+ * Testers took the chip for a control, so tapping it acts like the bottom button: it calls
+ * [onTurnOnSharing] while sharing is off and [onPauseSharing] while it is on. Like the button, it
+ * is disabled while sharing is starting.
  */
 @Composable
 private fun SharingChip(
     isSharing: Boolean,
     isStartingSharing: Boolean,
+    onTurnOnSharing: () -> Unit,
+    onPauseSharing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   val isStarting = isStartingSharing && !isSharing
@@ -825,8 +843,35 @@ private fun SharingChip(
         isStarting -> R.string.trip_map_sharing_starting_title
         else -> R.string.trip_map_sharing_off_title
       }
+  val clickLabel =
+      stringResource(
+          if (isSharing) R.string.trip_map_sharing_chip_pause
+          else R.string.trip_map_sharing_chip_turn_on
+      )
   Surface(
-      modifier = modifier.testTag(C.Tag.trip_map_sharing_banner),
+      modifier =
+          modifier
+              .testTag(C.Tag.trip_map_sharing_banner)
+              // Before the clip and the clickable, so the ripple matches the pill while the touch
+              // target still reaches 48dp.
+              .minimumInteractiveComponentSize()
+              .then(
+                  if (isStarting) {
+                    // A disabled clickable still exposes its click action, so it is left out.
+                    // Merged like the clickable states, so TalkBack reads the title with them.
+                    Modifier.semantics(mergeDescendants = true) {
+                      role = Role.Button
+                      disabled()
+                    }
+                  } else {
+                    Modifier.clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = clickLabel,
+                            onClick = if (isSharing) onPauseSharing else onTurnOnSharing,
+                        )
+                  }
+              ),
       shape = CircleShape,
       color = if (isOff) WarningSurface else MaterialTheme.colorScheme.surface,
       border = if (isOff) BorderStroke(1.dp, WarningBorder) else null,

@@ -28,12 +28,16 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * Connects the activity form in [mode] to its repositories. The place is chosen with the full
  * screen place picker, which leaves the rest of the form untouched.
  *
- * Deleting in Edit mode gives the unfinished-action feedback until removal with Undo exists (#271).
+ * In Edit mode, "Delete activity" asks for confirmation, then leaves the form through [onDelete],
+ * which removes the activity with a short Undo. Without [onDelete], it gives the unfinished-action
+ * feedback.
  *
  * @param trip the trip shown in the header, whose dates decide the outside-trip warning.
  * @param onClose called when the user leaves, after confirming if they changed something.
  * @param onActivitySaved called once with the ID of the created or changed activity, when the
  *   screen is resumed.
+ * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
+ *   form cannot delete.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -45,6 +49,7 @@ fun ActivityFormRoute(
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val factory =
@@ -55,6 +60,7 @@ fun ActivityFormRoute(
   val state by form.uiState.collectAsStateWithLifecycle()
   var pickingPlace by rememberSaveable { mutableStateOf(false) }
   var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
+  var confirmingDelete by rememberSaveable { mutableStateOf(false) }
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -100,7 +106,7 @@ fun ActivityFormRoute(
       onDescriptionChange = form::updateDescription,
       onSave = form::save,
       onClose = close,
-      onDelete = notImplemented,
+      onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
       modifier = modifier,
   )
   if (confirmingDiscard) {
@@ -115,6 +121,20 @@ fun ActivityFormRoute(
         },
         onDismiss = { confirmingDiscard = false },
         confirmTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
+    )
+  }
+  if (confirmingDelete && onDelete != null) {
+    DestructiveConfirmationDialog(
+        title = stringResource(R.string.activity_form_delete_title),
+        message = stringResource(R.string.activity_form_delete_message),
+        confirmLabel = stringResource(R.string.activity_form_delete_confirm),
+        dismissLabel = stringResource(R.string.activity_form_delete_keep),
+        onConfirm = {
+          confirmingDelete = false
+          onDelete()
+        },
+        onDismiss = { confirmingDelete = false },
+        confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
     )
   }
 }

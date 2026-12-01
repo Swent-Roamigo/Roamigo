@@ -25,4 +25,5 @@ internal object ActivityFormTestTags {
   const val EDIT_LOAD_SCREEN = "activity_form_edit_load_screen"
   const val EDIT_LOAD_RETRY = "activity_form_edit_load_retry"
   const val EDIT_LOAD_CLOSE = "activity_form_edit_load_close"
+  const val DELETE_CONFIRM = "activity_form_delete_confirm"
 }

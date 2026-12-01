@@ -8,13 +8,11 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
-import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -34,18 +32,7 @@ class NotificationsRouteTest {
             recipientUserId = user.uid,
             event = NotificationEvent.TripVoteCreated(tripId = "trip", voteId = "vote"),
         )
-    val entries = MutableStateFlow(listOf(entry))
-    val repository =
-        object : NotificationRepository {
-          override fun observeNotifications() = entries
-
-          override fun observeUnreadCount() = emptyFlow<Int>()
-
-          override suspend fun markAsRead(notificationId: String) {
-            assertEquals(entry.uid, notificationId)
-            entries.value = listOf(entry.copy(isRead = true))
-          }
-        }
+    val repository = FakeNotificationRepository(listOf(entry))
     val opened = mutableListOf<Notification>()
     var sessionEnds = 0
     composeRule.setContent {
@@ -68,6 +55,7 @@ class NotificationsRouteTest {
     markRead.performClick()
     markRead.assertDoesNotExist()
     row.assertIsDisplayed()
+    assertEquals(listOf(entry.uid), repository.writes)
 
     composeRule.runOnIdle { auth.signOut() }
     row.assertDoesNotExist()

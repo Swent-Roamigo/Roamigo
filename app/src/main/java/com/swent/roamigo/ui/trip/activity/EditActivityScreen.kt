@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.theme.Spacing
 
@@ -35,6 +36,7 @@ import com.swent.roamigo.ui.theme.Spacing
  * @param trip the trip shown in the form header.
  * @param onClose called when the user leaves without saving, or when the activity cannot be opened.
  * @param onActivitySaved called once with the ID of the changed activity.
+ * @param onActivityDeleted called once the user confirmed deleting the activity.
  */
 @Composable
 fun EditActivityRoute(
@@ -45,6 +47,7 @@ fun EditActivityRoute(
     trip: ActivityFormTrip,
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
+    onActivityDeleted: (Activity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
   val loader: EditActivityViewModel =
@@ -60,6 +63,7 @@ fun EditActivityRoute(
             onClose = onClose,
             onActivitySaved = onActivitySaved,
             modifier = modifier,
+            onDelete = { onActivityDeleted(current.activity) },
         )
     is EditActivityUnavailable ->
         EditActivityScreen(current, onRetry = loader::load, onClose = onClose, modifier)

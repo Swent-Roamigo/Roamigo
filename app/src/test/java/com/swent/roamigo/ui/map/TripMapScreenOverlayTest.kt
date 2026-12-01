@@ -9,7 +9,15 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -56,11 +64,12 @@ class TripMapScreenOverlayTest {
 
   private val uiState = mutableStateOf<TripMapUiState>(TripMapUiState.Loading)
   private val isSharing = mutableStateOf(false)
+  private val isStartingSharing = mutableStateOf(false)
+  private var turnOnSharingRequests = 0
+  private var pauseSharingRequests = 0
   private val locationErrorMessage = mutableStateOf<Int?>(null)
   private val isOffline = mutableStateOf(false)
   private val fontScale = mutableStateOf(1f)
-  private var turnOnRequests = 0
-  private var pauseRequests = 0
   private lateinit var cameraState: TripMapCameraState
   private val loadedState =
       TripMapUiState.Loaded(
@@ -248,8 +257,8 @@ class TripMapScreenOverlayTest {
         .assertTextEquals(context.getString(R.string.trip_map_turn_on_sharing))
         .performClick()
     composeRule.runOnIdle {
-      assertEquals(1, turnOnRequests)
-      assertEquals(0, pauseRequests)
+      assertEquals(1, turnOnSharingRequests)
+      assertEquals(0, pauseSharingRequests)
       isSharing.value = true
     }
 
@@ -261,10 +270,54 @@ class TripMapScreenOverlayTest {
         .assertTextEquals(context.getString(R.string.trip_map_pause_sharing))
         .performClick()
     composeRule.runOnIdle {
-      assertEquals(1, turnOnRequests)
-      assertEquals(1, pauseRequests)
+      assertEquals(1, turnOnSharingRequests)
+      assertEquals(1, pauseSharingRequests)
     }
     assertBannersDoNotOverlap()
+  }
+
+  @Test
+  fun tappingTheLocationOffChipTurnsOnSharing() {
+    setContent(loadedState)
+    val chip = composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner)
+    chip.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+    chip.assert(hasClickLabel(R.string.trip_map_sharing_chip_turn_on))
+
+    chip.performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(1, turnOnSharingRequests)
+      assertEquals(0, pauseSharingRequests)
+    }
+  }
+
+  @Test
+  fun tappingTheSharingLocationChipPausesSharing() {
+    isSharing.value = true
+    setContent(loadedState)
+    val chip = composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner)
+    chip.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+    chip.assert(hasClickLabel(R.string.trip_map_sharing_chip_pause))
+
+    chip.performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(1, pauseSharingRequests)
+      assertEquals(0, turnOnSharingRequests)
+    }
+  }
+
+  @Test
+  fun sharingChipIsDisabledWhileSharingIsStarting() {
+    isStartingSharing.value = true
+    setContent(loadedState)
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_map_sharing_banner)
+        .assertIsNotEnabled()
+        .assertHasNoClickAction()
+        // Merged with its title, so TalkBack reads the state and "disabled" together.
+        .assertTextEquals(context.getString(R.string.trip_map_sharing_starting_title))
   }
 
   @Test
@@ -348,10 +401,11 @@ class TripMapScreenOverlayTest {
         TripMapScreen(
             uiState = uiState.value,
             isSharing = isSharing.value,
+            isStartingSharing = isStartingSharing.value,
             onRetry = onRetry,
             onRetryActivities = {},
-            onTurnOnSharing = { turnOnRequests++ },
-            onPauseSharing = { pauseRequests++ },
+            onTurnOnSharing = { turnOnSharingRequests++ },
+            onPauseSharing = { pauseSharingRequests++ },
             readOnly = readOnly,
             locationErrorMessage = locationErrorMessage.value,
             isOffline = isOffline.value,
@@ -394,6 +448,13 @@ class TripMapScreenOverlayTest {
           .filter { composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
           .map { composeRule.onNodeWithTag(it).getUnclippedBoundsInRoot() }
           .also { assertTrue("No banner is shown", it.isNotEmpty()) }
+
+  private fun hasClickLabel(@StringRes label: Int): SemanticsMatcher {
+    val expected = context.getString(label)
+    return SemanticsMatcher("has click label '$expected'") {
+      it.config.getOrNull(SemanticsActions.OnClick)?.label == expected
+    }
+  }
 
   private fun showError(@StringRes message: Int?) {
     composeRule.runOnIdle { locationErrorMessage.value = message }
