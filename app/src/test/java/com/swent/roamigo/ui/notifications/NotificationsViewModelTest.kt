@@ -6,16 +6,15 @@ import androidx.lifecycle.ViewModelStore
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
-import com.swent.roamigo.model.notification.NotificationRepository
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -35,7 +34,11 @@ class NotificationsViewModelTest {
   private val store = ViewModelStore()
   private val account = AuthenticatedUser("recipient", "Recipient", null, null)
   private val auth = FakeAuthRepository(account, initiallySignedIn = true)
-  private val repository = ControlledNotifications()
+  private val inbox = ScriptedInbox()
+  private val repository =
+      FakeNotificationRepository(inboxUpdates = inbox.snapshots).apply {
+        onMarkRead = {} // These tests deliver confirmed snapshots separately from write completion.
+      }
 
   @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -51,7 +54,7 @@ class NotificationsViewModelTest {
         val model = viewModel()
         assertEquals(NotificationsLoadState.LOADING, model.uiState.value.loadState)
         runCurrent()
-        repository.emit()
+        inbox.emit()
         runCurrent()
         assertEquals(
             NotificationsUiState(loadState = NotificationsLoadState.READY),
@@ -60,14 +63,14 @@ class NotificationsViewModelTest {
 
         val older = notification("older", second = 10)
         val newer = notification("newer", second = 20)
-        repository.emit(newer, older)
+        inbox.emit(newer, older)
         runCurrent()
 
         assertEquals(listOf(newer, older), model.uiState.value.notifications)
         model.retry()
         runCurrent()
-        assertEquals(1, repository.observationStarts)
-        assertEquals(1, repository.activeObservers)
+        assertEquals(1, inbox.observationStarts)
+        assertEquals(1, inbox.activeObservers)
       }
 
   @Test
@@ -75,40 +78,40 @@ class NotificationsViewModelTest {
       runTest(dispatcher) {
         val previous = notification("previous")
         val model = viewModel()
-        repository.emit(previous)
+        inbox.emit(previous)
         runCurrent()
-        repository.failObservation()
+        inbox.failObservation()
         runCurrent()
 
         assertEquals(NotificationsLoadState.FAILED, model.uiState.value.loadState)
         assertEquals(listOf(previous), model.uiState.value.notifications)
-        assertEquals(0, repository.activeObservers)
+        assertEquals(0, inbox.activeObservers)
 
         model.retry()
         model.retry()
         assertEquals(NotificationsLoadState.LOADING, model.uiState.value.loadState)
         assertEquals(listOf(previous), model.uiState.value.notifications)
         runCurrent()
-        assertEquals(2, repository.observationStarts)
+        assertEquals(2, inbox.observationStarts)
         val latest = notification("latest")
-        repository.emit(latest)
+        inbox.emit(latest)
         runCurrent()
 
         assertEquals(NotificationsLoadState.READY, model.uiState.value.loadState)
         assertEquals(listOf(latest), model.uiState.value.notifications)
-        assertEquals(1, repository.activeObservers)
+        assertEquals(1, inbox.activeObservers)
       }
 
   @Test
   fun unexpectedObservationCompletionBecomesARetryableLoadFailure() =
       runTest(dispatcher) {
         val model = viewModel()
-        repository.finishObservation()
+        inbox.finishObservation()
         runCurrent()
 
         assertEquals(NotificationsLoadState.FAILED, model.uiState.value.loadState)
         assertTrue(model.uiState.value.notifications.isEmpty())
-        assertEquals(0, repository.activeObservers)
+        assertEquals(0, inbox.activeObservers)
       }
 
   @Test
@@ -119,7 +122,7 @@ class NotificationsViewModelTest {
         val write = CompletableDeferred<Unit>()
         repository.onMarkRead = { write.await() }
         val model = viewModel()
-        repository.emit(unread, read)
+        inbox.emit(unread, read)
         runCurrent()
 
         model.markAsRead("missing")
@@ -136,7 +139,7 @@ class NotificationsViewModelTest {
         assertTrue(model.uiState.value.markingReadIds.isEmpty())
         assertFalse(model.uiState.value.notifications.first().isRead)
 
-        repository.emit(unread.copy(isRead = true), read)
+        inbox.emit(unread.copy(isRead = true), read)
         runCurrent()
         assertTrue(model.uiState.value.notifications.all { it.isRead })
       }
@@ -148,7 +151,7 @@ class NotificationsViewModelTest {
         val other = notification("other")
         repository.onMarkRead = { throw IllegalStateException("Write failed") }
         val model = viewModel()
-        repository.emit(unread, other)
+        inbox.emit(unread, other)
         runCurrent()
 
         model.markAsRead(unread.uid)
@@ -164,7 +167,7 @@ class NotificationsViewModelTest {
         assertEquals(listOf(unread.uid, other.uid, unread.uid), repository.writes)
         assertEquals(setOf(other.uid), model.uiState.value.failedReadIds)
 
-        repository.emit(unread.copy(isRead = true))
+        inbox.emit(unread.copy(isRead = true))
         runCurrent()
         assertTrue(model.uiState.value.failedReadIds.isEmpty())
       }
@@ -176,12 +179,12 @@ class NotificationsViewModelTest {
         val write = CompletableDeferred<Unit>()
         repository.onMarkRead = { write.await() }
         val model = viewModel()
-        repository.emit(item)
+        inbox.emit(item)
         runCurrent()
         model.markAsRead(item.uid)
         runCurrent()
 
-        repository.emit(item.copy(isRead = true))
+        inbox.emit(item.copy(isRead = true))
         runCurrent()
         write.completeExceptionally(IllegalStateException("Write response lost"))
         runCurrent()
@@ -196,7 +199,7 @@ class NotificationsViewModelTest {
       runTest(dispatcher) {
         val item = notification("unread")
         val model = viewModel()
-        repository.emit(item)
+        inbox.emit(item)
         runCurrent()
         model.markAsRead(item.uid)
         auth.setCurrentAccount(account.copy(uid = "other"))
@@ -223,7 +226,7 @@ class NotificationsViewModelTest {
         }
         val model = viewModel()
         val item = notification("unread")
-        repository.emit(item)
+        inbox.emit(item)
         runCurrent()
         model.markAsRead(item.uid)
         runCurrent()
@@ -236,7 +239,7 @@ class NotificationsViewModelTest {
             NotificationsUiState(loadState = NotificationsLoadState.SESSION_ENDED),
             model.uiState.value,
         )
-        assertEquals(0, repository.activeObservers)
+        assertEquals(0, inbox.activeObservers)
       }
 
   @Test
@@ -244,9 +247,9 @@ class NotificationsViewModelTest {
       runTest(dispatcher) {
         val item = notification("unread")
         val model = viewModel()
-        repository.emit(item)
+        inbox.emit(item)
         runCurrent()
-        repository.failObservation()
+        inbox.failObservation()
         runCurrent()
         assertEquals(listOf(item), model.uiState.value.notifications)
 
@@ -261,7 +264,7 @@ class NotificationsViewModelTest {
         model.retry()
         model.markAsRead(item.uid)
         runCurrent()
-        assertEquals(1, repository.observationStarts)
+        assertEquals(1, inbox.observationStarts)
         assertEquals(NotificationsLoadState.SESSION_ENDED, model.uiState.value.loadState)
         assertTrue(repository.writes.isEmpty())
       }
@@ -277,7 +280,7 @@ class NotificationsViewModelTest {
             NotificationsUiState(loadState = NotificationsLoadState.SESSION_ENDED),
             model.uiState.value,
         )
-        assertEquals(0, repository.observationStarts)
+        assertEquals(0, inbox.observationStarts)
       }
 
   @Test
@@ -293,7 +296,7 @@ class NotificationsViewModelTest {
               }
             }
         val model = viewModel(failingAuth)
-        repository.emit(notification("unread"))
+        inbox.emit(notification("unread"))
         runCurrent()
         assertEquals(1, model.uiState.value.notifications.size)
 
@@ -303,7 +306,7 @@ class NotificationsViewModelTest {
             NotificationsUiState(loadState = NotificationsLoadState.SESSION_ENDED),
             model.uiState.value,
         )
-        assertEquals(0, repository.activeObservers)
+        assertEquals(0, inbox.activeObservers)
       }
 
   private fun viewModel(authRepository: AuthRepository = auth): NotificationsViewModel =
@@ -320,16 +323,13 @@ class NotificationsViewModelTest {
           createdAt = Instant.ofEpochSecond(second),
       )
 
-  private class ControlledNotifications : NotificationRepository {
+  private class ScriptedInbox {
     private val updates = Channel<Result<List<Notification>>>(Channel.UNLIMITED)
     var observationStarts = 0
       private set
 
     var activeObservers = 0
       private set
-
-    val writes = mutableListOf<String>()
-    var onMarkRead: suspend (String) -> Unit = {}
 
     fun emit(vararg items: Notification) {
       check(updates.trySend(Result.success(items.toList())).isSuccess)
@@ -343,7 +343,7 @@ class NotificationsViewModelTest {
       updates.close()
     }
 
-    override fun observeNotifications(): Flow<List<Notification>> = flow {
+    val snapshots: Flow<List<Notification>> = flow {
       observationStarts++
       activeObservers++
       try {
@@ -351,13 +351,6 @@ class NotificationsViewModelTest {
       } finally {
         activeObservers--
       }
-    }
-
-    override fun observeUnreadCount(): Flow<Int> = emptyFlow()
-
-    override suspend fun markAsRead(notificationId: String) {
-      writes += notificationId
-      onMarkRead(notificationId)
     }
   }
 }
