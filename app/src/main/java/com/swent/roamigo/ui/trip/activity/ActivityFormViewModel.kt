@@ -11,6 +11,7 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.atZone
 import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityDraftError
@@ -103,10 +104,11 @@ class ActivityFormViewModel(
       _uiState.getAndUpdate { it.copy(pendingResult = null) }.pendingResult
 
   /**
-   * Validates the fields and saves them. Invalid values only show their errors. In Edit mode a
-   * valid save reports [ActivityFormResult.EditUnavailable] and stores nothing. When a retry finds
-   * the activity already stored with other values, the form shows them with
-   * [ActivityFormFailure.ALREADY_SAVED] instead of reporting a save.
+   * Validates the fields and saves them. Invalid values only show their errors. In Create mode,
+   * when a retry finds the activity already stored with other values, the form shows them with
+   * [ActivityFormFailure.ALREADY_SAVED] instead of reporting a save. In Edit mode the stored
+   * activity takes the entered values, or [ActivityFormFailure.REMOVED] is shown when another
+   * member removed it meanwhile.
    */
   fun save() {
     val state = _uiState.value
@@ -118,47 +120,61 @@ class ActivityFormViewModel(
       _uiState.update { it.copy(errors = errors, failure = null) }
       return
     }
-    if (mode is ActivityFormMode.Edit) {
-      // Storing changes needs ActivityRepository.updateActivity (#239); never report a fake save.
-      _uiState.update {
-        it.copy(errors = emptyList(), pendingResult = ActivityFormResult.EditUnavailable)
-      }
-      return
-    }
     // Set before launching so that a second tap cannot start a concurrent write.
     _uiState.update {
       it.copy(saveStatus = ActivityFormSaveStatus.SAVING, errors = emptyList(), failure = null)
     }
     viewModelScope.launch {
       try {
-        val stored = repository.createActivity(mode.tripId, activityId, draft)
-        if (stored.matches(draft)) {
+        val stored = store(draft)
+        if (stored.keepsOlderValuesThan(draft)) {
+          showAlreadySaved(stored)
+        } else {
           _uiState.update {
             it.copy(
                 saveStatus = ActivityFormSaveStatus.SAVED,
                 pendingResult = ActivityFormResult.Saved(stored.uid),
             )
           }
-        } else {
-          showAlreadySaved(stored)
         }
       } catch (cancelled: CancellationException) {
         _uiState.update { it.copy(saveStatus = ActivityFormSaveStatus.IDLE) }
         throw cancelled
-      } catch (invalid: ActivityCreationException.Validation) {
-        _uiState.update {
-          it.copy(
-              saveStatus = ActivityFormSaveStatus.IDLE,
-              errors = invalid.errors.toFormErrors(placeChosen = true),
-          )
-        }
       } catch (callerBug: IllegalArgumentException) {
         // An invalid trip or activity ID is a programming error, not something the user can retry.
         throw callerBug
       } catch (failure: Exception) {
-        _uiState.update {
-          it.copy(saveStatus = ActivityFormSaveStatus.IDLE, failure = failure.toFormFailure())
+        showFailure(failure)
+      }
+    }
+  }
+
+  private suspend fun store(draft: ActivityDraft): Activity =
+      when (mode) {
+        is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
+        is ActivityFormMode.Edit -> repository.updateActivity(mode.tripId, activityId, draft)
+      }
+
+  // Only a creation retry can return values stored by an earlier attempt: an update always stores
+  // the draft it was given.
+  private fun Activity.keepsOlderValuesThan(draft: ActivityDraft): Boolean =
+      mode is ActivityFormMode.Create && !matches(draft)
+
+  private fun showFailure(failure: Exception) {
+    val rejected =
+        when (failure) {
+          is ActivityCreationException.Validation -> failure.errors
+          is ActivityChangeException.Validation -> failure.errors
+          else -> null
         }
+    _uiState.update {
+      if (rejected != null) {
+        it.copy(
+            saveStatus = ActivityFormSaveStatus.IDLE,
+            errors = rejected.toFormErrors(placeChosen = true),
+        )
+      } else {
+        it.copy(saveStatus = ActivityFormSaveStatus.IDLE, failure = failure.toFormFailure())
       }
     }
   }
@@ -336,8 +352,12 @@ private fun List<ActivityDraftError>.toFormErrors(placeChosen: Boolean): List<Ac
 
 private fun Exception.toFormFailure(): ActivityFormFailure =
     when (this) {
-      is ActivityCreationException.NotAuthenticated -> ActivityFormFailure.NOT_SIGNED_IN
-      is ActivityCreationException.PermissionDenied -> ActivityFormFailure.PERMISSION_DENIED
-      is ActivityCreationException.Network -> ActivityFormFailure.NETWORK
+      is ActivityCreationException.NotAuthenticated,
+      is ActivityChangeException.NotAuthenticated -> ActivityFormFailure.NOT_SIGNED_IN
+      is ActivityCreationException.PermissionDenied,
+      is ActivityChangeException.PermissionDenied -> ActivityFormFailure.PERMISSION_DENIED
+      is ActivityCreationException.Network,
+      is ActivityChangeException.Network -> ActivityFormFailure.NETWORK
+      is ActivityChangeException.NotFound -> ActivityFormFailure.REMOVED
       else -> ActivityFormFailure.UNKNOWN
     }

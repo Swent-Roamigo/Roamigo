@@ -6,6 +6,10 @@ import androidx.navigation.NavBackStackEntry
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import java.time.LocalDate
 
+// The activity form's trip name and dates, read back by activityFormTrip(). Kept outside Route,
+// whose every constant is a destination.
+private const val ACTIVITY_FORM_TRIP = "tripName={tripName}&startDate={startDate}&endDate={endDate}"
+
 /** Navigation route names, defined once so screens and tests never repeat string literals. */
 object Route {
   const val PERMISSIONS = "permissions"
@@ -24,9 +28,8 @@ object Route {
   const val TRIP_DETAILS = "trip/{tripId}/details?readOnly={readOnly}&initialTab={initialTab}"
   const val VOTE = "trip/{tripId}/vote/{voteId}?readOnly={readOnly}"
   const val NEW_VOTE = "trip/{tripId}/new_vote"
-  const val NEW_ACTIVITY =
-      "trip/{tripId}/new_activity?tripName={tripName}&startDate={startDate}&endDate={endDate}" +
-          "&day={day}"
+  const val NEW_ACTIVITY = "trip/{tripId}/new_activity?$ACTIVITY_FORM_TRIP&day={day}"
+  const val EDIT_ACTIVITY = "trip/{tripId}/activity/{activityId}/edit?$ACTIVITY_FORM_TRIP"
   const val MEMBERS = "trip/{tripId}/members"
   const val TRIP_OVERVIEW_MAP = "trip_overview_map"
   const val JOIN = "join/{token}"
@@ -48,9 +51,16 @@ object Route {
    * or on the trip's first day when it is `null`.
    */
   fun newActivity(tripId: String, trip: ActivityFormTrip, day: LocalDate? = null): String =
-      "trip/${Uri.encode(tripId)}/new_activity?tripName=${Uri.encode(trip.name)}" +
-          "&startDate=${trip.startDate}&endDate=${trip.endDate}" +
+      "trip/${Uri.encode(tripId)}/new_activity?${trip.toQuery()}" +
           day?.let { "&day=$it" }.orEmpty()
+
+  /** Opens the activity form to change the activity [activityId] of [trip]. */
+  fun editActivity(tripId: String, activityId: String, trip: ActivityFormTrip): String =
+      "trip/${Uri.encode(tripId)}/activity/${Uri.encode(activityId)}/edit?${trip.toQuery()}"
+
+  /** Fills [ACTIVITY_FORM_TRIP] with this trip. */
+  private fun ActivityFormTrip.toQuery(): String =
+      "tripName=${Uri.encode(name)}&startDate=$startDate&endDate=$endDate"
 }
 
 // Argument names are written in the route patterns above, so they are read back in one place.
@@ -61,7 +71,11 @@ internal fun NavBackStackEntry.tripId(): String = requireNotNull(arguments?.getS
 /** The invitation token this destination was opened for. */
 internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getString("token"))
 
-/** The trip name and dates given to [Route.newActivity]. */
+/** The activity this destination was opened for. */
+internal fun NavBackStackEntry.activityId(): String =
+    requireNotNull(arguments?.getString("activityId"))
+
+/** The trip name and dates given to [Route.newActivity] or [Route.editActivity]. */
 internal fun NavBackStackEntry.activityFormTrip(): ActivityFormTrip {
   fun argument(name: String): String =
       requireNotNull(arguments?.getString(name)) { "Missing route argument $name" }

@@ -67,6 +67,8 @@ import java.time.format.FormatStyle
  * @param onAddActivity opens the activity form on the given day (the trip's first day when `null`),
  *   or is `null` when the trip is read-only.
  * @param onOpenVotes opens the trip's votes, where waiting suggestions are decided.
+ * @param onOpenActivity opens the activity with the given ID to edit it, or is `null` when the plan
+ *   cannot be changed.
  * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
  * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
@@ -82,6 +84,7 @@ fun ItineraryRoute(
     onAddActivity: ((LocalDate?) -> Unit)?,
     onOpenVotes: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenActivity: ((String) -> Unit)? = null,
     tripError: TripLoadError? = null,
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
@@ -112,6 +115,7 @@ fun ItineraryRoute(
       onAddActivity = onAddActivity,
       onOpenVotes = onOpenVotes,
       modifier = modifier,
+      onOpenActivity = onOpenActivity,
       forecast = forecast,
   )
 }
@@ -137,6 +141,7 @@ fun ItineraryScreen(
     onAddActivity: ((LocalDate?) -> Unit)?,
     onOpenVotes: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenActivity: ((String) -> Unit)? = null,
     forecast: TripForecastUi? = null,
 ) {
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
@@ -162,7 +167,15 @@ fun ItineraryScreen(
               Modifier.align(Alignment.Center),
           )
       is ItineraryUiState.Ready ->
-          ItineraryContent(state, onSelectDay, onRetry, onAddActivity, onOpenVotes, forecast)
+          ItineraryContent(
+              state,
+              onSelectDay,
+              onRetry,
+              onAddActivity,
+              onOpenVotes,
+              onOpenActivity,
+              forecast,
+          )
     }
   }
 }
@@ -174,6 +187,7 @@ private fun ItineraryContent(
     onRetry: () -> Unit,
     onAddActivity: ((LocalDate?) -> Unit)?,
     onOpenVotes: () -> Unit,
+    onOpenActivity: ((String) -> Unit)?,
     forecast: TripForecastUi?,
 ) {
   val timeFormatter = rememberTimeFormatter()
@@ -214,7 +228,12 @@ private fun ItineraryContent(
           item { EmptyPlan(stringResource(R.string.itinerary_empty_day), addOnSelectedDay) }
       else ->
           itemsIndexed(state.activities, key = { _, activity -> activity.id }) { index, activity ->
-            ActivityRow(activity, startTimes[index], timeColumnWidth)
+            ActivityRow(
+                activity,
+                startTimes[index],
+                timeColumnWidth,
+                onClick = onOpenActivity?.let { open -> { open(activity.id) } },
+            )
           }
     }
     if (state.waitingSuggestions > 0) {
@@ -320,7 +339,13 @@ private fun DayChips(
 }
 
 @Composable
-private fun ActivityRow(activity: ItineraryActivity, startTime: String, timeWidth: Dp) {
+private fun ActivityRow(
+    activity: ItineraryActivity,
+    startTime: String,
+    timeWidth: Dp,
+    onClick: (() -> Unit)?,
+) {
+  val editLabel = stringResource(R.string.activity_edit)
   Surface(
       modifier =
           Modifier.fillMaxWidth()
@@ -331,7 +356,17 @@ private fun ActivityRow(activity: ItineraryActivity, startTime: String, timeWidt
       color = MaterialTheme.colorScheme.surfaceVariant,
   ) {
     Row(
-        Modifier.padding(Spacing.medium),
+        Modifier.fillMaxWidth()
+            .then(
+                if (onClick == null) Modifier
+                else
+                    Modifier.clickable(
+                        onClickLabel = editLabel,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+            )
+            .padding(Spacing.medium),
         horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {

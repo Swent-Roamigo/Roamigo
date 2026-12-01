@@ -4,12 +4,21 @@ package com.swent.roamigo.ui.trip.itinerary
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,10 +69,53 @@ class ItineraryScreenTest {
       onRetry: () -> Unit = {},
       onAddActivity: ((LocalDate?) -> Unit)? = {},
       onOpenVotes: () -> Unit = {},
+      onOpenActivity: ((String) -> Unit)? = null,
   ) {
     composeRule.setContent {
-      RoamigoTheme { ItineraryScreen(state, onSelectDay, onRetry, onAddActivity, onOpenVotes) }
+      RoamigoTheme {
+        ItineraryScreen(
+            state,
+            onSelectDay,
+            onRetry,
+            onAddActivity,
+            onOpenVotes,
+            onOpenActivity = onOpenActivity,
+        )
+      }
     }
+  }
+
+  @Test
+  fun tappingAnActivityOpensItForEditing() {
+    val opened = mutableListOf<String>()
+    show(ready(), onOpenActivity = { opened += it })
+
+    composeRule
+        .onNodeWithTag(C.Tag.itineraryActivity(lx.id))
+        .onChildren()
+        .filterToOne(hasClickAction())
+        .assert(
+            SemanticsMatcher("is labelled Edit activity") {
+              it.config.getOrNull(SemanticsActions.OnClick)?.label == "Edit activity"
+            }
+        )
+        .performClick()
+    composeRule.runOnIdle { assertEquals(listOf(lx.id), opened) }
+  }
+
+  @Test
+  fun activitiesCannotBeOpenedWhenThePlanCannotChange() {
+    show(ready(), onOpenActivity = null)
+
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lx.id)).assertIsDisplayed()
+    // The row itself and everything inside it, wherever a click action could be added.
+    composeRule
+        .onAllNodes(
+            hasClickAction() and
+                (hasTestTag(C.Tag.itineraryActivity(lx.id)) or
+                    hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(lx.id))))
+        )
+        .assertCountEquals(0)
   }
 
   @Test
