@@ -88,14 +88,24 @@ class WikipediaPlacePhotoRepository(
       longitude: Double,
       placeNames: List<String>,
   ): List<PlacePhoto?> {
-    val search = "${query.trim()} nearcoord:30km,$latitude,$longitude"
+    val typed = query.trim()
+    // The results are asked for by name as well as by what was typed: a place found through its
+    // address or a nickname ("gaudi house") has an article that the typed words do not reach.
+    val terms =
+        listOfNotNull(
+            typed
+                .takeIf { it.isNotEmpty() }
+                ?.let { if (it.length > 1 && it.last().isLetterOrDigit()) "($it*)" else "($it)" }
+        ) + placeNames.distinct().take(MAX_NAMES).map { "\"${it.replace("\"", " ")}\"" }
     val found =
-        if (query.isBlank()) null
-        else
-            articles(
-                search.lowercase(),
-                query("search", "gsrsearch" to search, "gsrlimit" to "20"),
-            )
+        if (terms.isEmpty()) null
+        else {
+          val search = "${terms.joinToString(" OR ")} nearcoord:30km,$latitude,$longitude"
+          articles(
+              search.lowercase(),
+              query("search", "gsrsearch" to search, "gsrlimit" to "30"),
+          )
+        }
     // A result named after a place in a longer name ("Luggage storage - Casa Batlló") is not that
     // place, so unlike a Plan row it must also be mostly made of the article's words.
     return placeNames.map { found?.bestFor(words(it), strict = true) }
@@ -209,6 +219,9 @@ class WikipediaPlacePhotoRepository(
 }
 
 private const val MIN_SHARE = 0.5
+
+/** The most results of one search, which is also the most the place search returns. */
+private const val MAX_NAMES = 10
 
 /** Short words that say nothing about which place is meant. */
 private val ARTICLES = setOf("the", "del", "les", "los", "las", "der", "die", "das")

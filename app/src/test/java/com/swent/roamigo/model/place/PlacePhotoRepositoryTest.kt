@@ -212,24 +212,39 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
-  fun aSearchAsksForArticlesAroundThePlaceMatchingTheQueryOncePerQuery() = runTest {
+  fun aSearchAsksOnceForTheTypedWordsAndTheNamesOfTheResultsAndRemembersTheAnswer() = runTest {
     val repository = repository { 200 to sagrada }
 
-    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia"))
-    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Park Güell"))
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia", "Park Güell"))
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia", "Park Güell"))
 
     val request = requests.single()
     assertEquals("search", request.url.queryParameter("generator"))
-    assertEquals("sagrada nearcoord:30km,41.38,2.17", request.url.queryParameter("gsrsearch"))
-    assertEquals("20", request.url.queryParameter("gsrlimit"))
+    // The last word is still being typed, so it matches the words that start with it.
+    assertEquals(
+        "(sagrada*) or \"sagrada familia\" or \"park güell\" nearcoord:30km,41.38,2.17",
+        request.url.queryParameter("gsrsearch")?.lowercase(),
+    )
+    assertEquals("30", request.url.queryParameter("gsrlimit"))
   }
 
   @Test
-  fun aSearchThatFailsOrIsBlankGivesNoPhotosAndABlankOneAsksNothing() = runTest {
+  fun aResultFoundThroughNoTypedWordsStillGetsItsPhotoByName() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    val photos = repository.findPhotos("gaudi house", 41.38, 2.17, listOf("Casa Batlló"))
+
+    assertEquals("https://upload.wikimedia.org/1.jpg", photos.single()?.imageUrl)
+    assertTrue(requests.single().url.queryParameter("gsrsearch")!!.contains("\"Casa Batlló\""))
+  }
+
+  @Test
+  fun aSearchThatFailsGivesNoPhotosAndOneWithNothingToLookUpAsksNothing() = runTest {
     val offline = repository { throw IOException("offline") }
 
     assertEquals(listOf(null), offline.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada")))
-    assertEquals(listOf(null), offline.findPhotos(" ", 41.38, 2.17, listOf("Sagrada")))
+    assertEquals(1, requests.size)
+    assertEquals(emptyList<PlacePhoto?>(), offline.findPhotos(" ", 41.38, 2.17, emptyList()))
     assertEquals(1, requests.size)
   }
 
