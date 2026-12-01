@@ -32,20 +32,20 @@ data class ProfileUiState(
 )
 
 /**
- * Shows the signed-in account and signs out. The friend count is a placeholder until friends have a
- * source.
+ * Exposes the profile and unread notifications for the account that opened it, and handles
+ * sign-out. The friend count is a placeholder until friends have a source.
  */
 class ProfileViewModel(
     private val authRepository: AuthRepository,
-    notificationRepository: NotificationRepository? = null,
+    notificationRepository: NotificationRepository,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+  /** Unread count for this profile, or zero on account change or observation failure. */
   val unreadCount: StateFlow<Int> =
-      notificationRepository?.let { repository ->
-        observeUnreadCount(repository)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), 0)
-      } ?: MutableStateFlow(0).asStateFlow()
+      observeUnreadCount(notificationRepository)
+          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), 0)
 
   private fun observeUnreadCount(repository: NotificationRepository): Flow<Int> {
     val profileOwner = _uiState.value.user.uid

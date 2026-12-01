@@ -63,12 +63,14 @@ import com.swent.roamigo.ui.theme.Spacing
 /**
  * Connects [authRepository] to [ProfileScreen] and forwards successful sign-out.
  *
+ * @param notificationRepository Supplies the Profile account's unread notification count.
  * @param onEditNameClick Edits the display name; its button is hidden while it is null.
  * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
  */
 @Composable
 fun ProfileRoute(
     authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
     onSignedOut: () -> Unit,
     modifier: Modifier = Modifier,
     onTripsClick: () -> Unit = rememberNotImplementedAction(),
@@ -76,7 +78,6 @@ fun ProfileRoute(
     onMapClick: () -> Unit = {},
     onEditNameClick: (() -> Unit)? = null,
     onChangePictureClick: (() -> Unit)? = null,
-    notificationRepository: NotificationRepository? = null,
     onNotificationsClick: (() -> Unit)? = null,
 ) {
   val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository) }

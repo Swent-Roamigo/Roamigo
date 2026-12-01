@@ -31,6 +31,7 @@ import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.EmptyNotificationRepository
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
@@ -75,7 +76,13 @@ class ProfileRouteTest {
   fun defaultNavigationActionsKeepProfileVisibleAndExplainUnfinishedDestinations() {
     var signOutEvents = 0
     composeRule.setContent {
-      RoamigoTheme { ProfileRoute(authRepository = auth, onSignedOut = { signOutEvents++ }) }
+      RoamigoTheme {
+        ProfileRoute(
+            authRepository = auth,
+            notificationRepository = EmptyNotificationRepository,
+            onSignedOut = { signOutEvents++ },
+        )
+      }
     }
 
     listOf(C.Tag.trips_navigation_trips, C.Tag.trips_navigation_friends).forEach { tag ->
@@ -101,6 +108,7 @@ class ProfileRouteTest {
       RoamigoTheme {
         ProfileRoute(
             authRepository = auth,
+            notificationRepository = EmptyNotificationRepository,
             onSignedOut = {},
             modifier = Modifier.height(300.dp).testTag("compact_profile"),
             onTripsClick = { actions.add("trips") },
@@ -145,6 +153,7 @@ class ProfileRouteTest {
           RoamigoTheme {
             ProfileRoute(
                 authRepository = if (showOther) otherAuth else auth,
+                notificationRepository = EmptyNotificationRepository,
                 onSignedOut = { signedOutAccounts.add(accountId) },
             )
           }
@@ -204,6 +213,7 @@ class ProfileRouteTest {
           Text("Parent updates: $parentUpdates")
           ProfileRoute(
               authRepository = repository,
+              notificationRepository = EmptyNotificationRepository,
               onSignedOut = onSignedOut,
               modifier = modifier,
           )
@@ -211,11 +221,13 @@ class ProfileRouteTest {
       }
     }
 
+    composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
+    val initialAccountReads = composeRule.runOnIdle { accountReads }
     composeRule.runOnIdle { parentUpdates++ }
     composeRule.onNodeWithText("Parent updates: 1").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
     composeRule.runOnIdle {
-      assertEquals(1, accountReads)
+      assertEquals(initialAccountReads, accountReads)
       assertEquals(0, signOutRequests)
       assertEquals(0, signOutEvents)
     }
@@ -229,7 +241,7 @@ class ProfileRouteTest {
     composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
     composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled().performClick()
     composeRule.runOnIdle {
-      assertEquals(1, accountReads)
+      assertEquals(initialAccountReads, accountReads)
       assertEquals(1, signOutRequests)
       assertEquals(1, signOutEvents)
     }

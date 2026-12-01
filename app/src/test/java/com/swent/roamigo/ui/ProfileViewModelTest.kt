@@ -19,7 +19,10 @@ class ProfileViewModelTest {
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
 
   private fun viewModel(user: AuthenticatedUser, signedIn: Boolean = true) =
-      ProfileViewModel(FakeAuthRepository(user, initiallySignedIn = signedIn))
+      ProfileViewModel(
+          FakeAuthRepository(user, initiallySignedIn = signedIn),
+          EmptyNotificationRepository,
+      )
 
   @Test
   fun showsTheSignedInAccount() {
@@ -73,7 +76,7 @@ class ProfileViewModelTest {
 
   @Test
   fun signOutClearsSessionAndReportsSuccess() {
-    val viewModel = ProfileViewModel(repository)
+    val viewModel = ProfileViewModel(repository, EmptyNotificationRepository)
     viewModel.signOut()
     assertTrue(viewModel.uiState.value.signedOut)
     assertNull(viewModel.uiState.value.errorMessageRes)
@@ -83,7 +86,7 @@ class ProfileViewModelTest {
   @Test
   fun failureKeepsSessionAndAllowsRetry() {
     repository.signOutFailure = IllegalStateException("Technical details")
-    val viewModel = ProfileViewModel(repository)
+    val viewModel = ProfileViewModel(repository, EmptyNotificationRepository)
     viewModel.signOut()
     assertFalse(viewModel.uiState.value.signedOut)
     assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
