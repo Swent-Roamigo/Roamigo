@@ -53,7 +53,8 @@ interface PlacePhotoRepository {
  * photo of a neighbouring square.
  *
  * Lookups run one at a time and are remembered, a miss included, until the process ends. After
- * Wikipedia throttles or fails with a server error, nothing is asked for ten minutes.
+ * Wikipedia throttles or fails with a server error, nothing is asked for as long as it says (ten
+ * seconds when it does not, a minute at most). Lookups that were refused are not remembered.
  */
 class WikipediaPlacePhotoRepository(
     private val client: OkHttpClient = defaultClient,
@@ -133,8 +134,8 @@ class WikipediaPlacePhotoRepository(
     if (now() < blockedUntil) return@withLock null
     try {
       withContext(Dispatchers.IO) { lookUp(url) }.also { answers[key] = it }
-    } catch (_: Throttled) {
-      blockedUntil = now() + PAUSE_MILLIS
+    } catch (throttled: Throttled) {
+      blockedUntil = now() + throttled.pauseMillis
       null
     } catch (_: IOException) {
       null
@@ -147,7 +148,9 @@ class WikipediaPlacePhotoRepository(
     val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
     val body =
         client.newCall(request).await().use { response ->
-          if (response.code == 429 || response.code >= 500) throw Throttled()
+          if (response.code == 429 || response.code >= 500) {
+            throw Throttled(pauseOf(response.header("Retry-After")))
+          }
           if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
           response.body?.string() ?: throw IOException("Empty answer")
         }
@@ -208,11 +211,20 @@ class WikipediaPlacePhotoRepository(
           .toString()
 
   /** Wikipedia refused for now: too many requests, or a server error. */
-  private class Throttled : IOException()
+  private class Throttled(val pauseMillis: Long) : IOException()
+
+  /**
+   * The wait Wikipedia asked for in seconds, kept within [MAX_PAUSE_MILLIS]; a default if
+   * unreadable.
+   */
+  private fun pauseOf(retryAfter: String?): Long =
+      retryAfter?.trim()?.toLongOrNull()?.let { (it * 1000).coerceIn(1_000L, MAX_PAUSE_MILLIS) }
+          ?: PAUSE_MILLIS
 
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
-    const val PAUSE_MILLIS = 10 * 60_000L
+    const val PAUSE_MILLIS = 10_000L
+    const val MAX_PAUSE_MILLIS = 60_000L
     val defaultClient: OkHttpClient =
         OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
   }
