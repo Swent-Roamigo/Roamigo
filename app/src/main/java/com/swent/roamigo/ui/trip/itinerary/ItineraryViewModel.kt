@@ -179,7 +179,7 @@ class ItineraryViewModel(
         tripId: String,
         activityRepository: ActivityRepository,
         voteRepository: VoteRepository,
-        hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
+        hiddenActivityIds: Flow<Set<String>>,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         ItineraryViewModel(
