@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -18,12 +19,16 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
@@ -34,11 +39,13 @@ import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * JVM tests for the parts of [TripMapScreen] drawn around the map: status overlays, banners,
@@ -61,6 +68,8 @@ class TripMapScreenOverlayTest {
   private var turnOnSharingRequests = 0
   private var pauseSharingRequests = 0
   private val locationErrorMessage = mutableStateOf<Int?>(null)
+  private val isOffline = mutableStateOf(false)
+  private val fontScale = mutableStateOf(1f)
   private lateinit var cameraState: TripMapCameraState
   private val loadedState =
       TripMapUiState.Loaded(
@@ -191,6 +200,92 @@ class TripMapScreenOverlayTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_show_all_locations).assertDoesNotExist()
   }
 
+  /**
+   * Regression test for the banner stack: it grows and shrinks back, and no banners overlap. It
+   * reads the banners' on-screen bounds, not the `bannersHeight` that [TripMapScreen] measures, so
+   * it would also pass on main. The ornament placement is covered by `TripMapOrnamentPaddingTest`
+   * (the spacing rule) and `TripMapOrnamentsTest` (the real Mapbox map).
+   */
+  @Test
+  fun bannerStackGrowsWhenTheOfflineBannerAppearsAndShrinksBackWhenItGoes() {
+    setContent(loadedState)
+    val onlineHeight = bannerStackHeight()
+
+    composeRule.runOnIdle { isOffline.value = true }
+    val offlineBannerHeight =
+        composeRule.onNodeWithTag(C.Tag.trip_map_offline).getUnclippedBoundsInRoot().let {
+          it.bottom - it.top
+        }
+    val offlineHeight = bannerStackHeight()
+
+    assertTrue(
+        "The banners are $offlineHeight high offline, expected more than $onlineHeight plus " +
+            "the $offlineBannerHeight of the offline banner",
+        offlineHeight >= onlineHeight + offlineBannerHeight,
+    )
+    assertBannersDoNotOverlap()
+
+    composeRule.runOnIdle { isOffline.value = false }
+    composeRule.onNodeWithTag(C.Tag.trip_map_offline).assertDoesNotExist()
+    assertEquals(onlineHeight, bannerStackHeight())
+  }
+
+  /**
+   * Same banner stack regression test with a large font scale, which only Robolectric's native
+   * graphics apply to text. It also reads the banners' bounds, not `bannersHeight`, so it would
+   * pass on main too; `TripMapOrnamentPaddingTest` and `TripMapOrnamentsTest` cover the ornaments.
+   */
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun bannerStackGrowsWithALargeFontScaleAndShrinksBackWithTheDefaultOne() {
+    setContent(loadedState, isOffline = true)
+    val defaultHeight = bannerStackHeight()
+
+    composeRule.runOnIdle { fontScale.value = LARGE_FONT_SCALE }
+    val largeHeight = bannerStackHeight()
+
+    assertTrue(
+        "The banners are $largeHeight high with a large font, expected more than $defaultHeight",
+        largeHeight > defaultHeight,
+    )
+    assertBannersDoNotOverlap()
+
+    composeRule.runOnIdle { fontScale.value = 1f }
+    assertEquals(defaultHeight, bannerStackHeight())
+  }
+
+  @Test
+  fun sharingChipAndButtonFollowTheSharingStateAndCallTheirCallbacks() {
+    setContent(loadedState, isOffline = true)
+    val offTitle = context.getString(R.string.trip_map_sharing_off_title)
+    val onTitle = context.getString(R.string.trip_map_sharing_on_title)
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).assertIsDisplayed()
+    composeRule.onNodeWithText(offTitle).assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_map_sharing_button)
+        .assertTextEquals(context.getString(R.string.trip_map_turn_on_sharing))
+        .performClick()
+    composeRule.runOnIdle {
+      assertEquals(1, turnOnSharingRequests)
+      assertEquals(0, pauseSharingRequests)
+      isSharing.value = true
+    }
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).assertIsDisplayed()
+    composeRule.onNodeWithText(onTitle).assertIsDisplayed()
+    composeRule.onNodeWithText(offTitle).assertDoesNotExist()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_map_sharing_button)
+        .assertTextEquals(context.getString(R.string.trip_map_pause_sharing))
+        .performClick()
+    composeRule.runOnIdle {
+      assertEquals(1, turnOnSharingRequests)
+      assertEquals(1, pauseSharingRequests)
+    }
+    assertBannersDoNotOverlap()
+  }
+
   @Test
   fun tappingTheLocationOffChipTurnsOnSharing() {
     setContent(loadedState)
@@ -299,19 +394,20 @@ class TripMapScreenOverlayTest {
       onRetry: () -> Unit = {},
   ) {
     uiState.value = initialState
-    composeRule.setContent { Screen(readOnly = readOnly, isOffline = isOffline, onRetry = onRetry) }
+    this.isOffline.value = isOffline
+    composeRule.setContent { Screen(readOnly = readOnly, onRetry = onRetry) }
   }
 
   @Composable
-  private fun Screen(
-      readOnly: Boolean = false,
-      isOffline: Boolean = false,
-      onRetry: () -> Unit = {},
-  ) {
+  private fun Screen(readOnly: Boolean = false, onRetry: () -> Unit = {}) {
     val rememberedCameraState = rememberTripMapCameraState()
     SideEffect { cameraState = rememberedCameraState }
+    val density = LocalDensity.current
     RoamigoTheme {
-      CompositionLocalProvider(LocalInspectionMode provides true) {
+      CompositionLocalProvider(
+          LocalInspectionMode provides true,
+          LocalDensity provides Density(density.density, fontScale.value),
+      ) {
         TripMapScreen(
             uiState = uiState.value,
             isSharing = isSharing.value,
@@ -322,12 +418,46 @@ class TripMapScreenOverlayTest {
             onPauseSharing = { pauseSharingRequests++ },
             readOnly = readOnly,
             locationErrorMessage = locationErrorMessage.value,
-            isOffline = isOffline,
+            isOffline = isOffline.value,
             cameraState = rememberedCameraState,
         )
       }
     }
   }
+
+  /** Tags of the banners stacked over the top of the map, in their order from the top. */
+  private val bannerTags =
+      listOf(
+          C.Tag.trip_map_sharing_banner,
+          C.Tag.trip_map_offline,
+          C.Tag.trip_map_photos_loading,
+          C.Tag.trip_map_photos_error,
+          C.Tag.trip_map_photos_empty,
+      )
+
+  /**
+   * Distance from the top of the first banner shown to the bottom of the last one, which the
+   * compass and scale bar are placed below.
+   */
+  private fun bannerStackHeight(): Dp {
+    val bounds = shownBannerBounds()
+    return bounds.maxOf { it.bottom } - bounds.minOf { it.top }
+  }
+
+  private fun assertBannersDoNotOverlap() {
+    shownBannerBounds().zipWithNext().forEach { (upper, lower) ->
+      assertTrue(
+          "A banner ending at ${upper.bottom} overlaps the next one starting at ${lower.top}",
+          upper.bottom <= lower.top,
+      )
+    }
+  }
+
+  private fun shownBannerBounds() =
+      bannerTags
+          .filter { composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
+          .map { composeRule.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+          .also { assertTrue("No banner is shown", it.isNotEmpty()) }
 
   private fun hasClickLabel(@StringRes label: Int): SemanticsMatcher {
     val expected = context.getString(label)
@@ -356,5 +486,6 @@ class TripMapScreenOverlayTest {
   private companion object {
     // Label of the snackbar's dismiss action, from Material 3.
     const val DISMISS_DESCRIPTION = "Dismiss"
+    const val LARGE_FONT_SCALE = 2f
   }
 }
