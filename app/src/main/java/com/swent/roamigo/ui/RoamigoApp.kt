@@ -27,6 +27,7 @@ import androidx.credentials.exceptions.ClearCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -35,7 +36,6 @@ import androidx.navigation.navDeepLink
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
-import com.swent.roamigo.model.authentication.observeForAccount
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
@@ -55,6 +55,7 @@ import com.swent.roamigo.ui.components.LocalHasPendingFriendRequests
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.friends.FriendsRoute
 import com.swent.roamigo.ui.friends.FriendsSearchRoute
+import com.swent.roamigo.ui.friends.PendingFriendRequestsViewModel
 import com.swent.roamigo.ui.heatmap.ExploredWorldRoute
 import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
 import com.swent.roamigo.ui.map.LocationSharingRestoreViewModel
@@ -86,9 +87,6 @@ import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -188,7 +186,7 @@ fun RoamigoApp(
       remember(authRepository) {
         if (authRepository.getCurrentUser() == null) Route.AUTHENTICATION else Route.TRIPS
       }
-  NavHost(navController = navController, startDestination = startDestination) {
+  val destinations: NavGraphBuilder.() -> Unit = {
     composable(Route.PERMISSIONS) {
       PermissionsScreen(
           onContinue = {
@@ -566,6 +564,13 @@ fun RoamigoApp(
       )
     }
   }
+  ProvidePendingFriendRequests(authRepository, friendRepository) {
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        builder = destinations,
+    )
+  }
   inviteTripId?.let { tripId ->
     InviteRoute(tripId, invitationService, onDismiss = { inviteTripId = null })
   }
@@ -622,33 +627,19 @@ private fun navigateRoot(navController: NavHostController, route: String) {
 
 /** Makes the signed-in account's pending request indicator available across app destinations. */
 @Composable
-internal fun ProvidePendingFriendRequests(
+private fun ProvidePendingFriendRequests(
     authRepository: AuthRepository,
     friendRepository: FriendRepository,
     content: @Composable () -> Unit,
 ) {
-  val hasPendingFriendRequests by
-      remember(authRepository, friendRepository) {
-            observePendingFriendRequests(authRepository, friendRepository)
-          }
-          .collectAsStateWithLifecycle(initialValue = false)
+  val model: PendingFriendRequestsViewModel =
+      viewModel(factory = PendingFriendRequestsViewModel.factory(authRepository, friendRepository))
+  val hasPendingFriendRequests by model.hasPending.collectAsStateWithLifecycle()
   CompositionLocalProvider(
       LocalHasPendingFriendRequests provides hasPendingFriendRequests,
       content = content,
   )
 }
-
-private fun observePendingFriendRequests(
-    authRepository: AuthRepository,
-    friendRepository: FriendRepository,
-): Flow<Boolean> =
-    authRepository
-        .observeForAccount(defaultValue = false) { userId ->
-          friendRepository.observeIncomingRequests().map { requests ->
-            requests.any { it.recipientUserId == userId }
-          }
-        }
-        .distinctUntilChanged()
 
 private suspend fun publishProfileSafely(userRepository: UserRepository) {
   try {
