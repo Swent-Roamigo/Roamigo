@@ -29,9 +29,9 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.EmptyNotificationRepository
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
@@ -47,6 +47,8 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(AndroidJUnit4::class)
 class ProfileRouteTest {
   @get:Rule val composeRule = createComposeRule()
+
+  private val emptyInbox = FakeNotificationRepository()
 
   private val auth =
       FakeAuthRepository(
@@ -79,7 +81,7 @@ class ProfileRouteTest {
       RoamigoTheme {
         ProfileRoute(
             authRepository = auth,
-            notificationRepository = EmptyNotificationRepository,
+            notificationRepository = emptyInbox,
             onSignedOut = { signOutEvents++ },
         )
       }
@@ -108,7 +110,7 @@ class ProfileRouteTest {
       RoamigoTheme {
         ProfileRoute(
             authRepository = auth,
-            notificationRepository = EmptyNotificationRepository,
+            notificationRepository = emptyInbox,
             onSignedOut = {},
             modifier = Modifier.height(300.dp).testTag("compact_profile"),
             onTripsClick = { actions.add("trips") },
@@ -153,7 +155,7 @@ class ProfileRouteTest {
           RoamigoTheme {
             ProfileRoute(
                 authRepository = if (showOther) otherAuth else auth,
-                notificationRepository = EmptyNotificationRepository,
+                notificationRepository = emptyInbox,
                 onSignedOut = { signedOutAccounts.add(accountId) },
             )
           }
@@ -213,7 +215,7 @@ class ProfileRouteTest {
           Text("Parent updates: $parentUpdates")
           ProfileRoute(
               authRepository = repository,
-              notificationRepository = EmptyNotificationRepository,
+              notificationRepository = emptyInbox,
               onSignedOut = onSignedOut,
               modifier = modifier,
           )

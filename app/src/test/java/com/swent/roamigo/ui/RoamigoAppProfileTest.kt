@@ -26,6 +26,7 @@ import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
 import com.swent.roamigo.model.friends.FakeFriendRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
@@ -34,8 +35,6 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,7 +135,7 @@ class RoamigoAppProfileTest {
   fun notificationRowOpensInboxAndUpdatesTheCountAfterMarkRead() {
     val auth =
         FakeAuthRepository(AuthenticatedUser("u1", "Sam", null, null), initiallySignedIn = true)
-    val inbox = TestInbox()
+    val inbox = FakeNotificationRepository()
     openProfile(auth, inbox)
     val row = composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo()
     val noBadge = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
@@ -164,7 +163,7 @@ class RoamigoAppProfileTest {
         object : AuthRepository by auth {
           override fun observeCurrentUser() = observedAccount
         }
-    val inbox = TestInbox(listOf(notification("first")))
+    val inbox = FakeNotificationRepository(listOf(notification("first")))
     openProfile(delayedAuth, inbox)
     val row = composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo()
     row.assert(unreadBadge(1))
@@ -184,7 +183,7 @@ class RoamigoAppProfileTest {
   fun notificationShortcutRemainsUsableInRightToLeftLayout() {
     val auth =
         FakeAuthRepository(AuthenticatedUser("u1", "Sam", null, null), initiallySignedIn = true)
-    val inbox = TestInbox(listOf(notification("first")))
+    val inbox = FakeNotificationRepository(listOf(notification("first")))
     openProfile(auth, inbox, LayoutDirection.Rtl)
 
     composeRule
@@ -248,20 +247,4 @@ class RoamigoAppProfileTest {
 
   private fun notification(id: String) =
       Notification(id, "u1", NotificationEvent.TripVoteCreated("trip", id), Instant.EPOCH, false)
-
-  private class TestInbox(initial: List<Notification> = emptyList()) : NotificationRepository {
-    val entries = MutableStateFlow(initial)
-
-    override fun observeNotifications() = entries
-
-    override fun observeUnreadCount() = entries.map { notifications ->
-      notifications.count { !it.isRead }
-    }
-
-    override suspend fun markAsRead(notificationId: String) {
-      entries.update { notifications ->
-        notifications.map { if (it.uid == notificationId) it.copy(isRead = true) else it }
-      }
-    }
-  }
 }
