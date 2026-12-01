@@ -1,6 +1,5 @@
-const owner = "Swent-Roamigo";
-const repo = "Roamigo";
-const projectNumber = 1;
+import { graphqlClient, owner, projectNumber, repo } from "./github-api.mjs";
+
 const issueNumber = Number(process.env.ISSUE_NUMBER);
 const eventClosedAt = process.env.ISSUE_CLOSED_AT;
 const token = process.env.GH_TOKEN;
@@ -9,21 +8,7 @@ if (!Number.isInteger(issueNumber) || !eventClosedAt || !token) {
   throw new Error("Missing issue number, closure time, or GitHub App token.");
 }
 
-const api = async (query, variables = {}) => {
-  const response = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-  const body = await response.json();
-  if (!response.ok || body.errors?.length) {
-    throw new Error(`GitHub GraphQL request failed: ${JSON.stringify(body.errors ?? body)}`);
-  }
-  return body.data;
-};
+const api = graphqlClient(token);
 
 const configuration = await api(`
   query($owner: String!, $projectNumber: Int!, $repo: String!, $issueNumber: Int!) {

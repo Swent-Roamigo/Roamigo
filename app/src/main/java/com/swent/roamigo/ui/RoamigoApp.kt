@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -23,6 +24,7 @@ import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -37,6 +39,7 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
@@ -47,30 +50,40 @@ import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.ui.authentication.AuthenticationRoute
+import com.swent.roamigo.ui.components.LocalHasPendingFriendRequests
+import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.friends.FriendsRoute
 import com.swent.roamigo.ui.friends.FriendsSearchRoute
+import com.swent.roamigo.ui.friends.PendingFriendRequestsViewModel
 import com.swent.roamigo.ui.heatmap.ExploredWorldRoute
 import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
 import com.swent.roamigo.ui.map.LocationSharingRestoreViewModel
 import com.swent.roamigo.ui.map.TripOverviewMapRoute
 import com.swent.roamigo.ui.navigation.Route
+import com.swent.roamigo.ui.navigation.activityFormDay
 import com.swent.roamigo.ui.navigation.activityFormTrip
+import com.swent.roamigo.ui.navigation.activityId
 import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.navigation.opensMap
 import com.swent.roamigo.ui.navigation.token
 import com.swent.roamigo.ui.navigation.tripId
 import com.swent.roamigo.ui.navigation.voteId
+import com.swent.roamigo.ui.notifications.NotificationsRoute
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
+import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.InviteRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
+import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
+import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
+import com.swent.roamigo.ui.trip.itinerary.activityRemovalUndoWindowMillis
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
@@ -116,6 +129,50 @@ fun RoamigoApp(
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
+    notificationRepository: NotificationRepository,
+) {
+  ProvidePendingFriendRequests(authRepository, friendRepository) {
+    RoamigoNavigation(
+        voteRepository = voteRepository,
+        friendRepository = friendRepository,
+        tripRepository = tripRepository,
+        activityRepository = activityRepository,
+        userRepository = userRepository,
+        navController = navController,
+        authRepository = authRepository,
+        credentialManager = credentialManager,
+        destinationRepository = destinationRepository,
+        photoRepository = photoRepository,
+        connectivityRepository = connectivityRepository,
+        locationRepository = locationRepository,
+        placeRepository = placeRepository,
+        weatherRepository = weatherRepository,
+        countryCounts = countryCounts,
+        invitationService = invitationService,
+        notificationRepository = notificationRepository,
+    )
+  }
+}
+
+@Composable
+private fun RoamigoNavigation(
+    voteRepository: VoteRepository,
+    friendRepository: FriendRepository,
+    tripRepository: TripRepository,
+    activityRepository: ActivityRepository,
+    userRepository: UserRepository,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    credentialManager: CredentialManager?,
+    destinationRepository: DestinationRepository,
+    photoRepository: PhotoRepository,
+    connectivityRepository: ConnectivityRepository?,
+    locationRepository: LocationRepository,
+    placeRepository: PlaceRepository?,
+    weatherRepository: WeatherRepository?,
+    countryCounts: VisitedCountryCounts,
+    invitationService: TripInvitationService,
+    notificationRepository: NotificationRepository,
 ) {
   val context = LocalContext.current
   val manager = credentialManager ?: remember(context) { CredentialManager.create(context) }
@@ -129,6 +186,10 @@ fun RoamigoApp(
               authRepository = authRepository,
           )
   )
+  // Belongs to the activity too, so a removal keeps its Undo window after the form and the trip
+  // screen are left.
+  val activityRemovals: ActivityRemovalViewModel =
+      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository))
   val scope = rememberCoroutineScope()
   // MainActivity is singleTop, so a link opened while the app is running arrives as a new intent
   // on the same activity. The navigation graph only follows it when it is told about it.
@@ -215,6 +276,7 @@ fun RoamigoApp(
           userRepository = userRepository,
           destinationRepository = destinationRepository,
           authRepository = authRepository,
+          weatherRepository = weatherRepository,
           onInviteTrip = { tripId -> inviteTripId = tripId },
           onJoinClick = { joinCodeOpen = true },
           onNewTripClick = { navController.navigate(Route.NEW_TRIP) },
@@ -255,21 +317,44 @@ fun RoamigoApp(
     composable(Route.NEW_ACTIVITY) { entry ->
       val tripId = entry.tripId()
       val trip = remember(entry) { entry.activityFormTrip() }
-      val places =
-          placeRepository
-              ?: remember(context) {
-                (context.applicationContext as RoamigoApplication).placeRepository
-              }
+      val day = remember(entry) { entry.activityFormDay() }
+      val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) {
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
             placeRepository = places,
-            mode = ActivityFormMode.Create(tripId, defaultDate = null),
+            mode = ActivityFormMode.Create(tripId, defaultDate = day),
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
+        )
+      }
+    }
+    composable(Route.EDIT_ACTIVITY) { entry ->
+      val tripId = entry.tripId()
+      val activityId = entry.activityId()
+      val trip = remember(entry) { entry.activityFormTrip() }
+      val places = rememberPlaceRepository(placeRepository)
+      val undoWindow = activityRemovalUndoWindowMillis()
+      SignedIn(authRepository, navController) {
+        val leave = dropUnlessResumed { navController.popBackStack() }
+        EditActivityRoute(
+            activityRepository = activityRepository,
+            placeRepository = places,
+            tripId = tripId,
+            activityId = activityId,
+            trip = trip,
+            onClose = leave,
+            onActivitySaved = { leave() },
+            onActivityDeleted = { activity ->
+              activityRemovals.remove(
+                  PendingActivityRemoval(tripId, activity.uid, activity.name),
+                  undoWindow,
+              )
+              leave()
+            },
         )
       }
     }
@@ -318,6 +403,11 @@ fun RoamigoApp(
     composable(Route.PROFILE) {
       ProfileRoute(
           authRepository = authRepository,
+          notificationRepository = notificationRepository,
+          onNotificationsClick =
+              dropUnlessResumed {
+                navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
+              },
           onSignedOut = {
             pendingJoinToken = null
             scope.launch {
@@ -337,6 +427,19 @@ fun RoamigoApp(
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
       )
+    }
+
+    composable(Route.NOTIFICATIONS) {
+      SignedIn(authRepository, navController) { userId ->
+        NotificationsRoute(
+            notificationRepository = notificationRepository,
+            authRepository = authRepository,
+            currentUserId = userId,
+            onBack = dropUnlessResumed { navController.popBackStack() },
+            onSessionEnded = { redirectToAuthentication(navController) },
+            onOpenNotification = rememberNotImplementedAction(),
+        )
+      }
     }
 
     composable(Route.TRIP_HISTORY) { entry ->
@@ -371,6 +474,10 @@ fun RoamigoApp(
     composable(Route.TRIP_DETAILS) { entry ->
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
+      // A second tap during the transition would stack another form above the first one.
+      val openForm: (String) -> Unit = { route ->
+        if (navController.currentBackStackEntry == entry) navController.navigate(route)
+      }
       TripRoute(
           tripId = tripId,
           fromHistory = fromHistory,
@@ -393,9 +500,12 @@ fun RoamigoApp(
             navController.navigate(Route.vote(tripId, voteId, readOnly))
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
-          onCreateActivity = { trip -> navController.navigate(Route.newActivity(tripId, trip)) },
+          onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
+          onEditActivity = { trip, activityId ->
+            openForm(Route.editActivity(tripId, activityId, trip))
+          },
+          activityRemovals = activityRemovals,
           onMembersClick = { navController.navigate(Route.members(tripId)) },
-          onInviteClick = { inviteTripId = tripId },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
@@ -530,6 +640,14 @@ fun RoamigoApp(
  * Shows [content] for the signed-in user, or sends the user to authentication when the session is
  * gone, so routes that need an account do not each repeat the check.
  */
+/** Returns [injected], or the app-wide place repository when none was injected. */
+@Composable
+private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository {
+  val context = LocalContext.current
+  return injected
+      ?: remember(context) { (context.applicationContext as RoamigoApplication).placeRepository }
+}
+
 @Composable
 private fun SignedIn(
     authRepository: AuthRepository,
@@ -556,6 +674,22 @@ private fun navigateRoot(navController: NavHostController, route: String) {
     popUpTo(Route.TRIPS)
     launchSingleTop = true
   }
+}
+
+/** Makes the signed-in account's pending request indicator available across app destinations. */
+@Composable
+private fun ProvidePendingFriendRequests(
+    authRepository: AuthRepository,
+    friendRepository: FriendRepository,
+    content: @Composable () -> Unit,
+) {
+  val model: PendingFriendRequestsViewModel =
+      viewModel(factory = PendingFriendRequestsViewModel.factory(authRepository, friendRepository))
+  val hasPendingFriendRequests by model.hasPending.collectAsStateWithLifecycle()
+  CompositionLocalProvider(
+      LocalHasPendingFriendRequests provides hasPendingFriendRequests,
+      content = content,
+  )
 }
 
 private suspend fun publishProfileSafely(userRepository: UserRepository) {

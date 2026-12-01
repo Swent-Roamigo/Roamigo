@@ -21,8 +21,6 @@ jobs:
         with:
           app-id: ${{ secrets.ROAMIGO_PROJECT_APP_ID }}
           private-key: ${{ secrets.ROAMIGO_PROJECT_APP_PRIVATE_KEY }}
-          owner: Swent-Roamigo
-          repositories: Roamigo
           permission-issues: read
           permission-organization-projects: write
 

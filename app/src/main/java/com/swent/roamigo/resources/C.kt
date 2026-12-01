@@ -1,6 +1,8 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.resources
 
+import java.time.LocalDate
+
 // Like R, but C
 object C {
   object Tag {
@@ -50,6 +52,8 @@ object C {
     const val profile_name = "profile_screen_name"
     const val profile_email = "profile_screen_email"
     const val profile_friends_row = "profile_screen_friends_row"
+    const val profile_notifications_row = "profile_notifications_row"
+    const val profile_notifications_chevron = "profile_notifications_chevron"
     const val profile_action = "profile_screen_action"
     const val profile_log_out = "profile_screen_log_out"
     const val trips_screen = "trips_screen"
@@ -68,6 +72,10 @@ object C {
     const val trips_profile_photo = "trips_profile_photo"
 
     const val friends_screen = "friends_screen"
+    const val notifications_screen = "notifications_screen"
+    const val notifications_list = "notifications_list"
+    const val notifications_row_prefix = "notifications_row_"
+    const val notifications_mark_read_prefix = "notifications_mark_read_"
     const val friends_list = "friends_list"
     const val friends_loading = "friends_loading"
     const val friends_load_error = "friends_load_error"
@@ -121,13 +129,23 @@ object C {
     const val trips_join_button = "trips_join_button"
     const val invite_sheet = "invite_sheet"
     const val invite_code = "invite_code"
-    const val trip_details_screen = "trip_details_screen"
     const val weather_card = "weather_card"
+    const val weather_chip = "weather_chip"
     const val weather_day_prefix = "weather_day_"
     const val weather_loading = "weather_loading"
     const val weather_retry = "weather_retry"
     const val weather_stale_notice = "weather_stale_notice"
-    const val trip_details_invite = "trip_details_invite"
+    const val itinerary_screen = "itinerary_screen"
+    const val itinerary_list = "itinerary_list"
+    const val itinerary_retry = "itinerary_retry"
+    const val itinerary_add_activity = "itinerary_add_activity"
+    const val itinerary_waiting_suggestions = "itinerary_waiting_suggestions"
+    const val itinerary_removal_snackbar = "itinerary_removal_snackbar"
+
+    fun itineraryDay(day: LocalDate) = "itinerary_day_" + day
+
+    fun itineraryActivity(activityId: String) = "itinerary_activity_" + activityId
+
     const val invite_description = "invite_description"
     const val invite_share = "invite_share"
     const val invite_copy = "invite_copy"
@@ -186,6 +204,9 @@ object C {
     const val trip_map_photos_empty = "trip_map_photos_empty"
     const val trip_map_photos_error = "trip_map_photos_error"
     const val trip_map_retry_photos = "trip_map_retry_photos"
+    const val trip_map_activity_popup = "trip_map_activity_popup"
+    const val trip_map_activity_directions = "trip_map_activity_directions"
+    const val trip_map_activity_details = "trip_map_activity_details"
     const val photos_screen = "photos_screen"
     const val photos_title = "photos_title"
     const val photos_banner = "photos_banner"

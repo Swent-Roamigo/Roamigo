@@ -2,7 +2,7 @@
 package com.swent.roamigo.model.weather
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
@@ -69,7 +69,7 @@ class OpenMeteoWeatherRepositoryTest {
     assertEquals("auto", url.queryParameter("timezone"))
     assertEquals("2026-11-28", url.queryParameter("start_date"))
     assertEquals("2026-11-29", url.queryParameter("end_date"))
-    assertEquals(DESTINATION_USER_AGENT, requireNotNull(request).header("User-Agent"))
+    assertEquals(ROAMIGO_USER_AGENT, requireNotNull(request).header("User-Agent"))
   }
 
   @Test
