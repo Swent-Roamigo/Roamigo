@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasTestTag
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -195,7 +197,6 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
     dialogText("Market").performClick()
     composeRule.onNodeWithText("Submit vote").performClick()
-    dialogText("Back").performClick()
     composeRule.onNodeWithText("Change vote").performClick()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
@@ -327,14 +328,20 @@ class VotesNavigationTest {
       assertEquals("member", submission.third.userId)
       assertEquals("a", submission.third.optionId)
     }
-    composeRule.onNodeWithText("Update vote").assertIsDisplayed()
-    dialogText("Back").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Vote saved").assertIsDisplayed()
+    val snackbarBottom =
+        composeRule.onNodeWithTag(C.Tag.votes_snackbar).getUnclippedBoundsInRoot().bottom
+    val newVoteTop = composeRule.onNodeWithText("New vote").getUnclippedBoundsInRoot().top
+    assertTrue(snackbarBottom <= newVoteTop)
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.onNodeWithText("Vote saved").assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
     composeRule.onNodeWithText("Change vote").assertIsDisplayed().performClick()
     dialogText("Market").assertIsSelected()
     dialogText("Restaurant").performClick()
     composeRule.onNodeWithText("Update vote").performClick()
-    dialogText("Back").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
     assertCounts(0, 1)
     composeRule.onNodeWithText("Change vote").assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(1, repository.activeBallotObservers[vote.uid]) }
@@ -357,7 +364,6 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Vote").performClick()
     dialogText("Market").performClick()
     composeRule.onNodeWithText("Submit vote").performClick()
-    dialogText("Back").performClick()
     assertCounts(1, 0)
     composeRule.onNodeWithText("Change vote").performClick()
     dialogText("Market").assertIsSelected()
@@ -367,6 +373,26 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Change vote").performClick()
     dialogText("Market").assertIsSelected()
     composeRule.runOnIdle { assertEquals(1, repository.submissions.size) }
+  }
+
+  @Test
+  fun failedVoteKeepsDialogOpenWithErrorAndRetryClosesIt() {
+    openVotes()
+    repository.submitFailure = IllegalStateException("offline")
+    composeRule.onNodeWithText("Vote").performClick()
+    dialogText("Market").performClick()
+    composeRule.onNodeWithText("Submit vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertIsDisplayed()
+    dialogText("Unable to submit your vote. Please try again.").assertIsDisplayed()
+    dialogText("Market").assertIsSelected()
+    composeRule.onNodeWithText("Vote saved").assertDoesNotExist()
+    assertCounts(0, 0)
+
+    repository.submitFailure = null
+    composeRule.onNodeWithText("Submit vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Vote saved").assertIsDisplayed()
+    assertCounts(1, 0)
   }
 
   @Test

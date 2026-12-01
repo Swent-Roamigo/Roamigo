@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -147,16 +146,13 @@ class VotingEndToEndTest {
     waitFor(dialogText("Park"))
     composeRule.onNode(dialogText("Park")).performClick()
     composeRule.onNode(dialogText(text(R.string.vote_submit))).performClick()
-    // The persisted ballot changes Submit to Update, but an unchanged choice stays disabled.
-    waitFor(dialogText(text(R.string.vote_update)) and isNotEnabled())
-    composeRule.onNode(dialogText("Park")).assertIsSelected()
-    waitFor(dialogText(text(R.string.vote_back)) and isEnabled())
-    composeRule.onNode(dialogText(text(R.string.vote_back))).performClick()
+    waitForVoteSaved()
     assertCount(voteId, parkId, 1)
     assertCount(voteId, beachId, 0)
     assertPersistedBallot(voteId, parkId)
 
     composeRule.onNodeWithTag(C.Tag.voteAction(voteId)).performScrollTo().performClick()
+    // The persisted ballot changes Submit to Update, but an unchanged choice stays disabled.
     waitFor(dialogText(text(R.string.vote_update)) and isNotEnabled())
     composeRule.onNode(dialogText("Park")).assertIsSelected()
     composeRule.onNode(dialogText(text(R.string.vote_update))).assertIsNotEnabled()
@@ -166,9 +162,8 @@ class VotingEndToEndTest {
     composeRule.onNode(dialogText(text(R.string.vote_update))).assertIsNotEnabled()
     composeRule.onNode(dialogText("Beach")).performClick()
     composeRule.onNode(dialogText(text(R.string.vote_update))).assertIsEnabled().performClick()
-    // Back is enabled only once the server has acknowledged the ballot update.
-    waitFor(dialogText(text(R.string.vote_back)) and isEnabled())
-    composeRule.onNode(dialogText(text(R.string.vote_back))).performClick()
+    // The dialog closes only once the server has acknowledged the ballot update.
+    waitForVoteSaved()
     assertCount(voteId, parkId, 0)
     assertCount(voteId, beachId, 1)
     assertPersistedBallot(voteId, beachId)
@@ -224,6 +219,13 @@ class VotingEndToEndTest {
       hasText(label) and hasAnyAncestor(hasTestTag(C.Tag.vote_dialog))
 
   private fun text(resourceId: Int) = composeRule.activity.getString(resourceId)
+
+  private fun waitForVoteSaved() {
+    waitFor(hasText(text(R.string.vote_saved)))
+    composeRule.waitUntil(timeoutMillis = 30_000) {
+      composeRule.onAllNodes(hasTestTag(C.Tag.vote_dialog)).fetchSemanticsNodes().isEmpty()
+    }
+  }
 
   private fun waitFor(matcher: SemanticsMatcher, useUnmergedTree: Boolean = false) {
     composeRule.waitUntil(timeoutMillis = 30_000) {

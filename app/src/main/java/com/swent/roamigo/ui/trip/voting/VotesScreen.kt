@@ -18,14 +18,18 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.rememberLocalDate
@@ -61,6 +66,7 @@ fun VotesRoute(
     onCloseVote: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
     hintStore: VotesHintStore = NoVotesHint,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     tripRepository: TripRepository,
     votesViewModelFactory: ViewModelProvider.Factory =
         VotesViewModel.factory(voteRepository, tripId, currentUserId, hintStore),
@@ -153,6 +159,7 @@ fun VotesRoute(
       listState = listState,
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
+      snackbarHostState = snackbarHostState,
   )
 }
 
@@ -174,6 +181,7 @@ fun VotesScreen(
     listState: LazyListState = rememberLazyListState(),
     eligibility: ResolutionEligibility? = null,
     onRetryEligibility: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
   Scaffold(
       modifier = modifier,
@@ -236,6 +244,12 @@ fun VotesScreen(
                   listState = listState,
               )
         }
+        // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
+        // never covers New vote below it.
+        SnackbarHost(
+            snackbarHostState,
+            Modifier.align(Alignment.BottomCenter).testTag(C.Tag.votes_snackbar),
+        )
       }
       if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
         TripActionButton(onClick = onCreateVote) {
