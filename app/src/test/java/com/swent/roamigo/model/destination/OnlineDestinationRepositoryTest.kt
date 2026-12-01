@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -847,10 +848,14 @@ class OnlineDestinationRepositoryTest {
     assertNull(photo)
   }
 
-  private fun statusClient(answer: (okhttp3.Request) -> Pair<Int, String>): OkHttpClient =
+  private fun statusClient(
+      onCall: (Call) -> Unit = {},
+      answer: (okhttp3.Request) -> Pair<Int, String>,
+  ): OkHttpClient =
       OkHttpClient.Builder()
           .addInterceptor { chain ->
             val request = chain.request()
+            onCall(chain.call())
             val (code, body) = answer(request)
             Response.Builder()
                 .request(request)
@@ -861,6 +866,40 @@ class OnlineDestinationRepositoryTest {
                 .build()
           }
           .build()
+
+  @Test
+  fun photoProvidersUseTheirOwnTimeoutsAndKeepTheInjectedInterceptor() = runTest {
+    val timeouts = mutableMapOf<String, Long>()
+    val client =
+        statusClient(
+                onCall = { call ->
+                  timeouts[call.request().url.host] =
+                      TimeUnit.NANOSECONDS.toMillis(call.timeout().timeoutNanos())
+                }
+            ) { request ->
+              when (request.url.host) {
+                "query.wikidata.org" -> 200 to "{}"
+                "en.wikipedia.org" -> 503 to "{}"
+                "api.openverse.org" -> 200 to """{"results":[]}"""
+                else -> error("Unexpected API request")
+              }
+            }
+            .newBuilder()
+            .callTimeout(7, TimeUnit.SECONDS)
+            .build()
+
+    OnlineDestinationRepository("test-user", client)
+        .findPhoto(destinationFixture("geonames:1", "Sion", "Switzerland", "CH", 1))
+
+    assertEquals(
+        mapOf(
+            "query.wikidata.org" to 7000L,
+            "en.wikipedia.org" to 4000L,
+            "api.openverse.org" to 4000L,
+        ),
+        timeouts,
+    )
+  }
 
   @Test
   fun aMissingArticleTitleMovesOnToTheTitleWithTheCountry() = runTest {

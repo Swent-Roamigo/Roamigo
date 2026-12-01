@@ -5,7 +5,7 @@ import com.swent.roamigo.model.MAX_LATITUDE
 import com.swent.roamigo.model.MAX_LONGITUDE
 import com.swent.roamigo.model.MIN_LATITUDE
 import com.swent.roamigo.model.MIN_LONGITUDE
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import com.swent.roamigo.model.network.await
 import java.io.IOException
 import java.math.BigDecimal
@@ -69,8 +69,7 @@ class OpenMeteoWeatherRepository(
             .addQueryParameter("start_date", first.toString())
             .addQueryParameter("end_date", last.toString())
             .build()
-    val answer =
-        read(Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build())
+    val answer = read(Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build())
     val destinationToday = answer.utcOffsetSeconds?.let { dateAt(fetchedAt, it) } ?: today
     val window = maxOf(from, destinationToday)..minOf(to, ForecastWindow.lastDay(destinationToday))
     val days = answer.days.filter { it.date in window }.distinctBy { it.date }.sortedBy { it.date }
