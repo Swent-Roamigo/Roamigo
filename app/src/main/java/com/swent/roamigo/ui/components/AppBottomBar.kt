@@ -104,11 +104,7 @@ internal fun AppBottomBar(
                 if (hasPendingRequests) stateDescription = pendingDescription
               },
           icon = {
-            BadgedBox(
-                badge = {
-                  if (hasPendingRequests) Badge(containerColor = MaterialTheme.colorScheme.error)
-                }
-            ) {
+            BadgedBox(badge = { if (hasPendingRequests) Badge() }) {
               Icon(
                   imageVector = Icons.Outlined.People,
                   contentDescription = stringResource(R.string.trips_nav_friends),
