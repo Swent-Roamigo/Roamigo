@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.authentication
 
+import android.util.Log
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -9,6 +10,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+
+private const val TAG = "AccountObservation"
 
 /**
  * Observes data for the signed-in account, optionally restricted to [requiredUserId]. Emits
@@ -35,6 +38,12 @@ internal fun <T> AuthRepository.observeForAccount(
               )
             }
           }
-              .catch { emit(defaultValue) }
+              .catch { error ->
+                Log.w(TAG, "Account data observation failed", error)
+                emit(defaultValue)
+              }
         }
-        .catch { emit(defaultValue) }
+        .catch { error ->
+          Log.w(TAG, "Auth state observation failed", error)
+          emit(defaultValue)
+        }
