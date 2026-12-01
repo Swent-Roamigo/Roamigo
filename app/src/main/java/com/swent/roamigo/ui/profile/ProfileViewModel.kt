@@ -8,21 +8,15 @@ import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.observeForAccount
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.users.User
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -53,29 +47,12 @@ class ProfileViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), 0)
       } ?: MutableStateFlow(0).asStateFlow()
 
-  @OptIn(ExperimentalCoroutinesApi::class)
   private fun observeUnreadCount(repository: NotificationRepository): Flow<Int> {
     val profileOwner = _uiState.value.user.uid
     if (profileOwner.isEmpty()) return flowOf(0)
-    return authRepository
-        .observeCurrentUser()
-        .map { it?.uid == profileOwner }
-        .distinctUntilChanged()
-        .flatMapLatest { ownsProfile ->
-          flow {
-            emit(0)
-            if (ownsProfile) {
-              emitAll(
-                  repository.observeUnreadCount().map { count ->
-                    // A count can arrive before the auth observer reports a session change.
-                    if (authRepository.getCurrentUser()?.uid == profileOwner) count else 0
-                  }
-              )
-            }
-          }
-              .catch { emit(0) }
-        }
-        .catch { emit(0) }
+    return authRepository.observeForAccount(defaultValue = 0, requiredUserId = profileOwner) {
+      repository.observeUnreadCount()
+    }
   }
 
   /** Ends the current session; navigation reacts only after successful sign-out. */
