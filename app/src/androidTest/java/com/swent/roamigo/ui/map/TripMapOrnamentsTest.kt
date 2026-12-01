@@ -2,8 +2,10 @@
 package com.swent.roamigo.ui.map
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -43,6 +45,9 @@ import org.junit.runner.RunWith
  *
  * Every banner is shown, sharing chip, offline banner and photos status, so that the stack is as
  * tall as it gets, and the map is rotated so that Mapbox shows its compass.
+ *
+ * Short maps, as in landscape on a phone, check that the ornaments never reach the Mapbox logo,
+ * which must stay visible: they are left out when there is no room for them under the banners.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -108,16 +113,56 @@ class TripMapOrnamentsTest {
     assertCompassResetsTheBearing()
   }
 
-  private fun setScreen(sharing: Boolean, fontScale: Float = 1f) {
+  @Test
+  fun shortMap_ornamentsStayAboveTheLogoAndClearOfTheBanners() {
+    setScreen(sharing = false, isOffline = false, screenHeight = FITTING_SCREEN_HEIGHT)
+    val banners = listOf(C.Tag.trip_map_sharing_banner, C.Tag.trip_map_photos_loading)
+
+    assertOrnamentsPlacedUnder(banners)
+    assertLogoUncovered(banners)
+    listOf(C.Tag.trip_map_compass, C.Tag.trip_map_scale_bar).forEach { ornament ->
+      (banners + C.Tag.trip_map_logo).forEach { assertDoNotIntersect(ornament, it) }
+    }
+    assertCompassResetsTheBearing()
+  }
+
+  /**
+   * Before the ornaments were left out, the scale bar was pushed below the banners onto the Mapbox
+   * logo in a map this short, as in landscape on a phone.
+   */
+  @Test
+  fun mapTooShortForTheOrnaments_leavesThemOutAndKeepsTheLogo() {
+    setScreen(
+        sharing = false,
+        isOffline = false,
+        screenHeight = TOO_SHORT_SCREEN_HEIGHT,
+        expectCompass = false,
+    )
+    val banners = listOf(C.Tag.trip_map_sharing_banner, C.Tag.trip_map_photos_loading)
+
+    assertTrue(bearingDistanceToNorth() > 1.0)
+    composeRule.onNodeWithTag(C.Tag.trip_map_compass).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_map_scale_bar).assertDoesNotExist()
+    assertLogoUncovered(banners)
+  }
+
+  private fun setScreen(
+      sharing: Boolean,
+      fontScale: Float = 1f,
+      isOffline: Boolean = true,
+      screenHeight: Dp? = null,
+      expectCompass: Boolean = true,
+  ) {
     isSharing.value = sharing
     composeRule.setContent {
       val density = LocalDensity.current
       CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
         RoamigoTheme {
           TripMapScreen(
+              modifier = screenHeight?.let { Modifier.height(it) } ?: Modifier,
               uiState = uiState.value,
               isSharing = isSharing.value,
-              isOffline = true,
+              isOffline = isOffline,
               onRetry = {},
               onRetryActivities = {},
               onTurnOnSharing = { turnOnRequests++ },
@@ -138,10 +183,21 @@ class TripMapOrnamentsTest {
           .mapboxMap
           .setCamera(CameraOptions.Builder().bearing(ROTATED_BEARING).build())
     }
-    composeRule.waitUntil(MAP_TEST_TIMEOUT_MILLIS) {
-      composeRule.onAllNodesWithTag(C.Tag.trip_map_compass).fetchSemanticsNodes().isNotEmpty()
+    if (expectCompass) {
+      composeRule.waitUntil(MAP_TEST_TIMEOUT_MILLIS) {
+        composeRule.onAllNodesWithTag(C.Tag.trip_map_compass).fetchSemanticsNodes().isNotEmpty()
+      }
     }
     composeRule.waitForIdle()
+  }
+
+  /** The logo stays in the map's bottom start corner, clear of the banners. */
+  private fun assertLogoUncovered(banners: List<String>) {
+    val map = bounds(C.Tag.trip_map_map)
+    val logo = bounds(C.Tag.trip_map_logo)
+    composeRule.onNodeWithTag(C.Tag.trip_map_logo).assertIsDisplayed()
+    assertTrue("The logo at $logo lies outside the map at $map", map.contains(logo))
+    banners.forEach { assertDoNotIntersect(C.Tag.trip_map_logo, it) }
   }
 
   private fun assertOrnamentsClearOfTheBanners() {
@@ -252,6 +308,10 @@ class TripMapOrnamentsTest {
     const val ROTATED_BEARING = 45.0
     const val BEARING_TOLERANCE = 0.5
     const val LARGE_FONT_SCALE = 2f
+    // Heights of the whole screen, sharing button included, chosen so that the map is about as
+    // tall as in landscape on a medium phone (TOO_SHORT) or a little taller (FITTING).
+    val TOO_SHORT_SCREEN_HEIGHT = 230.dp
+    val FITTING_SCREEN_HEIGHT = 300.dp
     // Paddings are rounded to whole pixels, so a measured gap may differ slightly from its dp
     // value.
     val PIXEL_ROUNDING_TOLERANCE = 1.dp

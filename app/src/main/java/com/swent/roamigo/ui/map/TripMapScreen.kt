@@ -238,7 +238,8 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  *
  * The banners at the top of the map are measured, and the Mapbox compass and scale bar are placed
  * below them, so that the banners never hide the scale or keep the user from tapping the compass
- * whatever their number, text length or font scale.
+ * whatever their number, text length or font scale. An ornament that does not fit between the
+ * banners and the Mapbox logo or the bottom actions, as in landscape on a small phone, is left out.
  *
  * Member locations are shown whatever the user's own permission or sharing state, since seeing the
  * group does not depend on sharing with it.
@@ -329,6 +330,22 @@ fun TripMapScreen(
   val density = LocalDensity.current
   var bannersHeight by remember { mutableStateOf(0.dp) }
   val ornamentPadding = tripMapOrnamentPadding(bannersHeight)
+  var mapHeight by remember { mutableStateOf(0.dp) }
+  var logoHeight by remember { mutableStateOf(0.dp) }
+  var bottomActionsHeight by remember { mutableStateOf(0.dp) }
+  // An ornament left out of the map keeps the last height measured, so that it comes back once
+  // the map has room for that height.
+  var compassHeight by remember { mutableStateOf(0.dp) }
+  var scaleBarHeight by remember { mutableStateOf(0.dp) }
+  val ornamentFits = { ornamentHeight: Dp ->
+    tripMapOrnamentFits(
+        padding = ornamentPadding,
+        ornamentHeight = ornamentHeight,
+        mapHeight = mapHeight,
+        logoAreaHeight = MapboxLogoPadding + logoHeight,
+        bottomActionsHeight = bottomActionsHeight,
+    )
+  }
   val selectedPhotoGroup = loaded?.selectedPhotoGroup
   val selectedActivity = loaded?.selectedActivity
 
@@ -349,24 +366,50 @@ fun TripMapScreen(
                   .clip(MapCardShape)
       ) {
         MapboxMap(
-            modifier = Modifier.fillMaxSize().testTag(C.Tag.trip_map_map),
+            modifier =
+                Modifier.fillMaxSize().testTag(C.Tag.trip_map_map).onSizeChanged {
+                  mapHeight = with(density) { it.height.toDp() }
+                },
             mapViewportState = mapViewportState,
             mapState = mapState,
             // The banners are drawn over the top of the map, so the compass and scale bar follow
             // their measured height instead of Mapbox's fixed margins, which the banners would
-            // cover. They keep their usual sides so that they never collide with each other.
+            // cover. They keep their usual sides so that they never collide with each other, and
+            // are left out when the map is too short to fit them above the logo and the bottom
+            // actions, as in landscape on a small phone.
             compass = {
-              Compass(
-                  modifier = Modifier.testTag(C.Tag.trip_map_compass),
-                  contentPadding = ornamentPadding,
-                  alignment = Alignment.TopEnd,
-              )
+              if (ornamentFits(compassHeight)) {
+                Compass(
+                    modifier =
+                        Modifier.testTag(C.Tag.trip_map_compass).onSizeChanged {
+                          compassHeight = with(density) { it.height.toDp() }
+                        },
+                    contentPadding = ornamentPadding,
+                    alignment = Alignment.TopEnd,
+                )
+              }
             },
             scaleBar = {
-              ScaleBar(
-                  modifier = Modifier.testTag(C.Tag.trip_map_scale_bar),
-                  contentPadding = ornamentPadding,
-                  alignment = Alignment.TopStart,
+              if (ornamentFits(scaleBarHeight)) {
+                ScaleBar(
+                    modifier =
+                        Modifier.testTag(C.Tag.trip_map_scale_bar).onSizeChanged {
+                          scaleBarHeight = with(density) { it.height.toDp() }
+                        },
+                    contentPadding = ornamentPadding,
+                    alignment = Alignment.TopStart,
+                )
+              }
+            },
+            // Mapbox's terms require the logo, so it stays in its usual corner whatever the size
+            // of the map.
+            logo = {
+              Logo(
+                  modifier =
+                      Modifier.testTag(C.Tag.trip_map_logo).onSizeChanged {
+                        logoHeight = with(density) { it.height.toDp() }
+                      },
+                  contentPadding = PaddingValues(MapboxLogoPadding),
               )
             },
             attribution = {},
@@ -499,6 +542,7 @@ fun TripMapScreen(
                     onRetryPhotos.takeIf { loaded?.photosLoadState == PhotosLoadState.ERROR },
                 modifier =
                     Modifier.align(Alignment.BottomCenter)
+                        .onSizeChanged { bottomActionsHeight = with(density) { it.height.toDp() } }
                         .windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
                         ),
@@ -584,6 +628,34 @@ internal fun tripMapOrnamentPadding(bannersHeight: Dp): PaddingValues {
       if (bannersHeight > 0.dp) TripMapBannersPadding + bannersHeight + Spacing.medium
       else Spacing.medium
   return PaddingValues(start = Spacing.medium, top = top, end = Spacing.medium)
+}
+
+/** Mapbox's default padding around its logo, kept so that the logo does not move. */
+private val MapboxLogoPadding = 4.dp
+
+/**
+ * Whether a Mapbox ornament of [ornamentHeight], placed with [padding] at the top of a map of
+ * [mapHeight], ends at least [Spacing.medium] above the Mapbox logo and the actions at the bottom
+ * of the map.
+ *
+ * In a short map, such as in landscape on a small phone, the banners push the ornaments down onto
+ * the logo, which must stay visible, or off the map. The ornaments are then left out rather than
+ * drawn over the banners, the logo or the actions.
+ *
+ * @param padding padding of the ornament, from [tripMapOrnamentPadding].
+ * @param logoAreaHeight height of the logo with its padding, from the bottom of the map.
+ * @param bottomActionsHeight height of the snackbar and buttons at the bottom of the map, or zero
+ *   if none is shown.
+ */
+internal fun tripMapOrnamentFits(
+    padding: PaddingValues,
+    ornamentHeight: Dp,
+    mapHeight: Dp,
+    logoAreaHeight: Dp,
+    bottomActionsHeight: Dp,
+): Boolean {
+  val bottomContentTop = mapHeight - maxOf(logoAreaHeight, bottomActionsHeight)
+  return padding.calculateTopPadding() + ornamentHeight + Spacing.medium <= bottomContentTop
 }
 
 /**
