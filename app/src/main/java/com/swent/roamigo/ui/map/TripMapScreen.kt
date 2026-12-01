@@ -623,13 +623,12 @@ private fun TripMapStatusBanners(
       )
     }
     if (isOffline) {
-      OfflineBanner(modifier = Modifier)
+      OfflineBanner()
     }
     if (loaded != null) {
       PhotosStatusPill(
           state = loaded.photosLoadState,
           hasMarkers = loaded.photoMarkers.isNotEmpty(),
-          modifier = Modifier,
       )
     }
   }
@@ -705,7 +704,7 @@ private fun TripMapActionButton(
  * is shown once photo markers are displayed, except a failure, which keeps them visible.
  */
 @Composable
-private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifier: Modifier) {
+private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean) {
   val (tag, text) =
       when (state) {
         PhotosLoadState.LOADING -> C.Tag.trip_map_photos_loading to R.string.trip_map_photos_loading
@@ -715,7 +714,7 @@ private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifi
             else C.Tag.trip_map_photos_empty to R.string.trip_map_photos_empty
       }
   Surface(
-      modifier = modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+      modifier = Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
       shape = CircleShape,
       color = MaterialTheme.colorScheme.surface,
   ) {
@@ -743,10 +742,10 @@ private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifi
 
 /** Tells the user that member locations cannot be refreshed while the device is offline. */
 @Composable
-private fun OfflineBanner(modifier: Modifier) {
+private fun OfflineBanner() {
   Surface(
       modifier =
-          modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {
+          Modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {
             liveRegion = LiveRegionMode.Polite
           },
       shape = MaterialTheme.shapes.medium,
@@ -832,7 +831,6 @@ private fun SharingChip(
     isStartingSharing: Boolean,
     onTurnOnSharing: () -> Unit,
     onPauseSharing: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
   val isStarting = isStartingSharing && !isSharing
   // Only "off" is tinted: it is the state the user may want to change.
@@ -850,8 +848,7 @@ private fun SharingChip(
       )
   Surface(
       modifier =
-          modifier
-              .testTag(C.Tag.trip_map_sharing_banner)
+          Modifier.testTag(C.Tag.trip_map_sharing_banner)
               // Before the clip and the clickable, so the ripple matches the pill while the touch
               // target still reaches 48dp.
               .minimumInteractiveComponentSize()
