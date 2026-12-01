@@ -81,6 +81,16 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
+  fun eachTripsPlanIsGivenItsHiddenActivitiesAsSoonAsARemovalStarts() = runTest {
+    val removals = ActivityRemovalViewModel(repository)
+
+    removals.remove(lunch)
+
+    assertEquals(setOf("lunch"), removals.hiddenActivityIds("trip-1").first())
+    assertTrue(removals.hiddenActivityIds("trip-2").first().isEmpty())
+  }
+
+  @Test
   fun undoBeforeTheWindowEndsKeepsTheActivity() = runTest {
     addLunch()
     val removals = ActivityRemovalViewModel(repository)

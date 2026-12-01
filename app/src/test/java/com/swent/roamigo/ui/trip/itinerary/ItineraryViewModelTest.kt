@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -65,9 +66,12 @@ class ItineraryViewModelTest {
     Dispatchers.resetMain()
   }
 
-  private fun createViewModel(today: LocalDate = DAY_1) {
+  private fun createViewModel(
+      today: LocalDate = DAY_1,
+      hidden: Flow<Set<String>> = flowOf(emptySet()),
+  ) {
     val clock = Clock.fixed(today.atTime(12, 0).atZone(ZONE).toInstant(), ZONE)
-    viewModel = ItineraryViewModel(TRIP_ID, repository, votes, clock)
+    viewModel = ItineraryViewModel(TRIP_ID, repository, votes, clock, hidden)
     subscribers.launch { viewModel.uiState.collect() }
     store.put("itinerary", viewModel)
   }
@@ -100,17 +104,17 @@ class ItineraryViewModelTest {
       runTest(dispatcher) {
         repository.activities.value =
             listOf(activity("lunch", DAY_1.atTime(12, 0)), activity("dinner", DAY_1.atTime(19, 0)))
-        createViewModel()
+        val hidden = MutableStateFlow(setOf("lunch"))
+        createViewModel(hidden = hidden)
         viewModel.setTripDates(DAY_1, DAY_2)
-        viewModel.hideActivities(setOf("lunch"))
         runCurrent()
         assertEquals(listOf("dinner"), ready().activities.map { it.id })
 
-        viewModel.hideActivities(setOf("lunch", "dinner"))
+        hidden.value = setOf("lunch", "dinner")
         runCurrent()
         assertEquals(false, ready().hasActivities)
 
-        viewModel.hideActivities(emptySet())
+        hidden.value = emptySet()
         runCurrent()
         assertEquals(listOf("lunch", "dinner"), ready().activities.map { it.id })
       }
