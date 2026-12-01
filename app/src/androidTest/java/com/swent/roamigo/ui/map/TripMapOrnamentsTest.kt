@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.mapbox.maps.CameraOptions
@@ -24,6 +26,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.theme.Spacing
 import kotlin.math.abs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -157,6 +160,49 @@ class TripMapOrnamentsTest {
       banners.forEach { banner -> assertDoNotIntersect(ornament, banner) }
     }
     assertDoNotIntersect(C.Tag.trip_map_compass, C.Tag.trip_map_scale_bar)
+    assertOrnamentsPlacedUnder(banners)
+  }
+
+  /**
+   * The no-overlap checks above would still pass if the ornaments drifted further down, for
+   * instance if the banners' height were measured with their padding, so their exact place is
+   * checked too: [Spacing.medium] below the lowest banner and from their side of the map.
+   */
+  private fun assertOrnamentsPlacedUnder(banners: List<String>) {
+    val map = bounds(C.Tag.trip_map_map)
+    val bannersBottom = banners.maxOf { bounds(it).bottom }
+    val compass = bounds(C.Tag.trip_map_compass)
+    val scaleBar = bounds(C.Tag.trip_map_scale_bar)
+
+    assertGap(
+        "Gap between the lowest banner's bottom $bannersBottom and the compass at $compass",
+        compass.top - bannersBottom,
+    )
+    assertGap(
+        "Gap between the lowest banner's bottom $bannersBottom and the scale bar at $scaleBar",
+        scaleBar.top - bannersBottom,
+    )
+    assertGap(
+        "Gap between the map's start edge at $map and the scale bar at $scaleBar",
+        scaleBar.left - map.left,
+    )
+    assertGap(
+        "Gap between the compass at $compass and the map's end edge at $map",
+        map.right - compass.right,
+    )
+    listOf(C.Tag.trip_map_compass to compass, C.Tag.trip_map_scale_bar to scaleBar).forEach {
+        (tag, ornament) ->
+      assertTrue("$tag at $ornament lies outside the map at $map", map.contains(ornament))
+    }
+  }
+
+  private fun assertGap(description: String, actual: Dp) {
+    assertEquals(
+        "$description is $actual, expected ${Spacing.medium}",
+        Spacing.medium.value,
+        actual.value,
+        PIXEL_ROUNDING_TOLERANCE.value,
+    )
   }
 
   private fun assertCompassResetsTheBearing() {
@@ -191,6 +237,9 @@ class TripMapOrnamentsTest {
   private fun DpRect.intersects(other: DpRect): Boolean =
       left < other.right && other.left < right && top < other.bottom && other.top < bottom
 
+  private fun DpRect.contains(other: DpRect): Boolean =
+      left <= other.left && top <= other.top && other.right <= right && other.bottom <= bottom
+
   private fun camera() = composeRule.findMapView().mapboxMap.cameraState
 
   private fun bearingDistanceToNorth(): Double {
@@ -203,5 +252,8 @@ class TripMapOrnamentsTest {
     const val ROTATED_BEARING = 45.0
     const val BEARING_TOLERANCE = 0.5
     const val LARGE_FONT_SCALE = 2f
+    // Paddings are rounded to whole pixels, so a measured gap may differ slightly from its dp
+    // value.
+    val PIXEL_ROUNDING_TOLERANCE = 1.dp
   }
 }
