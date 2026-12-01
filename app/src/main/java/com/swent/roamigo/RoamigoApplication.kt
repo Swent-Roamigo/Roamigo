@@ -20,7 +20,9 @@ import com.swent.roamigo.model.photo.PhotoSyncWorkerFactory
 import com.swent.roamigo.model.place.MapboxPlaceRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
+import com.swent.roamigo.model.place.WikipediaPopularPlaceRepository
 import com.swent.roamigo.model.weather.CachingWeatherRepository
 import com.swent.roamigo.model.weather.DataStoreWeatherCache
 import com.swent.roamigo.model.weather.OpenMeteoWeatherRepository
@@ -36,6 +38,8 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
 
   // One instance, so that the photos found for places are remembered across screens.
   val placePhotoRepository: PlacePhotoRepository by lazy { WikipediaPlacePhotoRepository() }
+
+  val popularPlaceRepository: PopularPlaceRepository by lazy { WikipediaPopularPlaceRepository() }
 
   // One cache for the whole app, so that recreating the activity never builds a second one.
   val destinationRepository: DestinationRepository by lazy {

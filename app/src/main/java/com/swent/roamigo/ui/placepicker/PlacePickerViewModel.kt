@@ -238,6 +238,15 @@ class PlacePickerViewModel(
     }
   }
 
+  /** Selects a popular place, which already has its coordinates, without asking the provider. */
+  fun selectPopularPlace(place: Place) {
+    val state = uiState.value
+    if (state.finished || state.isMapMode || state.resolvingCandidateId != null) return
+    val location = place.validatedLocation() ?: return
+    supersede()
+    showResolvedPlace(place, null, location)
+  }
+
   private suspend fun resolveCandidate(candidate: PlaceCandidate, request: Long) {
     // Another picker may have completed a retrieve while this one waited for the lock.
     if (candidateRevision != session.revision) {
@@ -261,10 +270,10 @@ class PlacePickerViewModel(
     }
   }
 
-  private fun showResolvedPlace(place: Place, candidate: PlaceCandidate, location: TripLocation) {
+  private fun showResolvedPlace(place: Place, candidate: PlaceCandidate?, location: TripLocation) {
     saveSelection(location)
     savedStateHandle["searchActive"] = false
-    val attribution = place.attribution ?: candidate.attribution ?: uiState.value.attribution
+    val attribution = place.attribution ?: candidate?.attribution ?: uiState.value.attribution
     savedStateHandle["attribution"] = attribution
     _uiState.update {
       it.copy(

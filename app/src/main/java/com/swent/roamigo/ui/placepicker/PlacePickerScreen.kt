@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -57,6 +58,7 @@ import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.ui.theme.Spacing
 import java.text.NumberFormat
 
@@ -73,6 +75,9 @@ fun PlacePickerScreen(
     onChooseOnMap: () -> Unit = {},
     onSearchEverywhere: () -> Unit = {},
     photos: Map<String, PlacePhoto> = emptyMap(),
+    popularCity: String? = null,
+    popularPlaces: List<PopularPlace> = emptyList(),
+    onPopularPlaceClick: (PopularPlace) -> Unit = {},
 ) {
   Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
@@ -163,6 +168,14 @@ fun PlacePickerScreen(
                     )
                   } else if (state.selectedLocation == null && state.resolutionError == null) {
                     Text(stringResource(R.string.place_picker_initial))
+                    if (state.query.isBlank() && popularPlaces.isNotEmpty()) {
+                      PopularPlaces(
+                          popularCity,
+                          popularPlaces,
+                          !state.finished,
+                          onPopularPlaceClick,
+                      )
+                    }
                   }
               PlaceSearchStatus.LOADING -> {
                 CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
@@ -324,6 +337,57 @@ private fun distanceText(meters: Int): String =
     }
 
 private const val METERS_PER_KILOMETER = 1000
+
+/** The best-known places of the trip's city, shown while the search box is still empty. */
+@Composable
+private fun PopularPlaces(
+    city: String?,
+    places: List<PopularPlace>,
+    enabled: Boolean,
+    onClick: (PopularPlace) -> Unit,
+) {
+  Column(
+      Modifier.fillMaxWidth().testTag(PlacePickerTestTags.POPULAR),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    Text(
+        if (city == null) stringResource(R.string.place_picker_popular)
+        else stringResource(R.string.place_picker_popular_in, city),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+    places.forEach { popular ->
+      OutlinedButton(
+          onClick = { onClick(popular) },
+          enabled = enabled,
+          modifier =
+              Modifier.fillMaxWidth().testTag(PlacePickerTestTags.popular(popular.place.name)),
+      ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+              popular.place.name,
+              style = MaterialTheme.typography.titleSmall,
+              modifier = Modifier.weight(1f),
+          )
+          AsyncImage(
+              model = popular.photo.imageUrl,
+              contentDescription = stringResource(R.string.place_picker_photo, popular.place.name),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
+          )
+        }
+      }
+    }
+    Text(
+        stringResource(R.string.place_picker_photo_credit),
+        style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
 
 /** Offered while the search is limited to the trip's countries, in case the place is elsewhere. */
 @Composable

@@ -1,0 +1,163 @@
+package com.swent.roamigo.model.place
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import java.io.IOException
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PopularPlaceRepositoryTest {
+  private val requests = mutableListOf<Request>()
+
+  private fun repository(respond: (Request) -> Pair<Int, String>): WikipediaPopularPlaceRepository {
+    val client =
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+              requests += chain.request()
+              val (code, body) = respond(chain.request())
+              Response.Builder()
+                  .request(chain.request())
+                  .protocol(Protocol.HTTP_1_1)
+                  .code(code)
+                  .message("test")
+                  .body(body.toResponseBody("application/json".toMediaType()))
+                  .build()
+            }
+            .build()
+    return WikipediaPopularPlaceRepository(client)
+  }
+
+  private fun page(
+      title: String,
+      views: Int?,
+      photo: Boolean = true,
+      latitude: Double? = 41.4,
+  ): String {
+    val pageViews = views?.let {
+      ""","pageviews":{"2026-11-01":$it,"2026-11-02":null,"2026-11-03":1}"""
+    }
+    val image =
+        if (photo) {
+          ""","thumbnail":{"source":"https://upload.wikimedia.org/$title.jpg"},"pageimage":"$title.jpg""""
+        } else ""
+    val point = latitude?.let { ""","coordinates":[{"lat":$it,"lon":2.17}]""" }
+    return """"$title":{"title":"$title"${pageViews.orEmpty()}$image${point.orEmpty()}}"""
+  }
+
+  private fun pages(vararg pages: String) = """{"query":{"pages":{${pages.joinToString(",")}}}}"""
+
+  @Test
+  fun placesComeMostViewedFirstWithTheirPhotoAndCoordinates() = runTest {
+    val repository = repository {
+      200 to pages(page("Park Güell", 8000), page("Sagrada Família", 100000))
+    }
+
+    val places = repository.popularPlaces("Barcelona", "ES")
+
+    assertEquals(listOf("Sagrada Família", "Park Güell"), places.map { it.place.name })
+    val first = places.first()
+    assertEquals(41.4, first.place.latitude, 0.0)
+    assertEquals(2.17, first.place.longitude, 0.0)
+    assertEquals("ES", first.place.countryCode)
+    assertEquals("https://upload.wikimedia.org/Sagrada Família.jpg", first.photo.imageUrl)
+    assertEquals(
+        "https://en.wikipedia.org/wiki/File:Sagrada%20Fam%C3%ADlia.jpg",
+        first.photo.sourceUrl,
+    )
+  }
+
+  @Test
+  fun anArticleWithoutAPhotoOrValidCoordinatesIsLeftOut() = runTest {
+    val repository = repository {
+      200 to
+          pages(
+              page("Casa Batlló", 50),
+              page("No photo", 999, photo = false),
+              page("No point", 999, latitude = null),
+              page("Nowhere", 999, latitude = 123.0),
+          )
+    }
+
+    assertEquals(
+        listOf("Casa Batlló"),
+        repository.popularPlaces("Barcelona", null).map { it.place.name },
+    )
+  }
+
+  @Test
+  fun anArticleWithoutViewsComesLast() = runTest {
+    val repository = repository { 200 to pages(page("Unseen", null), page("Seen", 5)) }
+
+    assertEquals(
+        listOf("Seen", "Unseen"),
+        repository.popularPlaces("Lausanne", null).map { it.place.name },
+    )
+  }
+
+  @Test
+  fun onlyTheTenMostViewedAreKept() = runTest {
+    val all = (1..15).map { page("Place $it", it) }.toTypedArray()
+    val repository = repository { 200 to pages(*all) }
+
+    val places = repository.popularPlaces("Paris", null)
+
+    assertEquals(MAX_POPULAR_PLACES, places.size)
+    assertEquals("Place 15", places.first().place.name)
+    assertEquals("Place 6", places.last().place.name)
+  }
+
+  @Test
+  fun theRequestAsksForTheTouristAttractionsOfTheCityAndNamesItself() = runTest {
+    repository { 200 to pages() }.popularPlaces(" Paris ", null)
+
+    val request = requests.single()
+    assertEquals("Category:Tourist attractions in Paris", request.url.queryParameter("gcmtitle"))
+    assertEquals("categorymembers", request.url.queryParameter("generator"))
+    assertEquals("pageviews|pageimages|coordinates", request.url.queryParameter("prop"))
+    assertEquals(DESTINATION_USER_AGENT, request.header("User-Agent"))
+  }
+
+  @Test
+  fun aCityIsAskedForOnceAndABlankCityNotAtAll() = runTest {
+    val repository = repository { 200 to pages(page("Louvre", 10)) }
+
+    repository.popularPlaces("Paris", null)
+    repository.popularPlaces("paris", null)
+    assertTrue(repository.popularPlaces("  ", null).isEmpty())
+
+    assertEquals(1, requests.size)
+  }
+
+  @Test
+  fun aCityWithoutACategoryHasNoPopularPlaces() = runTest {
+    val repository = repository { 200 to """{"batchcomplete":""}""" }
+
+    assertTrue(repository.popularPlaces("Smalltown", null).isEmpty())
+  }
+
+  @Test
+  fun aFailedOrUnreadableAnswerGivesNothingAndIsAskedAgainNextTime() = runTest {
+    var answer: () -> Pair<Int, String> = { throw IOException("offline") }
+    val repository = repository { answer() }
+
+    assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+    answer = { 500 to "{}" }
+    assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+    answer = { 200 to "not json" }
+    assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+    answer = { 200 to pages(page("Louvre", 10)) }
+
+    assertEquals(listOf("Louvre"), repository.popularPlaces("Paris", null).map { it.place.name })
+    assertEquals(4, requests.size)
+  }
+}

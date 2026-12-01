@@ -18,6 +18,8 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.PopularPlace
+import com.swent.roamigo.model.place.PopularPlaceRepository
 
 /**
  * Full-screen search and manual map picker. Supply RoamigoApplication.placeRepository through the
@@ -42,6 +44,9 @@ fun PlacePickerRoute(
     countryCodes: Set<String> = emptySet(),
     initialQuery: String = "",
     placePhotos: PlacePhotoRepository? = null,
+    popularPlaces: PopularPlaceRepository? = null,
+    city: String? = null,
+    countryCode: String? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val owner = rememberViewModelStoreOwner()
@@ -76,6 +81,13 @@ fun PlacePickerRoute(
               candidates.zip(found).mapNotNull { (c, p) -> p?.let { c.id to it } }.toMap()
             }
       }
+  // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
+  val popular by
+      produceState(emptyList<PopularPlace>(), popularPlaces, city, countryCode) {
+        value =
+            if (popularPlaces == null || city == null) emptyList()
+            else popularPlaces.popularPlaces(city, countryCode)
+      }
   val currentOnPlacePicked by rememberUpdatedState(onPlacePicked)
   LaunchedEffect(state.finished) { picker.consumeResult()?.let { currentOnPlacePicked(it) } }
   val cancel = { if (state.isMapMode) picker.backToSearch() else if (picker.cancel()) onCancel() }
@@ -109,5 +121,8 @@ fun PlacePickerRoute(
           onChooseOnMap = picker::enterMap,
           onSearchEverywhere = picker::searchEverywhere,
           photos = photos,
+          popularCity = city,
+          popularPlaces = popular,
+          onPopularPlaceClick = { picker.selectPopularPlace(it.place) },
       )
 }

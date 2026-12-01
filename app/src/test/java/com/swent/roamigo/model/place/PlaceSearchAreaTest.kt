@@ -19,7 +19,7 @@ class PlaceSearchAreaTest {
   @Test
   fun theFirstDestinationRanksTheResultsAndItsCountryLimitsThem() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB")),
+        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB"), "London"),
         placeSearchAreaOf(listOf(london)),
     )
   }
@@ -27,7 +27,7 @@ class PlaceSearchAreaTest {
   @Test
   fun everyCountryOfARouteIsAllowed() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB", "FR")),
+        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB", "FR"), "London"),
         placeSearchAreaOf(listOf(london, paris, london)),
     )
   }
@@ -35,11 +35,11 @@ class PlaceSearchAreaTest {
   @Test
   fun aDestinationWithoutACountryOnlyRanksSoNoPlaceIsHidden() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), emptySet()),
+        PlaceSearchArea(PlaceProximity(51.5, -0.12), emptySet(), "London"),
         placeSearchAreaOf(listOf(london, unknown)),
     )
     assertEquals(
-        PlaceSearchArea(PlaceProximity(38.7, -9.1), emptySet()),
+        PlaceSearchArea(PlaceProximity(38.7, -9.1), emptySet(), "Lisbon"),
         placeSearchAreaOf(listOf(unknown)),
     )
   }
@@ -47,5 +47,17 @@ class PlaceSearchAreaTest {
   @Test
   fun anAreaWithoutCountriesDoesNotLimitTheSearchToAny() {
     assertEquals(emptySet<String>(), PlaceSearchArea(PlaceProximity(51.5, -0.12)).countryCodes)
+  }
+
+  @Test
+  fun theCityIsTheNameBeforeTheFirstComma() {
+    val area = placeSearchAreaOf(listOf(TripLocation(48.85, 2.35, "Paris, Île-de-France", "FR")))
+
+    assertEquals("Paris", area?.city)
+  }
+
+  @Test
+  fun aBlankNameLeavesTheCityUnknown() {
+    assertNull(placeSearchAreaOf(listOf(TripLocation(48.85, 2.35, " , France")))?.city)
   }
 }

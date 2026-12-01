@@ -42,6 +42,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchArea
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.placeSearchAreaOf
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -102,6 +103,8 @@ import kotlinx.coroutines.launch
  *   without one, so tests that do not care about it never reach the network.
  * @param placePhotoRepository Finds a photo for the place of each activity of the plan; `null`
  *   shows the place icon only, as the tests do.
+ * @param popularPlaceRepository Suggests the best-known places of the trip's city when the user
+ *   picks the place of an activity; `null` suggests none, as the tests do.
  * @param placeRepository Searches places for the activity form; the app-wide instance of
  *   [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
@@ -121,6 +124,7 @@ fun RoamigoApp(
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository? = null,
     placePhotoRepository: PlacePhotoRepository? = null,
+    popularPlaceRepository: PopularPlaceRepository? = null,
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
@@ -294,6 +298,7 @@ fun RoamigoApp(
             onActivitySaved = { leave() },
             placeSearchArea = searchArea,
             placePhotos = placePhotoRepository,
+            popularPlaces = popularPlaceRepository,
         )
       }
     }

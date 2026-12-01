@@ -19,6 +19,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchArea
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
@@ -37,6 +38,8 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * @param placeSearchArea where the place search looks, normally around the trip's destinations.
  *   Null searches everywhere, as when the trip is not known yet.
  * @param placePhotos adds photos to the place search results; `null` shows none.
+ * @param popularPlaces suggests the best-known places of the trip's city before anything is typed;
+ *   `null` suggests none.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -50,6 +53,7 @@ fun ActivityFormRoute(
     modifier: Modifier = Modifier,
     placeSearchArea: PlaceSearchArea? = null,
     placePhotos: PlacePhotoRepository? = null,
+    popularPlaces: PopularPlaceRepository? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val factory =
@@ -91,6 +95,9 @@ fun ActivityFormRoute(
         // What the user typed as the activity's name is the best guess for the place.
         initialQuery = state.fields.name,
         placePhotos = placePhotos,
+        popularPlaces = popularPlaces,
+        city = placeSearchArea?.city,
+        countryCode = placeSearchArea?.countryCodes?.singleOrNull(),
     )
     return
   }

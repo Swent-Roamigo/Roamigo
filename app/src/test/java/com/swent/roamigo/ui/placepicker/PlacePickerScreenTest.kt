@@ -807,4 +807,80 @@ class PlacePickerScreenTest {
   private fun awaitTag(tag: String) {
     compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
   }
+
+  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+    val asked = mutableListOf<String>()
+
+    override suspend fun popularPlaces(city: String, countryCode: String?): List<PopularPlace> {
+      asked += "$city|$countryCode"
+      return places
+    }
+  }
+
+  private val sagradaFamilia =
+      PopularPlace(
+          Place("Sagrada Família", null, 41.4036, 2.1744, "ES", "Wikipedia"),
+          PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
+      )
+
+  private fun showPopular(popular: PopularPlaceRepository?, city: String? = "Barcelona") {
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(
+              FakePlaceRepository(),
+              {},
+              {},
+              popularPlaces = popular,
+              city = city,
+              countryCode = "ES",
+          )
+        }
+      }
+    }
+  }
+
+  @Test
+  fun anEmptySearchSuggestsThePopularPlacesOfTheCityAndPickingOneSelectsIt() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+
+    showPopular(popular)
+
+    awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
+    compose.onNodeWithText("Popular in Barcelona").assertExists()
+    compose.onNodeWithContentDescription("Photo of Sagrada Família").assertExists()
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
+    assertEquals(listOf("Barcelona|ES"), popular.asked)
+    compose.onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família")).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.SELECTED).assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.CONFIRM).assertIsEnabled()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun typingReplacesThePopularPlacesWithTheSearch() {
+    showPopular(FakePopular(listOf(sagradaFamilia)))
+    awaitTag(PlacePickerTestTags.POPULAR)
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("ca")
+
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun withoutACityNothingIsSuggestedOrAskedFor() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+    showPopular(popular, city = null)
+    compose.waitForIdle()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    assertTrue(popular.asked.isEmpty())
+  }
+
+  @Test
+  fun aCityWithNoKnownPlacesShowsOnlyThePlainPrompt() {
+    showPopular(FakePopular(emptyList()))
+    compose.waitForIdle()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    compose.onNodeWithText("Search for a place and select a result.").assertExists()
+  }
 }

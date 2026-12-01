@@ -1171,4 +1171,32 @@ class PlacePickerViewModelTest {
         vm.backToSearch()
         assertEquals(original, vm.uiState.value.selectedLocation)
       }
+
+  @Test
+  fun aPopularPlaceIsSelectedWithoutAskingTheProviderAndCanBeConfirmed() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val picker = picker(repo)
+        val sagrada = Place("Sagrada Família", null, 41.4036, 2.1744, "ES", "Wikipedia")
+
+        picker.selectPopularPlace(sagrada)
+        picker.confirm()
+
+        assertEquals(TripLocation(41.4036, 2.1744, "Sagrada Família", "ES"), picker.consumeResult())
+        assertEquals("Wikipedia", picker.uiState.value.attribution)
+        assertTrue(repo.resolveRequests.isEmpty())
+      }
+
+  @Test
+  fun aPopularPlaceWithoutUsableCoordinatesIsIgnoredAndOnceFinishedToo() =
+      runTest(dispatcher) {
+        val picker = picker()
+
+        picker.selectPopularPlace(Place("Nowhere", null, 123.0, 2.0))
+        assertNull(picker.uiState.value.selectedLocation)
+
+        picker.cancel()
+        picker.selectPopularPlace(Place("Late", null, 41.0, 2.0))
+        assertNull(picker.uiState.value.selectedLocation)
+      }
 }
