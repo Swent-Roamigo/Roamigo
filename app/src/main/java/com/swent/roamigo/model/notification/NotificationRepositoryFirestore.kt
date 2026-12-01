@@ -153,8 +153,10 @@ private fun Map<String, Any?>.toNotification(id: String, recipient: String): Not
 private fun Map<String, Any?>.requiredIdentifier(field: String): String =
     validIdentifier(requireNotNull(this[field] as? String) { "Missing or invalid $field" })
 
-private fun Map<String, Any?>.optionalName(field: String): String? =
-    (this[field] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+private fun Map<String, Any?>.optionalName(field: String): String? {
+  val name = this[field] as? String ?: return null
+  return name.trim().takeIf { it.isNotEmpty() }
+}
 
 private fun validIdentifier(value: String): String {
   require(value.isNotBlank() && '/' !in value && value != "." && value != "..") {
