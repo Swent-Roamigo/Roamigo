@@ -20,6 +20,12 @@ data class Trip(
     val createdAt: Timestamp,
 )
 
+/**
+ * Orders trips chronologically by start date, the order every trip list in the app shows. Trips
+ * that start at the same time keep their relative order.
+ */
+fun Iterable<Trip>.sortedByStartDate(): List<Trip> = sortedBy { trip -> trip.startDate.seconds }
+
 // Placeholder
 enum class TripStatus {
   PLANNED,
