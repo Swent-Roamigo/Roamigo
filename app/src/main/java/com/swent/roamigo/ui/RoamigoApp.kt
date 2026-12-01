@@ -19,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
@@ -84,6 +83,7 @@ import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
+import com.swent.roamigo.ui.trip.itinerary.activityRemovalUndoWindowMillis
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
@@ -337,13 +337,7 @@ private fun RoamigoNavigation(
       val activityId = entry.activityId()
       val trip = remember(entry) { entry.activityFormTrip() }
       val places = rememberPlaceRepository(placeRepository)
-      // Longer for accessibility services that need more time to reach the Undo action.
-      val undoWindow =
-          LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-              ActivityRemovalViewModel.UNDO_WINDOW_MILLIS,
-              containsText = true,
-              containsControls = true,
-          ) ?: ActivityRemovalViewModel.UNDO_WINDOW_MILLIS
+      val undoWindow = activityRemovalUndoWindowMillis()
       SignedIn(authRepository, navController) {
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
