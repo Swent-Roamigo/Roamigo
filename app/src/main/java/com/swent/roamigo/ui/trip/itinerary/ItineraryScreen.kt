@@ -131,7 +131,7 @@ fun ItineraryRoute(
       forecast = forecast,
       removalMessage = removalMessage,
       onUndoRemoval = { activityRemovals?.undo(it) },
-      onRemovalMessageShown = { activityRemovals?.consumeFailure() },
+      onRemovalMessageShown = { activityRemovals?.consumeFailure(it) },
   )
 }
 
@@ -150,7 +150,8 @@ enum class TripLoadError {
  *
  * @param removalMessage what to tell about a removed activity, as a snackbar, or `null`.
  * @param onUndoRemoval restores the removal the user undid from the snackbar.
- * @param onRemovalMessageShown called once a failed removal was told, so it is not told again.
+ * @param onRemovalMessageShown called with a failed removal once it was told, so it is not told
+ *   again.
  */
 @Composable
 fun ItineraryScreen(
@@ -164,7 +165,7 @@ fun ItineraryScreen(
     forecast: TripForecastUi? = null,
     removalMessage: RemovalMessage? = null,
     onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
-    onRemovalMessageShown: () -> Unit = {},
+    onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
 ) {
   val snackbars = remember { SnackbarHostState() }
   val removalText = removalMessage?.let { message ->
@@ -190,7 +191,7 @@ fun ItineraryScreen(
       if (result == SnackbarResult.ActionPerformed) currentOnUndo(removalMessage.removal)
     } else {
       snackbars.showSnackbar(text, withDismissAction = true)
-      currentOnShown()
+      currentOnShown(removalMessage.removal)
     }
   }
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {

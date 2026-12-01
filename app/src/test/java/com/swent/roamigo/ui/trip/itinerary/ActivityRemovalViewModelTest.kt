@@ -125,8 +125,25 @@ class ActivityRemovalViewModelTest {
     advanceUntilIdle()
 
     assertTrue(removals.uiState.value.hiddenActivityIds("trip-1").isEmpty())
-    assertEquals(lunch, removals.consumeFailure())
-    assertNull(removals.consumeFailure())
+    assertEquals(RemovalMessage.Failed(lunch), removals.uiState.value.messageFor("trip-1"))
+
+    removals.consumeFailure(lunch)
+
+    assertNull(removals.uiState.value.messageFor("trip-1"))
+  }
+
+  @Test
+  fun consumingAnotherRemovalsFailureKeepsThisOne() = runTest {
+    val removals =
+        ActivityRemovalViewModel(
+            FakeActivityRepository(failure = ActivityChangeException.Network())
+        )
+    removals.remove(lunch)
+    advanceUntilIdle()
+
+    removals.consumeFailure(lunch.copy(tripId = "trip-2"))
+
+    assertEquals(lunch, removals.uiState.value.failedRemoval)
   }
 
   @Test
@@ -157,7 +174,7 @@ class ActivityRemovalViewModelTest {
     removals.viewModelScope.cancel()
     runCurrent()
 
-    assertNull(removals.consumeFailure())
+    assertNull(removals.uiState.value.failedRemoval)
     assertEquals(listOf(lunch), removals.uiState.value.storing)
   }
 
@@ -188,7 +205,7 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
-  fun eachPlanIsToldItsFailureFirstThenItsLatestUndoableRemoval() {
+  fun eachPlanIsToldItsLatestUndoableRemovalFirstThenItsFailure() {
     val dinner = lunch.copy(activityId = "dinner", name = "Dinner")
     val otherTrip = lunch.copy(tripId = "trip-2")
 
@@ -197,16 +214,18 @@ class ActivityRemovalViewModelTest {
         RemovalMessage.Undoable(dinner),
         ActivityRemovalUiState(pending = listOf(lunch, dinner, otherTrip)).messageFor("trip-1"),
     )
+    // A short Undo window must not wait behind a failure's snackbar.
     assertEquals(
-        RemovalMessage.Failed(lunch),
+        RemovalMessage.Undoable(dinner),
         ActivityRemovalUiState(pending = listOf(dinner), failedRemoval = lunch)
             .messageFor("trip-1"),
     )
-    // Another trip's failure waits for that trip's plan instead of hiding this one's Undo.
     assertEquals(
-        RemovalMessage.Undoable(dinner),
-        ActivityRemovalUiState(pending = listOf(dinner), failedRemoval = otherTrip)
+        RemovalMessage.Failed(lunch),
+        ActivityRemovalUiState(pending = listOf(otherTrip), failedRemoval = lunch)
             .messageFor("trip-1"),
     )
+    // Another trip's failure waits for that trip's plan.
+    assertNull(ActivityRemovalUiState(failedRemoval = otherTrip).messageFor("trip-1"))
   }
 }

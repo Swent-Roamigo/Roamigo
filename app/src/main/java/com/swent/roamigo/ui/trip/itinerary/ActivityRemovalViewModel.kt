@@ -13,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -50,12 +49,12 @@ data class ActivityRemovalUiState(
           .mapTo(mutableSetOf()) { it.activityId }
 
   /**
-   * What the plan of [tripId] tells: a failure first, since its activity just came back, then the
-   * latest removal that can still be undone, or `null` when there is nothing to tell.
+   * What the plan of [tripId] tells: the latest removal that can still be undone first, since its
+   * Undo only lasts a few seconds, then a failure, or `null` when there is nothing to tell.
    */
   fun messageFor(tripId: String): RemovalMessage? =
-      failedRemoval?.takeIf { it.tripId == tripId }?.let { RemovalMessage.Failed(it) }
-          ?: pending.lastOrNull { it.tripId == tripId }?.let { RemovalMessage.Undoable(it) }
+      pending.lastOrNull { it.tripId == tripId }?.let { RemovalMessage.Undoable(it) }
+          ?: failedRemoval?.takeIf { it.tripId == tripId }?.let { RemovalMessage.Failed(it) }
 }
 
 /** What the plan tells about a removed activity. */
@@ -116,9 +115,13 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
     _uiState.update { it.copy(pending = it.pending - removal) }
   }
 
-  /** Claims the last failed removal once, so its message is not shown again. */
-  fun consumeFailure(): PendingActivityRemoval? =
-      _uiState.getAndUpdate { it.copy(failedRemoval = null) }.failedRemoval
+  /**
+   * Forgets the failure of [removal] once it was told, so it is not told again. A later failure,
+   * possibly of another trip, is kept.
+   */
+  fun consumeFailure(removal: PendingActivityRemoval) {
+    _uiState.update { if (it.failedRemoval == removal) it.copy(failedRemoval = null) else it }
+  }
 
   private fun finish(removal: PendingActivityRemoval, failed: Boolean) {
     timers.remove(removal.key())

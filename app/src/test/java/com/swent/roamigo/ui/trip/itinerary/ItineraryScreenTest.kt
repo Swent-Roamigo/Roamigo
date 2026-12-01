@@ -74,7 +74,7 @@ class ItineraryScreenTest {
       onOpenActivity: ((String) -> Unit)? = null,
       removalMessage: RemovalMessage? = null,
       onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
-      onRemovalMessageShown: () -> Unit = {},
+      onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
   ) {
     composeRule.setContent {
       RoamigoTheme {
@@ -137,16 +137,16 @@ class ItineraryScreenTest {
   @Test
   fun aFailedRemovalIsToldOnce() {
     val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
-    var shown = 0
+    val shown = mutableListOf<PendingActivityRemoval>()
     show(
         ready(),
         removalMessage = RemovalMessage.Failed(removal),
-        onRemovalMessageShown = { shown++ },
+        onRemovalMessageShown = { shown += it },
     )
 
     composeRule.onNodeWithText("Couldn't remove “Lunch”", substring = true).assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Dismiss").performClick()
-    composeRule.runOnIdle { assertEquals(1, shown) }
+    composeRule.runOnIdle { assertEquals(listOf(removal), shown) }
   }
 
   @Test
