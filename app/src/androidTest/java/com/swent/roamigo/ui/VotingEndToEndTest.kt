@@ -220,10 +220,20 @@ class VotingEndToEndTest {
 
   private fun text(resourceId: Int) = composeRule.activity.getString(resourceId)
 
+  /**
+   * Waits for the dialog to close with its confirmation, then dismisses the snackbar: it floats
+   * over the bottom of the list and would otherwise take the next tap on a vote card.
+   */
   private fun waitForVoteSaved() {
     waitFor(hasText(text(R.string.vote_saved)))
     composeRule.waitUntil(timeoutMillis = 30_000) {
       composeRule.onAllNodes(hasTestTag(C.Tag.vote_dialog)).fetchSemanticsNodes().isEmpty()
+    }
+    composeRule
+        .onNode(hasClickAction() and hasAnyAncestor(hasTestTag(C.Tag.votes_snackbar)))
+        .performClick()
+    composeRule.waitUntil(timeoutMillis = 30_000) {
+      composeRule.onAllNodes(hasText(text(R.string.vote_saved))).fetchSemanticsNodes().isEmpty()
     }
   }
 
