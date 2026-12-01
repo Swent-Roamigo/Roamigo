@@ -160,4 +160,31 @@ class PopularPlaceRepositoryTest {
     assertEquals(listOf("Louvre"), repository.popularPlaces("Paris", null).map { it.place.name })
     assertEquals(4, requests.size)
   }
+
+  @Test
+  fun thePhotoThatComesInALaterBatchIsMergedIntoItsPlace() = runTest {
+    val first =
+        """{"continue":{"picontinue":"5","continue":"||"},"query":{"pages":{""" +
+            """"Sagrada":{"title":"Sagrada","pageviews":{"d":900},"coordinates":[{"lat":41.4,"lon":2.17}]}}}}"""
+    val second = pages(page("Sagrada", null))
+    val repository = repository { request ->
+      200 to if (request.url.queryParameter("picontinue") == null) first else second
+    }
+
+    val places = repository.popularPlaces("Barcelona", null)
+
+    assertEquals(listOf("Sagrada"), places.map { it.place.name })
+    assertEquals(2, requests.size)
+    assertEquals("5", requests.last().url.queryParameter("picontinue"))
+  }
+
+  @Test
+  fun aCategoryThatNeverStopsContinuingIsReadForAFewBatchesOnly() = runTest {
+    val endless = """{"continue":{"picontinue":"5"},"query":{"pages":{}}}"""
+    val repository = repository { 200 to endless }
+
+    assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+
+    assertEquals(4, requests.size)
+  }
 }

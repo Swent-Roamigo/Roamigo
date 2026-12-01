@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,7 +62,7 @@ class WikipediaPopularPlaceRepository(
   }
 
   private suspend fun lookUp(city: String, countryCode: String?): List<PopularPlace> {
-    val url =
+    val first =
         API_URL.toHttpUrl()
             .newBuilder()
             .addQueryParameter("action", "query")
@@ -77,23 +78,47 @@ class WikipediaPopularPlaceRepository(
             .addQueryParameter("colimit", "max")
             .addQueryParameter("format", "json")
             .build()
-    val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
-    val body =
-        client.newCall(request).await().use { response ->
-          if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-          response.body?.string() ?: throw IOException("Empty answer")
-        }
-    val pages =
-        JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
-    return pages
-        .keys()
-        .asSequence()
-        .mapNotNull { pages.optJSONObject(it)?.let { page -> popularPlaceOf(page, countryCode) } }
-        .sortedByDescending { it.first }
-        .take(MAX_POPULAR_PLACES)
-        .map { it.second }
-        .toList()
+    // Wikipedia answers a long category in batches that each carry some of the properties of a
+    // page: the photo of the most visited place can be in the second one.
+    val pages = LinkedHashMap<String, JSONObject>()
+    var next: JSONObject? = null
+    var batches = 0
+    do {
+      val url =
+          first
+              .newBuilder()
+              .apply {
+                next?.let { more ->
+                  more.keys().forEach { addQueryParameter(it, more.optString(it)) }
+                }
+              }
+              .build()
+      val answer = JSONObject(fetch(url))
+      val batch = answer.optJSONObject("query")?.optJSONObject("pages")
+      batch?.keys()?.forEach { id ->
+        val page = batch.optJSONObject(id) ?: return@forEach
+        val merged = pages.getOrPut(id) { JSONObject() }
+        page.keys().forEach { key -> if (!merged.has(key)) merged.put(key, page.get(key)) }
+      }
+      next = answer.optJSONObject("continue")
+    } while (next != null && ++batches < MAX_BATCHES)
+    return finish(pages, countryCode)
   }
+
+  private suspend fun fetch(url: HttpUrl): String {
+    val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
+    return client.newCall(request).await().use { response ->
+      if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+      response.body?.string() ?: throw IOException("Empty answer")
+    }
+  }
+
+  private fun finish(pages: Map<String, JSONObject>, countryCode: String?): List<PopularPlace> =
+      pages.values
+          .mapNotNull { popularPlaceOf(it, countryCode) }
+          .sortedByDescending { it.first }
+          .take(MAX_POPULAR_PLACES)
+          .map { it.second }
 
   /** The views and the place of [page], or `null` when it lacks a photo or valid coordinates. */
   private fun popularPlaceOf(page: JSONObject, countryCode: String?): Pair<Long, PopularPlace>? {
@@ -123,6 +148,7 @@ class WikipediaPopularPlaceRepository(
 
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
+    const val MAX_BATCHES = 4
     const val WIKIPEDIA_ATTRIBUTION = "Wikipedia"
     val defaultClient: OkHttpClient =
         OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
