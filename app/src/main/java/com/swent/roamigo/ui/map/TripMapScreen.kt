@@ -594,7 +594,7 @@ private fun TripMapStatusBanners(
     isStartingSharing: Boolean,
     isOffline: Boolean,
     loaded: TripMapUiState.Loaded?,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
 ) {
   Column(
       modifier =
@@ -610,12 +610,13 @@ private fun TripMapStatusBanners(
       SharingChip(isSharing = isSharing, isStartingSharing = isStartingSharing)
     }
     if (isOffline) {
-      OfflineBanner()
+      OfflineBanner(modifier = Modifier)
     }
     if (loaded != null) {
       PhotosStatusPill(
           state = loaded.photosLoadState,
           hasMarkers = loaded.photoMarkers.isNotEmpty(),
+          modifier = Modifier,
       )
     }
   }
@@ -691,11 +692,7 @@ private fun TripMapActionButton(
  * is shown once photo markers are displayed, except a failure, which keeps them visible.
  */
 @Composable
-private fun PhotosStatusPill(
-    state: PhotosLoadState,
-    hasMarkers: Boolean,
-    modifier: Modifier = Modifier,
-) {
+private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifier: Modifier) {
   val (tag, text) =
       when (state) {
         PhotosLoadState.LOADING -> C.Tag.trip_map_photos_loading to R.string.trip_map_photos_loading
@@ -733,7 +730,7 @@ private fun PhotosStatusPill(
 
 /** Tells the user that member locations cannot be refreshed while the device is offline. */
 @Composable
-private fun OfflineBanner(modifier: Modifier = Modifier) {
+private fun OfflineBanner(modifier: Modifier) {
   Surface(
       modifier =
           modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {
