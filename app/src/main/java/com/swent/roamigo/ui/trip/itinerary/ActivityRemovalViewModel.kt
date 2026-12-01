@@ -10,9 +10,12 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -82,6 +85,13 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
   val uiState: StateFlow<ActivityRemovalUiState> = _uiState.asStateFlow()
 
   private val timers = mutableMapOf<String, Job>()
+
+  /**
+   * The activities of [tripId] the plan must not show, updated as soon as a removal starts, even
+   * while the plan is not on screen.
+   */
+  fun hiddenActivityIds(tripId: String): Flow<Set<String>> =
+      uiState.map { it.hiddenActivityIds(tripId) }.distinctUntilChanged()
 
   /**
    * Hides the activity [removal] at once and removes it for good after [undoWindowMillis], unless

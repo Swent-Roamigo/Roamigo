@@ -63,6 +63,7 @@ import com.swent.roamigo.ui.trip.details.TripForecastUi
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Shows the live plan of [tripId].
@@ -100,7 +101,15 @@ fun ItineraryRoute(
   val model: ItineraryViewModel =
       viewModel(
           key = "itinerary_$tripId",
-          factory = ItineraryViewModel.factory(tripId, activityRepository, voteRepository),
+          // Filtering in the ViewModel keeps the plan up to date while the edit form is open, so
+          // a removed row is not shown again for a frame when the user comes back.
+          factory =
+              ItineraryViewModel.factory(
+                  tripId,
+                  activityRepository,
+                  voteRepository,
+                  activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
+              ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
     if (tripStartDate != null && tripEndDate != null) {
@@ -109,8 +118,6 @@ fun ItineraryRoute(
   }
   val state by model.uiState.collectAsStateWithLifecycle()
   val removals = activityRemovals?.uiState?.collectAsStateWithLifecycle()?.value
-  val hidden = removals?.hiddenActivityIds(tripId).orEmpty()
-  LaunchedEffect(model, hidden) { model.hideActivities(hidden) }
   val removalMessage = removals?.messageFor(tripId)
   ItineraryScreen(
       when (tripError) {
