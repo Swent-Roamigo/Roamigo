@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 
-/** Shares the pending incoming request indicator with each bottom bar in the app. */
+/** Supplied by `RoamigoApp` so destination bottom bars share the same Friends indicator. */
 internal val LocalHasPendingFriendRequests = compositionLocalOf { false }
 
 /**
