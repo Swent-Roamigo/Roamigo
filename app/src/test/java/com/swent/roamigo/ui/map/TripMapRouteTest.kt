@@ -2,6 +2,9 @@
 package com.swent.roamigo.ui.map
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -12,12 +15,16 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
+import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationDisabledException
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
@@ -28,6 +35,7 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -45,6 +53,8 @@ class TripMapRouteTest {
   private val locations = FakeLocationRepository()
   private val permissionChecker = TestPermissionChecker()
   private val registry = RecordingActivityResultRegistry()
+  private val startedIntents = mutableListOf<Intent>()
+  private val context = ApplicationProvider.getApplicationContext<Context>()
   private val registryOwner =
       object : ActivityResultRegistryOwner {
         override val activityResultRegistry: ActivityResultRegistry = registry
@@ -108,6 +118,30 @@ class TripMapRouteTest {
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
   }
 
+  @Test
+  fun turnOnLocationActionOpensTheLocationSettings() {
+    permissionChecker.granted = true
+    locations.hasPermission = true
+    locations.startSharingError = LocationDisabledException()
+    setScreen()
+
+    requestPermissionThroughRationale()
+    composeRule
+        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          listOf(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+          startedIntents.map { it.action },
+      )
+    }
+    composeRule
+        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
+        .assertDoesNotExist()
+  }
+
   private fun assertPermissionFlowClearedAcrossReadOnlyTransition() {
     composeRule.runOnIdle { readOnly.value = true }
     composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
@@ -118,6 +152,7 @@ class TripMapRouteTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
     assertNoPermissionSheet()
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
+    composeRule.runOnIdle { assertTrue(startedIntents.isEmpty()) }
   }
 
   private fun requestPermissionThroughRationale() {
@@ -172,7 +207,7 @@ class TripMapRouteTest {
               tripMapViewModelFactory = tripMapFactory,
               locationViewModelFactory = locationFactory,
               permissionChecker = permissionChecker,
-              startActivity = { error("Permission settings must not be opened") },
+              startActivity = { startedIntents += it },
               readOnly = readOnly.value,
           )
         }
