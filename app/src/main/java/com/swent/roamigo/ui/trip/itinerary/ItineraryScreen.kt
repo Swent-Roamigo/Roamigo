@@ -23,6 +23,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -58,6 +63,7 @@ import com.swent.roamigo.ui.trip.details.TripForecastUi
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Shows the live plan of [tripId].
@@ -69,6 +75,8 @@ import java.time.format.FormatStyle
  * @param onOpenVotes opens the trip's votes, where waiting suggestions are decided.
  * @param onOpenActivity opens the activity with the given ID to edit it, or is `null` when the plan
  *   cannot be changed.
+ * @param activityRemovals the app's removals with Undo: the plan hides the activities they hold and
+ *   offers to undo the latest one, or `null` when nothing can be removed.
  * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
  * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
@@ -85,6 +93,7 @@ fun ItineraryRoute(
     onOpenVotes: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenActivity: ((String) -> Unit)? = null,
+    activityRemovals: ActivityRemovalViewModel? = null,
     tripError: TripLoadError? = null,
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
@@ -92,7 +101,15 @@ fun ItineraryRoute(
   val model: ItineraryViewModel =
       viewModel(
           key = "itinerary_$tripId",
-          factory = ItineraryViewModel.factory(tripId, activityRepository, voteRepository),
+          // The ViewModel follows the removals itself, so a removal made from the edit form is
+          // applied with the plan's state rather than by an effect after the first frame.
+          factory =
+              ItineraryViewModel.factory(
+                  tripId,
+                  activityRepository,
+                  voteRepository,
+                  activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
+              ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
     if (tripStartDate != null && tripEndDate != null) {
@@ -100,6 +117,8 @@ fun ItineraryRoute(
     }
   }
   val state by model.uiState.collectAsStateWithLifecycle()
+  val removals = activityRemovals?.uiState?.collectAsStateWithLifecycle()?.value
+  val removalMessage = removals?.messageFor(tripId)
   ItineraryScreen(
       when (tripError) {
         TripLoadError.NOT_FOUND -> ItineraryUiState.TripNotFound
@@ -117,6 +136,9 @@ fun ItineraryRoute(
       modifier = modifier,
       onOpenActivity = onOpenActivity,
       forecast = forecast,
+      removalMessage = removalMessage,
+      onUndoRemoval = activityRemovals?.let { it::undo } ?: {},
+      onRemovalMessageShown = activityRemovals?.let { it::consumeFailure } ?: {},
   )
 }
 
@@ -132,6 +154,11 @@ enum class TripLoadError {
 /**
  * Renders the day chips and the selected day's activities, as in Figma UX-02, below the trip's
  * [forecast] when there is one.
+ *
+ * @param removalMessage what to tell about a removed activity, as a snackbar, or `null`.
+ * @param onUndoRemoval restores the removal the user undid from the snackbar.
+ * @param onRemovalMessageShown called with a failed removal once it was told, so it is not told
+ *   again.
  */
 @Composable
 fun ItineraryScreen(
@@ -143,7 +170,37 @@ fun ItineraryScreen(
     modifier: Modifier = Modifier,
     onOpenActivity: ((String) -> Unit)? = null,
     forecast: TripForecastUi? = null,
+    removalMessage: RemovalMessage? = null,
+    onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
+    onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
 ) {
+  val snackbars = remember { SnackbarHostState() }
+  val removalText = removalMessage?.let { message ->
+    val text =
+        if (message is RemovalMessage.Undoable) R.string.itinerary_activity_removed
+        else R.string.itinerary_removal_failed
+    stringResource(text, message.removal.name)
+  }
+  val undoLabel = stringResource(R.string.itinerary_undo)
+  val currentOnUndo by rememberUpdatedState(onUndoRemoval)
+  val currentOnShown by rememberUpdatedState(onRemovalMessageShown)
+  // The Undo snackbar stays until the removal is stored or undone: the message then changes and
+  // this effect is cancelled, which dismisses it.
+  LaunchedEffect(removalMessage) {
+    val text = removalText ?: return@LaunchedEffect
+    if (removalMessage is RemovalMessage.Undoable) {
+      val result =
+          snackbars.showSnackbar(
+              text,
+              actionLabel = undoLabel,
+              duration = SnackbarDuration.Indefinite,
+          )
+      if (result == SnackbarResult.ActionPerformed) currentOnUndo(removalMessage.removal)
+    } else {
+      snackbars.showSnackbar(text, withDismissAction = true)
+      currentOnShown(removalMessage.removal)
+    }
+  }
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
     when (state) {
       ItineraryUiState.Loading ->
@@ -177,6 +234,10 @@ fun ItineraryScreen(
               forecast,
           )
     }
+    SnackbarHost(
+        snackbars,
+        Modifier.align(Alignment.BottomCenter).testTag(C.Tag.itinerary_removal_snackbar),
+    )
   }
 }
 

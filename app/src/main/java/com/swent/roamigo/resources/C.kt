@@ -53,6 +53,8 @@ object C {
     const val profile_name = "profile_screen_name"
     const val profile_email = "profile_screen_email"
     const val profile_friends_row = "profile_screen_friends_row"
+    const val profile_notifications_row = "profile_notifications_row"
+    const val profile_notifications_chevron = "profile_notifications_chevron"
     const val profile_action = "profile_screen_action"
     const val profile_log_out = "profile_screen_log_out"
     const val trips_screen = "trips_screen"
@@ -98,6 +100,7 @@ object C {
     const val trip_add_sheet = "trip_add_sheet"
     const val trip_members_screen = "trip_members_screen"
     const val trip_members_back = "trip_members_back"
+    const val trip_members_list = "trip_members_list"
     const val trip_members_invite = "trip_members_invite"
     const val trip_members_row_prefix = "trip_members_row_"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
@@ -138,6 +141,7 @@ object C {
     const val itinerary_retry = "itinerary_retry"
     const val itinerary_add_activity = "itinerary_add_activity"
     const val itinerary_waiting_suggestions = "itinerary_waiting_suggestions"
+    const val itinerary_removal_snackbar = "itinerary_removal_snackbar"
 
     fun itineraryDay(day: LocalDate) = "itinerary_day_" + day
 
@@ -169,6 +173,9 @@ object C {
     const val heatmap_country_prefix = "heatmap_country_"
 
     const val trip_map_map = "trip_map_map"
+    const val trip_map_compass = "trip_map_compass"
+    const val trip_map_scale_bar = "trip_map_scale_bar"
+    const val trip_map_logo = "trip_map_logo"
     const val trip_map_sharing_banner = "trip_map_sharing_banner"
     const val trip_overview_row_prefix = "trip_overview_row_"
     const val trip_map_sharing_button = "trip_map_sharing_button"

@@ -154,6 +154,8 @@
     <string name="trip_map_show_all_locations">Show all locations</string>
     <string name="trip_map_trip_load_error">Unable to load this trip. Please try again.</string>
     <string name="trip_map_sharing_off_title">Location off</string>
+    <string name="trip_map_sharing_chip_turn_on">Turn on location sharing</string>
+    <string name="trip_map_sharing_chip_pause">Pause location sharing</string>
     <string name="trip_map_sharing_on_title">Sharing location</string>
     <string name="trip_map_sharing_starting_title">Turning on sharing…</string>
     <string name="trip_map_sharing_starting_button">Turning on…</string>
@@ -261,6 +263,7 @@
     <string name="friends_retry">Retry</string>
     <string name="friends_unknown_traveler">Unknown traveler</string>
     <string name="friends_incoming_title">Incoming requests</string>
+    <string name="friends_pending_requests_indicator">Pending friend requests</string>
     <string name="friends_established_title">Your friends</string>
     <string name="friends_outgoing_title">Outgoing requests</string>
     <string name="friends_accept">Accept</string>
@@ -412,12 +415,17 @@
     </plurals>
     <!-- In-app notifications -->
     <string name="notifications_title">Notifications</string>
+    <string name="notifications_profile_description">Trip votes</string>
+    <string name="notifications_badge_number">%1$d</string>
+    <plurals name="notifications_unread_count">
+        <item quantity="one">%1$d unread notification</item>
+        <item quantity="other">%1$d unread notifications</item>
+    </plurals>
     <string name="notifications_back">Back</string>
     <string name="notifications_loading">Loading notifications…</string>
     <string name="notifications_empty">No notifications yet</string>
     <string name="notifications_load_failed">Could not load notifications</string>
     <string name="notifications_retry">Retry</string>
-    <string name="notifications_friend_request">Friend request</string>
     <string name="notifications_trip_vote">New trip vote</string>
     <string name="notifications_read">Read</string>
     <string name="notifications_unread">Unread</string>
@@ -713,6 +721,10 @@
     <string name="activity_form_delete">Delete activity</string>
     <string name="activity_form_discard_title">Discard your changes?</string>
     <string name="activity_form_discard_message">What you entered for this activity will not be saved.</string>
+    <string name="activity_form_delete_title">Delete this activity?</string>
+    <string name="activity_form_delete_message">It will be removed from the plan for every member. You can undo it for a few seconds.</string>
+    <string name="activity_form_delete_confirm">Delete</string>
+    <string name="activity_form_delete_keep">Keep</string>
     <string name="activity_form_error_name_blank">Enter a name for the activity.</string>
     <string name="activity_form_error_name_too_long">This name is too long. Shorten it.</string>
     <string name="activity_form_error_description_too_long">This description is too long. Shorten it.</string>
@@ -731,6 +743,9 @@
     <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
     <string name="activity_edit_retry">Retry</string>
     <string name="activity_edit_back">Back to the plan</string>
+    <string name="itinerary_activity_removed">Removed “%1$s”</string>
+    <string name="itinerary_undo">Undo</string>
+    <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>

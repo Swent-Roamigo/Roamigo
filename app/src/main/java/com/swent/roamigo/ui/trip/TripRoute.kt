@@ -45,6 +45,7 @@ import com.swent.roamigo.ui.photos.PhotosRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
+import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
 import com.swent.roamigo.ui.trip.itinerary.TripLoadError
 import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
@@ -82,6 +83,7 @@ internal fun TripRoute(
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
     onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+    activityRemovals: ActivityRemovalViewModel? = null,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
@@ -205,6 +207,7 @@ internal fun TripRoute(
                 tripEndDate = header?.endDate,
                 onAddActivity = if (readOnly) null else openActivityForm,
                 onOpenActivity = editActivity,
+                activityRemovals = activityRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {

@@ -3,7 +3,9 @@ package com.swent.roamigo.ui.trip.itinerary
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -70,6 +72,9 @@ class ItineraryScreenTest {
       onAddActivity: ((LocalDate?) -> Unit)? = {},
       onOpenVotes: () -> Unit = {},
       onOpenActivity: ((String) -> Unit)? = null,
+      removalMessage: RemovalMessage? = null,
+      onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
+      onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
   ) {
     composeRule.setContent {
       RoamigoTheme {
@@ -80,9 +85,69 @@ class ItineraryScreenTest {
             onAddActivity,
             onOpenVotes,
             onOpenActivity = onOpenActivity,
+            removalMessage = removalMessage,
+            onUndoRemoval = onUndoRemoval,
+            onRemovalMessageShown = onRemovalMessageShown,
         )
       }
     }
+  }
+
+  @Test
+  fun aRemovedActivityIsNamedAndCanBeUndone() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    val undone = mutableListOf<PendingActivityRemoval>()
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Undoable(removal),
+        onUndoRemoval = { undone += it },
+    )
+
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(removal), undone) }
+  }
+
+  @Test
+  fun theUndoSnackbarLeavesOnceTheRemovalIsStored() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    var message by mutableStateOf<RemovalMessage?>(RemovalMessage.Undoable(removal))
+    var undone = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryScreen(
+            ready(),
+            onSelectDay = {},
+            onRetry = {},
+            onAddActivity = {},
+            onOpenVotes = {},
+            removalMessage = message,
+            onUndoRemoval = { undone++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+
+    message = null
+
+    composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(0, undone) }
+  }
+
+  @Test
+  fun aFailedRemovalIsToldOnce() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    val shown = mutableListOf<PendingActivityRemoval>()
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Failed(removal),
+        onRemovalMessageShown = { shown += it },
+    )
+
+    // Neutral, since the removal can also fail for reasons a better connection won't fix.
+    composeRule.onNodeWithText("Couldn't remove “Lunch”. Try again later.").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(removal), shown) }
   }
 
   @Test

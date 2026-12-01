@@ -4,13 +4,20 @@ package com.swent.roamigo.ui.profile
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.observeForAccount
+import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.users.User
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 
 /**
  * Everything the profile screen shows; [email] and [friendCount] are not part of [User]. [email] is
@@ -25,12 +32,28 @@ data class ProfileUiState(
 )
 
 /**
- * Shows the signed-in account and signs out. The friend count is a placeholder until friends have a
- * source.
+ * Exposes the profile and unread notifications for the account that opened it, and handles
+ * sign-out. The friend count is a placeholder until friends have a source.
  */
-class ProfileViewModel(private val authRepository: AuthRepository) : ViewModel() {
+class ProfileViewModel(
+    private val authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
+) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+  /** Unread count for this profile, or zero on account change or observation failure. */
+  val unreadCount: StateFlow<Int> =
+      observeUnreadCount(notificationRepository)
+          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), 0)
+
+  private fun observeUnreadCount(repository: NotificationRepository): Flow<Int> {
+    val profileOwner = _uiState.value.user.uid
+    if (profileOwner.isEmpty()) return flowOf(0)
+    return authRepository.observeForAccount(defaultValue = 0, requiredUserId = profileOwner) {
+      repository.observeUnreadCount()
+    }
+  }
 
   /** Ends the current session; navigation reacts only after successful sign-out. */
   fun signOut() {

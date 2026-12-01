@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.map
 
 import android.Manifest
+import android.content.Context
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -11,10 +12,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
+import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
@@ -28,6 +32,7 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -106,6 +111,29 @@ class TripMapRouteTest {
     composeRule.runOnIdle { readOnly.value = false }
     assertNoPermissionSheet()
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
+  }
+
+  @Test
+  fun tappingTheSharingChipTurnsSharingOnThroughThePermissionFlowAndPausesIt() {
+    setScreen()
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_share_location_sheet).assertIsDisplayed()
+    assertTrue(registry.launchedInputs.isEmpty())
+    composeRule.onNodeWithTag(C.Tag.trip_map_share_location_continue).performClick()
+    answerPermissionRequest(granted = true)
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), locations.startSharingCalls) }
+
+    val sharingOnTitle =
+        ApplicationProvider.getApplicationContext<Context>()
+            .getString(R.string.trip_map_sharing_on_title)
+    composeRule.waitUntil {
+      composeRule.onAllNodesWithText(sharingOnTitle).fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), locations.stopSharingCalls) }
   }
 
   private fun assertPermissionFlowClearedAcrossReadOnlyTransition() {

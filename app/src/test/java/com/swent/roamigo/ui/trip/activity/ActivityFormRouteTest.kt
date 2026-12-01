@@ -75,6 +75,7 @@ class ActivityFormRouteTest {
       viewModelFactory: ViewModelProvider.Factory? = null,
       repository: ActivityRepository = activities,
       lifecycleOwner: LifecycleOwner? = null,
+      onDelete: (() -> Unit)? = null,
   ) {
     compose.setContent {
       CompositionLocalProvider(
@@ -90,6 +91,7 @@ class ActivityFormRouteTest {
               onActivitySaved = { saved += it },
               modifier = modifier,
               viewModelFactory = viewModelFactory,
+              onDelete = onDelete,
           )
         }
       }
@@ -217,6 +219,25 @@ class ActivityFormRouteTest {
           runBlocking { stored.observeActivities(TRIP_ID).first() },
       )
     }
+  }
+
+  @Test
+  fun deletingAsksFirstAndKeepingTheActivityDoesNothing() {
+    var deletions = 0
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletions++ })
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithText("Delete this activity?").assertIsDisplayed()
+    compose.onNodeWithText("Keep").performClick()
+    compose.runOnIdle { assertEquals(0, deletions) }
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
+    compose.runOnIdle {
+      assertEquals(1, deletions)
+      assertNull(ShadowToast.getTextOfLatestToast())
+    }
+    compose.onNodeWithText("Delete this activity?").assertDoesNotExist()
   }
 
   @Test

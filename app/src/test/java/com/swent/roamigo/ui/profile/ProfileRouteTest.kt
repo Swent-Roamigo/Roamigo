@@ -9,17 +9,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -29,20 +34,29 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
+import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verifyNoInteractions
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(AndroidJUnit4::class)
 class ProfileRouteTest {
   @get:Rule val composeRule = createComposeRule()
+
+  private val emptyInbox = FakeNotificationRepository()
 
   private val auth =
       FakeAuthRepository(
@@ -51,10 +65,74 @@ class ProfileRouteTest {
       )
 
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun notificationChevronPointsTowardTheEndInBothLayoutDirections() {
+    var direction by mutableStateOf(LayoutDirection.Ltr)
+    composeRule.setContent {
+      CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        RoamigoTheme {
+          ProfileRoute(
+              authRepository = auth,
+              notificationRepository = emptyInbox,
+              onSignedOut = {},
+              onNotificationsClick = {},
+          )
+        }
+      }
+    }
+
+    assertTrue("The LTR chevron should point right", chevronTipIsOnRight())
+    composeRule.runOnIdle { direction = LayoutDirection.Rtl }
+    assertTrue("The RTL chevron should point left", !chevronTipIsOnRight())
+  }
+
+  private fun chevronTipIsOnRight(): Boolean {
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo()
+    val pixels =
+        composeRule
+            .onNodeWithTag(C.Tag.profile_notifications_chevron, useUnmergedTree = true)
+            .captureToImage()
+            .toPixelMap()
+    // Only the tip crosses the glyph's center line, with blank padding on both ends.
+    val center = pixels.height / 2
+    val background = pixels[0, center].luminance()
+    val tip = (0 until pixels.width).maxBy { x -> abs(pixels[x, center].luminance() - background) }
+    assertTrue(
+        "The chevron should be visible",
+        abs(pixels[tip, center].luminance() - background) > 0.05f,
+    )
+    return tip >= pixels.width / 2
+  }
+
+  @Test
+  fun signedOutProfileDoesNotSubscribeToTheNotificationRepository() {
+    val signedOutAuth = FakeAuthRepository(AuthenticatedUser("sam", "Sam", null, null))
+    val notifications = mock(NotificationRepository::class.java)
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            authRepository = signedOutAuth,
+            onSignedOut = {},
+            notificationRepository = notifications,
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Traveler")
+    composeRule.runOnIdle { verifyNoInteractions(notifications) }
+  }
+
+  @Test
   fun defaultNavigationActionsKeepProfileVisibleAndExplainUnfinishedDestinations() {
     var signOutEvents = 0
     composeRule.setContent {
-      RoamigoTheme { ProfileRoute(authRepository = auth, onSignedOut = { signOutEvents++ }) }
+      RoamigoTheme {
+        ProfileRoute(
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+        )
+      }
     }
 
     listOf(C.Tag.trips_navigation_trips, C.Tag.trips_navigation_friends).forEach { tag ->
@@ -80,6 +158,7 @@ class ProfileRouteTest {
       RoamigoTheme {
         ProfileRoute(
             authRepository = auth,
+            notificationRepository = emptyInbox,
             onSignedOut = {},
             modifier = Modifier.height(300.dp).testTag("compact_profile"),
             onTripsClick = { actions.add("trips") },
@@ -124,6 +203,7 @@ class ProfileRouteTest {
           RoamigoTheme {
             ProfileRoute(
                 authRepository = if (showOther) otherAuth else auth,
+                notificationRepository = emptyInbox,
                 onSignedOut = { signedOutAccounts.add(accountId) },
             )
           }
@@ -183,6 +263,7 @@ class ProfileRouteTest {
           Text("Parent updates: $parentUpdates")
           ProfileRoute(
               authRepository = repository,
+              notificationRepository = emptyInbox,
               onSignedOut = onSignedOut,
               modifier = modifier,
           )
@@ -190,11 +271,13 @@ class ProfileRouteTest {
       }
     }
 
+    composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
+    val initialAccountReads = composeRule.runOnIdle { accountReads }
     composeRule.runOnIdle { parentUpdates++ }
     composeRule.onNodeWithText("Parent updates: 1").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
     composeRule.runOnIdle {
-      assertEquals(1, accountReads)
+      assertEquals(initialAccountReads, accountReads)
       assertEquals(0, signOutRequests)
       assertEquals(0, signOutEvents)
     }
@@ -208,7 +291,7 @@ class ProfileRouteTest {
     composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
     composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled().performClick()
     composeRule.runOnIdle {
-      assertEquals(1, accountReads)
+      assertEquals(initialAccountReads, accountReads)
       assertEquals(1, signOutRequests)
       assertEquals(1, signOutEvents)
     }

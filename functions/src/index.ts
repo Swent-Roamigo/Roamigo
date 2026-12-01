@@ -68,4 +68,4 @@ export {
   declineDirectTripInvitation,
   revokeDirectTripInvitation,
 } from "./directTripInvitations.js";
-export {notifyFriendRequest, notifyTripVoteCreated} from "./notifications.js";
+export {notifyTripVoteCreated} from "./notifications.js";
