@@ -76,7 +76,7 @@ internal fun TestRoamigoApp(
   )
 }
 
-private object EmptyNotificationRepository : NotificationRepository {
+internal object EmptyNotificationRepository : NotificationRepository {
   private val inbox = MutableStateFlow(emptyList<Notification>())
 
   override fun observeNotifications(): Flow<List<Notification>> = inbox
