@@ -320,7 +320,7 @@ class VotesNavigationTest {
     repeat(2) { composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick() }
     composeRule.mainClock.autoAdvance = true
 
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
     composeRule.runOnIdle {
       assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
     }
@@ -361,7 +361,7 @@ class VotesNavigationTest {
 
     systemBackDuringTheExit()
 
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
     composeRule.runOnIdle {
       assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
     }
@@ -422,7 +422,7 @@ class VotesNavigationTest {
     // Not held back for good: each press works once the screen before it has settled.
     composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("trip_details_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
     composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
     composeRule.waitForIdle()
 
