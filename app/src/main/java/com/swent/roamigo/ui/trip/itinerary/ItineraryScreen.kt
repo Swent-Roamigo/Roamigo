@@ -137,8 +137,8 @@ fun ItineraryRoute(
       onOpenActivity = onOpenActivity,
       forecast = forecast,
       removalMessage = removalMessage,
-      onUndoRemoval = { activityRemovals?.undo(it) },
-      onRemovalMessageShown = { activityRemovals?.consumeFailure(it) },
+      onUndoRemoval = activityRemovals?.let { it::undo } ?: {},
+      onRemovalMessageShown = activityRemovals?.let { it::consumeFailure } ?: {},
   )
 }
 
