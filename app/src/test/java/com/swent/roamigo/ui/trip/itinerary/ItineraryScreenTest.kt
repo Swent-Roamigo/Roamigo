@@ -144,7 +144,8 @@ class ItineraryScreenTest {
         onRemovalMessageShown = { shown += it },
     )
 
-    composeRule.onNodeWithText("Couldn't remove “Lunch”", substring = true).assertIsDisplayed()
+    // Neutral, since the removal can also fail for reasons a better connection won't fix.
+    composeRule.onNodeWithText("Couldn't remove “Lunch”. Try again later.").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Dismiss").performClick()
     composeRule.runOnIdle { assertEquals(listOf(removal), shown) }
   }
