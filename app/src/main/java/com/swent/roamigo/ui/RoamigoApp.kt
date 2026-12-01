@@ -563,11 +563,11 @@ private fun IgnoreSystemBackWhileNavigating(navController: NavHostController) {
     }
     val onDestination = NavController.OnDestinationChangedListener { controller, _, _ ->
       watched?.lifecycle?.removeObserver(resumed)
-      val entry = controller.currentBackStackEntry
+      // The controller only reports a destination that has an entry on the back stack.
+      val entry = controller.currentBackStackEntry!!
       watched = entry
-      ignoreBack.isEnabled =
-          entry != null && entry.lifecycle.currentState != Lifecycle.State.RESUMED
-      entry?.lifecycle?.addObserver(resumed)
+      ignoreBack.isEnabled = entry.lifecycle.currentState != Lifecycle.State.RESUMED
+      entry.lifecycle.addObserver(resumed)
     }
     dispatcher.addCallback(lifecycleOwner, ignoreBack)
     navController.addOnDestinationChangedListener(onDestination)
