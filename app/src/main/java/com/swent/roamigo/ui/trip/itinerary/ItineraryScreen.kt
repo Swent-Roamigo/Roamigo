@@ -167,14 +167,12 @@ fun ItineraryScreen(
     onRemovalMessageShown: () -> Unit = {},
 ) {
   val snackbars = remember { SnackbarHostState() }
-  val removalText =
-      when (removalMessage) {
-        is RemovalMessage.Undoable ->
-            stringResource(R.string.itinerary_activity_removed, removalMessage.removal.name)
-        is RemovalMessage.Failed ->
-            stringResource(R.string.itinerary_removal_failed, removalMessage.removal.name)
-        null -> null
-      }
+  val removalText = removalMessage?.let { message ->
+    val text =
+        if (message is RemovalMessage.Undoable) R.string.itinerary_activity_removed
+        else R.string.itinerary_removal_failed
+    stringResource(text, message.removal.name)
+  }
   val undoLabel = stringResource(R.string.itinerary_undo)
   val currentOnUndo by rememberUpdatedState(onUndoRemoval)
   val currentOnShown by rememberUpdatedState(onRemovalMessageShown)

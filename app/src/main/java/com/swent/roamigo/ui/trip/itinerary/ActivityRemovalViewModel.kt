@@ -55,11 +55,14 @@ data class ActivityRemovalUiState(
 
 /** What the plan tells about a removed activity. */
 sealed interface RemovalMessage {
+  /** The removal the message is about. */
+  val removal: PendingActivityRemoval
+
   /** The removal of [removal] can still be undone. */
-  data class Undoable(val removal: PendingActivityRemoval) : RemovalMessage
+  data class Undoable(override val removal: PendingActivityRemoval) : RemovalMessage
 
   /** The removal of [removal] could not be stored, so its activity is back in the plan. */
-  data class Failed(val removal: PendingActivityRemoval) : RemovalMessage
+  data class Failed(override val removal: PendingActivityRemoval) : RemovalMessage
 }
 
 /**
