@@ -9,17 +9,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -34,14 +39,17 @@ import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(AndroidJUnit4::class)
@@ -55,6 +63,46 @@ class ProfileRouteTest {
           AuthenticatedUser("sam", "Sam", "sam@epfl.ch", null),
           initiallySignedIn = true,
       )
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun notificationChevronPointsTowardTheEndInBothLayoutDirections() {
+    var direction by mutableStateOf(LayoutDirection.Ltr)
+    composeRule.setContent {
+      CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        RoamigoTheme {
+          ProfileRoute(
+              authRepository = auth,
+              notificationRepository = emptyInbox,
+              onSignedOut = {},
+              onNotificationsClick = {},
+          )
+        }
+      }
+    }
+
+    assertTrue("The LTR chevron should point right", chevronTipIsOnRight())
+    composeRule.runOnIdle { direction = LayoutDirection.Rtl }
+    assertTrue("The RTL chevron should point left", !chevronTipIsOnRight())
+  }
+
+  private fun chevronTipIsOnRight(): Boolean {
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo()
+    val pixels =
+        composeRule
+            .onNodeWithTag(C.Tag.profile_notifications_chevron, useUnmergedTree = true)
+            .captureToImage()
+            .toPixelMap()
+    // Only the tip crosses the glyph's center line, with blank padding on both ends.
+    val center = pixels.height / 2
+    val background = pixels[0, center].luminance()
+    val tip = (0 until pixels.width).maxBy { x -> abs(pixels[x, center].luminance() - background) }
+    assertTrue(
+        "The chevron should be visible",
+        abs(pixels[tip, center].luminance() - background) > 0.05f,
+    )
+    return tip >= pixels.width / 2
+  }
 
   @Test
   fun signedOutProfileDoesNotSubscribeToTheNotificationRepository() {
