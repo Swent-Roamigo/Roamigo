@@ -34,9 +34,9 @@ import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
 import com.swent.roamigo.model.friends.FakeFriendRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
-import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
@@ -59,10 +59,9 @@ import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,21 +95,7 @@ class VotesNavigationTest {
           initiallySignedIn = true,
       )
   private lateinit var navController: NavHostController
-  private val notifications = MutableStateFlow<List<Notification>>(emptyList())
-  private val inboxRepository =
-      object : NotificationRepository {
-        override fun observeNotifications() = notifications
-
-        override fun observeUnreadCount() = notifications.map { inbox ->
-          inbox.count { !it.isRead }
-        }
-
-        override suspend fun markAsRead(notificationId: String) {
-          notifications.update { inbox ->
-            inbox.map { if (it.uid == notificationId) it.copy(isRead = true) else it }
-          }
-        }
-      }
+  private val inboxRepository = FakeNotificationRepository()
 
   private fun showApp(tripRepository: TripRepository, authRepository: AuthRepository = auth) {
     composeRule.setContent {
@@ -186,7 +171,7 @@ class VotesNavigationTest {
             newerQuestion.fetchSemanticsNode().boundsInRoot.top
     )
     composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
-    assertTrue(!notifications.value.single().isRead)
+    assertFalse(inboxRepository.entries.value.single().isRead)
 
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
@@ -298,7 +283,7 @@ class VotesNavigationTest {
       tripRepository: TripRepository,
       authRepository: AuthRepository = auth,
   ) {
-    notifications.value =
+    inboxRepository.entries.value =
         listOf(
             Notification(
                 "vote-entry",
@@ -315,7 +300,7 @@ class VotesNavigationTest {
 
   private fun openInboxEntry() {
     composeRule
-        .onNodeWithTag(C.Tag.notifications_row_prefix + notifications.value.single().uid)
+        .onNodeWithTag(C.Tag.notifications_row_prefix + inboxRepository.entries.value.single().uid)
         .performClick()
   }
 
