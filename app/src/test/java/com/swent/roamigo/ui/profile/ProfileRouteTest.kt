@@ -41,6 +41,8 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -303,6 +305,42 @@ class ProfileRouteTest {
       assertEquals(initialAccountReads, accountReads)
       assertEquals(1, signOutRequests)
       assertEquals(1, signOutEvents)
+    }
+  }
+
+  @Test
+  fun logOutStaysDisabledUntilSharingIsStoppedAndTheUserSignedOut() {
+    val removal = CompletableDeferred<Unit>()
+    locations.hasPermission = true
+    runBlocking { locations.startSharing("lisbon") }
+    locations.stopAllSharingGate = removal
+    var signOutEvents = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            locationRepository = locations,
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled()
+    composeRule.runOnIdle {
+      assertEquals("sam", auth.getCurrentUser()?.uid)
+      assertEquals(0, signOutEvents)
+    }
+
+    composeRule.runOnIdle { removal.complete(Unit) }
+    composeRule.waitUntil { signOutEvents == 1 }
+    composeRule.runOnIdle {
+      assertNull(auth.getCurrentUser())
+      assertTrue(locations.sharedTripIds.isEmpty())
+      assertEquals(1, locations.stopAllSharingCalls)
     }
   }
 }

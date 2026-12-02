@@ -68,6 +68,12 @@ class FakeLocationRepository(
   var stopAllSharingError: Exception? = null
 
   /**
+   * Awaited by [stopAllSharing] after stopping every sharing, when set, like a slow removal from
+   * the database while offline.
+   */
+  var stopAllSharingGate: CompletableDeferred<Unit>? = null
+
+  /**
    * Makes the running [observeMemberLocations] flows throw [exception], like a database listener
    * cancelled after it already emitted. Later observations are not affected.
    */
@@ -124,6 +130,7 @@ class FakeLocationRepository(
   override suspend fun stopAllSharing() {
     stopAllSharingCalls++
     sharingTripIds.value = emptySet()
+    stopAllSharingGate?.await()
     stopAllSharingError?.let { throw it }
   }
 
