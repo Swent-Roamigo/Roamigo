@@ -137,7 +137,6 @@ fun ProfileScreen(
     onNotificationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
-  val canSignOut = !state.signedOut && !state.signingOut
   val canLeave = !state.signingOut
   BackHandler(enabled = state.signingOut) {}
   Scaffold(
@@ -249,7 +248,7 @@ fun ProfileScreen(
       }
       OutlinedButton(
           onClick = { confirmingLogOut = true },
-          enabled = canSignOut,
+          enabled = !state.signedOut && !state.signingOut,
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.profile_log_out),
       ) {
         if (state.signingOut) {
@@ -277,7 +276,6 @@ fun ProfileScreen(
                 confirmingLogOut = false
                 onSignOutClick()
               },
-              enabled = canSignOut,
               modifier = Modifier.testTag(C.Tag.profile_log_out_confirm),
           ) {
             Text(
