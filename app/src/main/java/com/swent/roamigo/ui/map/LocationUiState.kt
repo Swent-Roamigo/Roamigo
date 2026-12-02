@@ -112,7 +112,8 @@ data class LocationUiState(
 
   /**
    * Label of the action that fixes the error shown by [errorMessageRes], or null if the user cannot
-   * fix it from the map. Only the device location being off has one: turning it on.
+   * fix it from the map. Only the device location being off has one: turning it on. The action
+   * itself is chosen by [LocationViewModel.onLocationErrorAction], which must match this label.
    */
   @get:StringRes
   val errorActionLabelRes: Int?

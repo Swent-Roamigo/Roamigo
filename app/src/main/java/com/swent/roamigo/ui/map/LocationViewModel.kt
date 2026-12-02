@@ -232,13 +232,24 @@ class LocationViewModel(
   }
 
   /**
-   * The user wants to turn the device location on after [LocationSharingError.LocationDisabled].
-   * The error is cleared and the screen is asked to open the location settings. Sharing does not
-   * start by itself on return: the user turns it on again once the location is on.
+   * The user tapped the action of the error shown, labelled by
+   * [LocationUiState.errorActionLabelRes]. Decided here, next to that label, so that the action
+   * always matches it. Errors without an action are left as they are.
+   *
+   * For [LocationSharingError.LocationDisabled], the error is cleared and the screen is asked to
+   * open the location settings. Sharing does not start by itself on return: the user turns it on
+   * again once the location is on.
    */
-  fun onOpenLocationSettings() {
-    _uiState.update { state -> state.copy(sharingError = null) }
-    _effects.trySend(LocationEffect.OpenLocationSettings)
+  fun onLocationErrorAction() {
+    when (_uiState.value.sharingError) {
+      LocationSharingError.LocationDisabled -> {
+        _uiState.update { state -> state.copy(sharingError = null) }
+        _effects.trySend(LocationEffect.OpenLocationSettings)
+      }
+      LocationSharingError.PermissionRequired,
+      LocationSharingError.RequestFailed,
+      null -> Unit
+    }
   }
 
   /**

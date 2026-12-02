@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.map
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -42,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 /** Exercises route permission transitions with a preview map and controlled system responses. */
 @RunWith(RobolectricTestRunner::class)
@@ -54,6 +56,8 @@ class TripMapRouteTest {
   private val permissionChecker = TestPermissionChecker()
   private val registry = RecordingActivityResultRegistry()
   private val startedIntents = mutableListOf<Intent>()
+  // Records the started activities by default; a test can make it fail like a missing screen.
+  private var startActivity: (Intent) -> Unit = { startedIntents += it }
   private val context = ApplicationProvider.getApplicationContext<Context>()
   private val registryOwner =
       object : ActivityResultRegistryOwner {
@@ -116,20 +120,14 @@ class TripMapRouteTest {
     composeRule.runOnIdle { readOnly.value = false }
     assertNoPermissionSheet()
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
+    composeRule.runOnIdle { assertTrue(startedIntents.isEmpty()) }
   }
 
   @Test
   fun turnOnLocationActionOpensTheLocationSettings() {
-    permissionChecker.granted = true
-    locations.hasPermission = true
-    locations.startSharingError = LocationDisabledException()
     setScreen()
 
-    requestPermissionThroughRationale()
-    composeRule
-        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
-        .assertIsDisplayed()
-    composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
+    tapTurnOnLocation()
 
     composeRule.runOnIdle {
       assertEquals(
@@ -140,6 +138,54 @@ class TripMapRouteTest {
     composeRule
         .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
         .assertDoesNotExist()
+  }
+
+  @Test
+  fun missingLocationSettingsScreenShowsAToastInsteadOfCrashing() {
+    startActivity = { throw ActivityNotFoundException() }
+    setScreen()
+
+    tapTurnOnLocation()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          context.getString(R.string.trip_map_location_settings_unavailable),
+          ShadowToast.getTextOfLatestToast(),
+      )
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+  }
+
+  @Test
+  fun missingAppSettingsScreenShowsAToastInsteadOfCrashing() {
+    startActivity = { throw ActivityNotFoundException() }
+    setScreen()
+    requestPermissionThroughRationale()
+    answerPermissionRequest(granted = false, shouldShowRationale = false)
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_location_blocked_open_settings).performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          context.getString(R.string.trip_map_app_settings_unavailable),
+          ShadowToast.getTextOfLatestToast(),
+      )
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+  }
+
+  // Starts sharing with device location off, then taps the action of the error it shows.
+  private fun tapTurnOnLocation() {
+    composeRule.runOnIdle {
+      permissionChecker.granted = true
+      locations.hasPermission = true
+      locations.startSharingError = LocationDisabledException()
+    }
+    requestPermissionThroughRationale()
+    composeRule
+        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
   }
 
   private fun assertPermissionFlowClearedAcrossReadOnlyTransition() {
@@ -207,7 +253,7 @@ class TripMapRouteTest {
               tripMapViewModelFactory = tripMapFactory,
               locationViewModelFactory = locationFactory,
               permissionChecker = permissionChecker,
-              startActivity = { startedIntents += it },
+              startActivity = { startActivity(it) },
               readOnly = readOnly.value,
           )
         }

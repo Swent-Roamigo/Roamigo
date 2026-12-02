@@ -1,9 +1,12 @@
 // Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.map
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -112,7 +115,8 @@ import com.swent.roamigo.ui.theme.WarningSurface
  * @param modifier modifier applied to the screen.
  * @param permissionChecker tells whether the location permission is granted, and whether the system
  *   would ask for it again after a refusal.
- * @param startActivity starts the activity of an intent, such as the app's settings.
+ * @param startActivity starts the activity of an intent, such as the app's settings. A toast tells
+ *   the user when the device has no screen for it.
  * @param readOnly whether location sharing controls and permission requests are disabled.
  * @param currentUserId the signed-in user, for the photo viewer's fallback photographer name.
  * @param uriNavigator opens directions to an activity in another app. A toast tells the user when
@@ -162,14 +166,22 @@ fun TripMapRoute(
       when (effect) {
         LocationEffect.RequestPermission -> permissionLauncher.launch(LOCATION_PERMISSIONS)
         LocationEffect.OpenSettings ->
-            startActivity(
+            startSettingsOrTellUser(
+                context,
+                startActivity,
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", context.packageName, null),
-                )
+                ),
+                R.string.trip_map_app_settings_unavailable,
             )
         LocationEffect.OpenLocationSettings ->
-            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            startSettingsOrTellUser(
+                context,
+                startActivity,
+                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+                R.string.trip_map_location_settings_unavailable,
+            )
       }
     }
   }
@@ -187,7 +199,7 @@ fun TripMapRoute(
       myLocation = locationUiState.shownMyLocation,
       locationErrorMessage = locationUiState.errorMessageRes,
       locationErrorActionLabel = locationUiState.errorActionLabelRes,
-      onLocationErrorAction = { locationViewModel?.onOpenLocationSettings() },
+      onLocationErrorAction = { locationViewModel?.onLocationErrorAction() },
       isOffline = locationUiState.isOffline,
       onRetry = tripMapViewModel::retryTrip,
       onRetryActivities = tripMapViewModel::retryActivities,
@@ -210,6 +222,24 @@ fun TripMapRoute(
         onOpenSettings = { locationViewModel?.onOpenSettings() },
         onDismiss = { locationViewModel?.onPermissionSheetDismissed() },
     )
+  }
+}
+
+/**
+ * Opens a settings screen through [startActivity], or shows [unavailableMessage] in a toast when
+ * the device has no screen for [intent], e.g. on a restricted profile or a device without the
+ * standard settings app. Without this, the failure would crash the map from its effect collector.
+ */
+private fun startSettingsOrTellUser(
+    context: Context,
+    startActivity: (Intent) -> Unit,
+    intent: Intent,
+    @StringRes unavailableMessage: Int,
+) {
+  try {
+    startActivity(intent)
+  } catch (_: ActivityNotFoundException) {
+    Toast.makeText(context, unavailableMessage, Toast.LENGTH_LONG).show()
   }
 }
 

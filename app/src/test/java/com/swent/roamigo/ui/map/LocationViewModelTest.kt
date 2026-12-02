@@ -641,19 +641,46 @@ class LocationViewModelTest {
   }
 
   @Test
-  fun openLocationSettings_clearsErrorAndEmitsEffect() = runLocationTest {
+  fun errorAction_whenLocationIsDisabled_clearsErrorAndOpensLocationSettings() = runLocationTest {
     repository.startSharingError = LocationDisabledException()
     val viewModel = createViewModel(hasPermission = true)
     val effects = collectEffects(viewModel)
     viewModel.startSharing()
     advanceUntilIdle()
 
-    viewModel.onOpenLocationSettings()
+    viewModel.onLocationErrorAction()
     runCurrent()
 
     assertNull(viewModel.uiState.value.sharingError)
     assertNull(viewModel.uiState.value.errorMessageRes)
     assertEquals(listOf<LocationEffect>(LocationEffect.OpenLocationSettings), effects)
+  }
+
+  @Test
+  fun errorAction_forAnErrorWithoutAction_changesNothing() = runLocationTest {
+    repository.startSharingError = LocationSharingException("Could not publish the location")
+    val viewModel = createViewModel(hasPermission = true)
+    val effects = collectEffects(viewModel)
+    viewModel.startSharing()
+    advanceUntilIdle()
+
+    viewModel.onLocationErrorAction()
+    runCurrent()
+
+    assertEquals(LocationSharingError.RequestFailed, viewModel.uiState.value.sharingError)
+    assertTrue(effects.isEmpty())
+  }
+
+  @Test
+  fun errorAction_withoutError_changesNothing() = runLocationTest {
+    val viewModel = createViewModel(hasPermission = true)
+    val effects = collectEffects(viewModel)
+
+    viewModel.onLocationErrorAction()
+    runCurrent()
+
+    assertNull(viewModel.uiState.value.sharingError)
+    assertTrue(effects.isEmpty())
   }
 
   @Test
@@ -663,7 +690,7 @@ class LocationViewModelTest {
     val viewModel = createViewModel(hasPermission = true)
     viewModel.startSharing()
     advanceUntilIdle()
-    viewModel.onOpenLocationSettings()
+    viewModel.onLocationErrorAction()
 
     // The user turned the location on in the settings and came back.
     repository.startSharingError = null
