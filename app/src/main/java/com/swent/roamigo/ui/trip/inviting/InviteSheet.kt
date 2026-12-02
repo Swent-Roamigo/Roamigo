@@ -22,6 +22,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,35 +56,80 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
 
-/** Creates the invitation link of [tripId] and shows it in a bottom sheet. */
+/** Shows the public invitation link and, when provided, the direct invitation tab. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InviteRoute(
     tripId: String,
     service: TripInvitationService,
+    sessionActive: () -> Boolean = { true },
+    friendsContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-  // The sheet is shown outside the navigation graph, so its ViewModel lives as long as the
-  // Activity. Without a key that changes every time the sheet opens, reopening it would show the
-  // state of the last visit (for example "stopped") instead of a fresh link. The ID is saved so a
-  // rotation keeps the same ViewModel.
+  // Standalone callers use a fresh key for each opening. The production sheet
+  // provides its own ViewModelStoreOwner so both tab models are released on close.
   val openingId = rememberSaveable { UUID.randomUUID().toString() }
+
   val viewModel: InviteViewModel =
       viewModel(key = "invite_${tripId}_$openingId") { InviteViewModel(tripId, service) }
+
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  var showFriends by rememberSaveable { mutableStateOf(false) }
+
   ModalBottomSheet(
       onDismissRequest = onDismiss,
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
       containerColor = MaterialTheme.colorScheme.background,
   ) {
-    InviteSheetContent(
-        state = state,
-        onShare = { ready -> shareInvitation(context, ready) },
-        onCopyCode = { ready -> copyCode(context, ready.token) },
-        onStopSharing = viewModel::stopSharing,
-        onCreateLink = viewModel::load,
-    )
+    Column(Modifier.fillMaxWidth()) {
+      if (friendsContent != null) {
+        Text(
+            stringResource(R.string.direct_invite_title),
+            modifier = Modifier.padding(horizontal = Spacing.screenPadding),
+            style = MaterialTheme.typography.titleLarge,
+        )
+
+        SingleChoiceSegmentedButtonRow(
+            Modifier.fillMaxWidth()
+                .padding(
+                    horizontal = Spacing.screenPadding,
+                    vertical = Spacing.small,
+                )
+        ) {
+          SegmentedButton(
+              selected = !showFriends,
+              onClick = { showFriends = false },
+              shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+              modifier = Modifier.testTag(C.Tag.invite_link_tab),
+          ) {
+            Text(stringResource(R.string.invite_share))
+          }
+
+          SegmentedButton(
+              selected = showFriends,
+              onClick = { showFriends = true },
+              shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+              modifier = Modifier.testTag(C.Tag.invite_friends_tab),
+          ) {
+            Text(stringResource(R.string.invite_title))
+          }
+        }
+      }
+
+      if (showFriends && friendsContent != null) {
+        friendsContent()
+      } else {
+        InviteSheetContent(
+            state = state,
+            onShare = { ready -> if (sessionActive()) shareInvitation(context, ready) },
+            onCopyCode = { ready -> if (sessionActive()) copyCode(context, ready.token) },
+            onStopSharing = { if (sessionActive()) viewModel.stopSharing() },
+            onCreateLink = { if (sessionActive()) viewModel.load() },
+            showTitle = friendsContent == null,
+        )
+      }
+    }
   }
 }
 
@@ -94,6 +142,7 @@ fun InviteSheetContent(
     onStopSharing: () -> Unit,
     onCreateLink: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
   var confirmingStop by rememberSaveable { mutableStateOf(false) }
   Column(
@@ -105,7 +154,12 @@ fun InviteSheetContent(
           .padding(bottom = Spacing.extraLarge),
       verticalArrangement = Arrangement.spacedBy(Spacing.medium),
   ) {
-    Text(stringResource(R.string.invite_title), style = MaterialTheme.typography.titleLarge)
+    if (showTitle) {
+      Text(
+          stringResource(R.string.invite_title),
+          style = MaterialTheme.typography.titleLarge,
+      )
+    }
     when (state) {
       InviteUiState.Loading ->
           Box(Modifier.fillMaxWidth().padding(Spacing.large), contentAlignment = Alignment.Center) {

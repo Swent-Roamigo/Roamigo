@@ -456,7 +456,7 @@
     <string name="trip_ready_dates">%1$s · %2$s – %3$s</string>
     <string name="trip_ready_summary">%1$s · %2$s</string>
     <string name="trip_ready_invite">Invite your friends</string>
-    <string name="trip_ready_invite_detail">Share a link so they can join this trip</string>
+    <string name="trip_ready_invite_detail">Invite friends directly or share a link so they can join this trip</string>
     <string name="invite_title">Invite friends</string>
     <string name="invite_description">Anyone with this link can join the trip until it expires.</string>
     <string name="invite_description_until">Anyone with this link can join the trip until %1$s.</string>
@@ -476,6 +476,24 @@
     <string name="invite_not_allowed">Only the organiser can invite people to this trip.</string>
     <string name="invite_retry">Retry</string>
     <string name="invite_cancel">Cancel</string>
+
+    <string name="direct_invite_title">Invite people</string>
+    <string name="direct_invite_friends_description">Invite your Roamigo friends to this trip.</string>
+    <string name="direct_invite_no_friends">You have no friends to invite yet.</string>
+    <string name="direct_invite_pending">Invitation pending</string>
+    <string name="direct_invite_member">Already a member</string>
+    <string name="direct_invite_revoke">Revoke</string>
+    <string name="direct_invite_loading">Loading invitations</string>
+    <string name="direct_invite_working">Updating invitation…</string>
+    <string name="direct_invite_refresh">Refresh</string>
+    <string name="direct_invite_load_failed">Unable to refresh invitations. Check your connection and try again.</string>
+    <string name="direct_invite_action_failed">Could not confirm the invitation update. Check your connection and refresh before trying again.</string>
+    <string name="direct_invite_not_allowed">You cannot perform this invitation action with your current account.</string>
+    <string name="direct_invite_invalid">This invitation is no longer available.</string>
+    <string name="direct_invite_conflict">The trip membership has changed.</string>
+    <string name="direct_invite_full">This trip is full. Invitations may be unavailable until a place opens.</string>
+    <string name="direct_invite_send_to">Invite %1$s</string>
+    <string name="direct_invite_revoke_for">Revoke invitation for %1$s</string>
 
     <string name="join_loading">Checking the invitation…</string>
     <string name="join_invited_by">%1$s invited you to join</string>

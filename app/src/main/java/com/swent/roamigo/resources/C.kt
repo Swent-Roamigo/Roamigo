@@ -163,6 +163,18 @@ object C {
     const val join_code_submit = "join_code_submit"
     const val join_loading = "join_loading"
     const val join_message = "join_message"
+
+    const val invite_link_tab = "invite_link_tab"
+    const val invite_friends_tab = "invite_friends_tab"
+    const val invite_friends_list = "invite_friends_list"
+    const val invite_friend_row_prefix = "invite_friend_row_"
+    const val invite_friend_send_prefix = "invite_friend_send_"
+    const val invite_friend_revoke_prefix = "invite_friend_revoke_"
+
+    const val direct_invite_loading = "direct_invite_loading"
+    const val direct_invite_error = "direct_invite_error"
+    const val direct_invite_action_error = "direct_invite_action_error"
+    const val direct_invite_refresh = "direct_invite_refresh"
     const val trip_history_retry = "trip_history_retry"
     const val heatmap_screen = "heatmap_screen"
     const val heatmap_back = "heatmap_back"

@@ -78,7 +78,7 @@ import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
-import com.swent.roamigo.ui.trip.inviting.InviteRoute
+import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -529,6 +529,7 @@ private fun RoamigoNavigation(
           onInviteClick = { inviteTripId = id },
           onShareLocationClick = { openTrip(openMap = true) },
           onOpenItineraryClick = { openTrip(openMap = false) },
+          currentUserId = authRepository.getCurrentUser()?.uid.orEmpty(),
       )
     }
 
@@ -623,7 +624,15 @@ private fun RoamigoNavigation(
     }
   }
   inviteTripId?.let { tripId ->
-    InviteRoute(tripId, invitationService, onDismiss = { inviteTripId = null })
+    DirectInvitationSheetRoute(
+        tripId = tripId,
+        service = invitationService,
+        friendRepository = friendRepository,
+        tripRepository = tripRepository,
+        userRepository = userRepository,
+        authRepository = authRepository,
+        onDismiss = { inviteTripId = null },
+    )
   }
   if (joinCodeOpen) {
     JoinWithCodeDialog(
