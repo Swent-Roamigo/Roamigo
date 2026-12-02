@@ -114,7 +114,7 @@ fun ActivityFormRoute(
         placePhotos = placePhotos,
         popularPlaces = popularPlaces,
         city = placeSearchArea?.city,
-        countryCode = placeSearchArea?.countryCodes?.singleOrNull(),
+        countryCode = placeSearchArea?.cityCountryCode,
     )
     return
   }

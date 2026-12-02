@@ -649,7 +649,6 @@
     <string name="place_picker_map_retry">Retry map</string>
     <string name="place_picker_popular">Popular places</string>
     <string name="place_picker_popular_in">Popular in %1$s</string>
-    <string name="place_picker_photo">Photo of %1$s</string>
     <string name="place_picker_photo_credit">Photos: Wikipedia and Wikimedia Commons</string>
     <string name="place_picker_title">Choose a place</string>
     <string name="place_picker_cancel">Cancel place selection</string>

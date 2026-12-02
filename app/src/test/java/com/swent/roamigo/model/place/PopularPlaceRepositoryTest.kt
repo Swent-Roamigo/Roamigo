@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PopularPlaceRepositoryTest {
   private val requests = mutableListOf<Request>()
+  private var now = 0L
 
   private fun repository(respond: (Request) -> Pair<Int, String>): WikipediaPopularPlaceRepository {
     val client =
@@ -34,7 +35,7 @@ class PopularPlaceRepositoryTest {
                   .build()
             }
             .build()
-    return WikipediaPopularPlaceRepository(client)
+    return WikipediaPopularPlaceRepository(client) { now }
   }
 
   private fun page(
@@ -153,6 +154,7 @@ class PopularPlaceRepositoryTest {
     assertTrue(repository.popularPlaces("Paris", null).isEmpty())
     answer = { 500 to "{}" }
     assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+    now = 61_000L
     answer = { 200 to "not json" }
     assertTrue(repository.popularPlaces("Paris", null).isEmpty())
     answer = { 200 to pages(page("Louvre", 10)) }
@@ -179,16 +181,17 @@ class PopularPlaceRepositoryTest {
   }
 
   @Test
-  fun aCategoryThatNeverStopsContinuingIsReadForAFewBatchesOnly() = runTest {
+  fun aCategoryThatNeverStopsContinuingIsReadForTenBatchesOnly() = runTest {
     val endless = """{"continue":{"picontinue":"5"},"query":{"pages":{}}}"""
     val repository = repository { 200 to endless }
 
     assertTrue(repository.popularPlaces("Paris", null).isEmpty())
 
-    assertEquals(4, requests.size)
+    assertEquals(10, requests.size)
   }
 
   private val newYork = PlaceProximity(40.7128, -74.0060)
+  private val barcelona = PlaceProximity(41.39, 2.17)
 
   private fun isNearbySearch(request: Request) = request.url.queryParameter("generator") == "search"
 
@@ -228,7 +231,7 @@ class PopularPlaceRepositoryTest {
           } else pages(page("Park Güell", 1), page("Casa Milà", 2))
     }
 
-    val places = repository.popularPlaces("Barcelona", "ES", newYork).map { it.place.name }
+    val places = repository.popularPlaces("Barcelona", "ES", barcelona).map { it.place.name }
 
     assertEquals(MAX_POPULAR_PLACES, places.size)
     // Casa Milà has fewer views than the nearby places but comes from the category, so it leads.
@@ -238,7 +241,7 @@ class PopularPlaceRepositoryTest {
   @Test
   fun aFullCategoryOrAnUnknownPositionDoesNotSearchAround() = runTest {
     val full = repository { 200 to pages(*Array(10) { page("Place $it", 10 - it) }) }
-    full.popularPlaces("Paris", null, newYork)
+    full.popularPlaces("Paris", null, barcelona)
     assertTrue(requests.none(::isNearbySearch))
 
     requests.clear()
@@ -254,5 +257,120 @@ class PopularPlaceRepositoryTest {
     repository.popularPlaces("Paris", null, PlaceProximity(33.66, -95.55))
 
     assertEquals(4, requests.size)
+  }
+
+  @Test
+  fun aCategoryOfAnotherCityWithTheSameNameIsNotTakenAndTheLandmarksAroundTheCityAre() = runTest {
+    val parisTexas = PlaceProximity(33.66, -95.55)
+    val repository = repository { request ->
+      200 to
+          if (isNearbySearch(request)) pages(page("Love Civic Center", 5, latitude = 33.66))
+          // The category is the one of Paris, France.
+          else
+              pages(
+                  page("Eiffel Tower", 900, latitude = 48.86),
+                  page("Louvre", 800, latitude = 48.86),
+              )
+    }
+
+    val places = repository.popularPlaces("Paris", "US", parisTexas)
+
+    assertEquals(listOf("Love Civic Center"), places.map { it.place.name })
+  }
+
+  @Test
+  fun theCategoryPlacesAreKeptWhenTheSearchAroundFailsButTheListIsNotRemembered() = runTest {
+    var broken = true
+    val repository = repository { request ->
+      if (isNearbySearch(request) && broken) throw IOException("offline")
+      200 to
+          if (isNearbySearch(request)) pages(page("Nearby", 1, latitude = 41.4))
+          else pages(page("Casa Milà", 2, latitude = 41.4))
+    }
+
+    val first = repository.popularPlaces("Barcelona", "ES", barcelona).map { it.place.name }
+    broken = false
+    val second = repository.popularPlaces("Barcelona", "ES", barcelona).map { it.place.name }
+
+    assertEquals(listOf("Casa Milà"), first)
+    // The incomplete list was not remembered, so the next opening completes it.
+    assertEquals(listOf("Casa Milà", "Nearby"), second)
+  }
+
+  @Test
+  fun aRefusalPausesTheLookupsForAsLongAsWikipediaAsksAndAnUnreadableDelayGivesTheDefault() =
+      runTest {
+        var retryAfter: String? = "30"
+        val client =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                  requests += chain.request()
+                  Response.Builder()
+                      .request(chain.request())
+                      .protocol(Protocol.HTTP_1_1)
+                      .code(429)
+                      .message("slow down")
+                      .apply { retryAfter?.let { header("Retry-After", it) } }
+                      .body("".toResponseBody("application/json".toMediaType()))
+                      .build()
+                }
+                .build()
+        val repository = WikipediaPopularPlaceRepository(client) { now }
+
+        assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+        now = 29_000L
+        assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+        assertEquals(1, requests.size)
+        now = 31_000L
+        assertTrue(repository.popularPlaces("Paris", null).isEmpty())
+        assertEquals(2, requests.size)
+
+        retryAfter = "Wed, 21 Oct 2026 07:28:00 GMT"
+        now = 100_000L
+        repository.popularPlaces("Paris", null)
+        now = 159_000L
+        repository.popularPlaces("Paris", null)
+        assertEquals(3, requests.size)
+        now = 161_000L
+        repository.popularPlaces("Paris", null)
+        assertEquals(4, requests.size)
+      }
+
+  @Test
+  fun aHugeDelayIsCutToFiveMinutesAndDoesNotWrapAround() {
+    assertEquals(300_000L, pauseMillisOf("9223372036854775807"))
+    assertEquals(300_000L, pauseMillisOf("86400"))
+    assertEquals(1_000L, pauseMillisOf("0"))
+    assertEquals(1_000L, pauseMillisOf("-5"))
+    assertEquals(DEFAULT_PAUSE_MILLIS, pauseMillisOf(null))
+    assertEquals(DEFAULT_PAUSE_MILLIS, pauseMillisOf("soon"))
+  }
+
+  @Test
+  fun theSamePlaceOfAnotherCountryCodeIsAskedAgainSoItKeepsItsOwnCountry() = runTest {
+    val repository = repository { 200 to pages(page("Louvre", 10)) }
+
+    val french = repository.popularPlaces("Paris", "FR", barcelona).single()
+    val american = repository.popularPlaces("Paris", "US", barcelona).single()
+
+    assertEquals("FR", french.place.countryCode)
+    assertEquals("US", american.place.countryCode)
+  }
+
+  @Test
+  fun aLongCategoryIsReadToItsEndSoALateLetterCanStillBeTheMostVisited() = runTest {
+    val repository = repository { request ->
+      val batch = request.url.queryParameter("picontinue")?.toInt() ?: 0
+      val next = if (batch < 8) """"continue":{"picontinue":"${batch + 1}"},""" else ""
+      200 to
+          "{" +
+              next +
+              """"query":{"pages":{${page(if (batch == 8) "Westminster Abbey" else "Batch $batch", if (batch == 8) 999 else 1)}}}}"""
+    }
+
+    val places = repository.popularPlaces("London", null).map { it.place.name }
+
+    assertEquals("Westminster Abbey", places.first())
+    assertEquals(9, requests.size)
   }
 }

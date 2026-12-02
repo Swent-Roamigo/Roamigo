@@ -52,9 +52,9 @@ interface PlacePhotoRepository {
  * used when [titleMatches] the place or the activity name, so that a long street does not get the
  * photo of a neighbouring square.
  *
- * Lookups run one at a time and are remembered, a miss included, until the process ends. After
- * Wikipedia throttles or fails with a server error, nothing is asked for as long as it says (ten
- * seconds when it does not, a minute at most). Lookups that were refused are not remembered.
+ * Lookups run one at a time and the latest are remembered, a miss included. After Wikipedia
+ * throttles or fails with a server error, nothing is asked for as long as it says (a minute when it
+ * does not, five at most). Lookups that were refused are not remembered.
  */
 class WikipediaPlacePhotoRepository(
     private val client: OkHttpClient = defaultClient,
@@ -144,7 +144,7 @@ class WikipediaPlacePhotoRepository(
     if (now() < blockedUntil) return@withLock null
     try {
       withContext(Dispatchers.IO) { lookUp(url) }.also { answers[key] = it }
-    } catch (throttled: Throttled) {
+    } catch (throttled: WikipediaThrottled) {
       blockedUntil = now() + throttled.pauseMillis
       null
     } catch (_: IOException) {
@@ -159,7 +159,7 @@ class WikipediaPlacePhotoRepository(
     val body =
         client.newCall(request).await().use { response ->
           if (response.code == 429 || response.code >= 500) {
-            throw Throttled(pauseOf(response.header("Retry-After")))
+            throw WikipediaThrottled(pauseMillisOf(response.header("Retry-After")))
           }
           if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
           response.body?.string() ?: throw IOException("Empty answer")
@@ -223,20 +223,8 @@ class WikipediaPlacePhotoRepository(
           .toString()
 
   /** Wikipedia refused for now: too many requests, or a server error. */
-  private class Throttled(val pauseMillis: Long) : IOException()
-
-  /**
-   * The wait Wikipedia asked for in seconds, kept within [MAX_PAUSE_MILLIS]; a default if
-   * unreadable.
-   */
-  private fun pauseOf(retryAfter: String?): Long =
-      retryAfter?.trim()?.toLongOrNull()?.let { (it * 1000).coerceIn(1_000L, MAX_PAUSE_MILLIS) }
-          ?: PAUSE_MILLIS
-
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
-    const val PAUSE_MILLIS = 10_000L
-    const val MAX_PAUSE_MILLIS = 60_000L
     const val MAX_ANSWERS = 50
     val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
     val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")

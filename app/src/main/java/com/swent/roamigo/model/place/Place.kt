@@ -40,12 +40,14 @@ data class PlaceProximity(val latitude: Double, val longitude: Double)
 /**
  * Where a place search for a trip should look: results near [proximity] rank first, and only places
  * in [countryCodes] are returned, when it is not empty. [city] is the city of [proximity], when it
- * is known.
+ * is known, and [cityCountryCode] is its country, which [countryCodes] only holds as one of several
+ * on a trip through many countries.
  */
 data class PlaceSearchArea(
     val proximity: PlaceProximity,
     val countryCodes: Set<String> = emptySet(),
     val city: String? = null,
+    val cityCountryCode: String? = null,
 )
 
 /**
@@ -63,5 +65,6 @@ fun placeSearchAreaOf(destinations: List<TripLocation>): PlaceSearchArea? {
       countryCodes =
           if (countries.all { it != null }) countries.filterNotNull().toSet() else emptySet(),
       city = first.name.substringBefore(',').trim().takeIf { it.isNotEmpty() },
+      cityCountryCode = first.countryCode,
   )
 }

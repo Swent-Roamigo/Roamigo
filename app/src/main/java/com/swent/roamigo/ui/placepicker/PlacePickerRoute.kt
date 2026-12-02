@@ -5,9 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,11 +85,24 @@ fun PlacePickerRoute(
             }
       }
   // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
+  // Asked for once the suggestions can be shown: while the field holds the activity's name they
+  // are hidden, and the lookup costs up to eight requests, so it waits until the field is empty.
+  var popularWanted by remember { mutableStateOf(false) }
+  if (state.query.isBlank()) popularWanted = true
   val popular by
-      produceState(emptyList<PopularPlace>(), popularPlaces, city, countryCode, proximity) {
-        value =
-            if (popularPlaces == null || city == null) emptyList()
-            else popularPlaces.popularPlaces(city, countryCode, proximity)
+      produceState(
+          emptyList<PopularPlace>(),
+          popularPlaces,
+          city,
+          countryCode,
+          proximity,
+          popularWanted,
+      ) {
+        // A new city must not keep showing the places of the previous one while it loads.
+        value = emptyList()
+        if (popularWanted && popularPlaces != null && city != null) {
+          value = popularPlaces.popularPlaces(city, countryCode, proximity)
+        }
       }
   val currentOnPlacePicked by rememberUpdatedState(onPlacePicked)
   LaunchedEffect(state.finished) { picker.consumeResult()?.let { currentOnPlacePicked(it) } }

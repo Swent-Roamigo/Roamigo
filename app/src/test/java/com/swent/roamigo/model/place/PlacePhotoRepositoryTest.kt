@@ -119,14 +119,14 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
-  fun aThrottledAnswerGivesNoPhotoAndPausesTheLookupsForTenSecondsWhenNoDelayIsGiven() = runTest {
+  fun aThrottledAnswerGivesNoPhotoAndPausesTheLookupsForAMinuteWhenNoDelayIsGiven() = runTest {
     val repository = repository { 429 to "" }
 
     assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
-    now = 9_000L
+    now = 59_000L
     assertNull(repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527))
     assertEquals(1, requests.size)
-    now = 11_000L
+    now = 61_000L
     repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
 
     assertEquals(2, requests.size)
@@ -148,11 +148,11 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
-  fun aVeryLongDelayIsCutToAMinuteAndAnUnreadableOneIgnored() = runTest {
+  fun aVeryLongDelayIsCutToFiveMinutesAndAnUnreadableOneIgnored() = runTest {
     retryAfter = "86400"
     val long = repository { 429 to "" }
     long.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
-    now = 61_000L
+    now = 301_000L
     long.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
     assertEquals(2, requests.size)
 
@@ -160,7 +160,7 @@ class PlacePhotoRepositoryTest {
     val date = repository { 429 to "" }
     now = 0L
     date.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
-    now = 11_000L
+    now = 61_000L
     date.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
     assertEquals(4, requests.size)
   }

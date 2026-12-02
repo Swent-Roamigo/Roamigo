@@ -382,7 +382,8 @@ private fun PopularPlaces(
           )
           AsyncImage(
               model = popular.photo.imageUrl,
-              contentDescription = stringResource(R.string.place_picker_photo, popular.place.name),
+              // Decorative: the button already says the name.
+              contentDescription = null,
               contentScale = ContentScale.Crop,
               modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
           )

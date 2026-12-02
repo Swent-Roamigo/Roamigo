@@ -855,7 +855,11 @@ class PlacePickerScreenTest {
           PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
       )
 
-  private fun showPopular(popular: PopularPlaceRepository?, city: String? = "Barcelona") {
+  private fun showPopular(
+      popular: PopularPlaceRepository?,
+      city: String? = "Barcelona",
+      initialQuery: String = "",
+  ) {
     compose.setContent {
       CompositionLocalProvider(LocalInspectionMode provides true) {
         RoamigoTheme {
@@ -866,6 +870,7 @@ class PlacePickerScreenTest {
               popularPlaces = popular,
               city = city,
               countryCode = "ES",
+              initialQuery = initialQuery,
           )
         }
       }
@@ -880,7 +885,8 @@ class PlacePickerScreenTest {
 
     awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
     compose.onNodeWithText("Popular in Barcelona").assertExists()
-    compose.onNodeWithContentDescription("Photo of Sagrada Família").assertExists()
+    // The thumbnail is decorative: the button already says the name.
+    compose.onNodeWithContentDescription("Photo of Sagrada Família").assertDoesNotExist()
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
     assertEquals(listOf("Barcelona|ES"), popular.asked)
     compose.onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família")).performClick()
@@ -914,5 +920,19 @@ class PlacePickerScreenTest {
     compose.waitForIdle()
     compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
     compose.onNodeWithText("Search for a place and select a result.").assertExists()
+  }
+
+  @Test
+  fun thePlacesAreNotAskedForWhileTheActivityNameFillsTheFieldButAreOnceItIsCleared() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+
+    showPopular(popular, initialQuery = "Visit")
+    compose.waitForIdle()
+    assertTrue(popular.asked.isEmpty())
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextClearance()
+
+    awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
+    assertEquals(listOf("Barcelona|ES"), popular.asked)
   }
 }
