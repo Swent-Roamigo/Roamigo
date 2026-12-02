@@ -1,7 +1,7 @@
 <!-- AI assistance was used for implementation support. -->
 # CI performance
 
-The CI workflow (`.github/workflows/ci.yml`) runs JVM and connected-test checks in parallel. This page explains how to investigate shard retries and records historical timings from GitHub-hosted `ubuntu-latest` runners.
+The CI workflow (`.github/workflows/ci.yml`) runs JVM and connected-test checks in parallel. This page explains where CI spends its time, how to investigate shard retries, and which optimizations were adopted, omitted or reverted. It also records historical timings from GitHub-hosted `ubuntu-latest` runners and explains how to repeat the measurements.
 
 ## Where the time goes
 

@@ -35,7 +35,7 @@ def first_attempt_failures(reports):
 def summary(shard, first, retry, snapshot):
     labels = {"success": "Passed", "failure": "Failed", "cancelled": "Interrupted"}
     first_label = labels.get(first, "Not executed")
-    retry_label = labels.get(retry, "Not executed") if first == "failure" else "Not required"
+    retry_label = "Not required" if first == "success" else labels.get(retry, "Not executed")
 
     if first == "success":
         result = "Passed on the first attempt."

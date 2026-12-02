@@ -247,8 +247,7 @@ jobs:
           else
             # Setup can fail before checkout makes the reporting script available.
             printf '%s\n' "### Connected tests — Shard $SHARD" '' \
-              '| Attempt | Result |' '|---|---|' '| First attempt | Not executed |' '| Retry | Not required |' '' \
-              'Tests were not executed. Check the shard setup steps for a failure or cancellation.' >> "$GITHUB_STEP_SUMMARY"
+              "Reporting script unavailable. Check the shard's setup and checkout steps." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload connected test results and Firebase logs

@@ -60,9 +60,17 @@ test('reports both attempts failing', async (t) => {
 });
 
 test('reports setup failure when neither attempt ran', async (t) => {
-  const summary = await fixture(t).render('', '');
-  assert.match(summary, /\| First attempt \| Not executed \|\n\| Retry \| Not required \|/);
-  assert.match(summary, /Tests were not executed\. Check the shard setup steps/);
+  for (const outcome of ['', 'skipped']) {
+    const summary = await fixture(t).render(outcome, outcome);
+    assert.match(summary, /\| First attempt \| Not executed \|\n\| Retry \| Not executed \|/);
+    assert.match(summary, /Tests were not executed\. Check the shard setup steps/);
+  }
+});
+
+test('reports an interrupted first attempt followed by a skipped retry', async (t) => {
+  const summary = await fixture(t).render('cancelled', 'skipped');
+  assert.match(summary, /\| First attempt \| Interrupted \|\n\| Retry \| Not executed \|/);
+  assert.match(summary, /The first attempt was interrupted\./);
 });
 
 test('distinguishes a skipped retry from an interrupted retry', async (t) => {
