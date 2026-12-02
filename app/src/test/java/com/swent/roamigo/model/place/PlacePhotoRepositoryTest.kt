@@ -1,7 +1,7 @@
 package com.swent.roamigo.model.place
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -234,7 +234,7 @@ class PlacePhotoRepositoryTest {
     assertEquals("300", request.url.queryParameter("ggsradius"))
     assertEquals("8", request.url.queryParameter("ggslimit"))
     assertEquals("41.4036|2.1744", request.url.queryParameter("ggscoord"))
-    assertEquals(DESTINATION_USER_AGENT, request.header("User-Agent"))
+    assertEquals(ROAMIGO_USER_AGENT, request.header("User-Agent"))
   }
 
   @Test

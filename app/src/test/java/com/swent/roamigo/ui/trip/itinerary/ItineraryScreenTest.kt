@@ -4,19 +4,29 @@ package com.swent.roamigo.ui.trip.itinerary
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -68,9 +78,25 @@ class ItineraryScreenTest {
       onRetry: () -> Unit = {},
       onAddActivity: ((LocalDate?) -> Unit)? = {},
       onOpenVotes: () -> Unit = {},
+      onOpenActivity: ((String) -> Unit)? = null,
+      removalMessage: RemovalMessage? = null,
+      onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
+      onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
   ) {
     composeRule.setContent {
-      RoamigoTheme { ItineraryScreen(state, onSelectDay, onRetry, onAddActivity, onOpenVotes) }
+      RoamigoTheme {
+        ItineraryScreen(
+            state,
+            onSelectDay,
+            onRetry,
+            onAddActivity,
+            onOpenVotes,
+            onOpenActivity = onOpenActivity,
+            removalMessage = removalMessage,
+            onUndoRemoval = onUndoRemoval,
+            onRemovalMessageShown = onRemovalMessageShown,
+        )
+      }
     }
   }
 
@@ -145,6 +171,96 @@ class ItineraryScreenTest {
     composeRule.onNodeWithText("Belém Tower").assertIsDisplayed()
     composeRule.onNodeWithText("Belém").assertIsDisplayed()
     composeRule.onAllNodesWithContentDescription("Photo of", substring = true).assertCountEquals(0)
+  }
+
+  @Test
+  fun aRemovedActivityIsNamedAndCanBeUndone() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    val undone = mutableListOf<PendingActivityRemoval>()
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Undoable(removal),
+        onUndoRemoval = { undone += it },
+    )
+
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(removal), undone) }
+  }
+
+  @Test
+  fun theUndoSnackbarLeavesOnceTheRemovalIsStored() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    var message by mutableStateOf<RemovalMessage?>(RemovalMessage.Undoable(removal))
+    var undone = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryScreen(
+            ready(),
+            onSelectDay = {},
+            onRetry = {},
+            onAddActivity = {},
+            onOpenVotes = {},
+            removalMessage = message,
+            onUndoRemoval = { undone++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+
+    message = null
+
+    composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(0, undone) }
+  }
+
+  @Test
+  fun aFailedRemovalIsToldOnce() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    val shown = mutableListOf<PendingActivityRemoval>()
+    show(
+        ready(),
+        removalMessage = RemovalMessage.Failed(removal),
+        onRemovalMessageShown = { shown += it },
+    )
+
+    // Neutral, since the removal can also fail for reasons a better connection won't fix.
+    composeRule.onNodeWithText("Couldn't remove “Lunch”. Try again later.").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(removal), shown) }
+  }
+
+  @Test
+  fun tappingAnActivityOpensItForEditing() {
+    val opened = mutableListOf<String>()
+    show(ready(), onOpenActivity = { opened += it })
+
+    composeRule
+        .onNodeWithTag(C.Tag.itineraryActivity(lx.id))
+        .onChildren()
+        .filterToOne(hasClickAction())
+        .assert(
+            SemanticsMatcher("is labelled Edit activity") {
+              it.config.getOrNull(SemanticsActions.OnClick)?.label == "Edit activity"
+            }
+        )
+        .performClick()
+    composeRule.runOnIdle { assertEquals(listOf(lx.id), opened) }
+  }
+
+  @Test
+  fun activitiesCannotBeOpenedWhenThePlanCannotChange() {
+    show(ready(), onOpenActivity = null)
+
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lx.id)).assertIsDisplayed()
+    // The row itself and everything inside it, wherever a click action could be added.
+    composeRule
+        .onAllNodes(
+            hasClickAction() and
+                (hasTestTag(C.Tag.itineraryActivity(lx.id)) or
+                    hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(lx.id))))
+        )
+        .assertCountEquals(0)
   }
 
   @Test

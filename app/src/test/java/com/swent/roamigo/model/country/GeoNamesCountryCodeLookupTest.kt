@@ -2,8 +2,8 @@
 package com.swent.roamigo.model.country
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
 import com.swent.roamigo.model.destination.DestinationConfigurationException
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,7 +45,7 @@ class GeoNamesCountryCodeLookupTest {
     assertEquals("-9.1393", url.queryParameter("lng"))
     assertEquals("JSON", url.queryParameter("type"))
     assertEquals("geonames-test-user", url.queryParameter("username"))
-    assertEquals(DESTINATION_USER_AGENT, requireNotNull(request).header("User-Agent"))
+    assertEquals(ROAMIGO_USER_AGENT, requireNotNull(request).header("User-Agent"))
   }
 
   @Test

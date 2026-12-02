@@ -4,7 +4,7 @@ import com.swent.roamigo.model.MAX_LATITUDE
 import com.swent.roamigo.model.MAX_LONGITUDE
 import com.swent.roamigo.model.MIN_LATITUDE
 import com.swent.roamigo.model.MIN_LONGITUDE
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import com.swent.roamigo.model.network.await
 import java.io.IOException
 import java.util.Locale
@@ -196,7 +196,7 @@ class WikipediaPopularPlaceRepository(
   }
 
   private suspend fun fetch(url: HttpUrl): String {
-    val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
+    val request = Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build()
     return client.newCall(request).await().use { response ->
       if (response.code == 429 || response.code >= 500) {
         throw WikipediaThrottled(pauseMillisOf(response.header("Retry-After")))

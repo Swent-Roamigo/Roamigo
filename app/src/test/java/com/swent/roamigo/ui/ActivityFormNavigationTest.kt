@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,9 +15,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
@@ -28,6 +31,7 @@ import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
@@ -40,18 +44,23 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.pickNoon
 import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.waitForTag
+import java.time.Duration
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLooper
 
 /** Opening the activity form from a trip, through the app's real navigation graph. */
 @RunWith(AndroidJUnit4::class)
@@ -277,4 +286,108 @@ class ActivityFormNavigationTest {
     composeRule.onNodeWithTag(AuthenticationScreenTestTags.heading).assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(Route.AUTHENTICATION, currentRoute()) }
   }
+
+  @Test
+  fun tappingAnActivityOfThePlanEditsItAndShowsTheTripAgain() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.runOnIdle { assertEquals(Route.EDIT_ACTIVITY, currentRoute()) }
+    composeRule.onNodeWithTag(ActivityFormTestTags.NAME).assertTextContains("Lunch")
+
+    composeRule.onNodeWithTag(ActivityFormTestTags.NAME).performTextReplacement("Brunch")
+    composeRule.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, currentRoute())
+      val stored = runBlocking { activities.observeActivities(tripId).first() }
+      assertEquals(listOf(lunch.copy(name = "Brunch")), stored)
+    }
+  }
+
+  @Test
+  fun tappingAnActivityTwiceOpensOneFormThatClosesBackToTheTrip() {
+    val lunch = addLunchToday()
+    openTrip()
+    val tripEntry = composeRule.runOnIdle { navController.currentBackStackEntry }
+    // Hold the transition so the second tap reaches the plan that is already being left.
+    composeRule.mainClock.autoAdvance = false
+    repeat(2) { composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick() }
+    composeRule.mainClock.autoAdvance = true
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.runOnIdle {
+      val forms =
+          navController.currentBackStack.value.count { it.destination.route == Route.EDIT_ACTIVITY }
+      assertEquals(1, forms)
+    }
+
+    composeRule.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle { assertSame(tripEntry, navController.currentBackStackEntry) }
+  }
+
+  @Test
+  fun editingAnActivityThatNoLongerExistsSaysSoAndGoesBack() {
+    openTrip()
+    composeRule.runOnIdle {
+      navController.navigate(
+          Route.editActivity(
+              tripId,
+              "removed",
+              ActivityFormTrip(tripName, LocalDate.now(), LocalDate.now()),
+          )
+      )
+    }
+    composeRule.waitForTag(ActivityFormTestTags.EDIT_LOAD_SCREEN)
+    composeRule.onNodeWithText("no longer in the plan", substring = true).assertIsDisplayed()
+
+    composeRule.onNodeWithTag(ActivityFormTestTags.EDIT_LOAD_CLOSE).performClick()
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.runOnIdle { assertEquals(Route.TRIP_DETAILS, currentRoute()) }
+  }
+
+  @Test
+  fun deletingAnActivityHidesItFromThePlanUntilUndo() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
+
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertDoesNotExist()
+    // Nothing is removed for good while Undo is offered.
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.waitForTag(C.Tag.itineraryActivity(lunch.uid))
+    composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    // Run past the Undo window, so a timer that Undo failed to cancel would remove it now.
+    ShadowLooper.idleMainLooper(UNDO_WINDOW_ELAPSED.toMillis(), TimeUnit.MILLISECONDS)
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+  }
+
+  private companion object {
+    // Longer than any accessibility-adjusted Undo window.
+    val UNDO_WINDOW_ELAPSED: Duration = Duration.ofMinutes(1)
+  }
+
+  private fun addLunchToday() = runBlocking {
+    val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()
+    activities.createActivity(
+        tripId,
+        "lunch",
+        ActivityDraft("Lunch", null, candidateLocation, noon, null),
+    )
+  }
+
+  private val candidateLocation = TripLocation(38.7, -9.1, "Time Out Market")
 }

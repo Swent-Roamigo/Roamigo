@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,6 +18,8 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivityChangeException
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
@@ -24,7 +27,9 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,11 +146,47 @@ class ItineraryRouteTest {
     composeRule.runOnIdle { assertEquals(listOf("Time Out Market|Dinner|38.7|-9.1"), asked) }
   }
 
+  @Test
+  fun aFailedRemovalShowsTheActivityAgainAndIsToldOnce() {
+    val start = LocalDate.of(2030, 7, 10)
+    val plan = FakeActivityRepository()
+    val lunch = runBlocking {
+      plan.createActivity(
+          "trip-id",
+          "lunch",
+          ActivityDraft(
+              "Lunch",
+              null,
+              TripLocation(38.7, -9.1, "Market"),
+              start.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant(),
+              null,
+          ),
+      )
+    }
+    val removals =
+        ActivityRemovalViewModel(
+            FakeActivityRepository(failure = ActivityChangeException.Network())
+        )
+    showRoute(plan, activityRemovals = removals)
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      removals.remove(PendingActivityRemoval("trip-id", lunch.uid, lunch.name), 0)
+    }
+
+    composeRule.onNodeWithText("Couldn't remove “Lunch”", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.onNodeWithText("Couldn't remove “Lunch”", substring = true).assertDoesNotExist()
+    composeRule.runOnIdle { assertNull(removals.uiState.value.failedRemoval) }
+  }
+
   private fun showRoute(
       activityRepository: FakeActivityRepository = FakeActivityRepository(),
       tripError: TripLoadError? = null,
       onRetryTrip: () -> Unit = {},
       placePhotos: PlacePhotoRepository? = null,
+      activityRemovals: ActivityRemovalViewModel? = null,
   ) {
     val start = LocalDate.of(2030, 7, 10)
     composeRule.setContent {
@@ -161,6 +202,7 @@ class ItineraryRouteTest {
             tripError = tripError,
             onRetryTrip = onRetryTrip,
             placePhotos = placePhotos,
+            activityRemovals = activityRemovals,
         )
       }
     }

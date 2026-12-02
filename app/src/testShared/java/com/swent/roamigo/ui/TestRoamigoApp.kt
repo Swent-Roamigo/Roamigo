@@ -12,6 +12,8 @@ import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
+import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
@@ -49,6 +51,7 @@ internal fun TestRoamigoApp(
     placeRepository: PlaceRepository? = null,
     countryCounts: VisitedCountryCounts = remember { VisitedCountryCounts { emptyMap() } },
     invitationService: TripInvitationService = remember { FakeTripInvitationService() },
+    notificationRepository: NotificationRepository = remember { FakeNotificationRepository() },
 ) {
   RoamigoApp(
       voteRepository = voteRepository,
@@ -66,5 +69,6 @@ internal fun TestRoamigoApp(
       placeRepository = placeRepository,
       countryCounts = countryCounts,
       invitationService = invitationService,
+      notificationRepository = notificationRepository,
   )
 }

@@ -1,7 +1,7 @@
 package com.swent.roamigo.model.place
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -125,7 +125,7 @@ class PopularPlaceRepositoryTest {
     assertEquals("Category:Tourist attractions in Paris", request.url.queryParameter("gcmtitle"))
     assertEquals("categorymembers", request.url.queryParameter("generator"))
     assertEquals("pageviews|pageimages|coordinates", request.url.queryParameter("prop"))
-    assertEquals(DESTINATION_USER_AGENT, request.header("User-Agent"))
+    assertEquals(ROAMIGO_USER_AGENT, request.header("User-Agent"))
   }
 
   @Test
