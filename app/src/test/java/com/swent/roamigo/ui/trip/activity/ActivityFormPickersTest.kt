@@ -135,6 +135,17 @@ class ActivityFormPickersTest {
     compose.runOnIdle { assertEquals(listOf<Any>(Duration.ofHours(1)), picked) }
   }
 
+  @Test
+  fun durationDialogStartsAtItsLongestValueForALongerDuration() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityDurationDialog(Duration.ofHours(30), { picked += it }, { dismissed++ })
+      }
+    }
+    compose.onNodeWithText("OK").performClick()
+    compose.runOnIdle { assertEquals(listOf<Any>(Duration.ofHours(23).plusMinutes(59)), picked) }
+  }
+
   private companion object {
     const val HOST = "picker host"
   }

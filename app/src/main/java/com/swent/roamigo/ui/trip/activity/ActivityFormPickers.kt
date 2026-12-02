@@ -133,9 +133,13 @@ internal fun ActivityTimeDialog(
 /** A custom duration picker without a duration starts at one hour. */
 private val DEFAULT_CUSTOM_DURATION: Duration = Duration.ofHours(1)
 
+/** The longest duration the time input can show: 23 h 59. */
+private val MAX_CUSTOM_DURATION: Duration = Duration.ofDays(1).minusMinutes(1)
+
 /**
  * Lets the user type how long the activity lasts, in hours and minutes, starting on [duration] or
  * one hour. A zero length cannot be confirmed, since an activity without an end has no duration.
+ * The input stops at 23 h 59, so a longer [duration] starts there instead of failing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,7 +149,8 @@ internal fun ActivityDurationDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  val (initialHours, initialMinutes) = (duration ?: DEFAULT_CUSTOM_DURATION).toHoursAndMinutes()
+  val (initialHours, initialMinutes) =
+      minOf(duration ?: DEFAULT_CUSTOM_DURATION, MAX_CUSTOM_DURATION).toHoursAndMinutes()
   // In 24-hour mode the time input reads as hours and minutes, up to 23 h 59.
   val pickerState =
       rememberTimePickerState(
