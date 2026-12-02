@@ -342,6 +342,7 @@ class PlacePickerScreenTest {
         }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
     compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate("nou"))
   }
