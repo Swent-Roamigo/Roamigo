@@ -85,10 +85,12 @@ fun PlacePickerRoute(
             }
       }
   // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
-  // Asked for once the suggestions can be shown: while the field holds the activity's name they
-  // are hidden, and the lookup costs up to eight requests, so it waits until the field is empty.
+  // Asked for once the suggestions can be shown, which is until a search starts: the lookup costs
+  // up to eight requests, so it is not made for a picker that opens on a place or on the map.
   var popularWanted by remember { mutableStateOf(false) }
-  if (state.query.isBlank()) popularWanted = true
+  if (state.query.isBlank() || state.searchStatus == PlaceSearchStatus.INITIAL) {
+    popularWanted = true
+  }
   val popular by
       produceState(
           emptyList<PopularPlace>(),

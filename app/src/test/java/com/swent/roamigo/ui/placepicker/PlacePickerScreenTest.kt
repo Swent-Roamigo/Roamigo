@@ -924,15 +924,12 @@ class PlacePickerScreenTest {
   }
 
   @Test
-  fun thePlacesAreNotAskedForWhileTheActivityNameFillsTheFieldButAreOnceItIsCleared() {
+  fun thePlacesAreSuggestedWhileTheActivityNameWaitsToBeSearched() {
     val popular = FakePopular(listOf(sagradaFamilia))
 
     showPopular(popular, initialQuery = "Visit")
-    compose.waitForIdle()
-    assertTrue(popular.asked.isEmpty())
 
-    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextClearance()
-
+    // The name is only offered, not searched, so the suggestions are what the picker shows.
     awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
     assertEquals(listOf("Barcelona|ES"), popular.asked)
   }
