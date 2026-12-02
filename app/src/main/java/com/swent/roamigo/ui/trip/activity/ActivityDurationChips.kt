@@ -36,11 +36,12 @@ internal val ACTIVITY_DURATION_PRESETS: List<Duration> =
 
 /**
  * Lets the user pick how long the activity lasts among [ACTIVITY_DURATION_PRESETS], or type another
- * length with the custom chip. Tapping the selected chip again removes the end, since the end is
+ * length with the custom chip. Tapping the selected preset again removes the end, since the end is
  * optional.
  *
  * A [duration] that is not a preset, typed or stored, is shown on the selected custom chip, so
- * editing an activity never hides or silently changes its length.
+ * editing an activity never hides or silently changes its length. Tapping that chip reopens the
+ * dialog on the length, where it can be changed or removed.
  *
  * @param endText when the activity ends with the chosen duration, or `null` when unknown.
  */
@@ -80,7 +81,7 @@ internal fun ActivityDurationChips(
               ?: stringResource(R.string.activity_form_duration_custom_description)
       FilterChip(
           selected = custom != null,
-          onClick = { if (custom != null) onDurationChange(null) else choosingCustom = true },
+          onClick = { choosingCustom = true },
           label = {
             Text(
                 custom?.let { durationLabel(it) }
@@ -122,6 +123,7 @@ internal fun ActivityDurationChips(
         duration = duration,
         onPick = onDurationChange,
         onDismiss = { choosingCustom = false },
+        onRemove = custom?.let { { onDurationChange(null) } },
     )
   }
 }

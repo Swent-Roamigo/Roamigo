@@ -412,15 +412,35 @@ class ActivityFormScreenTest {
   }
 
   @Test
-  fun selectedCustomChipRemovesTheEndWithoutOpeningTheDialog() {
+  fun selectedCustomChipReopensTheDialogOnItsLength() {
     show(editState.copy(fields = editState.fields.copy(duration = Duration.ofMinutes(45))))
     compose
         .onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM)
         .performScrollTo()
         .assertIsSelected()
         .performClick()
+    val inDialog = hasAnyAncestor(hasTestTag(ActivityFormTestTags.DURATION_DIALOG))
+    compose.onAllNodes(hasSetTextAction() and inDialog)[1].performTextReplacement("50")
+    compose.onNodeWithText("OK").performClick()
+    // The dialog starts on 0 h 45, so changing the minutes keeps the hours.
+    assertEquals(listOf<Any>(Duration.ofMinutes(50)), events)
+  }
+
+  @Test
+  fun selectedCustomLengthCanBeRemovedFromTheDialog() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofMinutes(45))))
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithText("Remove").performClick()
     compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertDoesNotExist()
     assertEquals(listOf<Any>("no duration"), events)
+  }
+
+  @Test
+  fun customDialogOpenedWithoutACustomLengthOffersNoRemove() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofHours(1))))
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertExists()
+    compose.onNodeWithText("Remove").assertDoesNotExist()
   }
 
   @Test

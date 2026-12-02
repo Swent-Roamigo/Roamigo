@@ -725,6 +725,7 @@
     <string name="activity_form_duration_custom">Custom</string>
     <string name="activity_form_duration_custom_description">Custom duration</string>
     <string name="activity_form_duration_dialog_title">Choose a duration</string>
+    <string name="activity_form_duration_remove">Remove</string>
     <string name="activity_form_duration_ends_at">Ends at %1$s</string>
     <string name="activity_form_duration_ends_on">Ends on %1$s at %2$s</string>
     <string name="activity_form_dialog_confirm">OK</string>

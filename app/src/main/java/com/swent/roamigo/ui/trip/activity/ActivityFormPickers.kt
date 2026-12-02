@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.activity
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Schedule
@@ -140,6 +141,8 @@ private val MAX_CUSTOM_DURATION: Duration = Duration.ofDays(1).minusMinutes(1)
  * Lets the user type how long the activity lasts, in hours and minutes, starting on [duration] or
  * one hour. A zero length cannot be confirmed, since an activity without an end has no duration.
  * The input stops at 23 h 59, so a longer [duration] starts there instead of failing.
+ *
+ * @param onRemove removes the end instead, offered when the dialog edits an existing length.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +151,7 @@ internal fun ActivityDurationDialog(
     onPick: (Duration) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
 ) {
   val (initialHours, initialMinutes) =
       minOf(duration ?: DEFAULT_CUSTOM_DURATION, MAX_CUSTOM_DURATION).toHoursAndMinutes()
@@ -174,8 +178,20 @@ internal fun ActivityDurationDialog(
         }
       },
       dismissButton = {
-        TextButton(onClick = onDismiss) {
-          Text(stringResource(R.string.activity_form_dialog_cancel))
+        Row {
+          onRemove?.let { remove ->
+            TextButton(
+                onClick = {
+                  remove()
+                  onDismiss()
+                }
+            ) {
+              Text(stringResource(R.string.activity_form_duration_remove))
+            }
+          }
+          TextButton(onClick = onDismiss) {
+            Text(stringResource(R.string.activity_form_dialog_cancel))
+          }
         }
       },
       modifier = modifier.testTag(ActivityFormTestTags.DURATION_DIALOG),
