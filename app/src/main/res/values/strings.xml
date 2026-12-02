@@ -785,6 +785,13 @@
         <item quantity="other">%1$s: %2$s, high of %3$d degrees</item>
     </plurals>
 
+    <string name="suggestion_trip_context">For %1$s</string>
+    <string name="suggestion_name">Name (required)</string>
+    <string name="suggestion_name_hint">What place are you suggesting?</string>
+    <string name="suggestion_place">Place (required)</string>
+    <string name="suggestion_date">Proposed date (optional)</string>
+    <string name="suggestion_time">Proposed time (optional)</string>
+    <string name="suggestion_description">Description (optional)</string>
     <string name="suggestion_date_hint">Choose a date</string>
     <string name="suggestion_clear_date">Remove proposed date</string>
     <string name="suggestion_missing_name">Enter a name for the suggestion.</string>
@@ -797,4 +804,8 @@
     <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
     <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
     <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
+    <string name="suggestion_added">Suggestion added</string>
+    <string name="suggestion_submit">Submit suggestion</string>
+    <string name="suggestion_saving">Submitting suggestion…</string>
+    <string name="suggestion_retry">Retry submission</string>
 </resources>
