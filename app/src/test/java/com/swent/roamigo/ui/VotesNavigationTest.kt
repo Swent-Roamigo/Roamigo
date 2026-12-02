@@ -51,6 +51,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.itinerary.ItineraryViewModel
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -207,6 +208,35 @@ class VotesNavigationTest {
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun notificationTripLoadFailureShowsRetryAndRecoversToTheHighlightedVote() {
+    val trips = listOf(navigationTestTrip(tripId, tripName))
+    val tripLookupFails = MutableStateFlow(false)
+    val tripRepository =
+        object : TripRepository by FakeTripRepository(trips = trips) {
+          override suspend fun getTrips(): List<Trip> {
+            if (tripLookupFails.value) throw IOException("Trip lookup unavailable")
+            return trips
+          }
+        }
+    openInboxWithVote(vote.uid, tripRepository)
+    composeRule.runOnIdle { tripLookupFails.value = true }
+    openInboxEntry()
+
+    val error = composeRule.onNodeWithText(label(R.string.trip_map_trip_load_error))
+    error.assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertDoesNotExist()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+
+    composeRule.runOnIdle { tripLookupFails.value = false }
+    composeRule.onNodeWithText(label(R.string.vote_retry)).performClick()
+
+    error.assertDoesNotExist()
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
   }
 
   @Test
