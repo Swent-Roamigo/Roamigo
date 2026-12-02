@@ -172,10 +172,8 @@ jobs:
           disable-animations: false
           script: echo "Generated AVD snapshot for caching."
 
-      # The emulator renders with software GL on a shared runner, and a few map tests fail now and
-      # then for that reason alone, so a failed shard gets one more attempt. A test that really
-      # fails fails twice, and the job still fails. The first attempt's results are uploaded, so
-      # a flaky test can be found afterwards.
+      # A failed shard gets one more attempt. Preserve diagnostics to investigate the first
+      # failure even if the retry passes. Use outcome because continue-on-error masks conclusion.
       - name: Run connected tests
         id: first-attempt
         continue-on-error: true
@@ -184,6 +182,14 @@ jobs:
         with:
           shard: ${{ matrix.shard }}
           shard-count: ${{ strategy.job-total }}
+
+      - name: Capture first-attempt instrumentation failures
+        if: steps.first-attempt.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          python3 .github/scripts/connected-test-summary.py capture app/build/outputs/androidTest-results/connected \
+            > "$RUNNER_TEMP/connected-test-first-attempt.md"
 
       - name: Keep the results of the failed first attempt
         if: steps.first-attempt.outcome == 'failure'
@@ -218,12 +224,31 @@ jobs:
           fi
 
       - name: Run connected tests again after a failure
+        id: retry
         if: steps.first-attempt.outcome == 'failure'
         timeout-minutes: 25
         uses: ./.github/actions/run-connected-tests
         with:
           shard: ${{ matrix.shard }}
           shard-count: ${{ strategy.job-total }}
+
+      - name: Summarize connected test attempts
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHARD: ${{ matrix.shard }}
+          FIRST_OUTCOME: ${{ steps.first-attempt.outcome }}
+          RETRY_OUTCOME: ${{ steps.retry.outcome }}
+        run: |
+          if [ -f .github/scripts/connected-test-summary.py ]; then
+            python3 .github/scripts/connected-test-summary.py render "$SHARD" "$FIRST_OUTCOME" "$RETRY_OUTCOME" \
+              "$RUNNER_TEMP/connected-test-first-attempt.md"
+          else
+            # Setup can fail before checkout makes the reporting script available.
+            printf '%s\n' "### Connected tests — Shard $SHARD" '' \
+              "Reporting script unavailable. Check the shard's setup and checkout steps." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload connected test results and Firebase logs
         if: always()

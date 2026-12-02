@@ -30,6 +30,8 @@ import kotlinx.coroutines.withContext
 
 private const val INBOX_LIMIT = 50L
 private const val TAG = "NotificationRepository"
+private const val LEGACY_FRIEND_REQUEST_TYPE = "FRIEND_REQUEST_RECEIVED"
+private const val TRIP_VOTE_CREATED_TYPE = "TRIP_VOTE_CREATED"
 
 /** Reads the inbox and updates read status using the signed-in Firebase session. */
 class NotificationRepositoryFirestore(
@@ -110,6 +112,8 @@ private fun DocumentSnapshot.toNotificationOrNull(userId: String): Notification?
   return try {
     requireNotNull(fields) { "Missing notification fields" }
     requireNotNull(recipient) { "Missing or invalid notification recipient" }
+    // Older inboxes may still contain entries from before requests moved to the Friends tab.
+    if (fields["type"] == LEGACY_FRIEND_REQUEST_TYPE) return null
     fields.toNotification(id, recipient)
   } catch (error: IllegalArgumentException) {
     Log.w(TAG, "Skipping unreadable notification", error)
@@ -118,20 +122,12 @@ private fun DocumentSnapshot.toNotificationOrNull(userId: String): Notification?
 }
 
 private fun Map<String, Any?>.toNotification(id: String, recipient: String): Notification {
+  require(this["type"] == TRIP_VOTE_CREATED_TYPE) { "Unsupported notification type" }
   val event =
-      when (this["type"]) {
-        "FRIEND_REQUEST_RECEIVED" ->
-            NotificationEvent.FriendRequestReceived(
-                requiredIdentifier("requestId"),
-                requiredIdentifier("senderUserId"),
-            )
-        "TRIP_VOTE_CREATED" ->
-            NotificationEvent.TripVoteCreated(
-                requiredIdentifier("tripId"),
-                requiredIdentifier("voteId"),
-            )
-        else -> throw IllegalArgumentException("Unsupported notification type")
-      }
+      NotificationEvent.TripVoteCreated(
+          requiredIdentifier("tripId"),
+          requiredIdentifier("voteId"),
+      )
   val createdAt = requireNotNull(this["createdAt"] as? Timestamp) { "Invalid creation timestamp" }
   return Notification(
       uid = validIdentifier(id),
