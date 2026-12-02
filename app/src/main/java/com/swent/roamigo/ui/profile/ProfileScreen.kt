@@ -84,9 +84,12 @@ fun ProfileRoute(
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
 ) {
-  val viewModel = viewModel {
-    ProfileViewModel(authRepository, notificationRepository, locationRepository)
-  }
+  val viewModel =
+      viewModel(
+          ProfileViewModel::class,
+          factory =
+              ProfileViewModel.factory(authRepository, notificationRepository, locationRepository),
+      )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }

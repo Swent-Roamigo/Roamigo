@@ -4,7 +4,10 @@ package com.swent.roamigo.ui.profile
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
@@ -99,9 +102,18 @@ class ProfileViewModel(
     }
   }
 
-  private companion object {
-    const val FALLBACK_NAME = "Traveler"
-    const val PLACEHOLDER_FRIEND_COUNT = 4
+  companion object {
+    private const val FALLBACK_NAME = "Traveler"
+    private const val PLACEHOLDER_FRIEND_COUNT = 4
+
+    /** Builds the Profile ViewModel from the repositories its Route receives. */
+    fun factory(
+        authRepository: AuthRepository,
+        notificationRepository: NotificationRepository,
+        locationRepository: LocationRepository,
+    ): ViewModelProvider.Factory = viewModelFactory {
+      initializer { ProfileViewModel(authRepository, notificationRepository, locationRepository) }
+    }
   }
 
   private fun AuthenticatedUser?.toProfileState() =
