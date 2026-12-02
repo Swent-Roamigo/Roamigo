@@ -62,6 +62,7 @@ import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.Warning
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -96,6 +97,7 @@ fun ActivityFormScreen(
     onNameChange: (String) -> Unit,
     onDateChange: (LocalDate) -> Unit,
     onTimeChange: (LocalTime?) -> Unit,
+    onDurationChange: (Duration?) -> Unit,
     onPlaceClick: () -> Unit,
     onDescriptionChange: (String) -> Unit,
     onSave: () -> Unit,
@@ -181,6 +183,29 @@ fun ActivityFormScreen(
                 }
               },
       )
+      LabeledField(
+          stringResource(R.string.activity_form_duration),
+          state.errorFor(ActivityFormField.DURATION),
+          announceLabel = true,
+      ) {
+        ActivityDurationChips(
+            duration = fields.duration,
+            endText =
+                state.end?.let { end ->
+                  if (end.toLocalDate() == fields.date) {
+                    stringResource(R.string.activity_form_duration_ends_at, end.format(timeFormat))
+                  } else {
+                    stringResource(
+                        R.string.activity_form_duration_ends_on,
+                        end.format(dayFormat),
+                        end.format(timeFormat),
+                    )
+                  }
+                },
+            onDurationChange = onDurationChange,
+            enabled = enabled,
+        )
+      }
       PickerField(
           label = stringResource(R.string.activity_form_place),
           value = fields.place?.name ?: stringResource(R.string.activity_form_place_placeholder),

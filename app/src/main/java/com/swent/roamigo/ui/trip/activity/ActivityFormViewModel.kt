@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.toActivity
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
@@ -78,6 +79,7 @@ class ActivityFormViewModel(
                 fields = fields,
                 isDirty = fields != initialFields,
                 errors = if (saveAttempted) fields.errors() else emptyList(),
+                end = fields.end(),
             )
           }
       )
@@ -90,8 +92,14 @@ class ActivityFormViewModel(
   /** Changes the day of the activity. */
   fun updateDate(date: LocalDate) = edit { it.copy(date = date) }
 
-  /** Changes the start time, or removes it with `null`. */
+  /**
+   * Changes the start time, or removes it with `null`. The duration is kept, so a set end moves
+   * with the start.
+   */
   fun updateTime(time: LocalTime?) = edit { it.copy(time = time) }
+
+  /** Changes how long the activity lasts, or removes its end with `null`. */
+  fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
   /** Sets the place picked in the place picker. */
   fun updatePlace(place: TripLocation) = edit { it.copy(place = place) }
@@ -190,6 +198,7 @@ class ActivityFormViewModel(
           isDirty = fields != initialFields,
           saveStatus = ActivityFormSaveStatus.IDLE,
           failure = ActivityFormFailure.ALREADY_SAVED,
+          end = fields.end(),
       )
     }
   }
@@ -205,6 +214,7 @@ class ActivityFormViewModel(
             isDirty = fields != initialFields,
             errors = if (saveAttempted) fields.errors() else emptyList(),
             failure = null,
+            end = fields.end(),
         )
   }
 
@@ -212,6 +222,10 @@ class ActivityFormViewModel(
       draftAt(place ?: NO_PLACE, zone, editedActivity)
           .validate(startRequired = true)
           .toFormErrors(placeChosen = place != null)
+
+  // Read from the draft, so the shown end is the one that would be stored, across DST changes too.
+  private fun ActivityFormFields.end(): LocalDateTime? =
+      draftAt(place ?: NO_PLACE, zone, editedActivity).endTime?.atZone(zone)?.toLocalDateTime()
 
   companion object {
     /** Builds the form's ViewModel; the place picker gets its own repository from the Route. */
@@ -231,6 +245,7 @@ private const val KEY_SAVE_ATTEMPTED = "activity_form_save_attempted"
 private const val KEY_NAME = "activity_form_name"
 private const val KEY_DATE = "activity_form_date"
 private const val KEY_TIME = "activity_form_time"
+private const val KEY_DURATION = "activity_form_duration"
 private const val KEY_PLACE_NAME = "activity_form_place_name"
 private const val KEY_PLACE_LATITUDE = "activity_form_place_latitude"
 private const val KEY_PLACE_LONGITUDE = "activity_form_place_longitude"
@@ -242,6 +257,7 @@ private fun SavedStateHandle.storeFields(fields: ActivityFormFields) {
   this[KEY_NAME] = fields.name
   this[KEY_DATE] = fields.date.toString()
   this[KEY_TIME] = fields.time?.toString()
+  this[KEY_DURATION] = fields.duration?.toString()
   this[KEY_PLACE_NAME] = fields.place?.name
   this[KEY_PLACE_LATITUDE] = fields.place?.latitude
   this[KEY_PLACE_LONGITUDE] = fields.place?.longitude
@@ -259,6 +275,7 @@ private fun SavedStateHandle.restoreFields(): ActivityFormFields? {
       name = get<String>(KEY_NAME).orEmpty(),
       date = date,
       time = get<String>(KEY_TIME)?.let(LocalTime::parse),
+      duration = get<String>(KEY_DURATION)?.let(Duration::parse),
       place =
           if (placeName == null || latitude == null || longitude == null) null
           else TripLocation(latitude, longitude, placeName, get(KEY_PLACE_COUNTRY)),
@@ -273,8 +290,8 @@ private val NO_PLACE = TripLocation(Double.NaN, Double.NaN, "")
 /**
  * Converts the entered values into a draft, or returns `null` without a place.
  *
- * Without a time the draft has no start, which validation reports instead of assuming midnight.
- * When [edited] has an end, the activity keeps its length, so moving the start moves the end too.
+ * Without a time the draft has no start, which validation reports instead of assuming midnight. The
+ * end is the start plus the chosen duration, so moving the start moves the end too.
  */
 internal fun ActivityFormFields.toDraft(zone: ZoneId, edited: Activity?): ActivityDraft? =
     place?.let {
@@ -300,13 +317,13 @@ private fun ActivityFormFields.draftAt(
       } else {
         time?.let { date.atTime(it).atZone(zone).toInstant() }
       }
-  val length = edited?.length()
+  // Adding the duration to the instant keeps the real length when the day changes its offset.
   return ActivityDraft(
       name = name.trim(),
       description = description.trim().ifEmpty { null },
       location = location,
       startTime = start,
-      endTime = start?.let { begin -> length?.let { begin + it } },
+      endTime = start?.let { begin -> duration?.let { begin + it } },
   )
 }
 
@@ -328,6 +345,7 @@ private fun Activity.toFields(zone: ZoneId, fallbackDate: LocalDate): ActivityFo
       name = name,
       date = if (start == null) fallbackDate else start.toLocalDate(),
       time = start?.toLocalTime(),
+      duration = length(),
       place = location,
       description = description.orEmpty(),
   )

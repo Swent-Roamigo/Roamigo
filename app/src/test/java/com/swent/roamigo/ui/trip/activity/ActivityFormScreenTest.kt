@@ -15,7 +15,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -32,6 +35,8 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,6 +88,7 @@ class ActivityFormScreenTest {
             },
             onDateChange = { events += it },
             onTimeChange = { events += (it ?: "no time") },
+            onDurationChange = { events += (it ?: "no duration") },
             onPlaceClick = { events += "place" },
             onDescriptionChange = {
               events += "description:$it"
@@ -130,7 +136,11 @@ class ActivityFormScreenTest {
     compose.onNodeWithText("Time Out Market").assertExists()
     compose.onNodeWithText("Bring cash").assertExists()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertTextContains("Save changes")
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).assertIsDisplayed().performClick()
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DELETE)
+        .performScrollTo()
+        .assertIsDisplayed()
+        .performClick()
     assertEquals(listOf<Any>("delete"), events)
   }
 
@@ -210,7 +220,7 @@ class ActivityFormScreenTest {
     )
     listOf(
             "Enter a name for the activity.",
-            "This activity would end before it starts. Choose an earlier time.",
+            "This activity would end before it starts. Choose another duration.",
             "Choose a place for the activity.",
             "This description is too long. Shorten it.",
         )
@@ -321,6 +331,97 @@ class ActivityFormScreenTest {
     assertEquals(listOf<Any>("place"), events)
   }
 
+  // Duration
+
+  @Test
+  fun newActivityHasNoDurationSelectedAndNoEnd() {
+    show(createState)
+    compose.onNodeWithText("Duration (optional)").performScrollTo().assertIsDisplayed()
+    listOf("30 min", "1 h", "1 h 30", "2 h", "3 h", "4 h").forEach {
+      compose.onNodeWithText(it).assertExists().assertIsNotSelected()
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_END).assertDoesNotExist()
+  }
+
+  @Test
+  fun tappingAChipChoosesItsDurationAndTappingItAgainRemovesTheEnd() {
+    show(createState)
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofMinutes(90)))
+        .performScrollTo()
+        .performClick()
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofMinutes(90)),
+            end = LocalDateTime.of(2026, 10, 13, 21, 0),
+        )
+    )
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofMinutes(90)))
+        .assertIsSelected()
+        .performClick()
+    assertEquals(listOf<Any>(Duration.ofMinutes(90), "no duration"), events)
+  }
+
+  @Test
+  fun chosenDurationShowsWhenTheActivityEnds() {
+    Settings.System.putString(compose.activity.contentResolver, Settings.System.TIME_12_24, "24")
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofMinutes(90)),
+            end = LocalDateTime.of(2026, 10, 13, 21, 0),
+        )
+    )
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_END).assertTextEquals("Ends at 21:00")
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofHours(4)),
+            end = LocalDateTime.of(2026, 10, 14, 0, 30),
+        )
+    )
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DURATION_END)
+        .assertTextEquals("Ends on Wed, Oct 14 at 00:30")
+  }
+
+  @Test
+  fun storedLengthThatIsNotAPresetGetsItsOwnSelectedChip() {
+    val length = Duration.ofMinutes(45)
+    show(editState.copy(fields = editState.fields.copy(duration = length)))
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(length))
+        .assertIsSelected()
+        .assertTextContains("45 min")
+  }
+
+  @Test
+  fun chipsAreReadInWholeWords() {
+    show(createState)
+    listOf("30 minutes", "1 hour", "1 hour 30 minutes", "2 hours").forEach {
+      compose.onNodeWithContentDescription(it).assertExists()
+    }
+  }
+
+  @Test
+  fun endErrorIsShownUnderTheDuration() {
+    show(createState.copy(errors = listOf(ActivityFormError.END_BEFORE_START)))
+    compose
+        .onNodeWithText("This activity would end before it starts. Choose another duration.")
+        .performScrollTo()
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun disabledFormIgnoresDurationTaps() {
+    show(createState.copy(saveStatus = ActivityFormSaveStatus.SAVING))
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofHours(1)))
+        .performScrollTo()
+        .assertIsNotEnabled()
+        .performClick()
+    assertEquals(emptyList<Any>(), events)
+  }
+
   // Small screens and landscape
 
   @Test
@@ -353,6 +454,7 @@ class ActivityFormScreenTest {
             ActivityFormTestTags.FAILURE,
             ActivityFormTestTags.DELETE,
             ActivityFormTestTags.DESCRIPTION,
+            ActivityFormTestTags.durationChip(Duration.ofHours(4)),
             ActivityFormTestTags.NAME,
             ActivityFormTestTags.CLOSE,
         )

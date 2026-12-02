@@ -5,7 +5,9 @@ import androidx.annotation.StringRes
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** What the activity form does: add a new activity to a trip, or change an existing one. */
@@ -35,6 +37,7 @@ data class ActivityFormTrip(val name: String, val startDate: LocalDate, val endD
  * @property name the activity name, as typed.
  * @property date the day of the activity.
  * @property time when the activity starts on [date], or `null` when no time is chosen.
+ * @property duration how long the activity lasts from [time], or `null` when it has no end.
  * @property place where the activity takes place, or `null` before one is picked.
  * @property description optional notes, as typed.
  */
@@ -42,6 +45,7 @@ data class ActivityFormFields(
     val name: String = "",
     val date: LocalDate,
     val time: LocalTime? = null,
+    val duration: Duration? = null,
     val place: TripLocation? = null,
     val description: String = "",
 )
@@ -53,6 +57,9 @@ enum class ActivityFormField {
 
   /** The start time. */
   TIME,
+
+  /** How long the activity lasts, which sets its end. */
+  DURATION,
 
   /** The place. */
   PLACE,
@@ -90,7 +97,7 @@ enum class ActivityFormError(val field: ActivityFormField, @StringRes val messag
   MISSING_TIME(ActivityFormField.TIME, R.string.activity_form_error_time_missing),
 
   /** The activity would end before it starts. */
-  END_BEFORE_START(ActivityFormField.TIME, R.string.activity_form_error_end_before_start),
+  END_BEFORE_START(ActivityFormField.DURATION, R.string.activity_form_error_end_before_start),
 }
 
 /**
@@ -153,6 +160,8 @@ sealed interface ActivityFormResult {
  * @property errors the problems with [fields], shown once the user has tried to save.
  * @property failure why the last save failed, or `null`.
  * @property pendingResult the outcome of the last save, until the Route consumes it.
+ * @property end when the activity ends in the form's time zone, or `null` without a time and a
+ *   duration.
  */
 data class ActivityFormUiState(
     val isEdit: Boolean,
@@ -163,6 +172,7 @@ data class ActivityFormUiState(
     val errors: List<ActivityFormError> = emptyList(),
     val failure: ActivityFormFailure? = null,
     val pendingResult: ActivityFormResult? = null,
+    val end: LocalDateTime? = null,
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean

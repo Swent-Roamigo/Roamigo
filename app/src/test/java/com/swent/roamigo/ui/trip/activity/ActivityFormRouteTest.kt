@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -204,6 +205,7 @@ class ActivityFormRouteTest {
     compose
         .onNodeWithTag(ActivityFormTestTags.DELETE)
         .assert(SemanticsMatcher.expectValue(NotImplemented, true))
+        .performScrollTo()
         .performClick()
     compose.runOnIdle { assertEquals("Not implemented yet", ShadowToast.getTextOfLatestToast()) }
     ShadowToast.reset()
@@ -226,12 +228,12 @@ class ActivityFormRouteTest {
     var deletions = 0
     show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletions++ })
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithText("Delete this activity?").assertIsDisplayed()
     compose.onNodeWithText("Keep").performClick()
     compose.runOnIdle { assertEquals(0, deletions) }
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
     compose.runOnIdle {
       assertEquals(1, deletions)
