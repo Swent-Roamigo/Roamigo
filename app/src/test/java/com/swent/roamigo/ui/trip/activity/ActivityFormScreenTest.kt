@@ -475,8 +475,8 @@ class ActivityFormScreenTest {
       RoamigoTheme {
         ActivityFormDurationField(
             duration = null,
-            date = day,
             end = null,
+            endsOnAnotherDay = false,
             onDurationChange = {},
             enabled = true,
             error = null,

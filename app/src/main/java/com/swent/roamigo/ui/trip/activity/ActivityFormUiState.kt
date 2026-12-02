@@ -178,6 +178,10 @@ data class ActivityFormUiState(
   val isOutsideTrip: Boolean
     get() = fields.date !in trip.startDate..trip.endDate
 
+  /** Whether the activity ends after midnight, so the end needs its day as well as its time. */
+  val endsOnAnotherDay: Boolean
+    get() = end != null && end.toLocalDate() != fields.date
+
   /** Whether a save is in progress. */
   val isSaving: Boolean
     get() = saveStatus == ActivityFormSaveStatus.SAVING

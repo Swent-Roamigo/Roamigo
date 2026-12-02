@@ -181,8 +181,8 @@ fun ActivityFormScreen(
     )
     ActivityFormDurationField(
         duration = fields.duration,
-        date = fields.date,
         end = state.end,
+        endsOnAnotherDay = state.endsOnAnotherDay,
         onDurationChange = onDurationChange,
         enabled = enabled,
         error = state.errorFor(ActivityFormField.DURATION)?.message,
@@ -308,14 +308,14 @@ internal fun ActivityFormDateField(
 }
 
 /**
- * Shows the optional duration chips and, once the start is known, when the activity ends. [end] is
- * on another day than [date] when the activity goes past midnight, so the day is shown too.
+ * Shows the optional duration chips and, once the start is known, when the activity ends. The day
+ * of [end] is shown too when [endsOnAnotherDay].
  */
 @Composable
 internal fun ActivityFormDurationField(
     duration: Duration?,
-    date: LocalDate,
     end: LocalDateTime?,
+    endsOnAnotherDay: Boolean,
     onDurationChange: (Duration?) -> Unit,
     enabled: Boolean,
     @StringRes error: Int?,
@@ -333,14 +333,14 @@ internal fun ActivityFormDurationField(
         duration = duration,
         endText =
             end?.let {
-              if (it.toLocalDate() == date) {
-                stringResource(R.string.activity_form_duration_ends_at, it.format(timeFormat))
-              } else {
+              if (endsOnAnotherDay) {
                 stringResource(
                     R.string.activity_form_duration_ends_on,
                     it.format(dayFormat),
                     it.format(timeFormat),
                 )
+              } else {
+                stringResource(R.string.activity_form_duration_ends_at, it.format(timeFormat))
               }
             },
         onDurationChange = onDurationChange,

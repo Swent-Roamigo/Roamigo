@@ -895,6 +895,21 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun endIsOnAnotherDayOnlyWhenTheActivityGoesPastMidnight() {
+    val form = createForm()
+    form.updateTime(LocalTime.of(23, 0))
+    form.updateDuration(Duration.ofMinutes(30))
+    assertFalse(form.uiState.value.endsOnAnotherDay)
+
+    form.updateDuration(Duration.ofHours(2))
+    assertEquals(LocalDateTime.of(2026, 10, 14, 1, 0), form.uiState.value.end)
+    assertTrue(form.uiState.value.endsOnAnotherDay)
+
+    form.updateDuration(null)
+    assertFalse(form.uiState.value.endsOnAnotherDay)
+  }
+
+  @Test
   fun durationSurvivesProcessDeath() {
     val savedState = SavedStateHandle()
     val first = createForm(savedState = savedState)
