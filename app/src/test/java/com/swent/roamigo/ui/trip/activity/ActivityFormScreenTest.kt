@@ -130,6 +130,23 @@ class ActivityFormScreenTest {
   }
 
   @Test
+  fun activityFieldsKeepTheirVerticalOrderInBothModes() {
+    listOf(createState, editState).forEach { state ->
+      show(state)
+      val fields =
+          listOf(
+              ActivityFormTestTags.NAME,
+              ActivityFormTestTags.DATE,
+              ActivityFormTestTags.TIME,
+              ActivityFormTestTags.PLACE,
+              ActivityFormTestTags.DESCRIPTION,
+          ) + if (state.isEdit) listOf(ActivityFormTestTags.DELETE) else emptyList()
+      val positions = fields.map { compose.onNodeWithTag(it).fetchSemanticsNode().positionInRoot.y }
+      assertTrue(positions.zipWithNext().all { (above, below) -> above < below })
+    }
+  }
+
+  @Test
   fun editModeShowsPrefilledValuesSaveChangesAndDelete() {
     show(editState)
     compose.onNodeWithText("Edit activity").assertIsDisplayed()
