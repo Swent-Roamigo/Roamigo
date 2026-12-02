@@ -80,7 +80,7 @@ class SharedActivityFormPresentationTest {
   }
 
   @Test
-  fun closeCanBeDisabledSeparatelyAndPickerLabelsAreConfigurable() {
+  fun closeCanBeDisabledIndependentlyOfSubmission() {
     var canClose by mutableStateOf(false)
     var closes = 0
     compose.setContent {
@@ -95,17 +95,48 @@ class SharedActivityFormPresentationTest {
             onSubmit = {},
             onClose = { closes++ },
             closeEnabled = canClose,
+        ) {}
+      }
+    }
+
+    val close = compose.onNodeWithTag(ActivityFormTestTags.CLOSE)
+    close.assertIsNotEnabled()
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertIsEnabled()
+    compose.runOnIdle { canClose = true }
+    close.assertIsEnabled().performClick()
+    compose.runOnIdle { assertEquals(1, closes) }
+  }
+
+  @Test
+  fun dateAndTimePickersAnnounceTheirConfiguredLabels() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityFormContent(
+            title = "Example",
+            subtitle = "Trip",
+            submitLabel = "Save",
+            enabled = true,
+            isSaving = false,
+            failure = null,
+            onSubmit = {},
+            onClose = {},
         ) {
-          ActivityFormDateField(day, {}, true, day, label = R.string.activity_form_place)
-          ActivityFormTimeField(null, {}, true, error = null, label = R.string.activity_form_date)
+          ActivityFormDateField(day, {}, true, day, label = R.string.suggestion_date_hint)
+          ActivityFormTimeField(
+              null,
+              {},
+              true,
+              error = null,
+              label = R.string.activity_form_time_dialog_title,
+          )
         }
       }
     }
 
     for ((tag, label) in
         listOf(
-            ActivityFormTestTags.DATE to R.string.activity_form_place,
-            ActivityFormTestTags.TIME to R.string.activity_form_date,
+            ActivityFormTestTags.DATE to R.string.suggestion_date_hint,
+            ActivityFormTestTags.TIME to R.string.activity_form_time_dialog_title,
         )) {
       compose
           .onNodeWithTag(tag)
@@ -116,11 +147,5 @@ class SharedActivityFormPresentationTest {
               )
           )
     }
-    val close = compose.onNodeWithTag(ActivityFormTestTags.CLOSE)
-    close.assertIsNotEnabled()
-    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertIsEnabled()
-    compose.runOnIdle { canClose = true }
-    close.assertIsEnabled().performClick()
-    compose.runOnIdle { assertEquals(1, closes) }
   }
 }

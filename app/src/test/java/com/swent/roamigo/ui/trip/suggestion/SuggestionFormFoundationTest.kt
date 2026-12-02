@@ -44,21 +44,31 @@ class SuggestionFormFoundationTest {
     assertFalse(saving.canSubmit)
     assertFalse(saving.canClose)
 
-    val saved = draft.copy(submission = SuggestionSubmission.SAVED, pendingResult = "market")
+    val saved =
+        draft.copy(
+            submission = SuggestionSubmission.SAVED,
+            pendingResult = SuggestionFormResult.Saved("market"),
+        )
     assertFalse(saved.canClose)
     assertFalse(saved.canSubmit)
-    val finished = draft.copy(submission = SuggestionSubmission.FINISHED)
+    assertEquals("market", (saved.pendingResult as SuggestionFormResult.Saved).suggestionId)
+    val finished = saved.copy(submission = SuggestionSubmission.FINISHED, pendingResult = null)
     assertTrue(finished.canClose)
     assertFalse(finished.needsDiscard)
+    assertNull(finished.pendingResult)
 
     assertTrue(draft.copy(submission = SuggestionSubmission.NETWORK).canSubmit)
     assertFalse(draft.copy(submission = SuggestionSubmission.CONFLICT).canSubmit)
   }
 
   @Test
-  fun outsideTripWarningRequiresAnOutOfRangeDate() {
+  fun outsideTripWarningUsesInclusiveTripDatesAndIgnoresAnAbsentDate() {
     val initial = SuggestionFormUiState(trip)
     assertFalse(initial.outsideTrip)
+    assertTrue(
+        initial.copy(fields = SuggestionFields(date = trip.startDate.minusDays(1))).outsideTrip
+    )
+    assertFalse(initial.copy(fields = SuggestionFields(date = trip.startDate)).outsideTrip)
     assertFalse(initial.copy(fields = SuggestionFields(date = trip.endDate)).outsideTrip)
     assertTrue(initial.copy(fields = SuggestionFields(date = trip.endDate.plusDays(1))).outsideTrip)
   }
