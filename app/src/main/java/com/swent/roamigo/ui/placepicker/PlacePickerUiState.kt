@@ -8,6 +8,8 @@ import com.swent.roamigo.ui.map.MapCoordinate
 /** Search and resolution have independent feedback; failures never discard a valid selection. */
 data class PlacePickerUiState(
     val query: String = "",
+    /** True while [query] is still the text that came with the picker, not something typed. */
+    val queryPrefilled: Boolean = false,
     val searchStatus: PlaceSearchStatus = PlaceSearchStatus.INITIAL,
     val candidates: List<PlaceCandidate> = emptyList(),
     val resolvingCandidateId: String? = null,

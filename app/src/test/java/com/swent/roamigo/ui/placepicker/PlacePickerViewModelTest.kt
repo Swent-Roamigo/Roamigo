@@ -248,6 +248,22 @@ class PlacePickerViewModelTest {
       }
 
   @Test
+  fun theGivenTextIsPrefilledUntilTheUserTypesAndStaysSoAfterARestore() =
+      runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = picker(repository(), handle = handle, initialQuery = "Louvre Museum")
+        assertTrue(first.uiState.value.queryPrefilled)
+        assertTrue(picker(repository(), handle = handle).uiState.value.queryPrefilled)
+
+        first.updateQuery("Orsay Museum")
+        advanceUntilIdle()
+
+        assertFalse(first.uiState.value.queryPrefilled)
+        assertFalse(picker(repository(), handle = handle).uiState.value.queryPrefilled)
+        assertFalse(picker(repository()).uiState.value.queryPrefilled)
+      }
+
+  @Test
   fun queryIsLimitedAtProviderBoundary() =
       runTest(dispatcher) {
         val repo = repository()
