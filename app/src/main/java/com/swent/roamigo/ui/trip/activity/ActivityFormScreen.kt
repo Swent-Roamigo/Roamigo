@@ -200,7 +200,7 @@ fun ActivityFormScreen(
 }
 
 /**
- * Hosts an activity or proposal form with scrolling fields and a pinned primary action.
+ * Hosts an activity or suggestion form with scrolling fields and a pinned primary action.
  *
  * [fields] supplies the fields in reading order and can include explanatory text or additional
  * scheduling fields. [afterFields] puts feature-specific actions below any save failure and inside
