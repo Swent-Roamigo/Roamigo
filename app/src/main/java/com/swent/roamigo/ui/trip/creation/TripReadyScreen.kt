@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -72,18 +73,18 @@ fun TripReadyRoute(
     onShareTripClick: (() -> Unit)? = null,
     currentUserId: String,
 ) {
-  val viewModel = viewModel { TripReadyViewModel(tripRepository, tripId) }
-  val state by viewModel.state.collectAsStateWithLifecycle()
+  val viewModel =
+      viewModel<TripReadyViewModel>(
+          key = "trip_ready_${tripId}_$currentUserId",
+      ) {
+        TripReadyViewModel(tripRepository, tripId, currentUserId)
+      }
+  val state by key(viewModel) { viewModel.state.collectAsStateWithLifecycle() }
   TripReadyScreen(
       state = state,
       photo = photo,
       onRetry = viewModel::retry,
-      onInviteClick =
-          onInviteClick.takeIf {
-            (state as? TripReadyState.Ready)?.trip?.let { trip ->
-              trip.ownerId == currentUserId && currentUserId in trip.memberIds
-            } == true
-          },
+      onInviteClick = onInviteClick,
       onSuggestClick = onSuggestClick,
       onShareLocationClick = onShareLocationClick,
       onOpenItineraryClick = onOpenItineraryClick,
@@ -182,7 +183,7 @@ private fun TripReadySuccessContent(
           tag = "summary",
           onClick = null,
       )
-      if (onInviteClick != null) {
+      if (state.canInvite && onInviteClick != null) {
         TripReadyCard(
             title = stringResource(R.string.trip_ready_invite),
             detail = stringResource(R.string.trip_ready_invite_detail),

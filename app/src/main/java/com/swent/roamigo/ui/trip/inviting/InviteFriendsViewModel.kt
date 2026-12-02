@@ -15,6 +15,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.InvitationException
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
+import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
@@ -153,7 +154,7 @@ internal class InviteFriendsViewModel(
       val trip = tripRepository.getTrip(tripId)
       if (!session.isCurrent()) return
 
-      if (trip == null || trip.ownerId != currentUserId || currentUserId !in trip.memberIds) {
+      if (trip == null || !trip.isOrganizer(currentUserId)) {
         throw InvitationException.NotAllowed()
       }
 
