@@ -7,7 +7,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -24,9 +26,14 @@ import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -297,7 +304,7 @@ private fun RoamigoNavigation(
             tripId = tripId,
             voteId = voteId,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             readOnly = entry.isReadOnly(),
         )
       }
@@ -305,12 +312,14 @@ private fun RoamigoNavigation(
     composable(Route.NEW_VOTE) { entry ->
       val tripId = entry.tripId()
       SignedIn(authRepository, navController) { userId ->
+        // Ignores a second back or save during the exit animation, which would also pop the trip.
+        val leave = dropUnlessResumed { navController.popBackStack() }
         CreateVoteRoute(
             voteRepository = voteRepository,
             tripId = tripId,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
-            onVoteCreated = { navController.popBackStack() },
+            onBack = leave,
+            onVoteCreated = { leave() },
         )
       }
     }
@@ -366,7 +375,7 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             tripRepository = tripRepository,
             userRepository = userRepository,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.
             currentUserName = authRepository.getCurrentUser()?.displayName,
@@ -395,7 +404,7 @@ private fun RoamigoNavigation(
             friendRepository = friendRepository,
             authRepository = authRepository,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
         )
       }
@@ -447,7 +456,7 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           countryCounts = countryCounts,
           sharedOwner = entry,
-          onBackClick = { navController.popBackStack() },
+          onBackClick = dropUnlessResumed { navController.popBackStack() },
           onMapClick = onMapClick,
           onTripsClick = onTripsClick,
           onOpenTrip = { tripId ->
@@ -467,7 +476,7 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           countryCounts = countryCounts,
           sharedOwner = historyEntry,
-          onBackClick = { navController.popBackStack() },
+          onBackClick = dropUnlessResumed { navController.popBackStack() },
       )
     }
 
@@ -491,10 +500,11 @@ private fun RoamigoNavigation(
           connectivityRepository = connectivityRepository,
           locationRepository = locationRepository,
           weatherRepository = weatherRepository,
-          onBack = {
-            if (fromHistory) navController.popBackStack()
-            else navController.popBackStack(Route.TRIPS, inclusive = false)
-          },
+          onBack =
+              dropUnlessResumed {
+                if (fromHistory) navController.popBackStack()
+                else navController.popBackStack(Route.TRIPS, inclusive = false)
+              },
           onAuthenticationRequired = { redirectToAuthentication(navController) },
           onOpenVote = { voteId, readOnly ->
             navController.navigate(Route.vote(tripId, voteId, readOnly))
@@ -564,11 +574,12 @@ private fun RoamigoNavigation(
                 launchSingleTop = true
               }
             },
-            onClose = {
-              if (!navController.popBackStack()) {
-                navController.navigate(Route.TRIPS) { launchSingleTop = true }
-              }
-            },
+            onClose =
+                dropUnlessResumed {
+                  if (!navController.popBackStack()) {
+                    navController.navigate(Route.TRIPS) { launchSingleTop = true }
+                  }
+                },
         )
       }
     }
@@ -578,7 +589,7 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           destinationRepository = destinationRepository,
           savedStateHandle = entry.savedStateHandle,
-          onClose = { navController.popBackStack() },
+          onClose = dropUnlessResumed { navController.popBackStack() },
           onSignIn = {
             navController.navigate(Route.AUTHENTICATION) {
               popUpTo(Route.TRIPS) { inclusive = true }
@@ -623,6 +634,8 @@ private fun RoamigoNavigation(
       )
     }
   }
+  // After the NavHost, so that it is asked first (the last handler added is).
+  IgnoreSystemBackWhileNavigating(navController)
   inviteTripId?.let { tripId ->
     DirectInvitationSheetRoute(
         tripId = tripId,
@@ -642,6 +655,46 @@ private fun RoamigoNavigation(
         },
         onDismiss = { joinCodeOpen = false },
     )
+  }
+}
+
+/**
+ * Ignores the system Back while a screen is still arriving or leaving. The Back buttons already
+ * ignore a tap then ([dropUnlessResumed]), but the system Back goes to the NavHost's own handler,
+ * which pops again for each press and so could leave two screens at once.
+ *
+ * The handler is switched by navigation and lifecycle events and not by composition, so it is up to
+ * date at the moment of a press even when no frame has been drawn since the last one.
+ */
+@Composable
+private fun IgnoreSystemBackWhileNavigating(navController: NavHostController) {
+  val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher ?: return
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(navController, dispatcher, lifecycleOwner) {
+    // Added after the NavHost's own handler, so it is asked first (the last one added is).
+    val ignoreBack =
+        object : OnBackPressedCallback(false) {
+          override fun handleOnBackPressed() = Unit
+        }
+    var watched: NavBackStackEntry? = null
+    val resumed = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) ignoreBack.isEnabled = false
+    }
+    val onDestination = NavController.OnDestinationChangedListener { controller, _, _ ->
+      watched?.lifecycle?.removeObserver(resumed)
+      // The controller only reports a destination that has an entry on the back stack.
+      val entry = controller.currentBackStackEntry!!
+      watched = entry
+      ignoreBack.isEnabled = entry.lifecycle.currentState != Lifecycle.State.RESUMED
+      entry.lifecycle.addObserver(resumed)
+    }
+    dispatcher.addCallback(lifecycleOwner, ignoreBack)
+    navController.addOnDestinationChangedListener(onDestination)
+    onDispose {
+      navController.removeOnDestinationChangedListener(onDestination)
+      watched?.lifecycle?.removeObserver(resumed)
+      ignoreBack.remove()
+    }
   }
 }
 
