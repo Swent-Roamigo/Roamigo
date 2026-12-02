@@ -449,6 +449,7 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
+              // The account can switch before the inbox's auth observer clears its rows.
               if (
                   authRepository.getCurrentUser()?.uid == userId &&
                       navController.currentDestination?.route == Route.NOTIFICATIONS

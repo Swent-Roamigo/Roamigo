@@ -28,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
@@ -110,7 +111,7 @@ class VotesNavigationTest {
         }
       }
 
-  private fun showApp(tripRepository: TripRepository) {
+  private fun showApp(tripRepository: TripRepository, authRepository: AuthRepository = auth) {
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
@@ -121,7 +122,7 @@ class VotesNavigationTest {
             destinationRepository = sampleDestinationRepository(),
             tripRepository = tripRepository,
             notificationRepository = inboxRepository,
-            authRepository = auth,
+            authRepository = authRepository,
             navController = navController,
             locationRepository = FakeLocationRepository(),
         )
@@ -188,6 +189,27 @@ class VotesNavigationTest {
 
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun notificationTapIsIgnoredAfterAccountSwitchBeforeAuthObserverCatchesUp() {
+    val observedAccount = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = observedAccount
+        }
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips, authRepository = delayedAuth)
+
+    val nextAccount = AuthenticatedUser("other", "Other", null, null)
+    composeRule.runOnIdle { auth.setCurrentAccount(nextAccount) }
+    openInboxEntry()
+
+    composeRule.runOnIdle {
+      assertEquals(Route.NOTIFICATIONS, navController.currentDestination?.route)
+      observedAccount.value = nextAccount
+    }
+    composeRule.onNodeWithTag(C.Tag.notifications_screen).assertDoesNotExist()
   }
 
   @Test
@@ -270,7 +292,11 @@ class VotesNavigationTest {
     openInboxEntry()
   }
 
-  private fun openInboxWithVote(voteId: String, tripRepository: TripRepository) {
+  private fun openInboxWithVote(
+      voteId: String,
+      tripRepository: TripRepository,
+      authRepository: AuthRepository = auth,
+  ) {
     notifications.value =
         listOf(
             Notification(
@@ -281,7 +307,7 @@ class VotesNavigationTest {
                 false,
             )
         )
-    showApp(tripRepository)
+    showApp(tripRepository, authRepository)
     composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
     composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo().performClick()
   }
