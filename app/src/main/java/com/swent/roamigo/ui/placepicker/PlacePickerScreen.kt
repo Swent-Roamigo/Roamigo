@@ -202,10 +202,13 @@ fun PlacePickerScreen(
                       photos[candidate.id]?.let {
                         AsyncImage(
                             model = it.imageUrl,
-                            contentDescription =
-                                stringResource(R.string.place_picker_photo, candidate.name),
+                            // Decorative: the button already says the name.
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
+                            modifier =
+                                Modifier.size(48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
                         )
                       }
                     }

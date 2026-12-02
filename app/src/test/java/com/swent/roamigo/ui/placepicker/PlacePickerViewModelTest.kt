@@ -264,6 +264,19 @@ class PlacePickerViewModelTest {
       }
 
   @Test
+  fun theResultsRememberTheQueryTheyAnswerWhileTheFieldMovesOn() =
+      runTest(dispatcher) {
+        val vm = picker(repository())
+
+        vm.updateQuery("louvre")
+        advanceUntilIdle()
+        vm.updateQuery("louvre mu")
+
+        assertEquals("louvre mu", vm.uiState.value.query)
+        assertEquals("louvre", vm.uiState.value.candidatesQuery)
+      }
+
+  @Test
   fun queryIsLimitedAtProviderBoundary() =
       runTest(dispatcher) {
         val repo = repository()

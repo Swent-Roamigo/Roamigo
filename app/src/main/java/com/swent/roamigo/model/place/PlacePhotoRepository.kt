@@ -60,7 +60,12 @@ class WikipediaPlacePhotoRepository(
     private val now: () -> Long = System::currentTimeMillis,
 ) : PlacePhotoRepository {
   private val lock = Mutex()
-  private val answers = HashMap<String, List<Article>>()
+  // Every keystroke can ask a new question, so only the latest answers are kept.
+  private val answers =
+      object : LinkedHashMap<String, List<Article>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Article>>) =
+            size > MAX_ANSWERS
+      }
   private var blockedUntil = 0L
 
   override suspend fun findPhoto(
@@ -88,15 +93,20 @@ class WikipediaPlacePhotoRepository(
       longitude: Double,
       placeNames: List<String>,
   ): List<PlacePhoto?> {
-    val typed = query.trim()
+    // Only words go into the search: its operators and brackets in what was typed would change
+    // the question, or make Wikipedia refuse the whole of it.
+    val typed = query.replace(NOT_A_WORD, " ").trim()
     // The results are asked for by name as well as by what was typed: a place found through its
     // address or a nickname ("gaudi house") has an article that the typed words do not reach.
     val terms =
         listOfNotNull(
             typed
                 .takeIf { it.isNotEmpty() }
-                ?.let { if (it.length > 1 && it.last().isLetterOrDigit()) "($it*)" else "($it)" }
-        ) + placeNames.distinct().take(MAX_NAMES).map { "\"${it.replace("\"", " ")}\"" }
+                ?.let { if (it.substringAfterLast(' ').length > 1) "($it*)" else "($it)" }
+        ) +
+            placeNames.distinct().take(MAX_NAMES).map {
+              "\"${it.replace(QUOTE_OR_BACKSLASH, " ")}\""
+            }
     val found =
         if (terms.isEmpty()) null
         else {
@@ -151,8 +161,10 @@ class WikipediaPlacePhotoRepository(
           if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
           response.body?.string() ?: throw IOException("Empty answer")
         }
-    val pages =
-        JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
+    val answer = JSONObject(body)
+    // A refused question is not an answer of "no photos", so it is not remembered.
+    if (answer.has("error")) throw IOException("Wikipedia refused the search")
+    val pages = answer.optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
     return pages
         .keys()
         .asSequence()
@@ -213,6 +225,9 @@ class WikipediaPlacePhotoRepository(
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
     const val PAUSE_MILLIS = 10 * 60_000L
+    const val MAX_ANSWERS = 50
+    val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
+    val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")
     val defaultClient: OkHttpClient =
         OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
   }

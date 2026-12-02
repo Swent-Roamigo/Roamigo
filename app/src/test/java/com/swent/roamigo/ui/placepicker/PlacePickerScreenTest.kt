@@ -333,21 +333,36 @@ class PlacePickerScreenTest {
     awaitTag(PlacePickerTestTags.candidate("nou"))
   }
 
+  /** The thumbnail sits inside its result's button, so it is only found in the unmerged tree. */
+  private fun photoCount(candidateId: String) =
+      compose
+          .onAllNodesWithTag(
+              PlacePickerTestTags.candidatePhoto(candidateId),
+              useUnmergedTree = true,
+          )
+          .fetchSemanticsNodes()
+          .size
+
   @Test
   fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
     val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
 
     showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
 
-    compose.waitUntil(5_000) {
-      compose
-          .onAllNodesWithContentDescription("Photo of Camp Nou")
-          .fetchSemanticsNodes()
-          .isNotEmpty()
-    }
-    compose.onAllNodesWithContentDescription("Photo of Bar Camp").assertCountEquals(0)
+    compose.waitUntil(5_000) { photoCount("nou") == 1 }
+    assertEquals(0, photoCount("bar"))
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
     assertEquals(listOf("camp|41.38|2.17"), photos.searches)
+  }
+
+  @Test
+  fun aDestinationWithoutValidCoordinatesAsksForNoPhotos() {
+    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+
+    showResultsWithPhotos(photos, PlaceProximity(Double.NaN, 2.17))
+
+    assertEquals(0, photoCount("nou"))
+    assertTrue(photos.searches.isEmpty())
   }
 
   @Test
@@ -355,7 +370,7 @@ class PlacePickerScreenTest {
     val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
 
     showResultsWithPhotos(photos, proximity = null)
-    compose.onAllNodesWithContentDescription("Photo of", substring = true).assertCountEquals(0)
+    assertEquals(0, photoCount("nou"))
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
     assertTrue(photos.searches.isEmpty())
   }

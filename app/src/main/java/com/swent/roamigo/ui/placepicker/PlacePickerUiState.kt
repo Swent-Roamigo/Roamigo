@@ -12,6 +12,8 @@ data class PlacePickerUiState(
     val queryPrefilled: Boolean = false,
     val searchStatus: PlaceSearchStatus = PlaceSearchStatus.INITIAL,
     val candidates: List<PlaceCandidate> = emptyList(),
+    /** The query that [candidates] answer, which is not the text of the field while it changes. */
+    val candidatesQuery: String = "",
     val resolvingCandidateId: String? = null,
     val searchError: PlacePickerError? = null,
     val resolutionError: PlacePickerError? = null,

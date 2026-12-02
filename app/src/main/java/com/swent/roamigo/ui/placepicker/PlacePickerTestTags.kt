@@ -23,4 +23,6 @@ object PlacePickerTestTags {
   const val ATTRIBUTION = "place_picker_attribution"
 
   fun candidate(id: String) = "place_picker_candidate_$id"
+
+  fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
 }

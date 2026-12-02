@@ -155,7 +155,7 @@ class PlacePickerViewModel(
     try {
       session.revision++
       val results = withinTimeout { repository.searchPlaces(query, proximity, searchedCountries()) }
-      if (request == generation) showSearchResults(results)
+      if (request == generation) showSearchResults(results, query)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
@@ -194,7 +194,7 @@ class PlacePickerViewModel(
     search(debounce = false)
   }
 
-  private fun showSearchResults(results: List<PlaceCandidate>) {
+  private fun showSearchResults(results: List<PlaceCandidate>, query: String) {
     candidateRevision = session.revision
     val candidates =
         results.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
@@ -204,6 +204,7 @@ class PlacePickerViewModel(
     _uiState.update {
       it.copy(
           candidates = candidates,
+          candidatesQuery = query,
           searchStatus =
               if (candidates.isEmpty()) PlaceSearchStatus.EMPTY else PlaceSearchStatus.RESULTS,
           attribution = attribution,
