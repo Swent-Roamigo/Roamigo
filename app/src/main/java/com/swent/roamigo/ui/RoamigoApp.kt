@@ -331,20 +331,26 @@ private fun RoamigoNavigation(
       val trip = remember(entry) { entry.activityFormTrip() }
       val day = remember(entry) { entry.activityFormDay() }
       val places = rememberPlaceRepository(placeRepository)
-      // The place search looks around the trip's destinations. Until the trip has loaded, or if it
-      // cannot be read, it searches everywhere, which is how it behaved before.
-      val searchArea by
-          produceState<PlaceSearchArea?>(null, tripId, tripRepository) {
-            value =
-                try {
-                  tripRepository.getTrip(tripId)?.destinations?.let(::placeSearchAreaOf)
-                } catch (cancelled: CancellationException) {
-                  throw cancelled
-                } catch (_: Exception) {
-                  null
-                }
-          }
-      SignedIn(authRepository, navController) {
+      SignedIn(authRepository, navController) { userId ->
+        // The place search looks around the trip's destinations. It is read for the signed-in
+        // member only, and the picker waits for it, because the picker reads its area once.
+        val searchArea by
+            produceState<Pair<Boolean, PlaceSearchArea?>>(
+                false to null,
+                tripId,
+                userId,
+                tripRepository,
+            ) {
+              val area =
+                  try {
+                    tripRepository.getTrip(tripId)?.destinations?.let(::placeSearchAreaOf)
+                  } catch (cancelled: CancellationException) {
+                    throw cancelled
+                  } catch (_: Exception) {
+                    null
+                  }
+              value = true to area
+            }
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
@@ -354,7 +360,8 @@ private fun RoamigoNavigation(
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
-            placeSearchArea = searchArea,
+            placeSearchArea = searchArea.second,
+            placeSearchAreaLoading = !searchArea.first,
         )
       }
     }

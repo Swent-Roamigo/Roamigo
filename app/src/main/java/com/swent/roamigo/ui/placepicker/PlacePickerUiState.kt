@@ -23,6 +23,8 @@ data class PlacePickerUiState(
     val mapLoadAttempt: Int = 0,
     /** True while the search only returns places in the trip's countries. */
     val limitedToCountries: Boolean = false,
+    /** True while [query] is the text the picker was opened with and the user has not edited it. */
+    val queryIsPrefilled: Boolean = false,
 ) {
   val canConfirm: Boolean
     get() =

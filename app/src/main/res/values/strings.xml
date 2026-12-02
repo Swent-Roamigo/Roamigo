@@ -678,8 +678,9 @@
         <item quantity="one">Enter at least %1$d character to search.</item>
         <item quantity="other">Enter at least %1$d characters to search.</item>
     </plurals>
-    <string name="place_picker_distance_m">%1$d m from the destination</string>
-    <string name="place_picker_distance_km">%1$s km from the destination</string>
+    <string name="place_picker_area_loading">Looking up the trip\'s destination</string>
+    <string name="place_picker_distance_m">%1$d m away</string>
+    <string name="place_picker_distance_km">%1$s km away</string>
     <string name="place_picker_selected">Selected place: %1$s</string>
     <string name="place_picker_searching">Searching places…</string>
     <string name="place_picker_resolving">Checking the selected place…</string>

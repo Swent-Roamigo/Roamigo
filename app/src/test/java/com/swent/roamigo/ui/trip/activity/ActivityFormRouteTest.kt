@@ -182,15 +182,16 @@ class ActivityFormRouteTest {
   }
 
   @Test
-  fun theActivityNameStartsTheSearchWhenThePlacePickerOpens() {
+  fun theActivityNameIsOfferedInThePlacePickerWithoutBeingSearched() {
     show()
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Louvre Museum")
 
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
-    compose.waitForTag(PlacePickerTestTags.candidate(candidate.id))
+    compose.waitForTag(PlacePickerTestTags.QUERY)
 
-    // The results are there without typing anything in the picker.
-    compose.runOnIdle { assertEquals("Louvre Museum", places.searchRequests.first().first) }
+    // The name is only offered as text: nothing is sent to the provider until the user searches.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertTextContains("Louvre Museum")
+    compose.runOnIdle { assertEquals(emptyList<Any>(), places.searchRequests) }
   }
 
   @Test

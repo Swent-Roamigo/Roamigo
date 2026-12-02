@@ -57,7 +57,7 @@ class MapboxPlaceRepository(
             .addQueryParameter("q", normalized)
             .addQueryParameter("limit", MAX_SUGGESTIONS.toString())
             .apply {
-              language().takeIf { it.isNotBlank() }?.let { addQueryParameter("language", it) }
+              supportedLanguage(language())?.let { addQueryParameter("language", it) }
               if (proximity != null) {
                 addQueryParameter("proximity", "${proximity.longitude},${proximity.latitude}")
               }
@@ -80,7 +80,7 @@ class MapboxPlaceRepository(
               suggestion
                   .toCandidate(withDistance = proximity != null)
                   ?.copy(attribution = attribution)
-          candidate?.let { it to suggestion.isUncategorizedListing() }
+          candidate?.let { it to suggestion.isUncategorizedListing(normalized) }
         }
     // Mapbox lists rental apartments and other user listings as places, and ranks them high when
     // their title contains the query ("Charming duplex, Louvre Museum steps away"). They are not
@@ -135,10 +135,14 @@ class MapboxPlaceRepository(
 
   /**
    * True for a point of interest with no category and the generic marker icon. Landmarks, shops and
-   * stations carry a category and their own icon; user listings (rentals) carry neither.
+   * stations carry a category and their own icon; user listings (rentals) carry neither. A name
+   * that starts with the query is kept in place, because a listing's title buries the place it
+   * advertises after its own words, while a small landmark the user named exactly has no category
+   * either.
    */
-  private fun JSONObject.isUncategorizedListing(): Boolean =
+  private fun JSONObject.isUncategorizedListing(query: String): Boolean =
       optString("feature_type") == "poi" &&
+          !optString("name").startsWith(query, ignoreCase = true) &&
           (optJSONArray("poi_category_ids")?.length() ?: 0) == 0 &&
           optString("maki").let { it.isBlank() || it == GENERIC_MARKER }
 
@@ -213,4 +217,20 @@ class MapboxPlaceRepository(
     private val defaultClient =
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
+}
+
+/**
+ * The two-letter ISO 639-1 form of a device language, or null when there is none. Java still
+ * reports a few languages with their old codes, and some have only a three-letter code; sending
+ * either could make the provider refuse every search, so the parameter is left out instead.
+ */
+internal fun supportedLanguage(deviceLanguage: String): String? {
+  val code =
+      when (deviceLanguage.lowercase()) {
+        "in" -> "id"
+        "iw" -> "he"
+        "ji" -> "yi"
+        else -> deviceLanguage.lowercase()
+      }
+  return code.takeIf { it.length == 2 && it.all(Char::isLetter) }
 }
