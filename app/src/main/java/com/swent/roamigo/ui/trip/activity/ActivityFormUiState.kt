@@ -29,6 +29,10 @@ sealed interface ActivityFormMode {
  */
 data class ActivityFormTrip(val name: String, val startDate: LocalDate, val endDate: LocalDate)
 
+/** Whether [date] falls between the first and last trip days, inclusive. */
+internal operator fun ActivityFormTrip.contains(date: LocalDate): Boolean =
+    date in startDate..endDate
+
 /**
  * The values the user can change in the form.
  *
@@ -51,7 +55,7 @@ enum class ActivityFormField {
   /** The activity name. */
   NAME,
 
-  /** The proposed day. */
+  /** The day of the activity or suggestion. */
   DATE,
 
   /** The start time. */
@@ -172,7 +176,7 @@ data class ActivityFormUiState(
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean
-    get() = fields.date !in trip.startDate..trip.endDate
+    get() = fields.date !in trip
 
   /** Whether a save is in progress. */
   val isSaving: Boolean
