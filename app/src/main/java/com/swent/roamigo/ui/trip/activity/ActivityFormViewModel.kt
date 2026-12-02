@@ -74,13 +74,12 @@ class ActivityFormViewModel(
       MutableStateFlow(
           (savedState.restoreFields() ?: initialFields).let { fields ->
             ActivityFormUiState(
-                isEdit = editedActivity != null,
-                trip = trip,
-                fields = fields,
-                isDirty = fields != initialFields,
-                errors = if (saveAttempted) fields.errors() else emptyList(),
-                end = fields.end(),
-            )
+                    isEdit = editedActivity != null,
+                    trip = trip,
+                    fields = fields,
+                    errors = if (saveAttempted) fields.errors() else emptyList(),
+                )
+                .showing(fields)
           }
       )
   /** The state the form screen renders. */
@@ -193,13 +192,11 @@ class ActivityFormViewModel(
     val fields = stored.toFields(zone, _uiState.value.fields.date)
     savedState.storeFields(fields)
     _uiState.update {
-      it.copy(
-          fields = fields,
-          isDirty = fields != initialFields,
-          saveStatus = ActivityFormSaveStatus.IDLE,
-          failure = ActivityFormFailure.ALREADY_SAVED,
-          end = fields.end(),
-      )
+      it.showing(fields)
+          .copy(
+              saveStatus = ActivityFormSaveStatus.IDLE,
+              failure = ActivityFormFailure.ALREADY_SAVED,
+          )
     }
   }
 
@@ -209,14 +206,14 @@ class ActivityFormViewModel(
     val fields = transform(state.fields)
     savedState.storeFields(fields)
     _uiState.value =
-        state.copy(
-            fields = fields,
-            isDirty = fields != initialFields,
-            errors = if (saveAttempted) fields.errors() else emptyList(),
-            failure = null,
-            end = fields.end(),
-        )
+        state
+            .showing(fields)
+            .copy(errors = if (saveAttempted) fields.errors() else emptyList(), failure = null)
   }
+
+  // Every value derived from the fields is set here, so none can go stale when the fields change.
+  private fun ActivityFormUiState.showing(fields: ActivityFormFields) =
+      copy(fields = fields, isDirty = fields != initialFields, end = fields.end())
 
   private fun ActivityFormFields.errors(): List<ActivityFormError> =
       draftAt(place ?: NO_PLACE, zone, editedActivity)

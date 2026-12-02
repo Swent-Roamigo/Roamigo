@@ -878,6 +878,23 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun alreadySavedActivityShowsItsStoredDurationAndEnd() = runTest {
+    val repository = FlakyActivityRepository(failures = 1, commitBeforeFailing = true)
+    val form = createForm(repository)
+    form.fillValid()
+    form.updateDuration(Duration.ofHours(1))
+    form.save()
+    advanceUntilIdle()
+
+    form.updateDuration(Duration.ofHours(2))
+    form.save()
+    advanceUntilIdle()
+    assertEquals(ActivityFormFailure.ALREADY_SAVED, form.uiState.value.failure)
+    assertEquals(Duration.ofHours(1), form.uiState.value.fields.duration)
+    assertEquals(LocalDateTime.of(2026, 10, 13, 13, 0), form.uiState.value.end)
+  }
+
+  @Test
   fun durationSurvivesProcessDeath() {
     val savedState = SavedStateHandle()
     val first = createForm(savedState = savedState)
