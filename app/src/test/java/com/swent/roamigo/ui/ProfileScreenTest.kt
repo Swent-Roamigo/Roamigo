@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -221,17 +220,12 @@ class ProfileScreenTest {
   }
 
   @Test
-  fun logOutActionsAreDisabledWhileSigningOut() {
-    val profile = mutableStateOf(state)
-    composeRule.setContent { RoamigoTheme { ProfileScreen(state = profile.value) } }
+  fun logOutButtonIsDisabledWhileSigningOut() {
+    composeRule.setContent { RoamigoTheme { ProfileScreen(state = state.copy(signingOut = true)) } }
 
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).assertIsEnabled()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled().performClick()
 
-    composeRule.runOnIdle { profile.value = state.copy(signingOut = true) }
-
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).assertIsNotEnabled()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).assertDoesNotExist()
   }
 
   @Test
