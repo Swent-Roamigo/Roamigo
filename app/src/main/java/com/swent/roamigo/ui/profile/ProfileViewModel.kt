@@ -73,6 +73,12 @@ class ProfileViewModel(
    * Stops location sharing, then ends the current session; navigation reacts only after successful
    * sign-out. A failure to remove a shared position does not block sign-out: every sharing is
    * stopped on the device anyway, and blocking would trap an offline user in their session.
+   *
+   * Runs in [viewModelScope] because Profile offers no way out while [ProfileUiState.signingOut] is
+   * true, so only process death cancels the sequence, and no in-process scope survives that. The
+   * scope in `RoamigoApp` is tied to its composition, so it would not outlive Profile either, and
+   * the sequence only updates state that Profile shows. After a process death, the sharings already
+   * stopped stay off, but their unacknowledged removals are lost until the server purges them.
    */
   fun signOut() {
     val state = _uiState.value
