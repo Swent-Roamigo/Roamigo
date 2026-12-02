@@ -2,6 +2,7 @@ package com.swent.roamigo.model.place
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
@@ -65,6 +66,14 @@ class MapboxPlaceRepositoryTest {
     assertEquals("Retrieve notice", repository.resolvePlace(found).attribution)
     val fallback = repository { 200 to feature() }
     assertEquals("Search notice", fallback.resolvePlace(found).attribution)
+  }
+
+  @Test
+  fun theLegacyAndroidLanguageCodesBecomeTheOnesMapboxKnows() {
+    assertEquals("id", mapboxLanguage(Locale("in", "ID")))
+    assertEquals("he", mapboxLanguage(Locale("iw", "IL")))
+    assertEquals("fr", mapboxLanguage(Locale.FRANCE))
+    assertEquals("", mapboxLanguage(Locale.ROOT))
   }
 
   @Test
