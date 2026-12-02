@@ -145,12 +145,12 @@ internal fun ActivityDurationDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  val initial = duration ?: DEFAULT_CUSTOM_DURATION
+  val (initialHours, initialMinutes) = (duration ?: DEFAULT_CUSTOM_DURATION).toHoursAndMinutes()
   // In 24-hour mode the time input reads as hours and minutes, up to 23 h 59.
   val pickerState =
       rememberTimePickerState(
-          initialHour = initial.toHours().toInt(),
-          initialMinute = initial.minutesPart(),
+          initialHour = initialHours,
+          initialMinute = initialMinutes,
           is24Hour = true,
       )
   val picked = Duration.ofHours(pickerState.hour.toLong()).plusMinutes(pickerState.minute.toLong())

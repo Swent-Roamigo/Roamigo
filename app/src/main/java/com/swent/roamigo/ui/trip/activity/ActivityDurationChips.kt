@@ -129,8 +129,7 @@ internal fun ActivityDurationChips(
 /** A short chip label, such as "30 min", "2 h" or "1 h 30". */
 @Composable
 private fun durationLabel(duration: Duration): String {
-  val hours = duration.toHours().toInt()
-  val minutes = duration.minutesPart()
+  val (hours, minutes) = duration.toHoursAndMinutes()
   return when {
     hours == 0 -> stringResource(R.string.activity_form_duration_minutes, minutes)
     minutes == 0 -> stringResource(R.string.activity_form_duration_hours, hours)
@@ -141,8 +140,7 @@ private fun durationLabel(duration: Duration): String {
 /** The label read by accessibility services, with whole words instead of "h" and "min". */
 @Composable
 private fun durationDescription(duration: Duration): String {
-  val hours = duration.toHours().toInt()
-  val minutes = duration.minutesPart()
+  val (hours, minutes) = duration.toHoursAndMinutes()
   val hoursText = pluralStringResource(R.plurals.activity_form_duration_hours_long, hours, hours)
   val minutesText =
       pluralStringResource(R.plurals.activity_form_duration_minutes_long, minutes, minutes)
@@ -153,7 +151,11 @@ private fun durationDescription(duration: Duration): String {
   }
 }
 
-/** The minutes past the whole hours, as `toMinutesPart` gives from API 31 only. */
-internal fun Duration.minutesPart(): Int = (toMinutes() % MINUTES_PER_HOUR).toInt()
+/**
+ * Splits this duration into whole hours and the minutes past them. `toMinutesPart` would give the
+ * minutes, but only from API 31.
+ */
+internal fun Duration.toHoursAndMinutes(): Pair<Int, Int> =
+    toHours().toInt() to (toMinutes() % MINUTES_PER_HOUR).toInt()
 
 private const val MINUTES_PER_HOUR = 60L
