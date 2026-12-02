@@ -130,6 +130,7 @@ class RoamigoAppTest {
       assertNull(authRepository.getCurrentUser())
       assertTrue(locations.sharedTripIds.isEmpty())
       assertEquals(1, locations.stopAllSharingCalls)
+      assertEquals(1, authRepository.signOutCalls)
     }
   }
 
