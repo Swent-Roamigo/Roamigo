@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -149,15 +150,16 @@ class ActivityFormRouteTest {
   }
 
   @Test
-  fun theActivityNameStartsTheSearchWhenThePlacePickerOpens() {
+  fun theActivityNameIsOfferedInThePlacePickerWithoutBeingSearched() {
     show()
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Louvre Museum")
 
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
-    compose.waitForTag(PlacePickerTestTags.candidate(candidate.id))
+    compose.waitForTag(PlacePickerTestTags.QUERY)
 
-    // The results are there without typing anything in the picker.
-    compose.runOnIdle { assertEquals("Louvre Museum", places.searchRequests.first().first) }
+    // The name is only offered as text: nothing is sent to the provider until the user searches.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertTextContains("Louvre Museum")
+    compose.runOnIdle { assertEquals(emptyList<Any>(), places.searchRequests) }
   }
 
   @Test

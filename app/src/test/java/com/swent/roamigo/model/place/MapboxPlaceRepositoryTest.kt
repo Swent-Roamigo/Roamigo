@@ -99,6 +99,28 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun anUncategorisedPlaceNamedLikeTheQueryIsNotTakenForARentalListing() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Parc Rivoli","mapbox_id":"a","feature_type":"poi","poi_category_ids":[]},
+          {"name":"Louvre Museum","mapbox_id":"b","feature_type":"poi",
+           "poi_category_ids":["museum"]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("parc rivoli")
+
+    assertEquals(listOf("Parc Rivoli", "Louvre Museum"), found.map { it.name })
+  }
+
+  @Test
+  fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
+    assertEquals("id", supportedLanguage("in"))
+    assertEquals("he", supportedLanguage("iw"))
+    assertEquals("fr", supportedLanguage("FR"))
+    assertNull(supportedLanguage("fil"))
+    assertNull(supportedLanguage(""))
+  }
+
+  @Test
   fun rentalListingsComeAfterRealPlacesAndTheRestKeepsTheProvidersOrder() = runTest {
     fun poi(name: String, id: String, categories: String, maki: String) =
         """{"name":"$name","mapbox_id":"$id","feature_type":"poi",""" +

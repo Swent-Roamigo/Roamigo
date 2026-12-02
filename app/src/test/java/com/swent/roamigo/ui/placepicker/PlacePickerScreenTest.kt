@@ -113,6 +113,8 @@ class PlacePickerScreenTest {
         RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate(candidate.id))
 
     compose.onNodeWithTag(PlacePickerTestTags.QUERY).requestFocus()
@@ -145,6 +147,8 @@ class PlacePickerScreenTest {
         RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate(candidate.id))
     val all = TextRange(0, "Eiffel Tower visit".length)
 
@@ -216,6 +220,8 @@ class PlacePickerScreenTest {
         }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate(candidate.id))
     compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
 
@@ -242,6 +248,8 @@ class PlacePickerScreenTest {
         }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.EMPTY)
 
     compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
@@ -255,6 +263,8 @@ class PlacePickerScreenTest {
         RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "cafe") }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate(candidate.id))
 
     compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertDoesNotExist()
@@ -277,12 +287,14 @@ class PlacePickerScreenTest {
         RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "tower") }
       }
     }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate("near"))
 
-    compose.onNodeWithText("350 m from the destination").assertIsDisplayed()
-    compose.onNodeWithText("3.6 km from the destination").assertIsDisplayed()
+    compose.onNodeWithText("350 m away").assertIsDisplayed()
+    compose.onNodeWithText("3.6 km away").assertIsDisplayed()
     // A result without a distance shows no distance line.
-    compose.onAllNodesWithText("from the destination", substring = true).assertCountEquals(2)
+    compose.onAllNodesWithText("away", substring = true).assertCountEquals(2)
   }
 
   private class FakePhotos(val photoFor: Map<String, PlacePhoto>) : PlacePhotoRepository {
@@ -330,6 +342,7 @@ class PlacePickerScreenTest {
         }
       }
     }
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
     awaitTag(PlacePickerTestTags.candidate("nou"))
   }
 

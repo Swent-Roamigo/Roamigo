@@ -195,7 +195,7 @@ class PlacePickerViewModelTest {
       }
 
   @Test
-  fun aGivenTextIsSearchedAtOnceWithoutWaitingForTyping() =
+  fun aGivenTextIsOfferedButNotSearchedUntilTheUserAsks() =
       runTest(dispatcher) {
         val repo = repository()
         val vm =
@@ -204,8 +204,24 @@ class PlacePickerViewModelTest {
         runCurrent()
 
         assertEquals("Louvre Museum", vm.uiState.value.query)
+        assertTrue(vm.uiState.value.queryIsPrefilled)
+        assertEquals(emptyList<Any>(), repo.searchRequests)
+
+        vm.retry()
+        runCurrent()
+
         assertEquals(listOf("Louvre Museum" to PlaceProximity(48.86, 2.35)), repo.searchRequests)
         assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun editingAGivenTextEndsItsPrefilledState() =
+      runTest(dispatcher) {
+        val vm = picker(repository(), initialQuery = "Louvre")
+
+        vm.updateQuery("Louvre Museum")
+
+        assertFalse(vm.uiState.value.queryIsPrefilled)
       }
 
   @Test

@@ -109,7 +109,7 @@ fun PlacePickerScreen(
         // The query only changes through this field, so the text is kept here: syncing it back from
         // the view model would reset it to an older value while the user is still typing.
         var field by remember { mutableStateOf(TextFieldValue(state.query)) }
-        var selectAllPending by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
+        var selectAllPending by rememberSaveable { mutableStateOf(state.queryIsPrefilled) }
         OutlinedTextField(
             value = field,
             onValueChange = { new ->
@@ -168,7 +168,11 @@ fun PlacePickerScreen(
                     )
                   } else if (state.selectedLocation == null && state.resolutionError == null) {
                     Text(stringResource(R.string.place_picker_initial))
-                    if (state.query.isBlank() && popularPlaces.isNotEmpty()) {
+                    if (
+                        (state.query.isBlank() ||
+                            (state.searchStatus == PlaceSearchStatus.INITIAL &&
+                                state.selectedLocation == null)) && popularPlaces.isNotEmpty()
+                    ) {
                       PopularPlaces(
                           popularCity,
                           popularPlaces,
