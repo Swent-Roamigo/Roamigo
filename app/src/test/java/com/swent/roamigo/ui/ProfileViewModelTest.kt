@@ -148,18 +148,6 @@ class ProfileViewModelTest {
         assertEquals(2, locations.stopAllSharingCalls)
       }
 
-  /** Counts the sign-out requests that reach [delegate]. */
-  private class CountingAuth(private val delegate: FakeAuthRepository) :
-      AuthRepository by delegate {
-    var signOutCalls = 0
-      private set
-
-    override fun signOut(): Result<Unit> {
-      signOutCalls++
-      return delegate.signOut()
-    }
-  }
-
   @Test
   fun signOutStopsSharingOnEveryTrip() =
       runTest(dispatcher) {
@@ -219,10 +207,9 @@ class ProfileViewModelTest {
   @Test
   fun signOutRequestsAreIgnoredWhileSigningOut() =
       runTest(dispatcher) {
-        val auth = CountingAuth(repository)
         val removal = CompletableDeferred<Unit>()
         locations.stopAllSharingGate = removal
-        val viewModel = viewModel(auth = auth)
+        val viewModel = viewModel()
 
         viewModel.signOut()
         runCurrent()
@@ -235,17 +222,16 @@ class ProfileViewModelTest {
         runCurrent()
 
         assertEquals(1, locations.stopAllSharingCalls)
-        assertEquals(1, auth.signOutCalls)
+        assertEquals(1, repository.signOutCalls)
         assertTrue(viewModel.uiState.value.signedOut)
       }
 
   @Test
   fun cancellingTheRemovalDoesNotSignOut() =
       runTest(dispatcher) {
-        val auth = CountingAuth(repository)
         val removal = CompletableDeferred<Unit>()
         locations.stopAllSharingGate = removal
-        val viewModel = viewModel(auth = auth)
+        val viewModel = viewModel()
 
         viewModel.signOut()
         runCurrent()
@@ -253,7 +239,7 @@ class ProfileViewModelTest {
         removal.complete(Unit)
         runCurrent()
 
-        assertEquals(0, auth.signOutCalls)
+        assertEquals(0, repository.signOutCalls)
         assertEquals("alex", repository.getCurrentUser()?.uid)
         assertFalse(viewModel.uiState.value.signedOut)
       }

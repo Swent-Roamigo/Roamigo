@@ -341,6 +341,7 @@ class ProfileRouteTest {
       assertNull(auth.getCurrentUser())
       assertTrue(locations.sharedTripIds.isEmpty())
       assertEquals(1, locations.stopAllSharingCalls)
+      assertEquals(1, auth.signOutCalls)
     }
   }
 
