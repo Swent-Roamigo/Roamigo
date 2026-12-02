@@ -9,12 +9,12 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.util.DebugLogger
 import com.swent.roamigo.model.destination.CachingDestinationRepository
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.destination.FileDestinationPhotoStore
 import com.swent.roamigo.model.destination.OnlineDestinationRepository
 import com.swent.roamigo.model.location.DefaultLocationRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoSyncWorkerFactory
 import com.swent.roamigo.model.place.MapboxPlaceRepository
@@ -73,7 +73,7 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
       OkHttpClient.Builder()
           .addInterceptor { chain ->
             chain.proceed(
-                chain.request().newBuilder().header("User-Agent", DESTINATION_USER_AGENT).build()
+                chain.request().newBuilder().header("User-Agent", ROAMIGO_USER_AGENT).build()
             )
           }
           .build()

@@ -1,19 +1,18 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.model.place
 
 import com.swent.roamigo.BuildConfig
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
-import com.swent.roamigo.model.network.await
+import com.swent.roamigo.model.network.HttpStatusException
+import com.swent.roamigo.model.network.getJson
 import com.swent.roamigo.model.validCountryCodeOrNull
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -38,6 +37,7 @@ class MapboxPlaceRepository(
     private val accessToken: String = BuildConfig.MAPBOX_ACCESS_TOKEN,
     private val client: OkHttpClient = defaultClient,
     private val newSessionToken: () -> String = { UUID.randomUUID().toString() },
+    private val language: () -> String = { mapboxLanguage(Locale.getDefault()) },
 ) : PlaceRepository {
   private val sessionLock = Any()
   private var sessionToken: String = newSessionToken()
@@ -45,6 +45,7 @@ class MapboxPlaceRepository(
   override suspend fun searchPlaces(
       query: String,
       proximity: PlaceProximity?,
+      countryCodes: Set<String>,
   ): List<PlaceCandidate> {
     val normalized = query.trim()
     // Checked before the configuration, as documented: such a query never needs the provider.
@@ -56,19 +57,35 @@ class MapboxPlaceRepository(
             .addQueryParameter("q", normalized)
             .addQueryParameter("limit", MAX_SUGGESTIONS.toString())
             .apply {
+              language().takeIf { it.isNotBlank() }?.let { addQueryParameter("language", it) }
               if (proximity != null) {
                 addQueryParameter("proximity", "${proximity.longitude},${proximity.latitude}")
+              }
+              // Proximity only ranks, so a name that exists elsewhere can still come first.
+              val countries = countryCodes.mapNotNull { it.validCountryCodeOrNull() }
+              if (countries.isNotEmpty()) {
+                addQueryParameter("country", countries.sorted().joinToString(",").lowercase())
               }
             }
             .build()
     val answer = getJson(url)
     val attribution = answer.optString("attribution").takeIf(String::isNotBlank)
     val suggestions = answer.optJSONArray("suggestions") ?: return emptyList()
-    return (0 until suggestions.length())
-        .mapNotNull { index ->
-          suggestions.optJSONObject(index)?.toCandidate()?.copy(attribution = attribution)
+    val found =
+        (0 until suggestions.length()).mapNotNull { index ->
+          val suggestion = suggestions.optJSONObject(index) ?: return@mapNotNull null
+          // Without a proximity Mapbox measures from the device's IP, which says nothing about the
+          // place being searched for, so the distance is only kept when it is from the proximity.
+          val candidate =
+              suggestion
+                  .toCandidate(withDistance = proximity != null)
+                  ?.copy(attribution = attribution)
+          candidate?.let { it to suggestion.isUncategorizedListing() }
         }
-        .distinctBy { it.id }
+    // Mapbox lists rental apartments and other user listings as places, and ranks them high when
+    // their title contains the query ("Charming duplex, Louvre Museum steps away"). They are not
+    // places to visit, so they come after real places; the provider's order is otherwise kept.
+    return found.distinctBy { it.first.id }.sortedBy { it.second }.map { it.first }
   }
 
   override suspend fun resolvePlace(candidate: PlaceCandidate): Place {
@@ -103,11 +120,27 @@ class MapboxPlaceRepository(
           .addQueryParameter("access_token", accessToken)
           .addQueryParameter("session_token", synchronized(sessionLock) { sessionToken })
 
-  private fun JSONObject.toCandidate(): PlaceCandidate? {
+  private fun JSONObject.toCandidate(withDistance: Boolean): PlaceCandidate? {
     val id = optString("mapbox_id").takeIf(String::isNotBlank) ?: return null
     val name = optString("name").takeIf(String::isNotBlank) ?: return null
-    return PlaceCandidate(id = id, name = name, address = address())
+    // optDouble would also accept numeric strings, which the provider does not promise.
+    val meters = (opt("distance") as? Number)?.toDouble()
+    return PlaceCandidate(
+        id = id,
+        name = name,
+        address = address(),
+        distanceMeters = meters?.takeIf { withDistance && it.isFinite() && it >= 0 }?.roundToInt(),
+    )
   }
+
+  /**
+   * True for a point of interest with no category and the generic marker icon. Landmarks, shops and
+   * stations carry a category and their own icon; user listings (rentals) carry neither.
+   */
+  private fun JSONObject.isUncategorizedListing(): Boolean =
+      optString("feature_type") == "poi" &&
+          (optJSONArray("poi_category_ids")?.length() ?: 0) == 0 &&
+          optString("maki").let { it.isBlank() || it == GENERIC_MARKER }
 
   /** The full address, or the locality when the provider has no street address. */
   private fun JSONObject.address(): String? =
@@ -144,45 +177,33 @@ class MapboxPlaceRepository(
       url: HttpUrl,
       onSuccessStatus: () -> Unit = {},
   ): JSONObject =
-      withContext(Dispatchers.IO) {
-        val request =
-            Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
-        try {
-          client.newCall(request).await().use { response ->
-            when {
-              response.code == HTTP_UNAUTHORIZED || response.code == HTTP_FORBIDDEN ->
-                  throw PlaceSearchException.InvalidToken()
-              response.code == HTTP_TOO_MANY_REQUESTS -> throw PlaceSearchException.QuotaExceeded()
-              // A request Mapbox cannot use, for example because of its session: start a new
-              // session, or every retry would fail the same way.
-              response.code == HTTP_BAD_REQUEST || response.code == HTTP_UNPROCESSABLE -> {
-                renewSession()
-                throw PlaceSearchException.Unavailable(
-                    "Place search was refused: HTTP ${response.code}"
-                )
-              }
-              !response.isSuccessful ->
-                  throw PlaceSearchException.Unavailable(
-                      "Place search failed: HTTP ${response.code}"
-                  )
-            }
-            onSuccessStatus()
-            JSONObject(response.body?.string() ?: throw IOException("Empty response"))
+      try {
+        client.getJson(url, onSuccessStatus = onSuccessStatus)
+      } catch (error: HttpStatusException) {
+        val code = error.code
+        throw when (code) {
+          HTTP_UNAUTHORIZED,
+          HTTP_FORBIDDEN -> PlaceSearchException.InvalidToken()
+          HTTP_TOO_MANY_REQUESTS -> PlaceSearchException.QuotaExceeded()
+          HTTP_BAD_REQUEST,
+          HTTP_UNPROCESSABLE -> {
+            // A request Mapbox cannot use may have a bad session, so start a new one for the retry.
+            renewSession()
+            PlaceSearchException.Unavailable("Place search was refused: HTTP $code")
           }
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (error: PlaceSearchException) {
-          throw error
-        } catch (error: IOException) {
-          throw PlaceSearchException.Unavailable("Place search is unreachable", error)
-        } catch (error: JSONException) {
-          throw PlaceSearchException.Unavailable("Place search sent an unreadable answer", error)
+          else -> PlaceSearchException.Unavailable("Place search failed: HTTP $code")
         }
+      } catch (error: IOException) {
+        throw PlaceSearchException.Unavailable("Place search is unreachable", error)
+      } catch (error: JSONException) {
+        throw PlaceSearchException.Unavailable("Place search sent an unreadable answer", error)
       }
 
   companion object {
     private const val SEARCH_BOX_URL = "https://api.mapbox.com/search/searchbox/v1/"
-    private const val MAX_SUGGESTIONS = 8
+    // The most Mapbox allows, so that demoting listings still leaves real places to choose from.
+    private const val MAX_SUGGESTIONS = 10
+    private const val GENERIC_MARKER = "marker"
     private const val HTTP_BAD_REQUEST = 400
     private const val HTTP_UNAUTHORIZED = 401
     private const val HTTP_FORBIDDEN = 403
@@ -193,3 +214,12 @@ class MapboxPlaceRepository(
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
+
+/**
+ * The ISO 639-1 code of [locale] that Mapbox expects, or blank when the language is unknown.
+ *
+ * [Locale.getLanguage] still answers the legacy codes `in`, `iw` and `ji` on Android; the language
+ * tag has the current ones (`id`, `he`, `yi`).
+ */
+internal fun mapboxLanguage(locale: Locale): String =
+    locale.toLanguageTag().substringBefore('-').takeIf { it.length == 2 }.orEmpty()

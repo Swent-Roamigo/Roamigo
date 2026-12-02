@@ -5,18 +5,16 @@ package com.swent.roamigo.model.destination
 import android.net.Uri
 import androidx.core.text.HtmlCompat
 import com.swent.roamigo.BuildConfig
-import com.swent.roamigo.model.network.await
+import com.swent.roamigo.model.network.HttpStatusException
+import com.swent.roamigo.model.network.getJson
 import java.io.IOException
 import java.text.Normalizer
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 
 /** Online GeoNames search and Commons/Openverse photo lookup. */
@@ -299,19 +297,12 @@ class OnlineDestinationRepository(
     return null
   }
 
-  private suspend fun getJson(url: HttpUrl, callTimeoutSeconds: Long? = null): JSONObject =
-      withContext(Dispatchers.IO) {
-        val request =
-            Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
-        val http =
-            callTimeoutSeconds?.let {
-              client.newBuilder().callTimeout(it, TimeUnit.SECONDS).build()
-            } ?: client
-        http.newCall(request).await().use { response ->
-          if (!response.isSuccessful) throw HttpStatusException(response.code)
-          JSONObject(response.body?.string() ?: throw IOException("Empty response"))
-        }
-      }
+  private suspend fun getJson(url: HttpUrl, callTimeoutSeconds: Long? = null): JSONObject {
+    val http =
+        callTimeoutSeconds?.let { client.newBuilder().callTimeout(it, TimeUnit.SECONDS).build() }
+            ?: client
+    return http.getJson(url)
+  }
 
   private fun JSONObject.plain(key: String): String? =
       optJSONObject(key)
@@ -337,8 +328,3 @@ class OnlineDestinationRepository(
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
-
-internal const val DESTINATION_USER_AGENT = "Roamigo/1.0 (https://github.com/Swent-Roamigo/Roamigo)"
-
-/** A response whose status is not a success, so callers can tell a 404 from a server failure. */
-private class HttpStatusException(val code: Int) : IOException("HTTP $code")

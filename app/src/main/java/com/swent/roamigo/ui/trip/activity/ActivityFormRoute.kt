@@ -13,10 +13,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.PlaceSearchArea
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
@@ -26,12 +29,18 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * Connects the activity form in [mode] to its repositories. The place is chosen with the full
  * screen place picker, which leaves the rest of the form untouched.
  *
- * Saving and deleting in Edit mode give the unfinished-action feedback until the repository can
- * update and delete activities (#239).
+ * In Edit mode, "Delete activity" asks for confirmation, then leaves the form through [onDelete],
+ * which removes the activity with a short Undo. Without [onDelete], it gives the unfinished-action
+ * feedback.
  *
  * @param trip the trip shown in the header, whose dates decide the outside-trip warning.
  * @param onClose called when the user leaves, after confirming if they changed something.
- * @param onActivitySaved called once with the ID of the stored activity.
+ * @param onActivitySaved called once with the ID of the created or changed activity, when the
+ *   screen is resumed.
+ * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
+ *   form cannot delete.
+ * @param placeSearchArea where the place search looks, normally around the trip's destinations.
+ *   Null searches everywhere, as when the trip is not known yet.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -43,6 +52,8 @@ fun ActivityFormRoute(
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeSearchArea: PlaceSearchArea? = null,
+    onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val factory =
@@ -53,19 +64,26 @@ fun ActivityFormRoute(
   val state by form.uiState.collectAsStateWithLifecycle()
   var pickingPlace by rememberSaveable { mutableStateOf(false) }
   var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
+  var confirmingDelete by rememberSaveable { mutableStateOf(false) }
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
-  LaunchedEffect(state.pendingResult) {
-    when (val result = form.consumeResult()) {
-      is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
-      ActivityFormResult.EditUnavailable -> notImplemented()
-      null -> Unit
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  // The caller ignores navigation while the screen is not resumed, so a save that ends while the
+  // app is in the background is kept until the user returns rather than consumed and lost.
+  LaunchedEffect(state.pendingResult, lifecycle) {
+    if (state.pendingResult == null) return@LaunchedEffect
+    lifecycle.withResumed {
+      when (val result = form.consumeResult()) {
+        is ActivityFormResult.Saved -> currentOnActivitySaved(result.activityId)
+        null -> Unit
+      }
     }
   }
-  // Leaving would lose the user's changes, so ask first. Nothing can be left during a save.
+  // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a
+  // save, and once saved or removed there is nothing left to lose.
   val close: () -> Unit = {
     if (!state.isSaving) {
-      if (state.isDirty && !state.isSaved) confirmingDiscard = true else onClose()
+      if (state.isDirty && state.canSave) confirmingDiscard = true else onClose()
     }
   }
 
@@ -79,6 +97,10 @@ fun ActivityFormRoute(
         onCancel = { pickingPlace = false },
         modifier = modifier,
         initialLocation = state.fields.place,
+        proximity = placeSearchArea?.proximity,
+        countryCodes = placeSearchArea?.countryCodes.orEmpty(),
+        // What the user typed as the activity's name is the best guess for the place.
+        initialQuery = state.fields.name,
     )
     return
   }
@@ -92,7 +114,7 @@ fun ActivityFormRoute(
       onDescriptionChange = form::updateDescription,
       onSave = form::save,
       onClose = close,
-      onDelete = notImplemented,
+      onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
       modifier = modifier,
   )
   if (confirmingDiscard) {
@@ -107,6 +129,20 @@ fun ActivityFormRoute(
         },
         onDismiss = { confirmingDiscard = false },
         confirmTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
+    )
+  }
+  if (confirmingDelete && onDelete != null) {
+    DestructiveConfirmationDialog(
+        title = stringResource(R.string.activity_form_delete_title),
+        message = stringResource(R.string.activity_form_delete_message),
+        confirmLabel = stringResource(R.string.activity_form_delete_confirm),
+        dismissLabel = stringResource(R.string.activity_form_delete_keep),
+        onConfirm = {
+          confirmingDelete = false
+          onDelete()
+        },
+        onDismiss = { confirmingDelete = false },
+        confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
     )
   }
 }

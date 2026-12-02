@@ -16,7 +16,7 @@ sealed interface ActivityFormMode {
   /** Adds an activity to [tripId], on [defaultDate] when the form was opened from a day. */
   data class Create(override val tripId: String, val defaultDate: LocalDate?) : ActivityFormMode
 
-  /** Changes [activity]. Saving and deleting it need repository support that does not exist yet. */
+  /** Changes [activity], an accepted activity of [tripId]. Deleting it is not available yet. */
   data class Edit(override val tripId: String, val activity: Activity) : ActivityFormMode
 }
 
@@ -28,6 +28,10 @@ sealed interface ActivityFormMode {
  * @property endDate the last day of the trip, included.
  */
 data class ActivityFormTrip(val name: String, val startDate: LocalDate, val endDate: LocalDate)
+
+/** Whether [date] falls between the first and last trip days, inclusive. */
+internal operator fun ActivityFormTrip.contains(date: LocalDate): Boolean =
+    date in startDate..endDate
 
 /**
  * The values the user can change in the form.
@@ -50,6 +54,9 @@ data class ActivityFormFields(
 enum class ActivityFormField {
   /** The activity name. */
   NAME,
+
+  /** The day of the activity or suggestion. */
+  DATE,
 
   /** The start time. */
   TIME,
@@ -89,6 +96,9 @@ enum class ActivityFormError(val field: ActivityFormField, @StringRes val messag
   /** No start time was chosen, which every itinerary activity needs. */
   MISSING_TIME(ActivityFormField.TIME, R.string.activity_form_error_time_missing),
 
+  /** A proposed time was supplied without a date. */
+  MISSING_DATE(ActivityFormField.DATE, R.string.suggestion_missing_date),
+
   /** The activity would end before it starts. */
   END_BEFORE_START(ActivityFormField.TIME, R.string.activity_form_error_end_before_start),
 }
@@ -102,7 +112,7 @@ enum class ActivityFormFailure(@StringRes val message: Int) {
   /** No user is signed in. */
   NOT_SIGNED_IN(R.string.activity_form_failure_not_signed_in),
 
-  /** The user may not add activities to this trip. */
+  /** The user may not add or change activities in this trip. */
   PERMISSION_DENIED(R.string.activity_form_failure_permission),
 
   /** The server could not be reached; retrying may work. */
@@ -116,6 +126,12 @@ enum class ActivityFormFailure(@StringRes val message: Int) {
    * applied. The form shows the stored values, and saving them closes it.
    */
   ALREADY_SAVED(R.string.activity_form_failure_already_saved),
+
+  /**
+   * Another member removed the edited activity, so there is nothing left to save. The form stops
+   * accepting changes and can be left without confirming.
+   */
+  REMOVED(R.string.activity_form_failure_removed),
 }
 
 /** Where the form stands in saving, as one value so that saving and saved cannot both hold. */
@@ -132,11 +148,8 @@ enum class ActivityFormSaveStatus {
 
 /** A one-time outcome of a save, handled once by the Route. */
 sealed interface ActivityFormResult {
-  /** The activity [activityId] was stored. */
+  /** The activity [activityId] was created, or its changes were stored. */
   data class Saved(val activityId: String) : ActivityFormResult
-
-  /** The values were valid, but changes to an existing activity cannot be stored yet. */
-  data object EditUnavailable : ActivityFormResult
 }
 
 /**
@@ -163,7 +176,7 @@ data class ActivityFormUiState(
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean
-    get() = fields.date !in trip.startDate..trip.endDate
+    get() = fields.date !in trip
 
   /** Whether a save is in progress. */
   val isSaving: Boolean
@@ -173,9 +186,12 @@ data class ActivityFormUiState(
   val isSaved: Boolean
     get() = saveStatus == ActivityFormSaveStatus.SAVED
 
-  /** Whether the user can edit the fields and save. */
+  /**
+   * Whether the user can edit the fields and save. Once the edited activity was removed by another
+   * member, nothing can be saved any more.
+   */
   val canSave: Boolean
-    get() = saveStatus == ActivityFormSaveStatus.IDLE
+    get() = saveStatus == ActivityFormSaveStatus.IDLE && failure != ActivityFormFailure.REMOVED
 
   /** Returns the first problem shown under [field], or `null`. */
   fun errorFor(field: ActivityFormField): ActivityFormError? = errors.firstOrNull {

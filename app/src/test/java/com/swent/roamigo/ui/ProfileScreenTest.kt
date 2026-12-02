@@ -3,6 +3,7 @@ package com.swent.roamigo.ui
 
 import android.content.Context
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -71,6 +72,21 @@ class ProfileScreenTest {
     composeRule
         .onNodeWithTag(C.Tag.profile_friends_row)
         .assert(hasAnyDescendant(hasText(state.friendCount.toString(), substring = true)))
+  }
+
+  @Test
+  fun notificationsShortcutDisappearsWhenTheProfileSignsOut() {
+    val profile = mutableStateOf(state)
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileScreen(state = profile.value, unreadCount = 2, onNotificationsClick = {})
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signedOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).assertDoesNotExist()
   }
 
   @Test

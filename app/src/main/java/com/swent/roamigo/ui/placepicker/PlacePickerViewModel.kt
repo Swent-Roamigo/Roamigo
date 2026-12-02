@@ -32,8 +32,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_MANUAL_PLACE_NAME_LENGTH = 256
+
+/** A little above the repository's own 12 second limit, which this only backs up. */
+internal const val PLACE_REQUEST_TIMEOUT_MILLIS = 15_000L
 
 /**
  * Owns one picker draft. No candidate or in-flight operation is restored across provider sessions.
@@ -43,6 +47,8 @@ class PlacePickerViewModel(
     private val savedStateHandle: SavedStateHandle,
     initialLocation: TripLocation? = null,
     proximity: PlaceProximity? = null,
+    private val countryCodes: Set<String> = emptySet(),
+    initialQuery: String = "",
 ) : ViewModel() {
   private val session = synchronized(sessions) { sessions.getOrPut(repository) { PickerSession() } }
   private val proximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
@@ -50,15 +56,21 @@ class PlacePickerViewModel(
   private val restoredDraft = restoreManualDraft()
   private val restored = savedStateHandle.get<Boolean>("initialized") == true
   private val selection = if (restored) restoreSelection() else initialLocation?.validated()
+  // A place already chosen is shown as it is; only a fresh search starts from the given text.
+  private val startingQuery =
+      if (restored || selection != null) "" else initialQuery.trim().take(MAX_PLACE_QUERY_LENGTH)
   private val _uiState =
       MutableStateFlow(
           PlacePickerUiState(
-              query = savedStateHandle["query"] ?: "",
+              query = savedStateHandle["query"] ?: startingQuery,
+              queryPrefilled = savedStateHandle["queryPrefilled"] ?: startingQuery.isNotBlank(),
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
               isMapMode = savedStateHandle["mapMode"] ?: false,
               manualDraft = restoredDraft,
+              limitedToCountries =
+                  countryCodes.isNotEmpty() && savedStateHandle.get<Boolean>("everywhere") != true,
               mapInitialCenter =
                   restoredDraft.point
                       ?: selection?.let { MapCoordinate(it.latitude, it.longitude) }
@@ -74,8 +86,13 @@ class PlacePickerViewModel(
 
   init {
     saveSelection(selection)
+    savedStateHandle["queryPrefilled"] = uiState.value.queryPrefilled
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
+    if (startingQuery.length >= MIN_PLACE_QUERY_LENGTH) {
+      savedStateHandle["query"] = startingQuery
+      search(debounce = false)
+    }
   }
 
   private fun resumeActiveSearch() {
@@ -93,7 +110,8 @@ class PlacePickerViewModel(
     val normalized = query.trim()
     val previous = uiState.value.query.trim()
     savedStateHandle["query"] = query
-    _uiState.update { it.copy(query = query) }
+    savedStateHandle["queryPrefilled"] = false
+    _uiState.update { it.copy(query = query, queryPrefilled = false) }
     if (normalized == previous) return
     search(debounce = true)
   }
@@ -136,7 +154,7 @@ class PlacePickerViewModel(
   private suspend fun executeSearch(query: String, request: Long) {
     try {
       session.revision++
-      val results = repository.searchPlaces(query, proximity)
+      val results = withinTimeout { repository.searchPlaces(query, proximity, searchedCountries()) }
       if (request == generation) showSearchResults(results)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -148,6 +166,32 @@ class PlacePickerViewModel(
         }
       }
     }
+  }
+
+  /**
+   * Ends a request that never answers with the usual "could not reach place search" error. The
+   * repository has its own timeout, but a name lookup that blocks (no DNS, a captive network) can
+   * outlast it, and the spinner would stay while every later search waited behind this one.
+   */
+  private suspend fun <T : Any> withinTimeout(request: suspend () -> T): T =
+      withTimeoutOrNull(PLACE_REQUEST_TIMEOUT_MILLIS) { request() }
+          ?: throw PlaceSearchException.Unavailable("The place search did not answer in time")
+
+  /** The trip's countries, until the user asked to look everywhere. */
+  private fun searchedCountries(): Set<String> =
+      if (savedStateHandle.get<Boolean>("everywhere") == true) emptySet() else countryCodes
+
+  /**
+   * Searches again without the country limit, for a place the trip's countries do not have (a stop
+   * just across a border, or a country the destination list does not mention).
+   */
+  fun searchEverywhere() {
+    val state = uiState.value
+    if (state.finished || state.isMapMode || state.resolvingCandidateId != null) return
+    if (!state.limitedToCountries) return
+    savedStateHandle["everywhere"] = true
+    _uiState.update { it.copy(limitedToCountries = false) }
+    search(debounce = false)
   }
 
   private fun showSearchResults(results: List<PlaceCandidate>) {
@@ -205,7 +249,7 @@ class PlacePickerViewModel(
     }
     session.revision++
     try {
-      val place = repository.resolvePlace(candidate)
+      val place = withinTimeout { repository.resolvePlace(candidate) }
       val location = place.validatedLocation() ?: throw PlaceSearchException.InvalidPlace()
       if (request == generation) showResolvedPlace(place, candidate, location)
     } catch (cancelled: CancellationException) {
@@ -409,9 +453,18 @@ class PlacePickerViewModel(
         repository: PlaceRepository,
         initialLocation: TripLocation?,
         proximity: PlaceProximity?,
+        countryCodes: Set<String> = emptySet(),
+        initialQuery: String = "",
     ) = viewModelFactory {
       initializer {
-        PlacePickerViewModel(repository, createSavedStateHandle(), initialLocation, proximity)
+        PlacePickerViewModel(
+            repository,
+            createSavedStateHandle(),
+            initialLocation,
+            proximity,
+            countryCodes,
+            initialQuery,
+        )
       }
     }
   }

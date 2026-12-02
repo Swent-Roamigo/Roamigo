@@ -1,7 +1,10 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.activity
 
-/** Stable semantics for the activity form, shared by its screen and route tests. */
+/**
+ * Stable semantics for the activity form and the screen that loads an activity to edit, shared by
+ * their screen and route tests.
+ */
 internal object ActivityFormTestTags {
   const val SCREEN = "activity_form_screen"
   const val CLOSE = "activity_form_close"
@@ -19,4 +22,8 @@ internal object ActivityFormTestTags {
   const val SUBMIT = "activity_form_submit"
   const val DELETE = "activity_form_delete"
   const val DISCARD_CONFIRM = "activity_form_discard_confirm"
+  const val EDIT_LOAD_SCREEN = "activity_form_edit_load_screen"
+  const val EDIT_LOAD_RETRY = "activity_form_edit_load_retry"
+  const val EDIT_LOAD_CLOSE = "activity_form_edit_load_close"
+  const val DELETE_CONFIRM = "activity_form_delete_confirm"
 }

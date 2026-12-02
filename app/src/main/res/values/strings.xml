@@ -154,6 +154,8 @@
     <string name="trip_map_show_all_locations">Show all locations</string>
     <string name="trip_map_trip_load_error">Unable to load this trip. Please try again.</string>
     <string name="trip_map_sharing_off_title">Location off</string>
+    <string name="trip_map_sharing_chip_turn_on">Turn on location sharing</string>
+    <string name="trip_map_sharing_chip_pause">Pause location sharing</string>
     <string name="trip_map_sharing_on_title">Sharing location</string>
     <string name="trip_map_sharing_starting_title">Turning on sharing…</string>
     <string name="trip_map_sharing_starting_button">Turning on…</string>
@@ -261,6 +263,7 @@
     <string name="friends_retry">Retry</string>
     <string name="friends_unknown_traveler">Unknown traveler</string>
     <string name="friends_incoming_title">Incoming requests</string>
+    <string name="friends_pending_requests_indicator">Pending friend requests</string>
     <string name="friends_established_title">Your friends</string>
     <string name="friends_outgoing_title">Outgoing requests</string>
     <string name="friends_accept">Accept</string>
@@ -409,6 +412,27 @@
         <item quantity="one">%1$d friend · heatmaps visible to friends only</item>
         <item quantity="other">%1$d friends · heatmaps visible to friends only</item>
     </plurals>
+    <!-- In-app notifications -->
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_profile_description">Trip votes</string>
+    <string name="notifications_badge_number">%1$d</string>
+    <plurals name="notifications_unread_count">
+        <item quantity="one">%1$d unread notification</item>
+        <item quantity="other">%1$d unread notifications</item>
+    </plurals>
+    <string name="notifications_back">Back</string>
+    <string name="notifications_loading">Loading notifications…</string>
+    <string name="notifications_empty">No notifications yet</string>
+    <string name="notifications_load_failed">Could not load notifications</string>
+    <string name="notifications_retry">Retry</string>
+    <string name="notifications_trip_vote">New trip vote</string>
+    <string name="notifications_read">Read</string>
+    <string name="notifications_unread">Unread</string>
+    <string name="notifications_open">Open notification</string>
+    <string name="notifications_mark_read">Mark %1$s as read</string>
+    <string name="notifications_marking_read">Marking %1$s as read</string>
+    <string name="notifications_mark_read_failed">Could not mark as read</string>
+
     <!-- Trip Votes tab -->
     <string name="votes_title">Votes</string>
     <string name="votes_trip_summary">%1$s · %2$s</string>
@@ -655,6 +679,8 @@
         <item quantity="one">Enter at least %1$d character to search.</item>
         <item quantity="other">Enter at least %1$d characters to search.</item>
     </plurals>
+    <string name="place_picker_distance_m">%1$d m from the first destination</string>
+    <string name="place_picker_distance_km">%1$s km from the first destination</string>
     <string name="place_picker_selected">Selected place: %1$s</string>
     <string name="place_picker_searching">Searching places…</string>
     <string name="place_picker_resolving">Checking the selected place…</string>
@@ -665,13 +691,15 @@
     <string name="place_picker_invalid_place">This place has no usable location. Search again and choose another result.</string>
     <string name="place_picker_unavailable">Could not reach place search. Check your connection and try again.</string>
     <string name="place_picker_retry">Search again</string>
+    <string name="place_picker_search_everywhere">Search everywhere</string>
     <string name="place_picker_confirm">Confirm location</string>
     <string name="place_picker_confirm_named">Confirm %1$s</string>
     <string name="place_picker_attribution">© Mapbox and its suppliers · Terms and attribution</string>
 
     <!-- Activity form -->
     <string name="activity_form_title_new">New activity</string>
-    <string name="activity_form_title_edit">Edit activity</string>
+    <!-- Both the form title and the plan row action that opens it. -->
+    <string name="activity_edit">Edit activity</string>
     <string name="activity_form_subtitle">%1$s · %2$s</string>
     <string name="activity_form_close">Close</string>
     <string name="activity_form_name">Activity</string>
@@ -696,6 +724,10 @@
     <string name="activity_form_delete">Delete activity</string>
     <string name="activity_form_discard_title">Discard your changes?</string>
     <string name="activity_form_discard_message">What you entered for this activity will not be saved.</string>
+    <string name="activity_form_delete_title">Delete this activity?</string>
+    <string name="activity_form_delete_message">It will be removed from the plan for every member. You can undo it for a few seconds.</string>
+    <string name="activity_form_delete_confirm">Delete</string>
+    <string name="activity_form_delete_keep">Keep</string>
     <string name="activity_form_error_name_blank">Enter a name for the activity.</string>
     <string name="activity_form_error_name_too_long">This name is too long. Shorten it.</string>
     <string name="activity_form_error_description_too_long">This description is too long. Shorten it.</string>
@@ -704,10 +736,19 @@
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
     <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
-    <string name="activity_form_failure_permission">You cannot add activities to this trip.</string>
+    <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>
     <string name="activity_form_failure_unknown">Something went wrong while saving the activity. Try again.</string>
     <string name="activity_form_failure_already_saved">This activity was already saved with the details shown here, so your later changes were not applied. Save to continue.</string>
+    <string name="activity_form_failure_removed">Another member removed this activity, so your changes could not be saved.</string>
+    <string name="activity_edit_loading">Opening the activity…</string>
+    <string name="activity_edit_load_failed">We couldn\'t open this activity. Check your connection and try again.</string>
+    <string name="activity_edit_not_found">This activity is no longer in the plan. Another member may have removed it.</string>
+    <string name="activity_edit_retry">Retry</string>
+    <string name="activity_edit_back">Back to the plan</string>
+    <string name="itinerary_activity_removed">Removed “%1$s”</string>
+    <string name="itinerary_undo">Undo</string>
+    <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
@@ -741,4 +782,22 @@
     <string name="weather_busy_title">The weather service is busy.</string>
     <string name="weather_busy_body">It was asked too often for now. Try again in a minute.</string>
     <string name="weather_retry">Retry</string>
+    <string name="weather_chip_today">Today</string>
+    <plurals name="weather_chip_description">
+        <item quantity="one">%1$s: %2$s, high of %3$d degree</item>
+        <item quantity="other">%1$s: %2$s, high of %3$d degrees</item>
+    </plurals>
+
+    <string name="suggestion_date_hint">Choose a date</string>
+    <string name="suggestion_clear_date">Remove proposed date</string>
+    <string name="suggestion_missing_name">Enter a name for the suggestion.</string>
+    <string name="suggestion_missing_place">Choose a place for the suggestion.</string>
+    <string name="suggestion_missing_date">Choose a proposed date to go with the time.</string>
+    <string name="suggestion_missing_time">Choose a proposed time to go with the date.</string>
+    <string name="suggestion_sign_in">Sign in again to submit a suggestion.</string>
+    <string name="suggestion_permission">You cannot add suggestions to this trip.</string>
+    <string name="suggestion_conflict">Could not verify this suggestion and its vote. Close the form to return to the trip.</string>
+    <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
+    <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
+    <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
 </resources>

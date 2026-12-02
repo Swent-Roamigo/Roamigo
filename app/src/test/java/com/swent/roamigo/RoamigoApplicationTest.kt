@@ -4,7 +4,7 @@ package com.swent.roamigo
 
 import coil.annotation.ExperimentalCoilApi
 import com.swent.roamigo.model.destination.CachingDestinationRepository
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.Request
@@ -55,7 +55,7 @@ class RoamigoApplicationTest {
 
     val response = application.destinationImageHttpClient().interceptors.single().intercept(chain)
 
-    assertEquals(DESTINATION_USER_AGENT, response.request.header("User-Agent"))
+    assertEquals(ROAMIGO_USER_AGENT, response.request.header("User-Agent"))
   }
 
   @OptIn(ExperimentalCoilApi::class)

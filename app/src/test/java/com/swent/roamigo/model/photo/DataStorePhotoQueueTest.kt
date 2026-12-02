@@ -1,4 +1,4 @@
-// Implemented with assistance from Claude (Anthropic).
+// Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.model.photo
 
 import androidx.datastore.core.DataStore
@@ -8,13 +8,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -25,10 +28,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DataStorePhotoQueueTest {
   @get:Rule val folder = TemporaryFolder()
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val dispatcher = StandardTestDispatcher()
+  private val testScope = TestScope(dispatcher)
+  private var scope = CoroutineScope(SupervisorJob() + dispatcher)
   private lateinit var file: File
   private lateinit var store: DataStore<Preferences>
   private lateinit var queue: DataStorePhotoQueue
@@ -40,15 +46,23 @@ class DataStorePhotoQueueTest {
     queue = DataStorePhotoQueue(store)
   }
 
-  @After
-  fun tearDown() {
+  @After fun tearDown() = closeStore()
+
+  private fun closeStore() {
     scope.cancel()
+    // Cancel and drain on one thread so DataStore's synchronous file-release callback finishes
+    // before reopening the file or deleting the temporary directory.
+    dispatcher.scheduler.advanceUntilIdle()
+    check(scope.coroutineContext.job.isCompleted) {
+      "DataStore scope did not finish after draining"
+    }
   }
 
-  @Test fun isEmptyAtFirst() = runTest { assertEquals(emptyList<PendingPhoto>(), queue.all()) }
+  @Test
+  fun isEmptyAtFirst() = testScope.runTest { assertEquals(emptyList<PendingPhoto>(), queue.all()) }
 
   @Test
-  fun keepsPhotosInTheOrderTheyWereAdded() = runTest {
+  fun keepsPhotosInTheOrderTheyWereAdded() = testScope.runTest {
     val photos = listOf(pendingPhoto("b"), pendingPhoto("a"), pendingPhoto("c"))
     photos.forEach { queue.add(it) }
 
@@ -56,7 +70,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun addingAnIdTwiceReplacesThePhoto() = runTest {
+  fun addingAnIdTwiceReplacesThePhoto() = testScope.runTest {
     queue.add(pendingPhoto("a", takenAtMillis = 1))
     queue.add(pendingPhoto("a", takenAtMillis = 2))
 
@@ -64,7 +78,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun keepsEveryFieldIncludingThePosition() = runTest {
+  fun keepsEveryFieldIncludingThePosition() = testScope.runTest {
     val photo =
         pendingPhoto(
             "a",
@@ -81,7 +95,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun keepsAMissingPositionMissing() = runTest {
+  fun keepsAMissingPositionMissing() = testScope.runTest {
     queue.add(pendingPhoto("a"))
 
     val saved = queue.all().single()
@@ -90,7 +104,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun keepsFieldsThatContainTheSeparators() = runTest {
+  fun keepsFieldsThatContainTheSeparators() = testScope.runTest {
     val photo = pendingPhoto("a\tb", tripId = "trip\nid", userId = "ü ser/%")
     queue.add(photo)
 
@@ -98,7 +112,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun changesTheStatusOfOnePhotoOnly() = runTest {
+  fun changesTheStatusOfOnePhotoOnly() = testScope.runTest {
     queue.add(pendingPhoto("a"))
     queue.add(pendingPhoto("b"))
 
@@ -111,7 +125,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun changingTheStatusOfAnUnknownPhotoDoesNothing() = runTest {
+  fun changingTheStatusOfAnUnknownPhotoDoesNothing() = testScope.runTest {
     queue.add(pendingPhoto("a"))
 
     queue.setStatus("missing", PhotoUploadStatus.FAILED)
@@ -120,7 +134,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun removesOnePhotoOnly() = runTest {
+  fun removesOnePhotoOnly() = testScope.runTest {
     queue.add(pendingPhoto("a"))
     queue.add(pendingPhoto("b"))
 
@@ -130,7 +144,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun removingAnUnknownPhotoDoesNothing() = runTest {
+  fun removingAnUnknownPhotoDoesNothing() = testScope.runTest {
     queue.add(pendingPhoto("a"))
 
     queue.remove("missing")
@@ -139,7 +153,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun observesOnlyTheTripsPhotos() = runTest {
+  fun observesOnlyTheTripsPhotos() = testScope.runTest {
     queue.add(pendingPhoto("a", tripId = "t1"))
     queue.add(pendingPhoto("b", tripId = "t2"))
 
@@ -148,39 +162,44 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun observingFollowsChangesAndSkipsRepeatedLists() = runBlocking {
+  fun observingFollowsChangesAndSkipsRepeatedLists() = testScope.runTest {
     val emissions = Channel<List<String>>(Channel.UNLIMITED)
-    val collector = scope.launch {
-      queue.observe("t1").collect { emissions.send(it.map { p -> p.id }) }
-    }
+    backgroundScope.launch { queue.observe("t1").collect { emissions.send(it.map { p -> p.id }) } }
     suspend fun next() = withTimeout(5_000) { emissions.receive() }
 
     assertEquals(emptyList<String>(), next())
     queue.add(pendingPhoto("a", tripId = "t1"))
     assertEquals(listOf("a"), next())
-    // Another trip's photo changes the store, but not this trip's list, so nothing is emitted for
-    // it.
+    // Let the observer process the other trip's update before changing its own trip.
     queue.add(pendingPhoto("b", tripId = "t2"))
+    runCurrent()
     queue.add(pendingPhoto("c", tripId = "t1"))
     assertEquals(listOf("a", "c"), next())
-    collector.cancel()
   }
 
   @Test
-  fun survivesARestart() = runTest {
-    queue.add(pendingPhoto("a"))
-    scope.cancel()
-
-    val reopened =
-        DataStorePhotoQueue(
-            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO)) { file }
+  fun survivesARestart() = testScope.runTest {
+    val photo =
+        pendingPhoto(
+            "a",
+            tripId = "alps-trip",
+            userId = "photographer",
+            status = PhotoUploadStatus.FAILED,
+            takenAtMillis = 1_700_000_000_123,
+            latitude = 46.5191,
+            longitude = 6.5668,
         )
+    queue.add(photo)
+    closeStore()
 
-    assertEquals(listOf("a"), reopened.all().map { it.id })
+    scope = CoroutineScope(SupervisorJob() + dispatcher)
+    val reopened = DataStorePhotoQueue(PreferenceDataStoreFactory.create(scope = scope) { file })
+
+    assertEquals(listOf(photo), reopened.all())
   }
 
   @Test
-  fun skipsLinesItCannotRead() = runTest {
+  fun skipsLinesItCannotRead() = testScope.runTest {
     val good = pendingPhoto("good")
     queue.add(good)
     store.edit { preferences ->
@@ -196,7 +215,7 @@ class DataStorePhotoQueueTest {
   }
 
   @Test
-  fun skipsALineWithBrokenEncodingAndKeepsTheOthers() = runTest {
+  fun skipsALineWithBrokenEncodingAndKeepsTheOthers() = testScope.runTest {
     val first = pendingPhoto("first")
     val last = pendingPhoto("last")
     queue.add(first)

@@ -1,6 +1,6 @@
 package com.swent.roamigo.model.place
 
-import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
+import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import com.swent.roamigo.model.network.await
 import java.io.IOException
 import java.text.Normalizer
@@ -90,7 +90,7 @@ class WikipediaPlacePhotoRepository(
             .addQueryParameter("pithumbsize", "300")
             .addQueryParameter("format", "json")
             .build()
-    val request = Request.Builder().url(url).header("User-Agent", DESTINATION_USER_AGENT).build()
+    val request = Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build()
     val body =
         client.newCall(request).await().use { response ->
           if (response.code == 429 || response.code >= 500) throw Throttled()

@@ -44,6 +44,7 @@ import com.swent.roamigo.ui.photos.PhotosRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
+import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
 import com.swent.roamigo.ui.trip.itinerary.TripLoadError
 import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
@@ -80,6 +81,8 @@ internal fun TripRoute(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+    activityRemovals: ActivityRemovalViewModel? = null,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
@@ -159,9 +162,13 @@ internal fun TripRoute(
   val tabState = rememberSaveableStateHolder()
   BackHandler(onBack = onBack)
   // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
+  val formTrip = header?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
   val openActivityForm: (LocalDate?) -> Unit = { day ->
-    header?.let { onCreateActivity(ActivityFormTrip(it.name, it.startDate, it.endDate), day) }
+    formTrip?.let { onCreateActivity(it, day) }
   }
+  val editActivity: ((String) -> Unit)? =
+      if (readOnly || onEditActivity == null) null
+      else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
   if (showAdd) {
     AddToTripSheet(
         onDismiss = { showAdd = false },
@@ -198,6 +205,8 @@ internal fun TripRoute(
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
                 onAddActivity = if (readOnly) null else openActivityForm,
+                onOpenActivity = editActivity,
+                activityRemovals = activityRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
                 placePhotos = placePhotoRepository,
                 tripError =
