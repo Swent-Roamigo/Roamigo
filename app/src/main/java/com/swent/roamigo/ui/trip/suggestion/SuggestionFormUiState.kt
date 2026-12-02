@@ -1,0 +1,115 @@
+// Implemented with assistance from OpenAI Codex.
+package com.swent.roamigo.ui.trip.suggestion
+
+import androidx.annotation.StringRes
+import com.swent.roamigo.R
+import com.swent.roamigo.ui.trip.activity.ActivityFormError
+import com.swent.roamigo.ui.trip.activity.ActivityFormField
+import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
+import com.swent.roamigo.ui.trip.activity.FormDraftFields
+import com.swent.roamigo.ui.trip.activity.contains
+
+/**
+ * The suggestion draft as entered. The proposed date and time can each be absent while editing.
+ * Submission requires both scheduling fields or neither.
+ */
+internal typealias SuggestionFields = FormDraftFields
+
+/**
+ * Where the suggestion form stands in submission.
+ *
+ * @property message the failure message resource, or `null` in states without a failure.
+ * @property retryable whether a failure permits editing and resubmission with the same suggestion
+ *   ID. After a non-retryable failure, this form instance keeps the draft and blocks editing and
+ *   submission. The user can leave according to the discard policy.
+ */
+internal enum class SuggestionSubmission(
+    @get:StringRes val message: Int? = null,
+    val retryable: Boolean = false,
+) {
+  /** The user can edit and submit the draft. */
+  EDITING,
+
+  /** The atomic write of the suggestion and its linked vote is in progress. */
+  SAVING,
+
+  /** Persistence is confirmed and [SuggestionFormUiState.pendingResult] awaits acknowledgement. */
+  SAVED,
+
+  /** The route consumed the result. This acknowledged state does not deliver it again. */
+  FINISHED,
+
+  /** The repository requires a signed-in user. */
+  SIGN_IN(R.string.suggestion_sign_in),
+
+  /** The user lacks permission to submit to this trip. */
+  PERMISSION(R.string.suggestion_permission),
+
+  /** The ID conflicts with an existing record or suggestion and vote pair. */
+  CONFLICT(R.string.suggestion_conflict),
+
+  /** An earlier submission was stored, but the details changed since then were not persisted. */
+  ALREADY_SAVED(R.string.suggestion_already_saved),
+
+  /** A network failure left the submission unconfirmed. */
+  NETWORK(R.string.suggestion_network, true),
+
+  /** An unexpected failure left the submission unconfirmed. */
+  UNKNOWN(R.string.suggestion_unknown, true),
+}
+
+/** A confirmed submission result for the route to consume. */
+internal sealed interface SuggestionFormResult {
+  /** The suggestion identified by [suggestionId] was stored with its linked vote. */
+  data class Saved(val suggestionId: String) : SuggestionFormResult
+}
+
+/**
+ * The state rendered by the suggestion form.
+ *
+ * @property trip the trip the suggestion belongs to.
+ * @property fields the draft values entered so far.
+ * @property submission the current submission stage or failure.
+ * @property errors the field problems shown after a submission attempt.
+ * @property pendingResult the confirmed result awaiting route acknowledgement, or `null`.
+ *   Acknowledgement and navigation are separate operations.
+ */
+internal data class SuggestionFormUiState(
+    val trip: ActivityFormTrip,
+    val fields: SuggestionFields = SuggestionFields(),
+    val submission: SuggestionSubmission = SuggestionSubmission.EDITING,
+    val errors: List<ActivityFormError> = emptyList(),
+    val pendingResult: SuggestionFormResult? = null,
+) {
+  /** Whether the atomic write is in progress. */
+  val saving
+    get() = submission == SuggestionSubmission.SAVING
+
+  /** Whether the user can edit and submit the draft. */
+  val canSubmit
+    get() = submission == SuggestionSubmission.EDITING || submission.retryable
+
+  /** Whether the user can leave, subject to [needsDiscard]. */
+  val canClose
+    get() = !saving && submission != SuggestionSubmission.SAVED
+
+  /** Whether to confirm discarding a nonempty draft before the result has been consumed. */
+  val needsDiscard
+    get() = submission != SuggestionSubmission.FINISHED && fields != SuggestionFields()
+
+  /** Whether the chosen date warrants a trip-range warning. An absent date produces no warning. */
+  val outsideTrip
+    get() = fields.date?.let { it !in trip } == true
+
+  /**
+   * Returns the first error's message resource for [field], or `null`, using suggestion wording
+   * where applicable.
+   */
+  fun errorFor(field: ActivityFormField): Int? =
+      when (val error = errors.firstOrNull { it.field == field }) {
+        ActivityFormError.BLANK_NAME -> R.string.suggestion_missing_name
+        ActivityFormError.MISSING_PLACE -> R.string.suggestion_missing_place
+        ActivityFormError.MISSING_TIME -> R.string.suggestion_missing_time
+        else -> error?.message
+      }
+}

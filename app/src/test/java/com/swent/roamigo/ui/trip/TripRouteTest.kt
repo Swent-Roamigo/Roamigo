@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -605,8 +606,10 @@ class TripRouteTest {
 
   private fun showRoute(
       fromHistory: Boolean,
+      ended: Boolean = fromHistory,
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
+      onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
       activityRepository: ActivityRepository = FakeActivityRepository(),
       voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
       authRepository: FakeAuthRepository = signedInAuth(),
@@ -618,7 +621,7 @@ class TripRouteTest {
     val trip =
         trip(
             endDate =
-                if (fromHistory) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
+                if (ended) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
                 else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
             destinations = destinations,
         )
@@ -642,6 +645,7 @@ class TripRouteTest {
             onOpenVote = { _, _ -> },
             onCreateVote = onCreateVote,
             onCreateActivity = onCreateActivity,
+            onEditActivity = onEditActivity,
             onMembersClick = {},
             onTripsClick = {},
             onMapClick = {},
@@ -650,6 +654,83 @@ class TripRouteTest {
       }
     }
   }
+
+  @Test
+  fun tappingAnActivityOfAnActiveTripOpensItWithTheTripDates() {
+    val activities = FakeActivityRepository(currentUserId = "member")
+    val lunch = runBlocking { activities.createActivity("trip-id", "lunch", lunchOn(today())) }
+    val opened = mutableListOf<Pair<ActivityFormTrip, String>>()
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        onEditActivity = { trip, id -> opened += trip to id },
+    )
+
+    composeRule.waitUntil(5_000) { activityRowExists(lunch.uid) }
+    composeRule.onNode(clickableInRow(lunch.uid)).performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          listOf(
+              ActivityFormTrip("Lisbon & Porto", today().minusDays(1), today().plusDays(1)) to
+                  "lunch"
+          ),
+          opened,
+      )
+    }
+  }
+
+  // Each test sets only one of the two read-only reasons, so neither can hide the other's removal.
+  @Test
+  fun activitiesOfAnEndedTripOpenedNormallyCannotBeOpenedForEditing() {
+    assertActivitiesCannotBeEdited(fromHistory = false, ended = true)
+  }
+
+  @Test
+  fun activitiesOfAnActiveTripOpenedFromHistoryCannotBeOpenedForEditing() {
+    assertActivitiesCannotBeEdited(fromHistory = true, ended = false)
+  }
+
+  private fun assertActivitiesCannotBeEdited(fromHistory: Boolean, ended: Boolean) {
+    val activities = FakeActivityRepository(currentUserId = "member")
+    // The plan opens on today while the trip runs, and on its last day once it has ended.
+    val day = if (ended) today().minusDays(1) else today()
+    val lunch = runBlocking { activities.createActivity("trip-id", "lunch", lunchOn(day)) }
+    val opened = mutableListOf<String>()
+    showRoute(
+        fromHistory = fromHistory,
+        ended = ended,
+        activityRepository = activities,
+        onEditActivity = { _, id -> opened += id },
+    )
+
+    // The row is shown, so the missing click action is not just a missing row.
+    composeRule.waitUntil(5_000) { activityRowExists(lunch.uid) }
+    composeRule.onAllNodes(clickableInRow(lunch.uid)).assertCountEquals(0)
+    composeRule.runOnIdle { assertTrue(opened.isEmpty()) }
+  }
+
+  private fun today(): LocalDate = LocalDate.now(ZoneId.systemDefault())
+
+  private fun lunchOn(day: LocalDate) =
+      ActivityDraft(
+          "Lunch",
+          null,
+          TripLocation(38.7, -9.1, "Time Out Market"),
+          day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant(),
+          null,
+      )
+
+  private fun activityRowExists(activityId: String) =
+      composeRule
+          .onAllNodesWithTag(C.Tag.itineraryActivity(activityId))
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+
+  private fun clickableInRow(activityId: String) =
+      hasClickAction() and
+          (hasTestTag(C.Tag.itineraryActivity(activityId)) or
+              hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(activityId))))
 
   @Test
   fun addSheetOffersThreeActionsAndStartsAVote() {

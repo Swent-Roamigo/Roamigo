@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -63,9 +65,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -212,18 +217,37 @@ private val MapCardShape = RoundedCornerShape(20.dp)
 private val SHARING_ICON_SIZE = 20.dp
 private val MyLocationDotBorderWidth = 3.dp
 
+// Stacking order of the trip map annotations: Mapbox draws a higher priority in front. Equal
+// priorities follow the order in which annotations were added, which changes as members start
+// sharing, so each level gets its own value. Live locations stay behind the trip content so that
+// they never cover a pin or a photo group (#474). Pins and photo groups are what the user taps,
+// while member markers are not clickable, so a member or the user's dot at the same spot is drawn
+// behind them and can stay covered until they move away. The user's dot stays in front of the
+// members so that the user can spot themselves among them, and the popup the user opened stays in
+// front of all.
+private const val MEMBER_LOCATION_PRIORITY = -2L
+private const val MY_LOCATION_PRIORITY = -1L
+private const val TRIP_CONTENT_PRIORITY = 0L
+internal const val ACTIVITY_POPUP_PRIORITY = 1L
+
 /**
  * Renders the trip map with its activity markers and the other members' locations for [uiState],
- * with a banner telling whether the user shares their location and a button to turn sharing on or
- * pause it. The map stays interactive and visible underneath the loading and error overlays.
+ * with a chip telling whether the user shares their location and a button, both of which turn
+ * sharing on or pause it. The map stays interactive and visible underneath the loading and error
+ * overlays.
+ *
+ * The banners at the top of the map are measured, and the Mapbox compass and scale bar are placed
+ * below them, so that the banners never hide the scale or keep the user from tapping the compass
+ * whatever their number, text length or font scale. An ornament that does not fit between the
+ * banners and the Mapbox logo or the bottom actions, as in landscape on a small phone, is left out.
  *
  * Member locations are shown whatever the user's own permission or sharing state, since seeing the
  * group does not depend on sharing with it.
  *
  * @param uiState state of the trip shown.
  * @param isSharing whether the user shares their location with the trip.
- * @param isStartingSharing whether sharing is being turned on: the chip says so and the sharing
- *   button shows a progress indicator and cannot be clicked. Ignored once [isSharing] is true.
+ * @param isStartingSharing whether sharing is being turned on: the chip says so, the sharing button
+ *   shows a progress indicator, and neither can be clicked. Ignored once [isSharing] is true.
  * @param memberLocations locations of the other members currently sharing theirs.
  * @param staleMemberIds identifiers of the members whose location is outdated.
  * @param myLocation the user's own position, shown as a blue dot, or null to hide it. The caller
@@ -303,6 +327,25 @@ fun TripMapScreen(
   }
 
   val loaded = uiState as? TripMapUiState.Loaded
+  val density = LocalDensity.current
+  var bannersHeight by remember { mutableStateOf(0.dp) }
+  val ornamentPadding = tripMapOrnamentPadding(bannersHeight)
+  var mapHeight by remember { mutableStateOf(0.dp) }
+  var logoHeight by remember { mutableStateOf(0.dp) }
+  var bottomActionsHeight by remember { mutableStateOf(0.dp) }
+  // An ornament left out of the map keeps the last height measured, so that it comes back once
+  // the map has room for that height.
+  var compassHeight by remember { mutableStateOf(0.dp) }
+  var scaleBarHeight by remember { mutableStateOf(0.dp) }
+  val ornamentFits = { ornamentHeight: Dp ->
+    tripMapOrnamentFits(
+        padding = ornamentPadding,
+        ornamentHeight = ornamentHeight,
+        mapHeight = mapHeight,
+        logoAreaHeight = MapboxLogoPadding + logoHeight,
+        bottomActionsHeight = bottomActionsHeight,
+    )
+  }
   val selectedPhotoGroup = loaded?.selectedPhotoGroup
   val selectedActivity = loaded?.selectedActivity
 
@@ -323,15 +366,50 @@ fun TripMapScreen(
                   .clip(MapCardShape)
       ) {
         MapboxMap(
-            modifier = Modifier.fillMaxSize().testTag(C.Tag.trip_map_map),
+            modifier =
+                Modifier.fillMaxSize().testTag(C.Tag.trip_map_map).onSizeChanged {
+                  mapHeight = with(density) { it.height.toDp() }
+                },
             mapViewportState = mapViewportState,
             mapState = mapState,
-            // Top end: the banners are stacked at the top start, and the logo and attribution stay
-            // at the bottom.
+            // The banners are drawn over the top of the map, so the compass and scale bar follow
+            // their measured height instead of Mapbox's fixed margins, which the banners would
+            // cover. They keep their usual sides so that they never collide with each other, and
+            // are left out when the map is too short to fit them above the logo and the bottom
+            // actions, as in landscape on a small phone.
+            compass = {
+              if (ornamentFits(compassHeight)) {
+                Compass(
+                    modifier =
+                        Modifier.testTag(C.Tag.trip_map_compass).onSizeChanged {
+                          compassHeight = with(density) { it.height.toDp() }
+                        },
+                    contentPadding = ornamentPadding,
+                    alignment = Alignment.TopEnd,
+                )
+              }
+            },
             scaleBar = {
-              ScaleBar(
-                  contentPadding = PaddingValues(top = Spacing.medium, end = Spacing.medium),
-                  alignment = Alignment.TopEnd,
+              if (ornamentFits(scaleBarHeight)) {
+                ScaleBar(
+                    modifier =
+                        Modifier.testTag(C.Tag.trip_map_scale_bar).onSizeChanged {
+                          scaleBarHeight = with(density) { it.height.toDp() }
+                        },
+                    contentPadding = ornamentPadding,
+                    alignment = Alignment.TopStart,
+                )
+              }
+            },
+            // Mapbox's terms require the logo, so it stays in its usual corner whatever the size
+            // of the map.
+            logo = {
+              Logo(
+                  modifier =
+                      Modifier.testTag(C.Tag.trip_map_logo).onSizeChanged {
+                        logoHeight = with(density) { it.height.toDp() }
+                      },
+                  contentPadding = PaddingValues(MapboxLogoPadding),
               )
             },
             attribution = {},
@@ -349,6 +427,10 @@ fun TripMapScreen(
                         viewAnnotationOptions {
                           geometry(Point.fromLngLat(marker.longitude, marker.latitude))
                           annotationAnchor { anchor(ViewAnnotationAnchor.BOTTOM) }
+                          // Pins of nearby activities and suggestions often collide. Mapbox
+                          // would hide all but one of them by default.
+                          allowOverlap(true)
+                          priority(TRIP_CONTENT_PRIORITY)
                         },
                     modifier =
                         Modifier.testTag(TripMarkerTestTags.markerFor(marker.id)).clickable(
@@ -378,6 +460,7 @@ fun TripMapScreen(
                         // Members travel together, so their markers often collide. Mapbox
                         // would hide all but one of them by default.
                         allowOverlap(true)
+                        priority(MEMBER_LOCATION_PRIORITY)
                       }
               ) {
                 MemberLocationMarker(
@@ -393,7 +476,7 @@ fun TripMapScreen(
               }
             }
           }
-          // Declared after the member markers so that it is drawn above them.
+          // Its priority draws the dot above the member markers but behind the trip content.
           if (myLocation != null) {
             ViewAnnotation(
                 options =
@@ -402,12 +485,13 @@ fun TripMapScreen(
                       annotationAnchor { anchor(ViewAnnotationAnchor.CENTER) }
                       // Kept visible next to the members around the user.
                       allowOverlap(true)
+                      priority(MY_LOCATION_PRIORITY)
                     }
             ) {
               MyLocationDot()
             }
           }
-          // Declared last so that the popup is drawn above every marker.
+          // Its priority draws the popup above every marker.
           selectedActivity?.let { activity ->
             key(activity.id) {
               ActivityPopupAnnotation(
@@ -425,8 +509,12 @@ fun TripMapScreen(
               readOnly = readOnly,
               isSharing = isSharing,
               isStartingSharing = isStartingSharing,
+              onTurnOnSharing = onTurnOnSharing,
+              onPauseSharing = onPauseSharing,
               isOffline = isOffline,
               loaded = loaded,
+              modifier =
+                  Modifier.onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
           )
           Box(
               modifier =
@@ -454,6 +542,7 @@ fun TripMapScreen(
                     onRetryPhotos.takeIf { loaded?.photosLoadState == PhotosLoadState.ERROR },
                 modifier =
                     Modifier.align(Alignment.BottomCenter)
+                        .onSizeChanged { bottomActionsHeight = with(density) { it.height.toDp() } }
                         .windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
                         ),
@@ -500,14 +589,16 @@ private fun PhotoMarkerAnnotation(marker: PhotoMarkerUiState, onClick: (MapCoord
           viewAnnotationOptions {
             geometry(Point.fromLngLat(marker.coordinate.longitude, marker.coordinate.latitude))
             // Pins and member avatars hang above their point, so a photo group hanging below its
-            // own does not collide with them when taken at the same place. Other collisions keep
-            // Mapbox's default: a hidden group reappears once zooming in separates it.
-            // Touching bounds already count as a collision, hence the gap. Mapbox's positive
-            // offsets point up.
+            // own does not cover them when taken at the same place. The gap keeps their bounds
+            // from touching. Mapbox's positive offsets point up.
             annotationAnchor {
               anchor(ViewAnnotationAnchor.TOP)
               offsetY(-gapPx)
             }
+            // Groups taken close to each other, or where a member stands, still collide. Mapbox
+            // would hide them by default.
+            allowOverlap(true)
+            priority(TRIP_CONTENT_PRIORITY)
           },
       modifier =
           Modifier.testTag(photoMarkerTag(marker.coordinate))
@@ -520,34 +611,98 @@ private fun PhotoMarkerAnnotation(marker: PhotoMarkerUiState, onClick: (MapCoord
   }
 }
 
+/** Space between the top of the map and its first banner, and on the sides of the banners. */
+private val TripMapBannersPadding = Spacing.medium
+
 /**
- * The banners stacked at the top of the map, emitted into the caller's column so that the status
- * overlays below them never cover the sharing chip.
+ * Padding of the Mapbox compass and scale bar, given the height of the banners stacked over the top
+ * of the map, so that they stay visible and the compass can be tapped.
+ *
+ * The ornaments sit [Spacing.medium] below the last banner, or [Spacing.medium] from the top of the
+ * map when no banner is shown, and [Spacing.medium] from its sides.
+ *
+ * @param bannersHeight height of the banners, without the padding around them, or zero if none.
+ */
+internal fun tripMapOrnamentPadding(bannersHeight: Dp): PaddingValues {
+  val top =
+      if (bannersHeight > 0.dp) TripMapBannersPadding + bannersHeight + Spacing.medium
+      else Spacing.medium
+  return PaddingValues(start = Spacing.medium, top = top, end = Spacing.medium)
+}
+
+/** Mapbox's default padding around its logo, kept so that the logo does not move. */
+private val MapboxLogoPadding = 4.dp
+
+/**
+ * Whether a Mapbox ornament of [ornamentHeight], placed with [padding] at the top of a map of
+ * [mapHeight], ends at least [Spacing.medium] above the Mapbox logo and the actions at the bottom
+ * of the map.
+ *
+ * In a short map, such as in landscape on a small phone, the banners push the ornaments down onto
+ * the logo, which must stay visible, or off the map. The ornaments are then left out rather than
+ * drawn over the banners, the logo or the actions.
+ *
+ * @param padding padding of the ornament, from [tripMapOrnamentPadding].
+ * @param logoAreaHeight height of the logo with its padding, from the bottom of the map.
+ * @param bottomActionsHeight height of the snackbar and buttons at the bottom of the map, or zero
+ *   if none is shown.
+ */
+internal fun tripMapOrnamentFits(
+    padding: PaddingValues,
+    ornamentHeight: Dp,
+    mapHeight: Dp,
+    logoAreaHeight: Dp,
+    bottomActionsHeight: Dp,
+): Boolean {
+  val bottomContentTop = mapHeight - maxOf(logoAreaHeight, bottomActionsHeight)
+  return padding.calculateTopPadding() + ornamentHeight + Spacing.medium <= bottomContentTop
+}
+
+/**
+ * The banners stacked at the top of the map, in their own column placed above the status overlays
+ * so that these never cover the sharing chip.
+ *
+ * [modifier] is applied inside the banners' padding, so a size it measures is the height that
+ * [tripMapOrnamentPadding] expects: zero when no banner is shown.
  */
 @Composable
 private fun TripMapStatusBanners(
     readOnly: Boolean,
     isSharing: Boolean,
     isStartingSharing: Boolean,
+    onTurnOnSharing: () -> Unit,
+    onPauseSharing: () -> Unit,
     isOffline: Boolean,
     loaded: TripMapUiState.Loaded?,
+    modifier: Modifier,
 ) {
-  if (!readOnly) {
-    SharingChip(
-        isSharing = isSharing,
-        isStartingSharing = isStartingSharing,
-        modifier = Modifier.padding(Spacing.medium),
-    )
-  }
-  if (isOffline) {
-    OfflineBanner(modifier = Modifier.padding(horizontal = Spacing.medium))
-  }
-  if (loaded != null) {
-    PhotosStatusPill(
-        state = loaded.photosLoadState,
-        hasMarkers = loaded.photoMarkers.isNotEmpty(),
-        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
-    )
+  Column(
+      modifier =
+          Modifier.padding(
+                  start = TripMapBannersPadding,
+                  top = TripMapBannersPadding,
+                  end = TripMapBannersPadding,
+              )
+              .then(modifier),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    if (!readOnly) {
+      SharingChip(
+          isSharing = isSharing,
+          isStartingSharing = isStartingSharing,
+          onTurnOnSharing = onTurnOnSharing,
+          onPauseSharing = onPauseSharing,
+      )
+    }
+    if (isOffline) {
+      OfflineBanner()
+    }
+    if (loaded != null) {
+      PhotosStatusPill(
+          state = loaded.photosLoadState,
+          hasMarkers = loaded.photoMarkers.isNotEmpty(),
+      )
+    }
   }
 }
 
@@ -621,7 +776,7 @@ private fun TripMapActionButton(
  * is shown once photo markers are displayed, except a failure, which keeps them visible.
  */
 @Composable
-private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifier: Modifier) {
+private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean) {
   val (tag, text) =
       when (state) {
         PhotosLoadState.LOADING -> C.Tag.trip_map_photos_loading to R.string.trip_map_photos_loading
@@ -631,7 +786,7 @@ private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifi
             else C.Tag.trip_map_photos_empty to R.string.trip_map_photos_empty
       }
   Surface(
-      modifier = modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+      modifier = Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
       shape = CircleShape,
       color = MaterialTheme.colorScheme.surface,
   ) {
@@ -659,10 +814,10 @@ private fun PhotosStatusPill(state: PhotosLoadState, hasMarkers: Boolean, modifi
 
 /** Tells the user that member locations cannot be refreshed while the device is offline. */
 @Composable
-private fun OfflineBanner(modifier: Modifier) {
+private fun OfflineBanner() {
   Surface(
       modifier =
-          modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {
+          Modifier.fillMaxWidth().testTag(C.Tag.trip_map_offline).semantics {
             liveRegion = LiveRegionMode.Polite
           },
       shape = MaterialTheme.shapes.medium,
@@ -735,15 +890,19 @@ private fun TripStatusOverlay(uiState: TripMapUiState, onRetry: () -> Unit) {
 }
 
 /**
- * A pill over the map telling whether the user shares their location. The action that changes it is
- * the bottom button, the same shared button as on the other trip tabs. Sharing off is tinted, since
+ * A pill over the map telling whether the user shares their location. Sharing off is tinted, since
  * it is the state the user may want to change.
+ *
+ * Testers took the chip for a control, so tapping it acts like the bottom button: it calls
+ * [onTurnOnSharing] while sharing is off and [onPauseSharing] while it is on. Like the button, it
+ * is disabled while sharing is starting.
  */
 @Composable
 private fun SharingChip(
     isSharing: Boolean,
     isStartingSharing: Boolean,
-    modifier: Modifier = Modifier,
+    onTurnOnSharing: () -> Unit,
+    onPauseSharing: () -> Unit,
 ) {
   val isStarting = isStartingSharing && !isSharing
   // Only "off" is tinted: it is the state the user may want to change.
@@ -754,8 +913,34 @@ private fun SharingChip(
         isStarting -> R.string.trip_map_sharing_starting_title
         else -> R.string.trip_map_sharing_off_title
       }
+  val clickLabel =
+      stringResource(
+          if (isSharing) R.string.trip_map_sharing_chip_pause
+          else R.string.trip_map_sharing_chip_turn_on
+      )
   Surface(
-      modifier = modifier.testTag(C.Tag.trip_map_sharing_banner),
+      modifier =
+          Modifier.testTag(C.Tag.trip_map_sharing_banner)
+              // Before the clip and the clickable, so the ripple matches the pill while the touch
+              // target still reaches 48dp.
+              .minimumInteractiveComponentSize()
+              .then(
+                  if (isStarting) {
+                    // A disabled clickable still exposes its click action, so it is left out.
+                    // Merged like the clickable states, so TalkBack reads the title with them.
+                    Modifier.semantics(mergeDescendants = true) {
+                      role = Role.Button
+                      disabled()
+                    }
+                  } else {
+                    Modifier.clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = clickLabel,
+                            onClick = if (isSharing) onPauseSharing else onTurnOnSharing,
+                        )
+                  }
+              ),
       shape = CircleShape,
       color = if (isOff) WarningSurface else MaterialTheme.colorScheme.surface,
       border = if (isOff) BorderStroke(1.dp, WarningBorder) else null,

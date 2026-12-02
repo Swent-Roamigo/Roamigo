@@ -1,0 +1,64 @@
+// AI assistance was used for implementation support.
+package com.swent.roamigo.ui.notifications
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
+import com.swent.roamigo.model.notification.Notification
+import com.swent.roamigo.model.notification.NotificationEvent
+import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.theme.RoamigoTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NotificationsRouteTest {
+  @get:Rule val composeRule = createComposeRule()
+
+  @Test
+  fun liveStateActionsAndSessionEndConnectThroughTheRoute() {
+    val user = AuthenticatedUser("recipient", "Recipient", null, null)
+    val auth = FakeAuthRepository(user, initiallySignedIn = true)
+    val entry =
+        notificationFixture(
+            uid = "vote",
+            recipientUserId = user.uid,
+            event = NotificationEvent.TripVoteCreated(tripId = "trip", voteId = "vote"),
+        )
+    val repository = FakeNotificationRepository(listOf(entry))
+    val opened = mutableListOf<Notification>()
+    var sessionEnds = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        NotificationsRoute(
+            notificationRepository = repository,
+            authRepository = auth,
+            currentUserId = user.uid,
+            onBack = {},
+            onSessionEnded = { sessionEnds++ },
+            onOpenNotification = { opened += it },
+        )
+      }
+    }
+
+    val row = composeRule.onNodeWithTag(C.Tag.notifications_row_prefix + entry.uid)
+    val markRead = composeRule.onNodeWithTag(C.Tag.notifications_mark_read_prefix + entry.uid)
+    row.assertIsDisplayed().performClick()
+    assertEquals(listOf(entry), opened)
+    markRead.performClick()
+    markRead.assertDoesNotExist()
+    row.assertIsDisplayed()
+    assertEquals(listOf(entry.uid), repository.writes)
+
+    composeRule.runOnIdle { auth.signOut() }
+    row.assertDoesNotExist()
+    assertEquals(1, sessionEnds)
+  }
+}

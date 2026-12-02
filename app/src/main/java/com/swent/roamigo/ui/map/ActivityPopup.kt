@@ -63,6 +63,7 @@ internal fun ActivityPopupAnnotation(
             )
             // The popup is what the user is looking at, so other markers never hide it.
             allowOverlap(true)
+            priority(ACTIVITY_POPUP_PRIORITY)
           }
   ) {
     ActivityPopup(

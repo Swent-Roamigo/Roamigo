@@ -1,6 +1,7 @@
+<!-- AI assistance was used for implementation support. -->
 # CI performance
 
-How the CI workflow (`.github/workflows/ci.yml`) is arranged to give feedback quickly, what each change saved, and what was tried or left out. Timings are from GitHub-hosted `ubuntu-latest` runners and vary from run to run, so treat them as estimates.
+The CI workflow (`.github/workflows/ci.yml`) runs JVM and connected-test checks in parallel. This page explains where CI spends its time, how to investigate shard retries, and which optimizations were adopted, omitted or reverted. It also records historical timings from GitHub-hosted `ubuntu-latest` runners and explains how to repeat the measurements.
 
 ## Where the time goes
 
@@ -12,9 +13,31 @@ Checks (unit tests, lint, build) ----------------\
 Connected tests, shards 0..2 (emulator tests) ---/
 ```
 
-The coverage report needs the coverage of both sides, so it runs last. The time to green is therefore the slowest connected-test shard plus the report.
+The coverage report needs the coverage from Checks and every connected-test shard. The time to green depends on the longer of Checks and the slowest shard, followed by the report and the required `CI` check.
 
-## What was done
+## Robolectric cache and connected-test retries
+
+The Checks job caches Robolectric's Android JARs in `~/.m2/repository/org/robolectric`. Robolectric fetches missing JARs from Maven Central during JVM tests. A download failure can fail every test class that needs the same JAR. The cache key uses the hash of `gradle/libs.versions.toml`, and the restore prefix can reuse previously downloaded JARs when the exact key misses. [Issue #472](https://github.com/Swent-Roamigo/Roamigo/issues/472) records the failure analysis and [PR #473](https://github.com/Swent-Roamigo/Roamigo/pull/473) introduced the cache and retry.
+
+Each connected-test shard retries once after a failed first attempt. Before retrying, CI uploads the first attempt's available Firebase logs and Android HTML and XML reports, stops leftover Android and Firebase emulator processes, and waits briefly for their ports to clear. A retry increases the time to get a result, and a second failure fails the shard and the required `CI` check. Setup failures before the first attempt and workflow cancellation can prevent a retry. Shard 0 runs the Firestore backend Node tests before Android instrumentation on each attempt.
+
+### Read a workflow run
+
+Open the **CI - Test Runner** run in GitHub Actions and select **Summary**. Look for **Connected tests — Shard 0**, **Shard 1**, and **Shard 2**.
+
+- **Passed on the first attempt** means the shard passed without a retry. A clean connected-test run shows this result on all three shards.
+- **Passed after retry** means the shard recovered, with the first attempt still shown as **Failed**. The failure could be in a test, emulator startup, or other infrastructure. A successful retry alone cannot establish the cause or show that the underlying problem has been fixed.
+- **Failed both attempts** means the retry also failed. If the summary shows a skipped or interrupted retry, or neither attempt ran, open the shard job to find the failed setup or cleanup step or the cancellation. An abruptly cancelled run may have incomplete summaries.
+
+The summary uses each step's `outcome`. GitHub can show a successful `conclusion` for a failed first attempt because that step uses `continue-on-error`. The summary lists up to 20 unique first-attempt Android test names from available XML. If it cannot extract a name, check the diagnostics for incomplete reports, emulator failures, or shard 0 backend failures.
+
+Sign in to GitHub, scroll to **Artifacts** on the same run's **Summary** page, and download `connected-test-results-and-firebase-logs-<shard>-first-attempt` if it was uploaded and is still retained. Unzip it and look for `firebase-emulator.log`, HTML under `app/build/reports/androidTests/connected/`, and XML under `app/build/outputs/androidTest-results/connected/`. The artifact without `-first-attempt` contains the reports and logs available after the last attempt.
+
+For examples from before the summaries were added, shard 0 recovered on retry in the [CI run for PR #493](https://github.com/Swent-Roamigo/Roamigo/actions/runs/46667079810). Shard 1 failed both attempts in the [November 26, 2026 retry validation run](https://github.com/Swent-Roamigo/Roamigo/actions/runs/45852188211), which preserved the first-attempt XML and failed the required `CI` check.
+
+## Historical performance measurements
+
+The measurements below describe earlier workflow configurations, before the Robolectric cache and automatic shard retry. They estimate the effects of the original parallelization and caching changes.
 
 | Change | Where | Effect |
 |---|---|---|
