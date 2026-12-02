@@ -18,6 +18,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedActivity
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedStart
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
 import java.time.Duration
 import java.time.Instant
@@ -853,6 +854,16 @@ class ActivityFormViewModelTest {
     assertEquals(Duration.ofMinutes(90), form.uiState.value.fields.duration)
     assertEquals(LocalDateTime.of(2026, 10, 13, 21, 0), form.uiState.value.end)
     assertFalse(form.uiState.value.isDirty)
+  }
+
+  @Test
+  fun storedEndThatDoesNotFollowTheStartIsShownAsNoDuration() {
+    listOf(storedStart, storedStart.minus(Duration.ofMinutes(30))).forEach { end ->
+      val state = editForm(storedActivity(end = end)).uiState.value
+      assertNull(state.fields.duration)
+      assertNull(state.end)
+      assertFalse(state.isDirty)
+    }
   }
 
   @Test

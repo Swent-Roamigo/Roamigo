@@ -302,11 +302,17 @@ private fun ActivityFormFields.draftAt(
   )
 }
 
-/** How long this activity lasts, or `null` without both a start and an end. */
+/**
+ * How long this activity lasts, or `null` without both a start and an end. An end that does not
+ * come after the start, which only older or other clients can store, is shown as no duration, since
+ * the chips and the dialog only offer positive lengths.
+ */
 private fun Activity.length(): Duration? {
   val start = startTime ?: return null
   val end = endTime ?: return null
-  return Duration.between(start.toDomainInstant(), end.toDomainInstant())
+  return Duration.between(start.toDomainInstant(), end.toDomainInstant()).takeIf {
+    !it.isNegative && !it.isZero
+  }
 }
 
 // The stored activity matches when it is exactly what the repository would create from [draft].
