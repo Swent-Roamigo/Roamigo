@@ -63,7 +63,7 @@ class PlacePickerViewModel(
       MutableStateFlow(
           PlacePickerUiState(
               query = savedStateHandle["query"] ?: startingQuery,
-              queryPrefilled = savedStateHandle["queryPrefilled"] ?: startingQuery.isNotBlank(),
+              queryIsPrefilled = savedStateHandle["prefilled"] ?: startingQuery.isNotBlank(),
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
@@ -86,13 +86,11 @@ class PlacePickerViewModel(
 
   init {
     saveSelection(selection)
-    savedStateHandle["queryPrefilled"] = uiState.value.queryPrefilled
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
-    if (startingQuery.length >= MIN_PLACE_QUERY_LENGTH) {
-      savedStateHandle["query"] = startingQuery
-      search(debounce = false)
-    }
+    // The text is only offered, not searched: it is free text the user wrote for another purpose,
+    // and searching it would send it to the provider without the user asking.
+    if (startingQuery.isNotEmpty()) savedStateHandle["query"] = startingQuery
   }
 
   private fun resumeActiveSearch() {
@@ -110,8 +108,8 @@ class PlacePickerViewModel(
     val normalized = query.trim()
     val previous = uiState.value.query.trim()
     savedStateHandle["query"] = query
-    savedStateHandle["queryPrefilled"] = false
-    _uiState.update { it.copy(query = query, queryPrefilled = false) }
+    savedStateHandle["prefilled"] = false
+    _uiState.update { it.copy(query = query, queryIsPrefilled = false) }
     if (normalized == previous) return
     search(debounce = true)
   }

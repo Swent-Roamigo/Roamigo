@@ -338,12 +338,16 @@ private fun RoamigoNavigation(
       val day = remember(entry) { entry.activityFormDay() }
       val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) { userId ->
-        // The place search looks around the trip's destinations. Until the trip has loaded, or if
-        // it cannot be read, it searches everywhere, which is how it behaved before. The trip is
-        // read once the user is known, because a read before that is refused.
+        // The place search looks around the trip's destinations. It is read for the signed-in
+        // member only, and the picker waits for it, because the picker reads its area once.
         val searchArea by
-            produceState<PlaceSearchArea?>(null, tripId, userId, tripRepository) {
-              value =
+            produceState<Pair<Boolean, PlaceSearchArea?>>(
+                false to null,
+                tripId,
+                userId,
+                tripRepository,
+            ) {
+              val area =
                   try {
                     tripRepository.getTrip(tripId)?.destinations?.let(::placeSearchAreaOf)
                   } catch (cancelled: CancellationException) {
@@ -351,6 +355,7 @@ private fun RoamigoNavigation(
                   } catch (_: Exception) {
                     null
                   }
+              value = true to area
             }
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
@@ -361,7 +366,8 @@ private fun RoamigoNavigation(
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
-            placeSearchArea = searchArea,
+            placeSearchArea = searchArea.second,
+            placeSearchAreaLoading = !searchArea.first,
         )
       }
     }

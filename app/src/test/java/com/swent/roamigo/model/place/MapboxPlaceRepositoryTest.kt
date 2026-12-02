@@ -2,7 +2,6 @@ package com.swent.roamigo.model.place
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
@@ -69,14 +68,6 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
-  fun theLegacyAndroidLanguageCodesBecomeTheOnesMapboxKnows() {
-    assertEquals("id", mapboxLanguage(Locale("in", "ID")))
-    assertEquals("he", mapboxLanguage(Locale("iw", "IL")))
-    assertEquals("fr", mapboxLanguage(Locale.FRANCE))
-    assertEquals("", mapboxLanguage(Locale.ROOT))
-  }
-
-  @Test
   fun suggestAsksForResultsInTheLanguageOfTheDevice() = runTest {
     val french = repository(language = { "fr" }) { 200 to """{"suggestions":[]}""" }
     val unknown = repository(language = { "" }) { 200 to """{"suggestions":[]}""" }
@@ -105,6 +96,28 @@ class MapboxPlaceRepositoryTest {
     assertEquals(listOf(350, 3570, null, null, null), withProximity.map { it.distanceMeters })
     // Without a proximity Mapbox measures from the device's IP address, which means nothing here.
     assertEquals(listOf(null, null, null, null, null), without.map { it.distanceMeters })
+  }
+
+  @Test
+  fun anUncategorisedPlaceNamedLikeTheQueryIsNotTakenForARentalListing() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Parc Rivoli","mapbox_id":"a","feature_type":"poi","poi_category_ids":[]},
+          {"name":"Louvre Museum","mapbox_id":"b","feature_type":"poi",
+           "poi_category_ids":["museum"]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("parc rivoli")
+
+    assertEquals(listOf("Parc Rivoli", "Louvre Museum"), found.map { it.name })
+  }
+
+  @Test
+  fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
+    assertEquals("id", supportedLanguage("in"))
+    assertEquals("he", supportedLanguage("iw"))
+    assertEquals("fr", supportedLanguage("FR"))
+    assertNull(supportedLanguage("fil"))
+    assertNull(supportedLanguage(""))
   }
 
   @Test
