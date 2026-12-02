@@ -37,7 +37,7 @@ class MapboxPlaceRepository(
     private val accessToken: String = BuildConfig.MAPBOX_ACCESS_TOKEN,
     private val client: OkHttpClient = defaultClient,
     private val newSessionToken: () -> String = { UUID.randomUUID().toString() },
-    private val language: () -> String = { mapboxLanguage(Locale.getDefault()) },
+    private val language: () -> String = { Locale.getDefault().language },
 ) : PlaceRepository {
   private val sessionLock = Any()
   private var sessionToken: String = newSessionToken()
@@ -214,12 +214,3 @@ class MapboxPlaceRepository(
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
-
-/**
- * The ISO 639-1 code of [locale] that Mapbox expects, or blank when the language is unknown.
- *
- * [Locale.getLanguage] still answers the legacy codes `in`, `iw` and `ji` on Android; the language
- * tag has the current ones (`id`, `he`, `yi`).
- */
-internal fun mapboxLanguage(locale: Locale): String =
-    locale.toLanguageTag().substringBefore('-').takeIf { it.length == 2 }.orEmpty()

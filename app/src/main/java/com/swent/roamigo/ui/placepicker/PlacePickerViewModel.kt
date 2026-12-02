@@ -63,7 +63,6 @@ class PlacePickerViewModel(
       MutableStateFlow(
           PlacePickerUiState(
               query = savedStateHandle["query"] ?: startingQuery,
-              queryPrefilled = savedStateHandle["queryPrefilled"] ?: startingQuery.isNotBlank(),
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
@@ -86,7 +85,6 @@ class PlacePickerViewModel(
 
   init {
     saveSelection(selection)
-    savedStateHandle["queryPrefilled"] = uiState.value.queryPrefilled
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
     if (startingQuery.length >= MIN_PLACE_QUERY_LENGTH) {
@@ -110,8 +108,7 @@ class PlacePickerViewModel(
     val normalized = query.trim()
     val previous = uiState.value.query.trim()
     savedStateHandle["query"] = query
-    savedStateHandle["queryPrefilled"] = false
-    _uiState.update { it.copy(query = query, queryPrefilled = false) }
+    _uiState.update { it.copy(query = query) }
     if (normalized == previous) return
     search(debounce = true)
   }

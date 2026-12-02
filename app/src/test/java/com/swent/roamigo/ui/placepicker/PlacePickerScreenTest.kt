@@ -279,10 +279,10 @@ class PlacePickerScreenTest {
     }
     awaitTag(PlacePickerTestTags.candidate("near"))
 
-    compose.onNodeWithText("350 m from the first destination").assertIsDisplayed()
-    compose.onNodeWithText("3.6 km from the first destination").assertIsDisplayed()
+    compose.onNodeWithText("350 m from the destination").assertIsDisplayed()
+    compose.onNodeWithText("3.6 km from the destination").assertIsDisplayed()
     // A result without a distance shows no distance line.
-    compose.onAllNodesWithText("from the first destination", substring = true).assertCountEquals(2)
+    compose.onAllNodesWithText("from the destination", substring = true).assertCountEquals(2)
   }
 
   @Test
