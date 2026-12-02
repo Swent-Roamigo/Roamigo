@@ -70,6 +70,7 @@ fun TripReadyRoute(
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
     onShareTripClick: (() -> Unit)? = null,
+    currentUserId: String,
 ) {
   val viewModel = viewModel { TripReadyViewModel(tripRepository, tripId) }
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -77,7 +78,12 @@ fun TripReadyRoute(
       state = state,
       photo = photo,
       onRetry = viewModel::retry,
-      onInviteClick = onInviteClick,
+      onInviteClick =
+          onInviteClick.takeIf {
+            (state as? TripReadyState.Ready)?.trip?.let { trip ->
+              trip.ownerId == currentUserId && currentUserId in trip.memberIds
+            } == true
+          },
       onSuggestClick = onSuggestClick,
       onShareLocationClick = onShareLocationClick,
       onOpenItineraryClick = onOpenItineraryClick,
@@ -94,7 +100,7 @@ internal fun TripReadyScreen(
     state: TripReadyState,
     photo: Bundle?,
     onRetry: () -> Unit,
-    onInviteClick: () -> Unit,
+    onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
@@ -139,7 +145,7 @@ internal fun TripReadyScreen(
 private fun TripReadySuccessContent(
     state: TripReadyState.Ready,
     photo: Bundle?,
-    onInviteClick: () -> Unit,
+    onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)?,
@@ -176,12 +182,14 @@ private fun TripReadySuccessContent(
           tag = "summary",
           onClick = null,
       )
-      TripReadyCard(
-          title = stringResource(R.string.trip_ready_invite),
-          detail = stringResource(R.string.trip_ready_invite_detail),
-          tag = "invite",
-          onClick = onInviteClick,
-      )
+      if (onInviteClick != null) {
+        TripReadyCard(
+            title = stringResource(R.string.trip_ready_invite),
+            detail = stringResource(R.string.trip_ready_invite_detail),
+            tag = "invite",
+            onClick = onInviteClick,
+        )
+      }
       if (onSuggestClick != null) {
         TripReadyCard(
             title = stringResource(R.string.trip_ready_suggest),

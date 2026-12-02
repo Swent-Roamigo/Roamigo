@@ -56,7 +56,7 @@ fun TripMembersRoute(
 ) {
   val viewModel: TripMembersViewModel =
       viewModel(
-          key = "trip_members_$tripId",
+          key = "trip_members_${tripId}_$currentUserId",
           factory =
               TripMembersViewModel.factory(
                   tripId,
@@ -110,11 +110,16 @@ fun TripMembersScreen(
           )
         }
       }
-      TextButton(
-          onClick = onInviteClick,
-          modifier = Modifier.padding(end = Spacing.small).testTag(C.Tag.trip_members_invite),
+      if (
+          state is TripMembersUiState.Loaded &&
+              state.members.any { it.userId == currentUserId && it.isOrganiser }
       ) {
-        Text(stringResource(R.string.trip_members_invite))
+        TextButton(
+            onClick = onInviteClick,
+            modifier = Modifier.padding(end = Spacing.small).testTag(C.Tag.trip_members_invite),
+        ) {
+          Text(stringResource(R.string.trip_members_invite))
+        }
       }
     }
     LazyColumn(
