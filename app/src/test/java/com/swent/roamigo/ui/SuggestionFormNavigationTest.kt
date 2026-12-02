@@ -6,7 +6,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -575,7 +574,7 @@ class SuggestionFormNavigationTest {
   }
 
   @Test
-  fun restoredSaveWithoutAPreviousEntryStillAcknowledgesTheWrite() {
+  fun restoredSaveWithoutAPreviousEntryReturnsToTripsWithoutConfirmation() {
     showTrip()
     val form = compose.runOnIdle {
       restoreSuggestion(SuggestionSubmission.SAVED, replaceStack = true) {
@@ -583,9 +582,33 @@ class SuggestionFormNavigationTest {
       }
     }
 
-    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).assertIsEnabled()
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
     compose.runOnIdle {
+      assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertNull(nav.previousBackStackEntry)
       assertEquals(SuggestionSubmission.FINISHED, form.uiState.value.submission)
+      assertEquals(0, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun closingARestoredFinishedFormWithoutAPreviousEntryReturnsToTrips() {
+    showTrip()
+    compose.runOnIdle {
+      restoreSuggestion(SuggestionSubmission.FINISHED, replaceStack = true) {
+        assertNull(nav.previousBackStackEntry)
+      }
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertNull(nav.previousBackStackEntry)
       assertEquals(0, submissions)
       assertEquals(0, ShadowToast.shownToastCount())
     }

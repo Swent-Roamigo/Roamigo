@@ -363,7 +363,15 @@ private fun RoamigoNavigation(
                   it.arguments?.getString("tripId") == tripId
             }
         val leave = dropUnlessResumed {
-          if (navController.currentBackStackEntry == entry) navController.popBackStack()
+          if (navController.currentBackStackEntry == entry) {
+            val returnedToTrip = origin() != null && navController.popBackStack()
+            if (!returnedToTrip && !navController.popBackStack(Route.TRIPS, inclusive = false)) {
+              navController.navigate(Route.TRIPS) {
+                popUpTo(navController.graph.id)
+                launchSingleTop = true
+              }
+            }
+          }
         }
         SuggestionFormRoute(
             repository = suggestionVoteRepository,
@@ -373,14 +381,9 @@ private fun RoamigoNavigation(
             onClose = leave,
             isCurrent = { navController.currentBackStackEntry == entry },
             onSaved = {
-              val tripEntry = origin()
-              if (tripEntry == null) {
-                // The write is confirmed, but there is no matching trip to notify.
-                onTripsClick()
-              } else {
-                tripEntry.savedStateHandle[SUGGESTION_CREATED_KEY] = true
-                leave()
-              }
+              // A confirmed write without a matching origin must not notify another trip.
+              origin()?.savedStateHandle?.set(SUGGESTION_CREATED_KEY, true)
+              leave()
             },
         )
       }
