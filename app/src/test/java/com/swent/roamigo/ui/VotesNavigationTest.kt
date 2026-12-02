@@ -49,6 +49,7 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.navigation.HIGHLIGHTED_VOTE_ID_ARG
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.itinerary.ItineraryViewModel
@@ -173,7 +174,7 @@ class VotesNavigationTest {
       assertEquals(tripId, navController.currentBackStackEntry?.arguments?.getString("tripId"))
       assertEquals(
           vote.uid,
-          navController.currentBackStackEntry?.arguments?.getString("highlightedVoteId"),
+          navController.currentBackStackEntry?.arguments?.getString(HIGHLIGHTED_VOTE_ID_ARG),
       )
     }
     val highlightedQuestion =

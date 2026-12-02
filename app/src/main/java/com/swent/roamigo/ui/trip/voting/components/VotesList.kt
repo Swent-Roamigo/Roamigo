@@ -46,10 +46,7 @@ fun VotesList(
   val decidedVotes = remaining(state.decidedVotes)
   val renderVote: @Composable (Vote) -> Unit = { vote ->
     val finalResult = state.finalSummaries[vote.uid]
-    val tied =
-        finalResult
-            ?.let { VoteUiState.Closed(vote, it) }
-            ?.takeIf { vote.nextRoundVoteId == null && it.isUnresolvedTie }
+    val tied = finalResult?.let { VoteUiState.Closed(vote, it) }?.takeIf { it.isUnresolvedTie }
     VoteCard(
         vote,
         onClick = { onOpenVote(vote.uid) },
