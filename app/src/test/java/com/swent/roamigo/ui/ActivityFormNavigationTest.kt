@@ -41,10 +41,12 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.pickNoon
 import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.waitForTag
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -53,6 +55,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLooper
 
 /** Opening the activity form from a trip, through the app's real navigation graph. */
 @RunWith(AndroidJUnit4::class)
@@ -264,6 +267,38 @@ class ActivityFormNavigationTest {
     composeRule.onNodeWithTag(ActivityFormTestTags.EDIT_LOAD_CLOSE).performClick()
     composeRule.waitForTag(C.Tag.trip_add_button)
     composeRule.runOnIdle { assertEquals(Route.TRIP_DETAILS, currentRoute()) }
+  }
+
+  @Test
+  fun deletingAnActivityHidesItFromThePlanUntilUndo() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
+
+    composeRule.waitForTag(C.Tag.trip_add_button)
+    composeRule.onNodeWithText("Removed “Lunch”").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertDoesNotExist()
+    // Nothing is removed for good while Undo is offered.
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+
+    composeRule.onNodeWithText("Undo").performClick()
+    composeRule.waitForTag(C.Tag.itineraryActivity(lunch.uid))
+    composeRule.onNodeWithText("Removed “Lunch”").assertDoesNotExist()
+    // Run past the Undo window, so a timer that Undo failed to cancel would remove it now.
+    ShadowLooper.idleMainLooper(UNDO_WINDOW_ELAPSED.toMillis(), TimeUnit.MILLISECONDS)
+    composeRule.runOnIdle {
+      assertEquals(listOf(lunch), runBlocking { activities.observeActivities(tripId).first() })
+    }
+  }
+
+  private companion object {
+    // Longer than any accessibility-adjusted Undo window.
+    val UNDO_WINDOW_ELAPSED: Duration = Duration.ofMinutes(1)
   }
 
   private fun addLunchToday() = runBlocking {

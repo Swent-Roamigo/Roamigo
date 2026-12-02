@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.activity
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,7 @@ import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.Warning
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 /** Minimum height of the primary action, large enough to tap with a thumb. */
 private val PRIMARY_ACTION_MIN_HEIGHT = 50.dp
@@ -105,176 +107,271 @@ fun ActivityFormScreen(
 ) {
   val fields = state.fields
   val enabled = state.canSave
-  val locale = LocalConfiguration.current.locales[0]
-  val dayFormat = remember(locale) { bestPatternFormatter(locale, DAY_SKELETON) }
-  val timeFormat = rememberTimeFormatter()
-  var pickingDate by rememberSaveable { mutableStateOf(false) }
-  var pickingTime by rememberSaveable { mutableStateOf(false) }
-  val colors = MaterialTheme.colorScheme
-  val failureRequester = remember { BringIntoViewRequester() }
-  // The failure sits below the fields, so show it when a save fails while the user is further up.
-  LaunchedEffect(state.failure) { if (state.failure != null) failureRequester.bringIntoView() }
-  Column(
-      modifier
-          .fillMaxSize()
-          .background(colors.background)
-          .safeDrawingPadding()
-          .imePadding()
-          .padding(horizontal = Spacing.screenPadding, vertical = Spacing.medium)
-          .testTag(ActivityFormTestTags.SCREEN),
-      verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-  ) {
-    // Only Save stays pinned: with the keyboard open, little height is left for the fields.
-    Column(
-        Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(Spacing.large),
-    ) {
-      Header(state, fields.date.format(dayFormat), onClose)
-      FormTextField(
-          label = stringResource(R.string.activity_form_name),
-          placeholder = stringResource(R.string.activity_form_name_placeholder),
-          value = fields.name,
-          onValueChange = onNameChange,
-          error = state.errorFor(ActivityFormField.NAME),
-          enabled = enabled,
-          tag = ActivityFormTestTags.NAME,
-      )
-      PickerField(
-          label = stringResource(R.string.activity_form_date),
-          value = fields.date.format(dayFormat),
-          icon = Icons.Outlined.CalendarToday,
-          onClick = { pickingDate = true },
-          enabled = enabled,
-          tag = ActivityFormTestTags.DATE,
-      )
-      if (state.isOutsideTrip) {
-        OutsideTripWarning(
-            stringResource(
-                R.string.activity_form_outside_trip,
-                state.trip.startDate.format(dayFormat),
-                state.trip.endDate.format(dayFormat),
-            )
-        )
-      }
-      PickerField(
-          label = stringResource(R.string.activity_form_time),
-          value =
-              fields.time?.format(timeFormat)
-                  ?: stringResource(R.string.activity_form_time_placeholder),
-          isPlaceholder = fields.time == null,
-          icon = Icons.Outlined.Schedule,
-          onClick = { pickingTime = true },
-          enabled = enabled,
-          tag = ActivityFormTestTags.TIME,
-          error = state.errorFor(ActivityFormField.TIME),
-          trailing =
-              if (fields.time == null) null
-              else {
-                {
-                  IconButton(
-                      onClick = { onTimeChange(null) },
-                      enabled = enabled,
-                      modifier = Modifier.testTag(ActivityFormTestTags.TIME_CLEAR),
-                  ) {
-                    Icon(Icons.Default.Close, stringResource(R.string.activity_form_time_clear))
-                  }
-                }
-              },
-      )
-      PickerField(
-          label = stringResource(R.string.activity_form_place),
-          value = fields.place?.name ?: stringResource(R.string.activity_form_place_placeholder),
-          isPlaceholder = fields.place == null,
-          icon = Icons.Outlined.LocationOn,
-          onClick = onPlaceClick,
-          enabled = enabled,
-          tag = ActivityFormTestTags.PLACE,
-          error = state.errorFor(ActivityFormField.PLACE),
-      )
-      FormTextField(
-          label = stringResource(R.string.activity_form_description),
-          placeholder = stringResource(R.string.activity_form_description_placeholder),
-          value = fields.description,
-          onValueChange = onDescriptionChange,
-          error = state.errorFor(ActivityFormField.DESCRIPTION),
-          enabled = enabled,
-          tag = ActivityFormTestTags.DESCRIPTION,
-          singleLine = false,
-      )
-      state.failure?.let {
-        ErrorText(
-            stringResource(it.message),
-            Modifier.bringIntoViewRequester(failureRequester).testTag(ActivityFormTestTags.FAILURE),
-        )
-      }
-      if (state.isEdit) {
-        // Kept apart from the primary action, as in UX-26, so a delete is never a mistaken tap.
-        TextButton(
-            onClick = onDelete,
-            enabled = enabled,
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-            modifier =
-                Modifier.fillMaxWidth()
-                    .testTag(ActivityFormTestTags.DELETE)
-                    .markNotImplemented(onDelete),
-        ) {
-          Text(stringResource(R.string.activity_form_delete))
-        }
-      }
-    }
-    Button(
-        onClick = onSave,
-        enabled = enabled,
-        modifier =
-            Modifier.fillMaxWidth()
-                .heightIn(min = PRIMARY_ACTION_MIN_HEIGHT)
-                .testTag(ActivityFormTestTags.SUBMIT),
-    ) {
-      if (state.isSaving) {
-        CircularProgressIndicator(
-            Modifier.size(PROGRESS_SIZE),
-            strokeWidth = PROGRESS_STROKE_WIDTH,
-        )
-        Spacer(Modifier.width(Spacing.small))
-      }
-      Text(
+  val dayFormat = rememberFormDayFormatter()
+  ActivityFormContent(
+      title =
+          stringResource(
+              if (state.isEdit) R.string.activity_edit else R.string.activity_form_title_new
+          ),
+      subtitle =
+          stringResource(
+              R.string.activity_form_subtitle,
+              state.trip.name,
+              fields.date.format(dayFormat),
+          ),
+      submitLabel =
           stringResource(
               when {
                 state.isEdit -> R.string.activity_form_save_changes
                 state.isSaving -> R.string.activity_form_adding
                 else -> R.string.activity_form_add
               }
+          ),
+      enabled = enabled,
+      isSaving = state.isSaving,
+      failure = state.failure?.message,
+      onSubmit = onSave,
+      onClose = onClose,
+      modifier = modifier,
+      afterFields = {
+        if (state.isEdit) {
+          // Kept apart from the primary action, as in UX-26, so a delete is never a mistaken tap.
+          TextButton(
+              onClick = onDelete,
+              enabled = enabled,
+              colors =
+                  ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .testTag(ActivityFormTestTags.DELETE)
+                      .markNotImplemented(onDelete),
+          ) {
+            Text(stringResource(R.string.activity_form_delete))
+          }
+        }
+      },
+  ) {
+    FormTextField(
+        label = stringResource(R.string.activity_form_name),
+        placeholder = stringResource(R.string.activity_form_name_placeholder),
+        value = fields.name,
+        onValueChange = onNameChange,
+        error = state.errorFor(ActivityFormField.NAME)?.message,
+        enabled = enabled,
+        tag = ActivityFormTestTags.NAME,
+    )
+    ActivityFormDateField(fields.date, onDateChange, enabled, initialDate = fields.date)
+    if (state.isOutsideTrip) {
+      OutsideTripWarning(
+          stringResource(
+              R.string.activity_form_outside_trip,
+              state.trip.startDate.format(dayFormat),
+              state.trip.endDate.format(dayFormat),
           )
       )
     }
+    ActivityFormTimeField(
+        fields.time,
+        onTimeChange,
+        enabled,
+        state.errorFor(ActivityFormField.TIME)?.message,
+    )
+    PickerField(
+        label = stringResource(R.string.activity_form_place),
+        value = fields.place?.name ?: stringResource(R.string.activity_form_place_placeholder),
+        isPlaceholder = fields.place == null,
+        icon = Icons.Outlined.LocationOn,
+        onClick = onPlaceClick,
+        enabled = enabled,
+        tag = ActivityFormTestTags.PLACE,
+        error = state.errorFor(ActivityFormField.PLACE)?.message,
+    )
+    FormTextField(
+        label = stringResource(R.string.activity_form_description),
+        placeholder = stringResource(R.string.activity_form_description_placeholder),
+        value = fields.description,
+        onValueChange = onDescriptionChange,
+        error = state.errorFor(ActivityFormField.DESCRIPTION)?.message,
+        enabled = enabled,
+        tag = ActivityFormTestTags.DESCRIPTION,
+        singleLine = false,
+    )
   }
-  if (pickingDate) {
-    ActivityDateDialog(fields.date, onDateChange, onDismiss = { pickingDate = false })
-  }
-  if (pickingTime) {
-    ActivityTimeDialog(fields.time, onTimeChange, onDismiss = { pickingTime = false })
+}
+
+/**
+ * Hosts an activity or suggestion form with scrolling fields and a pinned primary action.
+ *
+ * [fields] supplies the fields in reading order and can include explanatory text or additional
+ * scheduling fields. [afterFields] puts feature-specific actions below any save failure and inside
+ * the scroll area. [failure] identifies the message to bring into view when saving fails.
+ * [closeEnabled] lets a feature hold the form open while its confirmed result is pending.
+ */
+@Composable
+internal fun ActivityFormContent(
+    title: String,
+    subtitle: String,
+    submitLabel: String,
+    enabled: Boolean,
+    isSaving: Boolean,
+    @StringRes failure: Int?,
+    onSubmit: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    closeEnabled: Boolean = !isSaving,
+    afterFields: @Composable () -> Unit = {},
+    fields: @Composable () -> Unit,
+) {
+  val failureRequester = remember { BringIntoViewRequester() }
+  // The failure sits below the fields, so show it when a save fails while the user is further up.
+  LaunchedEffect(failure) { if (failure != null) failureRequester.bringIntoView() }
+  Column(
+      modifier
+          .fillMaxSize()
+          .background(MaterialTheme.colorScheme.background)
+          .safeDrawingPadding()
+          .imePadding()
+          .padding(horizontal = Spacing.screenPadding, vertical = Spacing.medium)
+          .testTag(ActivityFormTestTags.SCREEN),
+      verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+  ) {
+    // Only the primary action stays pinned: with the keyboard open, little height is left for the
+    // fields.
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Spacing.large),
+    ) {
+      Header(title, subtitle, closeEnabled = closeEnabled, onClose = onClose)
+      fields()
+      failure?.let {
+        ErrorText(
+            stringResource(it),
+            Modifier.bringIntoViewRequester(failureRequester).testTag(ActivityFormTestTags.FAILURE),
+        )
+      }
+      afterFields()
+    }
+    Button(
+        onClick = onSubmit,
+        enabled = enabled,
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(min = PRIMARY_ACTION_MIN_HEIGHT)
+                .testTag(ActivityFormTestTags.SUBMIT),
+    ) {
+      if (isSaving) {
+        CircularProgressIndicator(
+            Modifier.size(PROGRESS_SIZE),
+            strokeWidth = PROGRESS_STROKE_WIDTH,
+        )
+        Spacer(Modifier.width(Spacing.small))
+      }
+      Text(submitLabel)
+    }
   }
 }
 
 @Composable
-private fun Header(state: ActivityFormUiState, day: String, onClose: () -> Unit) {
+internal fun rememberFormDayFormatter(): DateTimeFormatter {
+  val locale = LocalConfiguration.current.locales[0]
+  return remember(locale) { bestPatternFormatter(locale, DAY_SKELETON) }
+}
+
+/**
+ * Shows a day and commits changes only on confirmation. [initialDate] only seeds an empty picker.
+ * Supply [onClear] for a form that can return to an empty date.
+ */
+@Composable
+internal fun ActivityFormDateField(
+    date: LocalDate?,
+    onDateChange: (LocalDate) -> Unit,
+    enabled: Boolean,
+    initialDate: LocalDate,
+    @StringRes label: Int = R.string.activity_form_date,
+    @StringRes error: Int? = null,
+    onClear: (() -> Unit)? = null,
+) {
+  val dayFormat = rememberFormDayFormatter()
+  var pickingDate by rememberSaveable { mutableStateOf(false) }
+  PickerField(
+      label = stringResource(label),
+      value = date?.format(dayFormat) ?: stringResource(R.string.suggestion_date_hint),
+      isPlaceholder = date == null,
+      icon = Icons.Outlined.CalendarToday,
+      onClick = { pickingDate = true },
+      enabled = enabled,
+      tag = ActivityFormTestTags.DATE,
+      error = error,
+      trailing =
+          if (date != null && onClear != null) {
+            {
+              IconButton(onClick = onClear, enabled = enabled) {
+                Icon(Icons.Default.Close, stringResource(R.string.suggestion_clear_date))
+              }
+            }
+          } else null,
+  )
+  if (pickingDate) {
+    ActivityDateDialog(date ?: initialDate, onDateChange, onDismiss = { pickingDate = false })
+  }
+}
+
+/** Shows a start time, with the option to clear a chosen value or open the time picker. */
+@Composable
+internal fun ActivityFormTimeField(
+    time: LocalTime?,
+    onTimeChange: (LocalTime?) -> Unit,
+    enabled: Boolean,
+    @StringRes error: Int?,
+    @StringRes label: Int = R.string.activity_form_time,
+) {
+  val timeFormat = rememberTimeFormatter()
+  var pickingTime by rememberSaveable { mutableStateOf(false) }
+  PickerField(
+      label = stringResource(label),
+      value = time?.format(timeFormat) ?: stringResource(R.string.activity_form_time_placeholder),
+      isPlaceholder = time == null,
+      icon = Icons.Outlined.Schedule,
+      onClick = { pickingTime = true },
+      enabled = enabled,
+      tag = ActivityFormTestTags.TIME,
+      error = error,
+      trailing =
+          if (time == null) null
+          else {
+            {
+              IconButton(
+                  onClick = { onTimeChange(null) },
+                  enabled = enabled,
+                  modifier = Modifier.testTag(ActivityFormTestTags.TIME_CLEAR),
+              ) {
+                Icon(Icons.Default.Close, stringResource(R.string.activity_form_time_clear))
+              }
+            }
+          },
+  )
+  if (pickingTime) {
+    ActivityTimeDialog(time, onTimeChange, onDismiss = { pickingTime = false })
+  }
+}
+
+@Composable
+private fun Header(title: String, subtitle: String, closeEnabled: Boolean, onClose: () -> Unit) {
   Row(verticalAlignment = Alignment.CenterVertically) {
     IconButton(
         onClick = onClose,
-        enabled = !state.isSaving,
+        enabled = closeEnabled,
         modifier = Modifier.testTag(ActivityFormTestTags.CLOSE),
     ) {
       Icon(Icons.Default.Close, stringResource(R.string.activity_form_close))
     }
     Column(Modifier.padding(start = Spacing.small)) {
       Text(
-          stringResource(
-              if (state.isEdit) R.string.activity_edit else R.string.activity_form_title_new
-          ),
+          title,
           style = MaterialTheme.typography.headlineSmall,
       )
       Text(
-          stringResource(R.string.activity_form_subtitle, state.trip.name, day),
+          subtitle,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = SUBTITLE_MAX_LINES,
@@ -284,13 +381,14 @@ private fun Header(state: ActivityFormUiState, day: String, onClose: () -> Unit)
   }
 }
 
+/** Renders a labeled form input and its optional inline validation message. */
 @Composable
-private fun FormTextField(
+internal fun FormTextField(
     label: String,
     placeholder: String,
     value: String,
     onValueChange: (String) -> Unit,
-    error: ActivityFormError?,
+    @StringRes error: Int?,
     enabled: Boolean,
     tag: String,
     singleLine: Boolean = true,
@@ -312,8 +410,9 @@ private fun FormTextField(
   }
 }
 
+/** Renders a labeled picker launcher, with an optional trailing action such as clearing a value. */
 @Composable
-private fun PickerField(
+internal fun PickerField(
     label: String,
     value: String,
     icon: ImageVector,
@@ -321,7 +420,7 @@ private fun PickerField(
     enabled: Boolean,
     tag: String,
     isPlaceholder: Boolean = false,
-    error: ActivityFormError? = null,
+    @StringRes error: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -360,7 +459,7 @@ private fun PickerField(
 @Composable
 private fun LabeledField(
     label: String,
-    error: ActivityFormError?,
+    @StringRes error: Int?,
     announceLabel: Boolean = false,
     field: @Composable () -> Unit,
 ) {
@@ -372,12 +471,13 @@ private fun LabeledField(
         modifier = if (announceLabel) Modifier else Modifier.clearAndSetSemantics {},
     )
     field()
-    error?.let { ErrorText(stringResource(it.message)) }
+    error?.let { ErrorText(stringResource(it)) }
   }
 }
 
+/** Announces that the chosen day is outside the trip without blocking submission. */
 @Composable
-private fun OutsideTripWarning(text: String) {
+internal fun OutsideTripWarning(text: String) {
   Row(
       Modifier.fillMaxWidth().testTag(ActivityFormTestTags.OUTSIDE_TRIP).semantics(
           mergeDescendants = true

@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -186,6 +187,29 @@ class TripMapRouteTest {
         .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
         .assertIsDisplayed()
     composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
+  }
+
+  @Test
+  fun tappingTheSharingChipTurnsSharingOnThroughThePermissionFlowAndPausesIt() {
+    setScreen()
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_share_location_sheet).assertIsDisplayed()
+    assertTrue(registry.launchedInputs.isEmpty())
+    composeRule.onNodeWithTag(C.Tag.trip_map_share_location_continue).performClick()
+    answerPermissionRequest(granted = true)
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), locations.startSharingCalls) }
+
+    val sharingOnTitle =
+        ApplicationProvider.getApplicationContext<Context>()
+            .getString(R.string.trip_map_sharing_on_title)
+    composeRule.waitUntil {
+      composeRule.onAllNodesWithText(sharingOnTitle).fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf(trip.uid), locations.stopSharingCalls) }
   }
 
   private fun assertPermissionFlowClearedAcrossReadOnlyTransition() {

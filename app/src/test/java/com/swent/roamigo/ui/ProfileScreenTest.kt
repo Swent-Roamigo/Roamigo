@@ -2,11 +2,15 @@
 package com.swent.roamigo.ui
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyDescendant
@@ -71,6 +75,21 @@ class ProfileScreenTest {
     composeRule
         .onNodeWithTag(C.Tag.profile_friends_row)
         .assert(hasAnyDescendant(hasText(state.friendCount.toString(), substring = true)))
+  }
+
+  @Test
+  fun notificationsShortcutDisappearsWhenTheProfileSignsOut() {
+    val profile = mutableStateOf(state)
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileScreen(state = profile.value, unreadCount = 2, onNotificationsClick = {})
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signedOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).assertDoesNotExist()
   }
 
   @Test
@@ -198,5 +217,66 @@ class ProfileScreenTest {
     composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
     composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
     assertEquals(1, signOuts)
+  }
+
+  @Test
+  fun logOutButtonIsDisabledWhileSigningOut() {
+    composeRule.setContent { RoamigoTheme { ProfileScreen(state = state.copy(signingOut = true)) } }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled().performClick()
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).assertDoesNotExist()
+  }
+
+  @Test
+  fun signingOutShowsProgressAndKeepsTheUserOnProfile() {
+    val profile = mutableStateOf(state.copy(signingOut = true))
+    var navigations = 0
+    var outerBacks = 0
+    var pressBack: () -> Unit = {}
+    composeRule.setContent {
+      RoamigoTheme {
+        // Registered before ProfileScreen's handler, so it only runs when Profile does not consume
+        // Back.
+        BackHandler { outerBacks++ }
+        val dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current)
+        pressBack = { dispatcher.onBackPressedDispatcher.onBackPressed() }
+        ProfileScreen(
+            state = profile.value,
+            onTripsClick = { navigations++ },
+            onFriendsClick = { navigations++ },
+            onMapClick = { navigations++ },
+            onEditNameClick = { navigations++ },
+            onChangePictureClick = { navigations++ },
+            onNotificationsClick = { navigations++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("Signing out…").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertIsDisplayed()
+    composeRule.onNodeWithText("Log out").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).assertDoesNotExist()
+    composeRule.onAllNodesWithTag(C.Tag.profile_action).assertCountEquals(1)
+    composeRule.onNodeWithText("View").performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()
+    composeRule.runOnIdle { pressBack() }
+    composeRule.runOnIdle {
+      assertEquals(0, navigations)
+      assertEquals(0, outerBacks)
+    }
+
+    // Once the wait ends without signing out (e.g. it failed), navigation works again.
+    composeRule.runOnIdle { profile.value = state }
+    composeRule.onNodeWithText("Signing out…").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.runOnIdle { pressBack() }
+    composeRule.runOnIdle {
+      assertEquals(1, navigations)
+      assertEquals(1, outerBacks)
+    }
   }
 }
