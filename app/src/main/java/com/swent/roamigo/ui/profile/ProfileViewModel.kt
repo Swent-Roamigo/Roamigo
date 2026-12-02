@@ -9,6 +9,8 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.observeForAccount
+import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.users.User
 import kotlinx.coroutines.flow.Flow
@@ -18,26 +20,35 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Everything the profile screen shows; [email] and [friendCount] are not part of [User]. [email] is
- * null when the account has none.
+ * null when the account has none. [signingOut] is true while a sign-out is in progress, which can
+ * take several seconds while offline.
  */
 data class ProfileUiState(
     val user: User,
     val email: String?,
     val friendCount: Int,
     val signedOut: Boolean = false,
+    val signingOut: Boolean = false,
     @StringRes val errorMessageRes: Int? = null,
 )
 
 /**
  * Exposes the profile and unread notifications for the account that opened it, and handles
  * sign-out. The friend count is a placeholder until friends have a source.
+ *
+ * @param locationRepository The app-wide instance, so that sign-out stops the sharings it runs.
+ *   Sharing is stopped before signing out because only a signed-in user can remove their published
+ *   positions; otherwise they stay visible to trip members until the server purges them as stale.
  */
 class ProfileViewModel(
     private val authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    private val locationRepository: LocationRepository,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -55,21 +66,37 @@ class ProfileViewModel(
     }
   }
 
-  /** Ends the current session; navigation reacts only after successful sign-out. */
+  /**
+   * Stops location sharing, then ends the current session; navigation reacts only after successful
+   * sign-out. A failure to remove a shared position does not block sign-out: every sharing is
+   * stopped on the device anyway, and blocking would trap an offline user in their session.
+   */
   fun signOut() {
-    if (_uiState.value.signedOut) return
-    authRepository
-        .signOut()
-        .fold(
-            onSuccess = {
-              _uiState.value = _uiState.value.copy(signedOut = true, errorMessageRes = null)
-            },
-            onFailure = {
-              Log.w("ProfileViewModel", "Sign-out failed", it)
-              _uiState.value =
-                  _uiState.value.copy(errorMessageRes = R.string.profile_sign_out_failed)
-            },
-        )
+    val state = _uiState.value
+    if (state.signedOut || state.signingOut) return
+    _uiState.value = state.copy(signingOut = true)
+    viewModelScope.launch {
+      try {
+        locationRepository.stopAllSharing()
+      } catch (e: LocationSharingException) {
+        Log.w("ProfileViewModel", "Could not remove the shared locations before signing out", e)
+      }
+      authRepository
+          .signOut()
+          .fold(
+              onSuccess = {
+                _uiState.update {
+                  it.copy(signedOut = true, signingOut = false, errorMessageRes = null)
+                }
+              },
+              onFailure = { error ->
+                Log.w("ProfileViewModel", "Sign-out failed", error)
+                _uiState.update {
+                  it.copy(signingOut = false, errorMessageRes = R.string.profile_sign_out_failed)
+                }
+              },
+          )
+    }
   }
 
   private companion object {

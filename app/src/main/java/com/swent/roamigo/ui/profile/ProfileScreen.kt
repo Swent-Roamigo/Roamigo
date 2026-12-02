@@ -51,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -64,6 +65,8 @@ import com.swent.roamigo.ui.theme.Spacing
  * Connects [authRepository] to [ProfileScreen] and forwards successful sign-out.
  *
  * @param notificationRepository Supplies the Profile account's unread notification count.
+ * @param locationRepository The app-wide instance, whose sharings are stopped before signing out
+ *   because a signed-out user can no longer remove their published positions.
  * @param onEditNameClick Edits the display name; its button is hidden while it is null.
  * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
  */
@@ -71,6 +74,7 @@ import com.swent.roamigo.ui.theme.Spacing
 fun ProfileRoute(
     authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
     onSignedOut: () -> Unit,
     modifier: Modifier = Modifier,
     onTripsClick: () -> Unit = rememberNotImplementedAction(),
@@ -80,7 +84,9 @@ fun ProfileRoute(
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
 ) {
-  val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository) }
+  val viewModel = viewModel {
+    ProfileViewModel(authRepository, notificationRepository, locationRepository)
+  }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }
@@ -116,6 +122,7 @@ fun ProfileScreen(
     onNotificationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
+  val canSignOut = !state.signedOut && !state.signingOut
   Scaffold(
       modifier = modifier,
       bottomBar = {
@@ -221,7 +228,7 @@ fun ProfileScreen(
       }
       OutlinedButton(
           onClick = { confirmingLogOut = true },
-          enabled = !state.signedOut,
+          enabled = canSignOut,
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.profile_log_out),
       ) {
         Text(stringResource(R.string.profile_log_out))
@@ -240,6 +247,7 @@ fun ProfileScreen(
                 confirmingLogOut = false
                 onSignOutClick()
               },
+              enabled = canSignOut,
               modifier = Modifier.testTag(C.Tag.profile_log_out_confirm),
           ) {
             Text(
