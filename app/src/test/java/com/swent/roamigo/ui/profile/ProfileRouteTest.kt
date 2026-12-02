@@ -343,4 +343,44 @@ class ProfileRouteTest {
       assertEquals(1, locations.stopAllSharingCalls)
     }
   }
+
+  @Test
+  fun bottomBarCannotLeaveProfileWhileSharingIsBeingStopped() {
+    val removal = CompletableDeferred<Unit>()
+    locations.stopAllSharingGate = removal
+    var navigations = 0
+    var signOutEvents = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            locationRepository = locations,
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+            onTripsClick = { navigations++ },
+            onFriendsClick = { navigations++ },
+            onMapClick = { navigations++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(0, navigations)
+      assertEquals("sam", auth.getCurrentUser()?.uid)
+    }
+
+    composeRule.runOnIdle { removal.complete(Unit) }
+    composeRule.waitUntil { signOutEvents == 1 }
+    composeRule.runOnIdle {
+      assertNull(auth.getCurrentUser())
+      assertEquals(0, navigations)
+    }
+  }
 }
