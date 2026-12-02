@@ -208,13 +208,7 @@ internal fun TripRoute(
   ) {
     tabState.SaveableStateProvider(tab.name) {
       if (highlightedVoteId != null && loaded == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          if (tripState is TripMapUiState.Error) {
-            VoteErrorContent(R.string.itinerary_trip_not_found, tripModel::retryTrip)
-          } else {
-            Text(stringResource(R.string.trip_map_trip_loading))
-          }
-        }
+        TripLandingPlaceholder(tripState as? TripMapUiState.Error, tripModel::retryTrip)
         return@SaveableStateProvider
       }
       when (tab) {
@@ -289,6 +283,17 @@ internal fun TripRoute(
           )
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> Unit) {
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    when {
+      error == null -> Text(stringResource(R.string.trip_map_trip_loading))
+      error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }
 }
