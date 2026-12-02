@@ -492,8 +492,8 @@ internal fun PickerField(
 private fun LabeledField(
     label: String,
     @StringRes error: Int?,
-    announceLabel: Boolean = false,
     modifier: Modifier = Modifier,
+    announceLabel: Boolean = false,
     field: @Composable () -> Unit,
 ) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
