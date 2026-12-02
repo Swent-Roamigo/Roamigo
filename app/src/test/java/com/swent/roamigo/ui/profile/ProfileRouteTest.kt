@@ -34,6 +34,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
@@ -58,6 +59,8 @@ class ProfileRouteTest {
 
   private val emptyInbox = FakeNotificationRepository()
 
+  private val locations = FakeLocationRepository()
+
   private val auth =
       FakeAuthRepository(
           AuthenticatedUser("sam", "Sam", "sam@epfl.ch", null),
@@ -72,6 +75,7 @@ class ProfileRouteTest {
       CompositionLocalProvider(LocalLayoutDirection provides direction) {
         RoamigoTheme {
           ProfileRoute(
+              locationRepository = locations,
               authRepository = auth,
               notificationRepository = emptyInbox,
               onSignedOut = {},
@@ -111,6 +115,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = signedOutAuth,
             onSignedOut = {},
             notificationRepository = notifications,
@@ -128,6 +133,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = auth,
             notificationRepository = emptyInbox,
             onSignedOut = { signOutEvents++ },
@@ -157,6 +163,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = auth,
             notificationRepository = emptyInbox,
             onSignedOut = {},
@@ -202,6 +209,7 @@ class ProfileRouteTest {
           val accountId = if (showOther) "taylor" else "sam"
           RoamigoTheme {
             ProfileRoute(
+                locationRepository = locations,
                 authRepository = if (showOther) otherAuth else auth,
                 notificationRepository = emptyInbox,
                 onSignedOut = { signedOutAccounts.add(accountId) },
@@ -262,6 +270,7 @@ class ProfileRouteTest {
         Column {
           Text("Parent updates: $parentUpdates")
           ProfileRoute(
+              locationRepository = locations,
               authRepository = repository,
               notificationRepository = emptyInbox,
               onSignedOut = onSignedOut,

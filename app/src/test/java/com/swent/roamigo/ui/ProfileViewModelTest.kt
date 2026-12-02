@@ -7,6 +7,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
@@ -38,6 +39,7 @@ import org.junit.runner.RunWith
 class ProfileViewModelTest {
   private val dispatcher = StandardTestDispatcher()
   private val models = mutableListOf<ProfileViewModel>()
+  private val locations = FakeLocationRepository()
   private val repository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
   private val unreadVote =
@@ -53,7 +55,7 @@ class ProfileViewModelTest {
   private fun viewModel(
       auth: AuthRepository = repository,
       notifications: NotificationRepository = FakeNotificationRepository(),
-  ): ProfileViewModel = ProfileViewModel(auth, notifications).also { models.add(it) }
+  ): ProfileViewModel = ProfileViewModel(auth, notifications, locations).also { models.add(it) }
 
   @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -114,27 +116,34 @@ class ProfileViewModelTest {
   }
 
   @Test
-  fun signOutClearsSessionAndReportsSuccess() {
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-    assertNull(repository.getCurrentUser())
-  }
+  fun signOutClearsSessionAndReportsSuccess() =
+      runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+        assertNull(repository.getCurrentUser())
+      }
 
   @Test
-  fun failureKeepsSessionAndAllowsRetry() {
-    repository.signOutFailure = IllegalStateException("Technical details")
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertFalse(viewModel.uiState.value.signedOut)
-    assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
-    assertEquals("alex", repository.getCurrentUser()?.uid)
-    repository.signOutFailure = null
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-  }
+  fun failureKeepsSessionAndAllowsRetry() =
+      runTest(dispatcher) {
+        repository.signOutFailure = IllegalStateException("Technical details")
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+        repository.signOutFailure = null
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+      }
 
   @Test
   fun unreadCountClearsAndStaysScopedToTheProfileAfterAnAccountSwitch() =

@@ -413,6 +413,7 @@ private fun RoamigoNavigation(
       ProfileRoute(
           authRepository = authRepository,
           notificationRepository = notificationRepository,
+          locationRepository = locationRepository,
           onNotificationsClick =
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
