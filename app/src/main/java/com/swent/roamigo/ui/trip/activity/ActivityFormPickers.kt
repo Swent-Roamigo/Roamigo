@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.swent.roamigo.R
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -126,5 +127,54 @@ internal fun ActivityTimeDialog(
       modifier = modifier.testTag(ActivityFormTestTags.TIME_DIALOG),
   ) {
     if (typing) TimeInput(pickerState) else TimePicker(pickerState)
+  }
+}
+
+/** A custom duration picker without a duration starts at one hour. */
+private val DEFAULT_CUSTOM_DURATION: Duration = Duration.ofHours(1)
+
+/**
+ * Lets the user type how long the activity lasts, in hours and minutes, starting on [duration] or
+ * one hour. A zero length cannot be confirmed, since an activity without an end has no duration.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ActivityDurationDialog(
+    duration: Duration?,
+    onPick: (Duration) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+  val initial = duration ?: DEFAULT_CUSTOM_DURATION
+  // In 24-hour mode the time input reads as hours and minutes, up to 23 h 59.
+  val pickerState =
+      rememberTimePickerState(
+          initialHour = initial.toHours().toInt(),
+          initialMinute = initial.minutesPart(),
+          is24Hour = true,
+      )
+  val picked = Duration.ofHours(pickerState.hour.toLong()).plusMinutes(pickerState.minute.toLong())
+  TimePickerDialog(
+      onDismissRequest = onDismiss,
+      title = { Text(stringResource(R.string.activity_form_duration_dialog_title)) },
+      confirmButton = {
+        TextButton(
+            onClick = {
+              onPick(picked)
+              onDismiss()
+            },
+            enabled = !picked.isZero,
+        ) {
+          Text(stringResource(R.string.activity_form_dialog_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = onDismiss) {
+          Text(stringResource(R.string.activity_form_dialog_cancel))
+        }
+      },
+      modifier = modifier.testTag(ActivityFormTestTags.DURATION_DIALOG),
+  ) {
+    TimeInput(pickerState)
   }
 }

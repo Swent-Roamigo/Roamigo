@@ -20,6 +20,8 @@ internal object ActivityFormTestTags {
   const val TIME_CLEAR = "activity_form_time_clear"
   const val DURATION = "activity_form_duration"
   const val DURATION_END = "activity_form_duration_end"
+  const val DURATION_CUSTOM = "activity_form_duration_custom"
+  const val DURATION_DIALOG = "activity_form_duration_dialog"
   const val PLACE = "activity_form_place"
   const val DESCRIPTION = "activity_form_description"
   const val FAILURE = "activity_form_failure"
@@ -31,6 +33,6 @@ internal object ActivityFormTestTags {
   const val EDIT_LOAD_CLOSE = "activity_form_edit_load_close"
   const val DELETE_CONFIRM = "activity_form_delete_confirm"
 
-  /** The chip that sets [duration]. */
+  /** The preset chip that sets [duration]. */
   fun durationChip(duration: Duration) = "activity_form_duration_${duration.toMinutes()}"
 }

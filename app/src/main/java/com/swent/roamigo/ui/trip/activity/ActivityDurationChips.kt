@@ -5,10 +5,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -21,16 +30,17 @@ import com.swent.roamigo.R
 import com.swent.roamigo.ui.theme.Spacing
 import java.time.Duration
 
-/** The lengths offered as chips, covering most planned activities without a picker. */
+/** The lengths offered as chips; any other length is chosen with the custom chip. */
 internal val ACTIVITY_DURATION_PRESETS: List<Duration> =
-    listOf(30L, 60L, 90L, 120L, 180L, 240L).map(Duration::ofMinutes)
+    listOf(30L, 60L, 120L).map(Duration::ofMinutes)
 
 /**
- * Lets the user pick how long the activity lasts among [ACTIVITY_DURATION_PRESETS]. Tapping the
- * selected chip again removes the end, since the end is optional.
+ * Lets the user pick how long the activity lasts among [ACTIVITY_DURATION_PRESETS], or type another
+ * length with the custom chip. Tapping the selected chip again removes the end, since the end is
+ * optional.
  *
- * A [duration] that is not a preset, such as one stored before chips existed, gets its own selected
- * chip, so editing an activity never hides or silently changes its length.
+ * A [duration] that is not a preset, typed or stored, is shown on the selected custom chip, so
+ * editing an activity never hides or silently changes its length.
  *
  * @param endText when the activity ends with the chosen duration, or `null` when unknown.
  */
@@ -43,16 +53,15 @@ internal fun ActivityDurationChips(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-  val choices =
-      if (duration == null || duration in ACTIVITY_DURATION_PRESETS) ACTIVITY_DURATION_PRESETS
-      else (ACTIVITY_DURATION_PRESETS + duration).sorted()
+  val custom = duration?.takeIf { it !in ACTIVITY_DURATION_PRESETS }
+  var choosingCustom by rememberSaveable { mutableStateOf(false) }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
     // Wraps instead of scrolling, so every choice stays visible on small displays.
     FlowRow(
         Modifier.testTag(ActivityFormTestTags.DURATION),
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
-      choices.forEach { choice ->
+      ACTIVITY_DURATION_PRESETS.forEach { choice ->
         val selected = choice == duration
         val description = durationDescription(choice)
         FilterChip(
@@ -66,6 +75,35 @@ internal fun ActivityDurationChips(
                 },
         )
       }
+      val customDescription =
+          custom?.let { durationDescription(it) }
+              ?: stringResource(R.string.activity_form_duration_custom_description)
+      FilterChip(
+          selected = custom != null,
+          onClick = { if (custom != null) onDurationChange(null) else choosingCustom = true },
+          label = {
+            Text(
+                custom?.let { durationLabel(it) }
+                    ?: stringResource(R.string.activity_form_duration_custom)
+            )
+          },
+          leadingIcon =
+              if (custom != null) null
+              else {
+                {
+                  Icon(
+                      Icons.Outlined.Edit,
+                      contentDescription = null,
+                      Modifier.size(FilterChipDefaults.IconSize),
+                  )
+                }
+              },
+          enabled = enabled,
+          modifier =
+              Modifier.testTag(ActivityFormTestTags.DURATION_CUSTOM).semantics {
+                contentDescription = customDescription
+              },
+      )
     }
     if (endText != null) {
       Text(
@@ -79,13 +117,20 @@ internal fun ActivityDurationChips(
       )
     }
   }
+  if (choosingCustom) {
+    ActivityDurationDialog(
+        duration = duration,
+        onPick = onDurationChange,
+        onDismiss = { choosingCustom = false },
+    )
+  }
 }
 
 /** A short chip label, such as "30 min", "2 h" or "1 h 30". */
 @Composable
 private fun durationLabel(duration: Duration): String {
   val hours = duration.toHours().toInt()
-  val minutes = duration.toMinutesPart()
+  val minutes = duration.minutesPart()
   return when {
     hours == 0 -> stringResource(R.string.activity_form_duration_minutes, minutes)
     minutes == 0 -> stringResource(R.string.activity_form_duration_hours, hours)
@@ -97,7 +142,7 @@ private fun durationLabel(duration: Duration): String {
 @Composable
 private fun durationDescription(duration: Duration): String {
   val hours = duration.toHours().toInt()
-  val minutes = duration.toMinutesPart()
+  val minutes = duration.minutesPart()
   val hoursText = pluralStringResource(R.plurals.activity_form_duration_hours_long, hours, hours)
   val minutesText =
       pluralStringResource(R.plurals.activity_form_duration_minutes_long, minutes, minutes)
@@ -107,3 +152,8 @@ private fun durationDescription(duration: Duration): String {
     else -> stringResource(R.string.activity_form_duration_long, hoursText, minutesText)
   }
 }
+
+/** The minutes past the whole hours, as `toMinutesPart` gives from API 31 only. */
+internal fun Duration.minutesPart(): Int = (toMinutes() % MINUTES_PER_HOUR).toInt()
+
+private const val MINUTES_PER_HOUR = 60L
