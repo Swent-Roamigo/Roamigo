@@ -783,4 +783,17 @@
         <item quantity="one">%1$s: %2$s, high of %3$d degree</item>
         <item quantity="other">%1$s: %2$s, high of %3$d degrees</item>
     </plurals>
+
+    <string name="suggestion_date_hint">Choose a date</string>
+    <string name="suggestion_clear_date">Remove proposed date</string>
+    <string name="suggestion_missing_name">Enter a name for the suggestion.</string>
+    <string name="suggestion_missing_place">Choose a place for the suggestion.</string>
+    <string name="suggestion_missing_date">Choose a proposed date to go with the time.</string>
+    <string name="suggestion_missing_time">Choose a proposed time to go with the date.</string>
+    <string name="suggestion_sign_in">Sign in again to submit a suggestion.</string>
+    <string name="suggestion_permission">You cannot add suggestions to this trip.</string>
+    <string name="suggestion_conflict">Could not verify this suggestion and its vote. Close the form to return to the trip.</string>
+    <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
+    <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
+    <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
 </resources>
