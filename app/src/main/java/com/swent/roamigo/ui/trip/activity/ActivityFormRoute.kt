@@ -2,6 +2,9 @@
 package com.swent.roamigo.ui.trip.activity
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,8 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +47,9 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
  *   form cannot delete.
  * @param placeSearchArea where the place search looks, normally around the trip's destinations.
- *   Null searches everywhere, as when the trip is not known yet.
+ *   Null searches everywhere, as when the trip has no destination.
+ * @param placeSearchAreaLoading true while [placeSearchArea] is still being looked up. The place
+ *   picker reads its area once, so it is not opened until the area is known.
  * @param placePhotos adds photos to the place search results; `null` shows none.
  * @param viewModelFactory replaces the default factory, for tests.
  */
@@ -55,6 +63,7 @@ fun ActivityFormRoute(
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeSearchArea: PlaceSearchArea? = null,
+    placeSearchAreaLoading: Boolean = false,
     placePhotos: PlacePhotoRepository? = null,
     onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
@@ -90,6 +99,14 @@ fun ActivityFormRoute(
     }
   }
 
+  if (pickingPlace && placeSearchAreaLoading) {
+    val description = stringResource(R.string.place_picker_area_loading)
+    Box(modifier.fillMaxSize().semantics { contentDescription = description }, Alignment.Center) {
+      CircularProgressIndicator()
+    }
+    BackHandler { pickingPlace = false }
+    return
+  }
   if (pickingPlace) {
     PlacePickerRoute(
         placeRepository = placeRepository,
