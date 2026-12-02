@@ -73,6 +73,7 @@ class VotesNavigationTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private val tripId = "trip #1"
   private val tripName = "Lisbon & Porto / 2026?"
+  private val voteNotificationId = "vote-entry"
   private val vote =
       Vote(
           "vote #1",
@@ -148,10 +149,16 @@ class VotesNavigationTest {
   }
 
   @Test
-  fun notificationOpensTheVotesTabAndHighlightsTheExactOlderVote() {
+  fun notificationHighlightsTheExactOlderVoteAndMarksOnlyThatEntryRead() {
     val newer = vote.copy(uid = "newer", question = "Lunch?", creationTime = Timestamp(2, 0))
     runBlocking { repository.createVote(newer) }
-    openVoteFromInbox(vote.uid)
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips)
+    composeRule.runOnIdle {
+      val entry = inboxRepository.entries.value.single()
+      inboxRepository.entries.value = listOf(entry, entry.copy(uid = "other-entry"))
+    }
+    openInboxEntry()
 
     composeRule.onNodeWithText(label(R.string.trip_details_votes)).assertIsSelected()
     composeRule.runOnIdle {
@@ -171,10 +178,22 @@ class VotesNavigationTest {
             newerQuestion.fetchSemanticsNode().boundsInRoot.top
     )
     composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
-    assertFalse(inboxRepository.entries.value.single().isRead)
+    assertVoteNotificationRead()
+    assertFalse(inboxRepository.entries.value.single { it.uid == "other-entry" }.isRead)
 
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun voteRouteWithoutNotificationContextStillOpensTheHighlightedVote() {
+    showApp(FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName))))
+    composeRule.runOnIdle { navController.navigate(Route.tripDetailsForVote(tripId, vote.uid)) }
+
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertTrue(inboxRepository.writes.isEmpty())
   }
 
   @Test
@@ -196,6 +215,7 @@ class VotesNavigationTest {
       observedAccount.value = nextAccount
     }
     composeRule.onNodeWithTag(C.Tag.notifications_screen).assertDoesNotExist()
+    assertVoteNotificationUnread()
   }
 
   @Test
@@ -205,6 +225,7 @@ class VotesNavigationTest {
     composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
     composeRule.onNode(highlightedVote()).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
+    assertVoteNotificationUnread()
   }
 
   @Test
@@ -214,6 +235,7 @@ class VotesNavigationTest {
     composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertIsDisplayed()
     composeRule.onNodeWithText(label(R.string.vote_retry)).assertHasClickAction()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
     composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
   }
@@ -237,6 +259,7 @@ class VotesNavigationTest {
     error.assertIsDisplayed()
     composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
 
     composeRule.runOnIdle { tripLookupFails.value = false }
     composeRule.onNodeWithText(label(R.string.vote_retry)).performClick()
@@ -245,6 +268,7 @@ class VotesNavigationTest {
     composeRule
         .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
         .assertIsDisplayed()
+    assertVoteNotificationRead()
   }
 
   @Test
@@ -265,11 +289,13 @@ class VotesNavigationTest {
 
     composeRule.onNodeWithText(label(R.string.trip_map_trip_loading)).assertIsDisplayed()
     composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
 
     allowTripLookup.complete(Unit)
     composeRule
         .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
         .assertIsDisplayed()
+    assertVoteNotificationRead()
   }
 
   private fun openVoteFromInbox(voteId: String, tripAvailable: Boolean = true) {
@@ -286,7 +312,7 @@ class VotesNavigationTest {
     inboxRepository.entries.value =
         listOf(
             Notification(
-                "vote-entry",
+                voteNotificationId,
                 "member",
                 NotificationEvent.TripVoteCreated(tripId, voteId),
                 Instant.EPOCH,
@@ -299,9 +325,19 @@ class VotesNavigationTest {
   }
 
   private fun openInboxEntry() {
-    composeRule
-        .onNodeWithTag(C.Tag.notifications_row_prefix + inboxRepository.entries.value.single().uid)
-        .performClick()
+    composeRule.onNodeWithTag(C.Tag.notifications_row_prefix + voteNotificationId).performClick()
+  }
+
+  private fun assertVoteNotificationRead() {
+    composeRule.waitUntil {
+      inboxRepository.entries.value.any { it.uid == voteNotificationId && it.isRead }
+    }
+    assertEquals(listOf(voteNotificationId), inboxRepository.writes)
+  }
+
+  private fun assertVoteNotificationUnread() {
+    assertFalse(inboxRepository.entries.value.single { it.uid == voteNotificationId }.isRead)
+    assertTrue(inboxRepository.writes.isEmpty())
   }
 
   private fun highlightedVote() =

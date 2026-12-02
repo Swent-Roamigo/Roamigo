@@ -77,6 +77,7 @@ import com.swent.roamigo.ui.navigation.token
 import com.swent.roamigo.ui.navigation.tripId
 import com.swent.roamigo.ui.navigation.voteId
 import com.swent.roamigo.ui.notifications.NotificationsRoute
+import com.swent.roamigo.ui.notifications.inboxViewModel
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.trip.TripRoute
@@ -96,6 +97,7 @@ import com.swent.roamigo.ui.trip.members.TripMembersRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
+import java.io.Serializable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -455,8 +457,16 @@ private fun RoamigoNavigation(
                       navController.currentDestination?.route == Route.NOTIFICATIONS
               ) {
                 when (val event = notification.event) {
-                  is NotificationEvent.TripVoteCreated ->
-                      navController.navigate(Route.tripDetailsForVote(event.tripId, event.voteId))
+                  is NotificationEvent.TripVoteCreated -> {
+                    navController.navigate(Route.tripDetailsForVote(event.tripId, event.voteId))
+                    navController
+                        .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
+                        .savedStateHandle
+                        .set(
+                            VOTE_NOTIFICATION_CONTEXT,
+                            OpenedVoteNotification(notification.uid, userId),
+                        )
+                  }
                 }
               }
             },
@@ -494,7 +504,10 @@ private fun RoamigoNavigation(
     }
 
     @Composable
-    fun TripDetailsDestination(entry: NavBackStackEntry) {
+    fun TripDetailsDestination(
+        entry: NavBackStackEntry,
+        onHighlightedVoteVisible: (() -> Unit)? = null,
+    ) {
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
       // A second tap during the transition would stack another form above the first one.
@@ -506,6 +519,7 @@ private fun RoamigoNavigation(
           fromHistory = fromHistory,
           openMap = entry.opensMap(),
           highlightedVoteId = entry.highlightedVoteId(),
+          onHighlightedVoteVisible = onHighlightedVoteVisible,
           authRepository = authRepository,
           tripRepository = tripRepository,
           activityRepository = activityRepository,
@@ -537,7 +551,21 @@ private fun RoamigoNavigation(
       )
     }
     composable(Route.TRIP_DETAILS) { TripDetailsDestination(it) }
-    composable(Route.TRIP_DETAILS_FOR_VOTE) { TripDetailsDestination(it) }
+    composable(Route.TRIP_DETAILS_FOR_VOTE) { entry ->
+      val notification by
+          entry.savedStateHandle
+              .getStateFlow<OpenedVoteNotification?>(VOTE_NOTIFICATION_CONTEXT, null)
+              .collectAsStateWithLifecycle()
+      val onVisible = notification?.let { opened ->
+        // The inbox stays on the back stack when it opens a vote notification.
+        val inboxEntry = remember(entry) { navController.getBackStackEntry(Route.NOTIFICATIONS) }
+        val inbox =
+            inboxViewModel(notificationRepository, authRepository, opened.userId, inboxEntry)
+        val markRead: () -> Unit = { inbox.markAsReadAfterViewing(opened.notificationId) }
+        markRead
+      }
+      TripDetailsDestination(entry, onVisible)
+    }
 
     composable(Route.TRIP_READY) { entry ->
       val id = entry.tripId()
@@ -783,6 +811,10 @@ private suspend fun publishProfileSafely(userRepository: UserRepository) {
 
 /** The saved-state key that asks Trips home to reload, after a trip was created or joined. */
 private const val TRIP_CREATED_KEY = "trip_created"
+private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
+
+private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
+    Serializable
 
 /**
  * Asks Trips home to reload. Trips home is missing from the back stack only when a link was opened

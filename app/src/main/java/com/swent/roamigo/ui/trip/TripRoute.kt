@@ -92,6 +92,7 @@ internal fun TripRoute(
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
     highlightedVoteId: String? = null,
+    onHighlightedVoteVisible: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
@@ -257,6 +258,7 @@ internal fun TripRoute(
                 onOpenVote,
                 onCreateVote,
                 highlightedVoteId,
+                onHighlightedVoteVisible,
             )
         TripSection.Photos -> {
           val connectivity =
@@ -328,6 +330,7 @@ private fun TripVotes(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     highlightedVoteId: String?,
+    onHighlightedVoteVisible: (() -> Unit)?,
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -365,6 +368,7 @@ private fun TripVotes(
       readOnly = readOnly,
       hintStore = hintStore,
       highlightedVoteId = highlightedVoteId,
+      onHighlightedVoteVisible = onHighlightedVoteVisible,
   )
   val voteId = selectedVoteId
   if (voteId != null && userId != null) {

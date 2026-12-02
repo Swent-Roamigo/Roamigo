@@ -24,6 +24,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
@@ -46,6 +49,8 @@ import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.ZoneId
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 /** Connects [voteRepository] state and actions to [VotesScreen]. */
 @Composable
@@ -73,6 +78,7 @@ fun VotesRoute(
             readOnly,
         ),
     highlightedVoteId: String? = null,
+    onHighlightedVoteVisible: (() -> Unit)? = null,
 ) {
   val scopeKey = "$tripId-$currentUserId-$readOnly"
   val viewModel: VotesViewModel =
@@ -89,6 +95,9 @@ fun VotesRoute(
       )
   val resolutionState by resolution.state.collectAsStateWithLifecycle()
   val listState = rememberLazyListState()
+  if (highlightedVoteId != null && onHighlightedVoteVisible != null) {
+    ReportHighlightedVoteVisibility(listState, highlightedVoteId, onHighlightedVoteVisible)
+  }
   val today by rememberLocalDate(ZoneId.systemDefault())
   LaunchedEffect(today) { resolution.refreshEligibility() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -156,6 +165,24 @@ fun VotesRoute(
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
   )
+}
+
+@Composable
+private fun ReportHighlightedVoteVisibility(
+    listState: LazyListState,
+    voteId: String,
+    onVisible: () -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val reportVisible by rememberUpdatedState(onVisible)
+  LaunchedEffect(listState, voteId, lifecycle) {
+    snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == voteId } }
+        .combine(lifecycle.currentStateFlow) { visible, lifecycleState ->
+          visible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        .first { it }
+    reportVisible()
+  }
 }
 
 /** Stateless content of the Votes tab. */
