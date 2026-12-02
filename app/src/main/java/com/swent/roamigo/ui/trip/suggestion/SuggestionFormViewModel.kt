@@ -25,8 +25,12 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private fun SuggestionFields.draft(zone: ZoneId): ActivityDraft =
@@ -69,10 +73,10 @@ internal class SuggestionFormViewModel(
   @MainThread
   fun consumeSaved(): String? {
     val current = state.value
-    val result = current.pendingResult ?: return null
+    val result = current.pendingResult as? SuggestionFormResult.Saved ?: return null
     savedState["completion"] = SuggestionSubmission.FINISHED.name
     state.value = current.copy(submission = SuggestionSubmission.FINISHED, pendingResult = null)
-    return result
+    return result.suggestionId
   }
 
   @MainThread
@@ -90,16 +94,26 @@ internal class SuggestionFormViewModel(
     viewModelScope.launch {
       try {
         val pair = repository.createSuggestionWithVote(tripId, id, draft)
+        currentCoroutineContext().ensureActive()
         if (pair.matches(draft)) {
           savedState["completion"] = SuggestionSubmission.SAVED.name
           state.value =
-              state.value.copy(submission = SuggestionSubmission.SAVED, pendingResult = id)
+              state.value.copy(
+                  submission = SuggestionSubmission.SAVED,
+                  pendingResult = SuggestionFormResult.Saved(id),
+              )
         } else {
           fail(SuggestionSubmission.ALREADY_SAVED)
         }
       } catch (cancelled: CancellationException) {
-        state.value = current.copy(submission = SuggestionSubmission.EDITING)
-        throw cancelled
+        if (!currentCoroutineContext().isActive) {
+          state.value = current.copy(submission = SuggestionSubmission.EDITING)
+          throw cancelled
+        }
+        fail(
+            if (cancelled is TimeoutCancellationException) SuggestionSubmission.NETWORK
+            else SuggestionSubmission.UNKNOWN
+        )
       } catch (invalid: ActivityCreationException.Validation) {
         state.value =
             current.copy(
@@ -114,6 +128,7 @@ internal class SuggestionFormViewModel(
               is ActivityCreationException.PairConflict,
               is ActivityCreationException.TypeConflict -> SuggestionSubmission.CONFLICT
               is ActivityCreationException.Network -> SuggestionSubmission.NETWORK
+              is IllegalArgumentException -> SuggestionSubmission.INVALID_REQUEST
               else -> SuggestionSubmission.UNKNOWN
             }
         )
@@ -151,6 +166,9 @@ internal class SuggestionFormViewModel(
 
   private fun restore(trip: ActivityFormTrip): SuggestionFormUiState {
     val fields = savedState.restoreDraft() ?: SuggestionFields()
+    // Early builds stored sign-in failures as terminal. Keep their draft and ID retryable.
+    val completion = savedState.get<String>("completion")
+    if (completion == SuggestionSubmission.SIGN_IN.name) savedState.remove<String>("completion")
     val submission =
         savedState.get<String>("completion")?.let(SuggestionSubmission::valueOf)
             ?: SuggestionSubmission.EDITING
@@ -159,7 +177,8 @@ internal class SuggestionFormViewModel(
         fields,
         submission,
         visibleErrors(fields),
-        pendingResult = id.takeIf { submission == SuggestionSubmission.SAVED },
+        pendingResult =
+            if (submission == SuggestionSubmission.SAVED) SuggestionFormResult.Saved(id) else null,
     )
   }
 

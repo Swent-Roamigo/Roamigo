@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
@@ -33,6 +34,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.activity.waitForTag
 import java.time.LocalTime
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -225,6 +227,31 @@ class SuggestionFormUiTest {
             hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
         )
         .assertCountEquals(3)
+  }
+
+  @Test
+  fun acknowledgedSaveShowsConfirmationAndForwardsClose() {
+    lateinit var form: SuggestionFormViewModel
+    var closed = false
+    compose.runOnUiThread {
+      form =
+          ViewModelProvider(
+              compose.activity,
+              SuggestionFormViewModel.factory(FakeActivityRepository(), TRIP_ID, trip),
+          )[SuggestionFormViewModel::class.java]
+      form.edit { SuggestionFields("Market", place) }
+    }
+    compose.setContent {
+      val state by form.uiState.collectAsStateWithLifecycle()
+      RoamigoTheme { SuggestionFormScreen(state, form::edit, {}, form::submit, { closed = true }) }
+    }
+
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    compose.runOnIdle { assertNotNull(form.consumeSaved()) }
+    text(R.string.suggestion_added).performScrollTo().assertIsDisplayed()
+    node(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
+    close().performClick()
+    compose.runOnIdle { assertTrue(closed) }
   }
 
   @Test
