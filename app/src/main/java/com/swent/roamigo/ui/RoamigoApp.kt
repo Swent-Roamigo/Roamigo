@@ -6,6 +6,7 @@ package com.swent.roamigo.ui
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalActivity
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
@@ -39,6 +41,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navDeepLink
+import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
@@ -53,6 +56,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.inviting.InvitationLinks
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -95,6 +99,7 @@ import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
 import com.swent.roamigo.ui.trip.itinerary.activityRemovalUndoWindowMillis
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormRoute
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
@@ -119,8 +124,8 @@ import kotlinx.coroutines.launch
  *   through a single instance.
  * @param weatherRepository Forecasts the weather of a trip; the trip screen shows no forecast
  *   without one, so tests that do not care about it never reach the network.
- * @param placeRepository Searches places for the activity form; the app-wide instance of
- *   [RoamigoApplication] by default, since Search Box keeps one provider session.
+ * @param placeRepository Searches places for activity and suggestion forms; the app-wide instance
+ *   of [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
 @Composable
 fun RoamigoApp(
@@ -128,6 +133,7 @@ fun RoamigoApp(
     friendRepository: FriendRepository,
     tripRepository: TripRepository,
     activityRepository: ActivityRepository,
+    suggestionVoteRepository: SuggestionVoteRepository,
     userRepository: UserRepository,
     navController: NavHostController = rememberNavController(),
     authRepository: AuthRepository = remember { AuthRepositoryFirebase() },
@@ -148,6 +154,7 @@ fun RoamigoApp(
         friendRepository = friendRepository,
         tripRepository = tripRepository,
         activityRepository = activityRepository,
+        suggestionVoteRepository = suggestionVoteRepository,
         userRepository = userRepository,
         navController = navController,
         authRepository = authRepository,
@@ -171,6 +178,7 @@ private fun RoamigoNavigation(
     friendRepository: FriendRepository,
     tripRepository: TripRepository,
     activityRepository: ActivityRepository,
+    suggestionVoteRepository: SuggestionVoteRepository,
     userRepository: UserRepository,
     navController: NavHostController,
     authRepository: AuthRepository,
@@ -345,6 +353,47 @@ private fun RoamigoNavigation(
         )
       }
     }
+    composable(Route.NEW_SUGGESTION) { entry ->
+      val tripId = entry.tripId()
+      val trip = remember(entry) { entry.activityFormTrip() }
+      val places = rememberPlaceRepository(placeRepository)
+      SignedIn(authRepository, navController) {
+        fun origin() =
+            navController.previousBackStackEntry?.takeIf {
+              it.id == entry.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY) &&
+                  it.arguments?.getString("tripId") == tripId
+            }
+        val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+        val ignoreExitBack =
+            remember(entry) {
+              object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() = Unit
+              }
+            }
+        DisposableEffect(dispatcher, ignoreExitBack) { onDispose { ignoreExitBack.remove() } }
+        val leave = dropUnlessResumed {
+          if (navController.currentBackStackEntry == entry) {
+            // The form's BackHandler stops with its entry. Cover the rest of its exit so the
+            // NavHost's own Back handler cannot pop the trip before it has resumed.
+            ignoreExitBack.isEnabled = true
+            dispatcher?.addCallback(ignoreExitBack)
+            navController.popBackStack()
+          }
+        }
+        SuggestionFormRoute(
+            repository = suggestionVoteRepository,
+            placeRepository = places,
+            tripId = tripId,
+            trip = trip,
+            onClose = leave,
+            canDeliverResult = { navController.currentBackStackEntry == entry && origin() != null },
+            onSaved = {
+              origin()?.savedStateHandle?.set(SUGGESTION_CREATED_KEY, true)
+              leave()
+            },
+        )
+      }
+    }
     composable(Route.EDIT_ACTIVITY) { entry ->
       val tripId = entry.tripId()
       val activityId = entry.activityId()
@@ -495,8 +544,25 @@ private fun RoamigoNavigation(
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
       // A second tap during the transition would stack another form above the first one.
-      val openForm: (String) -> Unit = { route ->
-        if (navController.currentBackStackEntry == entry) navController.navigate(route)
+      fun openForm(route: String): NavBackStackEntry? {
+        if (navController.currentBackStackEntry != entry) return null
+        navController.navigate(route)
+        return navController.currentBackStackEntry
+      }
+      val suggestionCreated by
+          entry.savedStateHandle
+              .getStateFlow(SUGGESTION_CREATED_KEY, false)
+              .collectAsStateWithLifecycle()
+      LaunchedEffect(entry, suggestionCreated) {
+        if (suggestionCreated) {
+          entry.lifecycle.withResumed {
+            if (navController.currentBackStackEntry == entry) {
+              entry.savedStateHandle[SUGGESTION_CREATED_KEY] = false
+              // Keep trip feedback independent of the Plan tab's active Undo snackbar.
+              Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
+            }
+          }
+        }
       }
       TripRoute(
           tripId = tripId,
@@ -515,8 +581,10 @@ private fun RoamigoNavigation(
           weatherRepository = weatherRepository,
           onBack =
               dropUnlessResumed {
-                if (fromHistory) navController.popBackStack()
-                else navController.popBackStack(Route.TRIPS, inclusive = false)
+                if (navController.currentBackStackEntry == entry) {
+                  if (fromHistory) navController.popBackStack()
+                  else navController.popBackStack(Route.TRIPS, inclusive = false)
+                }
               },
           onAuthenticationRequired = { redirectToAuthentication(navController) },
           onOpenVote = { voteId, readOnly ->
@@ -524,6 +592,11 @@ private fun RoamigoNavigation(
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
           onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
+          onCreateSuggestion = { trip ->
+            openForm(Route.newSuggestion(tripId, trip))
+                ?.savedStateHandle
+                ?.set(SUGGESTION_ORIGIN_KEY, entry.id)
+          },
           onEditActivity = { trip, activityId ->
             openForm(Route.editActivity(tripId, activityId, trip))
           },
@@ -783,6 +856,9 @@ private suspend fun publishProfileSafely(userRepository: UserRepository) {
     Log.w("RoamigoApp", "Could not publish user directory profile", error)
   }
 }
+
+private const val SUGGESTION_ORIGIN_KEY = "suggestion_origin"
+private const val SUGGESTION_CREATED_KEY = "suggestion_created"
 
 /** The saved-state key that asks Trips home to reload, after a trip was created or joined. */
 private const val TRIP_CREATED_KEY = "trip_created"

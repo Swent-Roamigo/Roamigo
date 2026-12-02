@@ -1,7 +1,6 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.activity
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,7 +21,6 @@ import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
-import com.swent.roamigo.ui.placepicker.PlacePickerRoute
 
 /**
  * Connects the activity form in [mode] to its repositories. The place is chosen with the full
@@ -58,8 +56,6 @@ fun ActivityFormRoute(
       }
   val form: ActivityFormViewModel = viewModel(factory = viewModelFactory ?: factory)
   val state by form.uiState.collectAsStateWithLifecycle()
-  var pickingPlace by rememberSaveable { mutableStateOf(false) }
-  var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
   var confirmingDelete by rememberSaveable { mutableStateOf(false) }
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
@@ -75,67 +71,43 @@ fun ActivityFormRoute(
       }
     }
   }
-  // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a
-  // save, and once saved or removed there is nothing left to lose.
-  val close: () -> Unit = {
-    if (!state.isSaving) {
-      if (state.isDirty && state.canSave) confirmingDiscard = true else onClose()
-    }
-  }
-
-  if (pickingPlace) {
-    PlacePickerRoute(
-        placeRepository = placeRepository,
-        onPlacePicked = {
-          form.updatePlace(it)
-          pickingPlace = false
-        },
-        onCancel = { pickingPlace = false },
-        modifier = modifier,
-        initialLocation = state.fields.place,
-    )
-    return
-  }
-  BackHandler(onBack = close)
-  ActivityFormScreen(
-      state = state,
-      onNameChange = form::updateName,
-      onDateChange = form::updateDate,
-      onTimeChange = form::updateTime,
-      onDurationChange = form::updateDuration,
-      onPlaceClick = { pickingPlace = true },
-      onDescriptionChange = form::updateDescription,
-      onSave = form::save,
-      onClose = close,
-      onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
+  FormRouteContent(
+      placeRepository = placeRepository,
+      place = state.fields.place,
+      onPlacePicked = form::updatePlace,
+      canClose = { !form.uiState.value.isSaving },
+      // Ask only about changes that can still be saved. Saved or removed activities can exit.
+      needsDiscard = { form.uiState.value.let { it.isDirty && it.canSave } },
+      onClose = onClose,
+      discardMessage = R.string.activity_form_discard_message,
       modifier = modifier,
-  )
-  if (confirmingDiscard) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.activity_form_discard_title),
-        message = stringResource(R.string.activity_form_discard_message),
-        confirmLabel = stringResource(R.string.discard_changes_confirm),
-        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
-        onConfirm = {
-          confirmingDiscard = false
-          onClose()
-        },
-        onDismiss = { confirmingDiscard = false },
-        confirmTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
+  ) { openPicker, close ->
+    ActivityFormScreen(
+        state = state,
+        onNameChange = form::updateName,
+        onDateChange = form::updateDate,
+        onTimeChange = form::updateTime,
+        onDurationChange = form::updateDuration,
+        onPlaceClick = openPicker,
+        onDescriptionChange = form::updateDescription,
+        onSave = form::save,
+        onClose = close,
+        onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
+        modifier = modifier,
     )
-  }
-  if (confirmingDelete && onDelete != null) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.activity_form_delete_title),
-        message = stringResource(R.string.activity_form_delete_message),
-        confirmLabel = stringResource(R.string.activity_form_delete_confirm),
-        dismissLabel = stringResource(R.string.activity_form_delete_keep),
-        onConfirm = {
-          confirmingDelete = false
-          onDelete()
-        },
-        onDismiss = { confirmingDelete = false },
-        confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
-    )
+    if (confirmingDelete && onDelete != null) {
+      DestructiveConfirmationDialog(
+          title = stringResource(R.string.activity_form_delete_title),
+          message = stringResource(R.string.activity_form_delete_message),
+          confirmLabel = stringResource(R.string.activity_form_delete_confirm),
+          dismissLabel = stringResource(R.string.activity_form_delete_keep),
+          onConfirm = {
+            confirmingDelete = false
+            onDelete()
+          },
+          onDismiss = { confirmingDelete = false },
+          confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
+      )
+    }
   }
 }

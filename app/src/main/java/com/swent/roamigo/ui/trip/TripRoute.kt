@@ -39,7 +39,6 @@ import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
-import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.map.LocationViewModel
 import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
@@ -85,6 +84,7 @@ internal fun TripRoute(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    onCreateSuggestion: ((ActivityFormTrip) -> Unit)? = null,
     onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     activityRemovals: ActivityRemovalViewModel? = null,
     onMembersClick: () -> Unit,
@@ -104,7 +104,6 @@ internal fun TripRoute(
         }
     )
   }
-  val notImplemented = rememberNotImplementedAction()
   var showAdd by rememberSaveable { mutableStateOf(false) }
   val userId = authRepository.getCurrentUser()?.uid
   if (userId == null) {
@@ -181,11 +180,19 @@ internal fun TripRoute(
   val editActivity: ((String) -> Unit)? =
       if (readOnly || onEditActivity == null) null
       else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
-  if (showAdd) {
+  if (showAdd && !readOnly) {
+    val canSuggest = userId in loaded.trip.memberIds
     AddToTripSheet(
         onDismiss = { showAdd = false },
         onActivity = { openActivityForm(null) },
-        onSuggestion = notImplemented,
+        onSuggestion =
+            if (canSuggest && onCreateSuggestion != null) {
+              {
+                if (authRepository.getCurrentUser()?.uid == userId) {
+                  formTrip?.let(onCreateSuggestion)
+                }
+              }
+            } else null,
         onVote = onCreateVote,
     )
   }
@@ -201,7 +208,9 @@ internal fun TripRoute(
       onTabSelected = openTab,
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
-      onAddClick = if (readOnly) null else ({ showAdd = true }),
+      onAddClick =
+          if (readOnly || (tab != TripSection.Detail && tab != TripSection.Votes)) null
+          else ({ showAdd = true }),
       showEndedBanner = readOnly && loaded?.trip != null,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,

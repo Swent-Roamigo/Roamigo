@@ -610,6 +610,7 @@ class TripRouteTest {
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+      onCreateSuggestion: ((ActivityFormTrip) -> Unit)? = null,
       activityRepository: ActivityRepository = FakeActivityRepository(),
       voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
       authRepository: FakeAuthRepository = signedInAuth(),
@@ -645,6 +646,7 @@ class TripRouteTest {
             onOpenVote = { _, _ -> },
             onCreateVote = onCreateVote,
             onCreateActivity = onCreateActivity,
+            onCreateSuggestion = onCreateSuggestion,
             onEditActivity = onEditActivity,
             onMembersClick = {},
             onTripsClick = {},
@@ -735,7 +737,11 @@ class TripRouteTest {
   @Test
   fun addSheetOffersThreeActionsAndStartsAVote() {
     var createVoteClicks = 0
-    showRoute(fromHistory = false, onCreateVote = { createVoteClicks++ })
+    showRoute(
+        fromHistory = false,
+        onCreateVote = { createVoteClicks++ },
+        onCreateSuggestion = {},
+    )
 
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
     addActivityInSheet().assertIsDisplayed()

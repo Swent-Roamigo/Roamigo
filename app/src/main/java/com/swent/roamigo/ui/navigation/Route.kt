@@ -32,6 +32,7 @@ object Route {
   const val VOTE = "trip/{tripId}/vote/{voteId}?readOnly={readOnly}"
   const val NEW_VOTE = "trip/{tripId}/new_vote"
   const val NEW_ACTIVITY = "trip/{tripId}/new_activity?$ACTIVITY_FORM_TRIP&day={day}"
+  const val NEW_SUGGESTION = "trip/{tripId}/new_suggestion?$ACTIVITY_FORM_TRIP"
   const val EDIT_ACTIVITY = "trip/{tripId}/activity/{activityId}/edit?$ACTIVITY_FORM_TRIP"
   const val MEMBERS = "trip/{tripId}/members"
   const val TRIP_OVERVIEW_MAP = "trip_overview_map"
@@ -61,6 +62,9 @@ object Route {
       "trip/${Uri.encode(tripId)}/new_activity?${trip.toQuery()}" +
           day?.let { "&day=$it" }.orEmpty()
 
+  fun newSuggestion(tripId: String, trip: ActivityFormTrip): String =
+      "trip/${Uri.encode(tripId)}/new_suggestion?${trip.toQuery()}"
+
   /** Opens the activity form to change the activity [activityId] of [trip]. */
   fun editActivity(tripId: String, activityId: String, trip: ActivityFormTrip): String =
       "trip/${Uri.encode(tripId)}/activity/${Uri.encode(activityId)}/edit?${trip.toQuery()}"
@@ -82,7 +86,7 @@ internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getSt
 internal fun NavBackStackEntry.activityId(): String =
     requireNotNull(arguments?.getString("activityId"))
 
-/** The trip name and dates given to [Route.newActivity] or [Route.editActivity]. */
+/** The trip name and dates given to the activity and suggestion forms. */
 internal fun NavBackStackEntry.activityFormTrip(): ActivityFormTrip {
   fun argument(name: String): String =
       requireNotNull(arguments?.getString(name)) { "Missing route argument $name" }
