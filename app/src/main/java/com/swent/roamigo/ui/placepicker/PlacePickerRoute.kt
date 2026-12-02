@@ -65,17 +65,18 @@ fun PlacePickerRoute(
   val state by picker.uiState.collectAsStateWithLifecycle()
   // The results come first and their photos after, so a slow photo lookup never delays them.
   val candidates = state.candidates
-  val query = state.query
+  val query = state.candidatesQuery
+  val photoProximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
   val photos by
-      produceState(emptyMap<String, PlacePhoto>(), candidates, placePhotos, proximity) {
+      produceState(emptyMap<String, PlacePhoto>(), candidates, query, placePhotos, photoProximity) {
         value =
-            if (placePhotos == null || proximity == null || candidates.isEmpty()) emptyMap()
+            if (placePhotos == null || photoProximity == null || candidates.isEmpty()) emptyMap()
             else {
               val found =
                   placePhotos.findPhotos(
                       query,
-                      proximity.latitude,
-                      proximity.longitude,
+                      photoProximity.latitude,
+                      photoProximity.longitude,
                       candidates.map { it.name },
                   )
               candidates.zip(found).mapNotNull { (c, p) -> p?.let { c.id to it } }.toMap()

@@ -26,4 +26,6 @@ object PlacePickerTestTags {
   fun candidate(id: String) = "place_picker_candidate_$id"
 
   fun popular(name: String) = "place_picker_popular_$name"
+
+  fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
 }

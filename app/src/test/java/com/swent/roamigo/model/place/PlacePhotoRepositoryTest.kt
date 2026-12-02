@@ -338,4 +338,52 @@ class PlacePhotoRepositoryTest {
     assertFalse(titleMatches("Sagrada Família", ""))
     assertFalse(titleMatches("Sagrada Família"))
   }
+
+  @Test
+  fun theOperatorsAndBracketsOfWhatWasTypedNeverReachTheSearch() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("caf\u00e9 (\"nearcoord:1km,0,0", 41.38, 2.17, listOf("Say \"hi\" \\"))
+
+    val search = requests.single().url.queryParameter("gsrsearch")!!
+    assertTrue(search.startsWith("(caf\u00e9 nearcoord 1km 0 0) OR \""))
+    assertTrue(search.endsWith("\" nearcoord:30km,41.38,2.17"))
+    assertEquals(2, search.count { it == '"' })
+    assertTrue('\\' !in search)
+  }
+
+  @Test
+  fun aLastWordOfOneLetterIsNotMadeAWildcard() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("sagrada f", 41.38, 2.17, listOf("Sagrada Familia"))
+
+    assertTrue(requests.single().url.queryParameter("gsrsearch")!!.startsWith("(sagrada f) OR"))
+  }
+
+  @Test
+  fun aRefusedSearchIsNotRememberedAsAnAnswerOfNoPhotos() = runTest {
+    var answer = """{"error":{"code":"badquery","info":"nope"}}"""
+    val repository = repository { 200 to answer }
+
+    assertEquals(listOf(null), repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada")))
+    answer = sagrada
+    val photos = repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Família"))
+
+    assertEquals(2, requests.size)
+    assertEquals("https://upload.wikimedia.org/2.jpg", photos.single()?.imageUrl)
+  }
+
+  @Test
+  fun onlyTheLatestAnswersAreKept() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repeat(60) { repository.findPhotos("word$it", 41.38, 2.17, listOf("Sagrada Família")) }
+    val before = requests.size
+    repository.findPhotos("word59", 41.38, 2.17, listOf("Sagrada Família"))
+    repository.findPhotos("word0", 41.38, 2.17, listOf("Sagrada Família"))
+
+    // The latest one is remembered; the oldest was dropped and is asked for again.
+    assertEquals(before + 1, requests.size)
+  }
 }
