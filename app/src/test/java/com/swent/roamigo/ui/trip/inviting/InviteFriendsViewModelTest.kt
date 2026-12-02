@@ -350,7 +350,7 @@ class InviteFriendsViewModelTest {
   @Test
   fun confirmedSendSurvivesFailedRefreshWithoutAllowingAnotherSend() =
       runTest(dispatcher) {
-        befriend("bob")
+        befriend("bob", "carol")
 
         val service =
             object : TripInvitationService by fake {
@@ -370,6 +370,7 @@ class InviteFriendsViewModelTest {
         runCurrent()
 
         assertEquals(fake.sentInvitations.single().key, vm.row("bob").pendingKey)
+        assertNull(vm.row("carol").pendingKey)
         assertEquals(InvitationLoadState.FAILED, vm.uiState.value.loadState)
         assertNull(vm.uiState.value.actionError)
 
