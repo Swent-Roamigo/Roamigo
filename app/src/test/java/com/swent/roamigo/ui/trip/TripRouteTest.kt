@@ -10,6 +10,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -607,6 +608,7 @@ class TripRouteTest {
   private fun showRoute(
       fromHistory: Boolean,
       ended: Boolean = fromHistory,
+      historyMode: () -> Boolean = { fromHistory },
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
@@ -630,7 +632,7 @@ class TripRouteTest {
       RoamigoTheme {
         TripRoute(
             tripId = trip.uid,
-            fromHistory = fromHistory,
+            fromHistory = historyMode(),
             openMap = false,
             authRepository = authRepository,
             tripRepository = FakeTripRepository(trips = listOfNotNull(trip.takeIf { tripStored })),
@@ -733,6 +735,23 @@ class TripRouteTest {
       hasClickAction() and
           (hasTestTag(C.Tag.itineraryActivity(activityId)) or
               hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(activityId))))
+
+  @Test
+  fun anOpenAddSheetClosesWhenTheTripBecomesReadOnly() {
+    val historyMode = mutableStateOf(false)
+    showRoute(
+        fromHistory = false,
+        historyMode = { historyMode.value },
+        onCreateSuggestion = { error("A read-only trip cannot open suggestion creation") },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText("Suggest a place").assertIsDisplayed()
+
+    composeRule.runOnIdle { historyMode.value = true }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).assertDoesNotExist()
+  }
 
   @Test
   fun addSheetOffersThreeActionsAndStartsAVote() {

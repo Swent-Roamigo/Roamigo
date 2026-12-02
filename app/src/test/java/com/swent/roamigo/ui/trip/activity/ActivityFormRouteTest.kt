@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -76,7 +77,7 @@ class ActivityFormRouteTest {
       viewModelFactory: ViewModelProvider.Factory? = null,
       repository: ActivityRepository = activities,
       lifecycleOwner: LifecycleOwner? = null,
-      onDelete: (() -> Unit)? = null,
+      onDelete: () -> (() -> Unit)? = { null },
   ) {
     compose.setContent {
       CompositionLocalProvider(
@@ -92,7 +93,7 @@ class ActivityFormRouteTest {
               onActivitySaved = { saved += it },
               modifier = modifier,
               viewModelFactory = viewModelFactory,
-              onDelete = onDelete,
+              onDelete = onDelete(),
           )
         }
       }
@@ -226,7 +227,7 @@ class ActivityFormRouteTest {
   @Test
   fun deletingAsksFirstAndKeepingTheActivityDoesNothing() {
     var deletions = 0
-    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletions++ })
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { { deletions++ } })
 
     compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithText("Delete this activity?").assertIsDisplayed()
@@ -240,6 +241,20 @@ class ActivityFormRouteTest {
       assertNull(ShadowToast.getTextOfLatestToast())
     }
     compose.onNodeWithText("Delete this activity?").assertDoesNotExist()
+  }
+
+  @Test
+  fun deletionConfirmationDismissesWhenTheCallerWithdrawsTheAction() {
+    var deletions = 0
+    val deletion = mutableStateOf<(() -> Unit)?>({ deletions++ })
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletion.value })
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertIsDisplayed()
+    compose.runOnIdle { deletion.value = null }
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
+    compose.runOnIdle { assertEquals(0, deletions) }
   }
 
   @Test

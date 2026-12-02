@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
@@ -363,22 +362,8 @@ private fun RoamigoNavigation(
               it.id == entry.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY) &&
                   it.arguments?.getString("tripId") == tripId
             }
-        val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-        val ignoreExitBack =
-            remember(entry) {
-              object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() = Unit
-              }
-            }
-        DisposableEffect(dispatcher, ignoreExitBack) { onDispose { ignoreExitBack.remove() } }
         val leave = dropUnlessResumed {
-          if (navController.currentBackStackEntry == entry) {
-            // The form's BackHandler stops with its entry. Cover the rest of its exit so the
-            // NavHost's own Back handler cannot pop the trip before it has resumed.
-            ignoreExitBack.isEnabled = true
-            dispatcher?.addCallback(ignoreExitBack)
-            navController.popBackStack()
-          }
+          if (navController.currentBackStackEntry == entry) navController.popBackStack()
         }
         SuggestionFormRoute(
             repository = suggestionVoteRepository,
@@ -386,10 +371,16 @@ private fun RoamigoNavigation(
             tripId = tripId,
             trip = trip,
             onClose = leave,
-            canDeliverResult = { navController.currentBackStackEntry == entry && origin() != null },
+            isCurrent = { navController.currentBackStackEntry == entry },
             onSaved = {
-              origin()?.savedStateHandle?.set(SUGGESTION_CREATED_KEY, true)
-              leave()
+              val tripEntry = origin()
+              if (tripEntry == null) {
+                // The write is confirmed, but there is no matching trip to notify.
+                onTripsClick()
+              } else {
+                tripEntry.savedStateHandle[SUGGESTION_CREATED_KEY] = true
+                leave()
+              }
             },
         )
       }
@@ -553,17 +544,6 @@ private fun RoamigoNavigation(
           entry.savedStateHandle
               .getStateFlow(SUGGESTION_CREATED_KEY, false)
               .collectAsStateWithLifecycle()
-      LaunchedEffect(entry, suggestionCreated) {
-        if (suggestionCreated) {
-          entry.lifecycle.withResumed {
-            if (navController.currentBackStackEntry == entry) {
-              entry.savedStateHandle[SUGGESTION_CREATED_KEY] = false
-              // Keep trip feedback independent of the Plan tab's active Undo snackbar.
-              Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
-            }
-          }
-        }
-      }
       TripRoute(
           tripId = tripId,
           fromHistory = fromHistory,
@@ -592,6 +572,12 @@ private fun RoamigoNavigation(
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
           onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
+          suggestionCreated = suggestionCreated,
+          onSuggestionShown = {
+            entry.savedStateHandle[SUGGESTION_CREATED_KEY] = false
+            // Keep trip feedback independent of the Plan tab's Undo snackbar.
+            Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
+          },
           onCreateSuggestion = { trip ->
             openForm(Route.newSuggestion(tripId, trip))
                 ?.savedStateHandle

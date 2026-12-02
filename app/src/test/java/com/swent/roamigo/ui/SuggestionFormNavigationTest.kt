@@ -4,7 +4,9 @@ package com.swent.roamigo.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -18,8 +20,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,11 +46,18 @@ import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
+import com.swent.roamigo.ui.navigation.activityFormTrip
 import com.swent.roamigo.ui.placepicker.PlacePickerTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
+import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.pickPlace
+import com.swent.roamigo.ui.trip.activity.storeDraft
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFields
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormResult
 import com.swent.roamigo.ui.trip.suggestion.SuggestionFormViewModel
+import com.swent.roamigo.ui.trip.suggestion.SuggestionSubmission
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -69,11 +83,13 @@ class SuggestionFormNavigationTest {
   private val results = mutableListOf<SuggestionWithVote>()
   private var submissions = 0
   private lateinit var nav: NavHostController
+  private lateinit var auth: FakeAuthRepository
 
   private fun showTrip(
       ended: Boolean = false,
       readOnly: Boolean = false,
-      failure: ActivityCreationException? = null,
+      failure: Exception? = null,
+      persistedName: String? = null,
       gate: CompletableDeferred<Unit>? = null,
       member: Boolean = true,
       restoration: StateRestorationTester? = null,
@@ -86,7 +102,7 @@ class SuggestionFormNavigationTest {
             ended = ended,
         )
     ShadowToast.reset()
-    val auth =
+    auth =
         FakeAuthRepository(
             AuthenticatedUser("member", "Member", null, null),
             initiallySignedIn = true,
@@ -96,11 +112,17 @@ class SuggestionFormNavigationTest {
       submissions++
       gate?.await()
       if (failure != null) throw failure
-      activities.createSuggestionWithVote(id, suggestionId, draft).also {
-        results += it
-        // Both Firestore readers see the documents from the same atomic write.
-        votes.snapshots.value = Result.success(listOf(it.vote))
-      }
+      activities
+          .createSuggestionWithVote(
+              id,
+              suggestionId,
+              draft.copy(name = persistedName ?: draft.name),
+          )
+          .also {
+            results += it
+            // Both Firestore readers see the documents from the same atomic write.
+            votes.snapshots.value = Result.success(listOf(it.vote))
+          }
     }
     val content: @Composable () -> Unit = {
       nav = rememberNavController()
@@ -144,23 +166,23 @@ class SuggestionFormNavigationTest {
 
   private fun submitMarketSuggestion() {
     openSuggestion()
-    fillAndSubmit()
-  }
-
-  private fun fillAndSubmit() {
-    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Visit the market")
-    choosePlace()
+    fillSuggestion()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
   }
 
+  private fun fillSuggestion() {
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Visit the market")
+    choosePlace()
+  }
+
   @Test
-  fun successfulUnscheduledSubmissionReturnsToTheSamePlanAndShowsConfirmationOnce() {
+  fun successfulUnscheduledSubmissionFromPlanReturnsToTheSameTripsVotesAndConfirmsOnce() {
     showTrip()
     val origin = compose.runOnIdle { nav.currentBackStackEntry }
     submitMarketSuggestion()
 
     assertConfirmationShownOnce()
-    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
     val pair = compose.runOnIdle {
       assertSame(origin, nav.currentBackStackEntry)
       results.single()
@@ -178,10 +200,21 @@ class SuggestionFormNavigationTest {
         runBlocking { activities.observeActivities(tripId).first() },
     )
 
+    compose.onNodeWithText(text(R.string.trip_details_tab)).performClick()
+    val waiting =
+        compose.activity.resources.getQuantityString(
+            R.plurals.itinerary_waiting_suggestions,
+            1,
+            1,
+        )
+    compose.onNodeWithText(waiting).performScrollTo().assertIsDisplayed()
+    compose.onNodeWithTag(C.Tag.itineraryActivity(pair.activity.uid)).assertDoesNotExist()
+    compose.onNodeWithText(text(R.string.trip_details_votes)).performClick()
+
     // Opening and closing a fresh form re-enters the same trip without replaying the result.
     openSuggestion()
     compose.onNodeWithContentDescription(text(R.string.activity_form_close)).performClick()
-    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
     assertConfirmationShownOnce()
     compose.runOnIdle { assertSame(origin, nav.currentBackStackEntry) }
   }
@@ -190,7 +223,7 @@ class SuggestionFormNavigationTest {
   fun linkedVoteAcceptsAYesBallotThroughTheExistingVotesTab() {
     showTrip()
     submitMarketSuggestion()
-    compose.onNodeWithText(text(R.string.trip_details_votes)).performClick()
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
 
     val vote = compose.runOnIdle { results.single().vote }
     compose.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().performClick()
@@ -274,6 +307,26 @@ class SuggestionFormNavigationTest {
   }
 
   @Test
+  fun anAccountChangeBetweenOpeningTheSheetAndTappingCannotOpenSuggestionCreation() {
+    showTrip()
+    compose.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val open =
+        compose
+            .onNodeWithText(text(R.string.trip_add_suggestion))
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action!!
+    compose.runOnIdle {
+      auth.setCurrentAccount(null)
+      open()
+      assertEquals(Route.TRIP_DETAILS, nav.currentDestination?.route)
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+      open()
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
+  }
+
+  @Test
   fun rapidOpeningAndCloseActionsKeepTheOriginalTrip() {
     showTrip()
     val origin = compose.runOnIdle { nav.currentBackStackEntry }
@@ -314,6 +367,7 @@ class SuggestionFormNavigationTest {
 
     pressBack()
     compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM).performClick()
+    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
     compose.runOnIdle { assertSame(origin, nav.currentBackStackEntry) }
   }
 
@@ -331,10 +385,10 @@ class SuggestionFormNavigationTest {
   }
 
   @Test
-  fun aTerminalFailureStillAsksBeforeDiscardingTheDraft() {
-    showTrip(failure = ActivityCreationException.PermissionDenied())
+  fun invalidRequestStillAsksBeforeDiscardingTheDraft() {
+    showTrip(failure = IllegalArgumentException("Invalid suggestion ID"))
     submitMarketSuggestion()
-    compose.onNodeWithText(text(R.string.suggestion_permission)).assertIsDisplayed()
+    compose.onNodeWithText(text(R.string.suggestion_invalid_request)).assertIsDisplayed()
     pressBack()
     compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM).assertIsDisplayed()
   }
@@ -345,7 +399,19 @@ class SuggestionFormNavigationTest {
     showTrip(gate = gate)
     val origin = compose.runOnIdle { nav.currentBackStackEntry }
     compose.onNodeWithText(text(R.string.trip_details_votes)).performClick()
-    submitMarketSuggestion()
+    openSuggestion()
+    fillSuggestion()
+    val submit =
+        compose
+            .onNodeWithTag(ActivityFormTestTags.SUBMIT)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action!!
+    compose.runOnIdle {
+      submit()
+      submit()
+      assertEquals(1, submissions)
+    }
     compose.onNodeWithTag(ActivityFormTestTags.CLOSE).assertIsNotEnabled()
     pressBack()
     compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
@@ -357,6 +423,7 @@ class SuggestionFormNavigationTest {
     compose.waitUntil(5_000) { form.uiState.value.pendingResult != null }
     compose.runOnIdle {
       assertSame(entry, nav.currentBackStackEntry)
+      assertTrue(form.uiState.value.pendingResult is SuggestionFormResult.Saved)
       assertEquals(0, ShadowToast.shownToastCount())
     }
     compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
@@ -393,12 +460,194 @@ class SuggestionFormNavigationTest {
       assertEquals(0, ShadowToast.shownToastCount())
       nav.popBackStack()
     }
-    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
     assertConfirmationShownOnce()
     compose.runOnIdle {
       assertEquals(originId, nav.currentBackStackEntry?.id)
       assertEquals(1, submissions)
     }
+  }
+
+  @Test
+  fun aConfirmedSaveWithAStaleOriginLeavesForTripsWithoutNotifyingAnotherTrip() {
+    val gate = CompletableDeferred<Unit>()
+    showTrip(gate = gate)
+    submitMarketSuggestion()
+    compose.runOnIdle {
+      checkNotNull(nav.currentBackStackEntry).savedStateHandle["suggestion_origin"] = "stale"
+    }
+    gate.complete(Unit)
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertEquals(1, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun aRestoredFinishedDraftCanCloseWithoutDiscardOrReplayingConfirmation() {
+    showTrip()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
+    compose.runOnIdle {
+      restoreSuggestion(SuggestionSubmission.FINISHED) {
+        it.savedStateHandle["suggestion_origin"] = origin.id
+      }
+    }
+    compose.onNodeWithText("Persisted suggestion").assertIsDisplayed()
+    pressBack()
+
+    compose.onNodeWithText(text(R.string.suggestion_discard)).assertDoesNotExist()
+    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.runOnIdle {
+      assertSame(origin, nav.currentBackStackEntry)
+      assertEquals(0, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun repositorySignInFailureKeepsTheDraftEditableForRetry() {
+    showTrip(failure = ActivityCreationException.NotAuthenticated())
+    submitMarketSuggestion()
+    compose.onNodeWithText(text(R.string.suggestion_sign_in)).assertIsDisplayed()
+    compose.onNodeWithText(text(R.string.suggestion_retry)).assertIsDisplayed()
+    compose
+        .onNodeWithTag(ActivityFormTestTags.NAME)
+        .performTextReplacement("Visit the market again")
+    compose.onNodeWithText("Visit the market again").assertIsDisplayed()
+    compose.runOnIdle { assertEquals(0, ShadowToast.shownToastCount()) }
+  }
+
+  @Test
+  fun aRecoveredOlderWriteKeepsNewerEditsOnTheFormWithoutShowingSuccess() {
+    showTrip(persistedName = "Earlier proposal")
+    submitMarketSuggestion()
+
+    compose.onNodeWithText(text(R.string.suggestion_already_saved)).assertIsDisplayed()
+    compose.onNodeWithText("Visit the market").assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(Route.NEW_SUGGESTION, nav.currentDestination?.route)
+      assertEquals("Earlier proposal", results.single().activity.name)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+    pressBack()
+    compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM).assertIsDisplayed()
+  }
+
+  @Test
+  fun restoredSaveRejectsAnOriginEntryForADifferentTrip() {
+    showTrip()
+    compose.runOnIdle {
+      nav.navigate(Route.tripDetails("another-trip"))
+      val otherTrip = checkNotNull(nav.currentBackStackEntry)
+      restoreSuggestion(SuggestionSubmission.SAVED) {
+        it.savedStateHandle["suggestion_origin"] = otherTrip.id
+      }
+    }
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertEquals(0, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun restoredSaveRejectsAnOriginWithoutTripArguments() {
+    showTrip()
+    compose.runOnIdle {
+      nav.navigate(Route.PROFILE)
+      val profile = checkNotNull(nav.currentBackStackEntry)
+      restoreSuggestion(SuggestionSubmission.SAVED) {
+        it.savedStateHandle["suggestion_origin"] = profile.id
+      }
+    }
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertEquals(0, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun restoredSaveWithoutAPreviousEntryStillAcknowledgesTheWrite() {
+    showTrip()
+    val form = compose.runOnIdle {
+      restoreSuggestion(SuggestionSubmission.SAVED, replaceStack = true) {
+        assertNull(nav.previousBackStackEntry)
+      }
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).assertIsEnabled()
+    compose.runOnIdle {
+      assertEquals(SuggestionSubmission.FINISHED, form.uiState.value.submission)
+      assertEquals(0, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun queuedPickerAndDiscardActionsCannotInterruptAnInFlightSave() {
+    val gate = CompletableDeferred<Unit>()
+    showTrip(gate = gate)
+    openSuggestion()
+    fillSuggestion()
+    val form = compose.runOnIdle {
+      ViewModelProvider(checkNotNull(nav.currentBackStackEntry))[
+          SuggestionFormViewModel::class.java]
+    }
+    val picker = compose.onNodeWithTag(ActivityFormTestTags.PLACE).clickAction()
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+    val confirmDiscard = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM).clickAction()
+    compose.runOnIdle {
+      form.submit()
+      confirmDiscard()
+      picker()
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.onNodeWithTag(PlacePickerTestTags.CANCEL).assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).assertIsNotEnabled()
+    gate.complete(Unit)
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
+    assertConfirmationShownOnce()
+  }
+
+  private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
+      checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+  private fun restoreSuggestion(
+      completion: SuggestionSubmission,
+      replaceStack: Boolean = false,
+      configureEntry: (NavBackStackEntry) -> Unit = {},
+  ): SuggestionFormViewModel {
+    val trip = navigationTestTrip(tripId, tripName)
+    val zone = ZoneId.systemDefault()
+    val arguments =
+        ActivityFormTrip(
+            trip.name,
+            trip.startDate.toDate().toInstant().atZone(zone).toLocalDate(),
+            trip.endDate.toDate().toInstant().atZone(zone).toLocalDate(),
+        )
+    nav.navigate(Route.newSuggestion(tripId, arguments)) {
+      if (replaceStack) popUpTo(Route.TRIPS) { inclusive = true }
+    }
+    val entry = checkNotNull(nav.currentBackStackEntry)
+    configureEntry(entry)
+    val factory = viewModelFactory {
+      initializer {
+        val handle = createSavedStateHandle()
+        handle["completion"] = completion.name
+        handle.storeDraft(SuggestionFields(name = "Persisted suggestion"))
+        SuggestionFormViewModel(activities, tripId, entry.activityFormTrip(), handle)
+      }
+    }
+    return ViewModelProvider(entry, factory)[SuggestionFormViewModel::class.java]
   }
 
   private fun pressBack() {

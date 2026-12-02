@@ -24,8 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
@@ -84,6 +86,8 @@ internal fun TripRoute(
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    suggestionCreated: Boolean = false,
+    onSuggestionShown: () -> Unit = {},
     onCreateSuggestion: ((ActivityFormTrip) -> Unit)? = null,
     onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     activityRemovals: ActivityRemovalViewModel? = null,
@@ -180,7 +184,7 @@ internal fun TripRoute(
   val editActivity: ((String) -> Unit)? =
       if (readOnly || onEditActivity == null) null
       else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
-  if (showAdd && !readOnly) {
+  if (showAdd && !readOnly && formTrip != null) {
     val canSuggest = userId in loaded.trip.memberIds
     AddToTripSheet(
         onDismiss = { showAdd = false },
@@ -189,7 +193,7 @@ internal fun TripRoute(
             if (canSuggest && onCreateSuggestion != null) {
               {
                 if (authRepository.getCurrentUser()?.uid == userId) {
-                  formTrip?.let(onCreateSuggestion)
+                  onCreateSuggestion(formTrip)
                 }
               }
             } else null,
@@ -198,6 +202,15 @@ internal fun TripRoute(
   }
   val openTab = { section: TripSection ->
     if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
+  }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  if (suggestionCreated) {
+    LaunchedEffect(lifecycle) {
+      lifecycle.withResumed {
+        openTab(TripSection.Votes)
+        onSuggestionShown()
+      }
+    }
   }
   val showMapTab = { openTab(TripSection.Map) }
   TripScreen(

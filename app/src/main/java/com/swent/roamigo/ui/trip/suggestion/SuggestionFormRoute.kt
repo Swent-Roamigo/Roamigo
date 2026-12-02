@@ -24,7 +24,7 @@ internal fun SuggestionFormRoute(
     tripId: String,
     trip: ActivityFormTrip,
     onClose: () -> Unit,
-    canDeliverResult: () -> Boolean,
+    isCurrent: () -> Boolean,
     onSaved: () -> Unit,
 ) {
   val factory =
@@ -34,14 +34,14 @@ internal fun SuggestionFormRoute(
   val form: SuggestionFormViewModel = viewModel(factory = factory)
   val state by form.uiState.collectAsStateWithLifecycle()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  val currentCanDeliver by rememberUpdatedState(canDeliverResult)
+  val currentIsCurrent by rememberUpdatedState(isCurrent)
   val currentOnSaved by rememberUpdatedState(onSaved)
   val result = state.pendingResult
   // Keep a background completion pending until navigation can handle it synchronously.
   LaunchedEffect(result, lifecycle) {
-    if (result != null) {
+    if (result is SuggestionFormResult.Saved) {
       lifecycle.withResumed {
-        if (currentCanDeliver() && form.consumeSaved() != null) currentOnSaved()
+        if (currentIsCurrent() && form.consumeSaved() != null) currentOnSaved()
       }
     }
   }
