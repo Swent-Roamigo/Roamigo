@@ -319,10 +319,16 @@ internal fun ActivityFormDurationField(
     onDurationChange: (Duration?) -> Unit,
     enabled: Boolean,
     @StringRes error: Int?,
+    modifier: Modifier = Modifier,
 ) {
   val timeFormat = rememberTimeFormatter()
   val dayFormat = rememberFormDayFormatter()
-  LabeledField(stringResource(R.string.activity_form_duration), error, announceLabel = true) {
+  LabeledField(
+      stringResource(R.string.activity_form_duration),
+      error,
+      announceLabel = true,
+      modifier = modifier,
+  ) {
     ActivityDurationChips(
         duration = duration,
         endText =
@@ -487,9 +493,10 @@ private fun LabeledField(
     label: String,
     @StringRes error: Int?,
     announceLabel: Boolean = false,
+    modifier: Modifier = Modifier,
     field: @Composable () -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
     Text(
         label,
         style = MaterialTheme.typography.labelLarge,

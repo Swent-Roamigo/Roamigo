@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -469,6 +470,24 @@ class ActivityFormScreenTest {
   }
 
   @Test
+  fun durationFieldAppliesTheCallerModifier() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityFormDurationField(
+            duration = null,
+            date = day,
+            end = null,
+            onDurationChange = {},
+            enabled = true,
+            error = null,
+            modifier = Modifier.testTag(DURATION_HOST),
+        )
+      }
+    }
+    compose.onNodeWithTag(DURATION_HOST).assertIsDisplayed()
+  }
+
+  @Test
   fun disabledFormIgnoresDurationTaps() {
     show(createState.copy(saveStatus = ActivityFormSaveStatus.SAVING))
     compose
@@ -551,6 +570,9 @@ class ActivityFormScreenTest {
           )
 
   private companion object {
+    /** Tag the duration field test puts on the field through its modifier. */
+    const val DURATION_HOST = "duration host"
+
     /** Height left on a 360dp-high phone in landscape once the keyboard is open. */
     val HEIGHT_ABOVE_KEYBOARD = 160.dp
 
