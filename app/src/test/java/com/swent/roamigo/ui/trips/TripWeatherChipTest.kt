@@ -31,7 +31,16 @@ class TripWeatherChipTest {
   @get:Rule val rule = createComposeRule()
 
   private val trip =
-      MainTripUiModel("trip", "Lisbon", "12 – 19 Oct", 8, 2, emptyList(), MainTripBadge.StartsToday)
+      MainTripUiModel(
+          "trip",
+          "Lisbon",
+          "12 – 19 Oct",
+          8,
+          2,
+          emptyList(),
+          MainTripBadge.StartsToday,
+          canInvite = true,
+      )
 
   private fun show(weather: WeatherChipUiModel?, onOpen: () -> Unit = {}) {
     rule.setContent {
