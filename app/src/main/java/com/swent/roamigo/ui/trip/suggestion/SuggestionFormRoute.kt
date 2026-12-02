@@ -4,7 +4,6 @@ package com.swent.roamigo.ui.trip.suggestion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,11 +26,8 @@ internal fun SuggestionFormRoute(
     isCurrent: () -> Boolean,
     onSaved: () -> Unit,
 ) {
-  val factory =
-      remember(repository, tripId, trip) {
-        SuggestionFormViewModel.factory(repository, tripId, trip)
-      }
-  val form: SuggestionFormViewModel = viewModel(factory = factory)
+  val form: SuggestionFormViewModel =
+      viewModel(factory = SuggestionFormViewModel.factory(repository, tripId, trip))
   val state by form.uiState.collectAsStateWithLifecycle()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val currentIsCurrent by rememberUpdatedState(isCurrent)

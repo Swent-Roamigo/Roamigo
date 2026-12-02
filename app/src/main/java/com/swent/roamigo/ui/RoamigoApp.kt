@@ -382,7 +382,7 @@ private fun RoamigoNavigation(
             isCurrent = { navController.currentBackStackEntry == entry },
             onSaved = {
               // A confirmed write without a matching origin must not notify another trip.
-              origin()?.savedStateHandle?.set(SUGGESTION_CREATED_KEY, true)
+              origin()?.let { it.savedStateHandle[SUGGESTION_CREATED_KEY] = true }
               leave()
             },
         )
@@ -582,9 +582,9 @@ private fun RoamigoNavigation(
             Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
           },
           onCreateSuggestion = { trip ->
-            openForm(Route.newSuggestion(tripId, trip))
-                ?.savedStateHandle
-                ?.set(SUGGESTION_ORIGIN_KEY, entry.id)
+            openForm(Route.newSuggestion(tripId, trip))?.let {
+              it.savedStateHandle[SUGGESTION_ORIGIN_KEY] = entry.id
+            }
           },
           onEditActivity = { trip, activityId ->
             openForm(Route.editActivity(tripId, activityId, trip))

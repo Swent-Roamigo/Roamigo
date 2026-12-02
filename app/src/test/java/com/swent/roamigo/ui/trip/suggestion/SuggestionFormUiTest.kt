@@ -3,12 +3,14 @@ package com.swent.roamigo.ui.trip.suggestion
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,11 +19,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
@@ -34,6 +38,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.activity.waitForTag
 import java.time.LocalTime
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -252,6 +257,68 @@ class SuggestionFormUiTest {
     node(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
     close().performClick()
     compose.runOnIdle { assertTrue(closed) }
+  }
+
+  @Test
+  fun openDiscardDialogKeepsTheDraftAndUsesTheUpdatedCloseCallback() {
+    val callbacks = mutableListOf<String>()
+    val onClose = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
+    val repository = FakeActivityRepository()
+    val places = FakePlaceRepository()
+    compose.setContent {
+      RoamigoTheme {
+        SuggestionFormRoute(repository, places, TRIP_ID, trip, onClose.value, { true }, {})
+      }
+    }
+    node(ActivityFormTestTags.NAME).performTextInput("Market")
+    close().performClick()
+    text(R.string.discard_changes_keep_editing).performClick()
+    node(ActivityFormTestTags.NAME).assertTextContains("Market")
+    close().performClick()
+    val confirm = node(ActivityFormTestTags.DISCARD_CONFIRM)
+    confirm.assertIsDisplayed()
+
+    compose.runOnIdle { onClose.value = { callbacks.add("updated") } }
+    confirm.performClick()
+
+    compose.runOnIdle { assertEquals(listOf("updated"), callbacks) }
+  }
+
+  @Test
+  fun pendingSaveUsesUpdatedCallbackWhenTheRouteResumes() {
+    val gate = CompletableDeferred<Unit>()
+    val storage = FakeActivityRepository()
+    val repository = SuggestionVoteRepository { tripId, id, draft ->
+      gate.await()
+      storage.createSuggestionWithVote(tripId, id, draft)
+    }
+    val places = FakePlaceRepository()
+    val callbacks = mutableListOf<String>()
+    val onSaved = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
+    compose.setContent {
+      RoamigoTheme {
+        SuggestionFormRoute(repository, places, TRIP_ID, trip, {}, { true }, onSaved.value)
+      }
+    }
+    val form = compose.runOnIdle {
+      ViewModelProvider(compose.activity)[SuggestionFormViewModel::class.java].also {
+        it.edit { SuggestionFields("Market", place) }
+      }
+    }
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { form.uiState.value.pendingResult != null }
+    compose.runOnIdle {
+      assertTrue(callbacks.isEmpty())
+      onSaved.value = { callbacks.add("updated") }
+    }
+    compose.waitForIdle()
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    compose.runOnIdle { assertEquals(listOf("updated"), callbacks) }
+    text(R.string.suggestion_added).performScrollTo().assertIsDisplayed()
   }
 
   @Test

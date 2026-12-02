@@ -613,6 +613,7 @@ class TripRouteTest {
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
       onCreateSuggestion: ((ActivityFormTrip) -> Unit)? = null,
+      suggestionAction: () -> ((ActivityFormTrip) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
       voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
       authRepository: FakeAuthRepository = signedInAuth(),
@@ -648,7 +649,7 @@ class TripRouteTest {
             onOpenVote = { _, _ -> },
             onCreateVote = onCreateVote,
             onCreateActivity = onCreateActivity,
-            onCreateSuggestion = onCreateSuggestion,
+            onCreateSuggestion = suggestionAction(),
             onEditActivity = onEditActivity,
             onMembersClick = {},
             onTripsClick = {},
@@ -751,6 +752,21 @@ class TripRouteTest {
 
     composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.trip_add_button).assertDoesNotExist()
+  }
+
+  @Test
+  fun openAddSheetUsesTheUpdatedSuggestionAction() {
+    val calls = mutableListOf<String>()
+    val action = mutableStateOf<(ActivityFormTrip) -> Unit>({ calls.add("initial") })
+    showRoute(fromHistory = false, suggestionAction = { action.value })
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val suggest = composeRule.onNodeWithText("Suggest a place")
+    suggest.assertIsDisplayed()
+
+    composeRule.runOnIdle { action.value = { calls.add("updated") } }
+    suggest.performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf("updated"), calls) }
   }
 
   @Test

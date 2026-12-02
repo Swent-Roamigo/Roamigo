@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.activity
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.R
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.Activity
@@ -70,6 +72,35 @@ class ActivityFormRouteTest {
   private val activities = FakeActivityRepository()
   private var closed = 0
   private val saved = mutableListOf<String>()
+
+  @Test
+  fun discardConfirmationRechecksTheUpdatedClosePolicy() {
+    val closeAllowed = mutableStateOf<() -> Boolean>({ true })
+    compose.setContent {
+      RoamigoTheme {
+        FormRouteContent(
+            placeRepository = places,
+            place = null,
+            onPlacePicked = {},
+            canClose = closeAllowed.value,
+            needsDiscard = { true },
+            onClose = { closed++ },
+            discardMessage = R.string.suggestion_discard,
+        ) { _, close ->
+          Button(onClick = close) { Text("Close form") }
+        }
+      }
+    }
+    compose.onNodeWithText("Close form").performClick()
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
+    confirm.assertIsDisplayed()
+
+    compose.runOnIdle { closeAllowed.value = { false } }
+    confirm.performClick()
+
+    compose.onNodeWithText("Close form").assertIsDisplayed()
+    compose.runOnIdle { assertEquals(0, closed) }
+  }
 
   private fun show(
       mode: ActivityFormMode = ActivityFormMode.Create(TRIP_ID, day),
