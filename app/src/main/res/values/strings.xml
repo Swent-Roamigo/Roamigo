@@ -801,6 +801,7 @@
     <string name="suggestion_sign_in">Sign in again to submit a suggestion.</string>
     <string name="suggestion_permission">You cannot add suggestions to this trip.</string>
     <string name="suggestion_conflict">Could not verify this suggestion and its vote. Close the form to return to the trip.</string>
+    <string name="suggestion_invalid_request">This suggestion request is invalid. Close the form to exit.</string>
     <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
     <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
     <string name="suggestion_unknown">Could not confirm the save. Try again.</string>

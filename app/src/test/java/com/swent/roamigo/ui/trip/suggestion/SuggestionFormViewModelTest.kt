@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.suggestion
 
 import androidx.lifecycle.SavedStateHandle
+import com.swent.roamigo.R
 import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
@@ -26,6 +27,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
@@ -35,6 +38,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -187,9 +191,14 @@ class SuggestionFormViewModelTest {
 
   @Test
   fun retryWithNewValuesReportsTheOriginalSaveWithoutDuplicatingTheSuggestion() = runTest {
-    val form = form()
+    val handle = SavedStateHandle()
+    val form = form(handle)
     form.edit { validFields }
-    repository.afterCreate = { throw ActivityCreationException.Network() }
+    lateinit var original: SuggestionWithVote
+    repository.afterCreate = {
+      original = it
+      throw ActivityCreationException.Network()
+    }
     form.submit()
     runCurrent()
 
@@ -201,6 +210,7 @@ class SuggestionFormViewModelTest {
     assertEquals(2, repository.requests.size)
     assertEquals(repository.requests[0].id, repository.requests[1].id)
     assertEquals("Museum", repository.requests[1].draft.name)
+    assertEquals(original, repository.result)
     assertEquals("Market", repository.result?.activity?.name)
     assertNull(repository.result?.activity?.startTime)
     assertEquals(listOf("Market"), repository.storedNames())
@@ -208,12 +218,23 @@ class SuggestionFormViewModelTest {
         SuggestionSubmission.ALREADY_SAVED,
         form.uiState.value.submission,
     )
-    assertNull(form.consumeSaved())
-    assertFalse(form.uiState.value.canSubmit)
-    assertEquals(
-        validFields.copy(name = "Museum", date = day, time = LocalTime.NOON),
-        form.uiState.value.fields,
-    )
+    for (instance in listOf(form, form(handle.snapshot()))) {
+      val state = instance.uiState.value
+      assertEquals(SuggestionSubmission.ALREADY_SAVED, state.submission)
+      assertEquals(R.string.suggestion_already_saved, state.submission.message)
+      assertNull(state.pendingResult)
+      assertNull(instance.consumeSaved())
+      assertFalse(state.canSubmit)
+      assertTrue(state.canClose)
+      assertTrue(state.needsDiscard)
+      assertEquals(
+          validFields.copy(name = "Museum", date = day, time = LocalTime.NOON),
+          state.fields,
+      )
+      instance.submit()
+    }
+    runCurrent()
+    assertEquals(2, repository.requests.size)
   }
 
   @Test
@@ -239,7 +260,6 @@ class SuggestionFormViewModelTest {
   fun terminalFailuresKeepTheDraftAndDisableRetry() = runTest {
     val cases =
         listOf(
-            ActivityCreationException.NotAuthenticated() to SuggestionSubmission.SIGN_IN,
             ActivityCreationException.PermissionDenied() to SuggestionSubmission.PERMISSION,
             ActivityCreationException.PairConflict() to SuggestionSubmission.CONFLICT,
             ActivityCreationException.TypeConflict(
@@ -261,6 +281,94 @@ class SuggestionFormViewModelTest {
       runCurrent()
     }
     assertEquals(cases.size, repository.requests.size)
+  }
+
+  @Test
+  fun signInFailureAllowsEditingAndRetryAfterRestorationWithTheOriginalId() = runTest {
+    val handle = SavedStateHandle()
+    val first = form(handle)
+    first.edit { validFields }
+    repository.beforeCreate = { throw ActivityCreationException.NotAuthenticated() }
+    first.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.SIGN_IN, first.uiState.value.submission)
+    assertEquals(validFields, first.uiState.value.fields)
+    assertTrue(first.uiState.value.canSubmit)
+    assertNull(handle.get<String>("completion"))
+    assertTrue(repository.storedNames().isEmpty())
+    val edited = validFields.copy(description = "Try the pastries")
+    first.edit { edited }
+
+    val restored = form(handle.snapshot())
+    assertTrue(restored.uiState.value.canSubmit)
+    assertEquals(edited, restored.uiState.value.fields)
+    repository.beforeCreate = {}
+    restored.submit()
+    restored.submit()
+    runCurrent()
+
+    val originalId = repository.requests.first().id
+    assertEquals(listOf(originalId, originalId), repository.requests.map { it.id })
+    assertEquals(listOf("Market"), repository.storedNames())
+    assertEquals(edited.description, repository.result?.activity?.description)
+    assertEquals(originalId, repository.result?.vote?.suggestionId)
+    assertEquals(repository.result?.activity?.linkedVoteId, repository.result?.vote?.uid)
+    assertEquals(originalId, restored.consumeSaved())
+  }
+
+  @Test
+  fun legacySignInCompletionRestoresAsEditable() {
+    val handle = SavedStateHandle(mapOf("id" to "original"))
+    form(handle).edit { validFields }
+    handle["completion"] = SuggestionSubmission.SIGN_IN.name
+
+    val restored = form(handle.snapshot())
+    assertEquals(SuggestionSubmission.EDITING, restored.uiState.value.submission)
+    assertEquals(validFields, restored.uiState.value.fields)
+    assertTrue(restored.uiState.value.canSubmit)
+  }
+
+  @Test
+  fun invalidStoredIdDisablesSubmissionAndAllowsExit() = runTest {
+    val handle = SavedStateHandle(mapOf("id" to "invalid/id"))
+    val first = form(handle)
+    first.edit { validFields }
+    first.submit()
+    runCurrent()
+
+    for (instance in listOf(first, form(handle.snapshot()))) {
+      val state = instance.uiState.value
+      assertEquals(SuggestionSubmission.INVALID_REQUEST, state.submission)
+      assertEquals(R.string.suggestion_invalid_request, state.submission.message)
+      assertEquals(validFields, state.fields)
+      assertFalse(state.canSubmit)
+      assertTrue(state.canClose)
+      assertTrue(state.needsDiscard)
+      assertNull(state.pendingResult)
+      assertNull(instance.consumeSaved())
+      repeat(2) { instance.submit() }
+    }
+    runCurrent()
+    assertEquals("invalid/id", repository.requests.single().id)
+    assertTrue(repository.storedNames().isEmpty())
+  }
+
+  @Test
+  fun unexpectedFailureRemainsRetryable() = runTest {
+    val form = form()
+    form.edit { validFields }
+    repository.beforeCreate = { error("unexpected") }
+    form.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.UNKNOWN, form.uiState.value.submission)
+    assertTrue(form.uiState.value.canSubmit)
+    repository.beforeCreate = {}
+    form.submit()
+    runCurrent()
+    assertEquals(repository.requests.first(), repository.requests.last())
+    assertEquals(repository.requests.first().id, form.consumeSaved())
   }
 
   @Test
@@ -335,11 +443,11 @@ class SuggestionFormViewModelTest {
     first.submit()
     runCurrent()
     val id = repository.requests.single().id
-    assertEquals(id, first.uiState.value.pendingResult)
+    assertEquals(SuggestionFormResult.Saved(id), first.uiState.value.pendingResult)
 
     val snapshot = handle.snapshot()
     val restored = form(snapshot)
-    assertEquals(id, restored.uiState.value.pendingResult)
+    assertEquals(SuggestionFormResult.Saved(id), restored.uiState.value.pendingResult)
     restored.submit()
     runCurrent()
     assertEquals(1, repository.requests.size)
@@ -384,6 +492,9 @@ class SuggestionFormViewModelTest {
 
     val restored = form(handle.snapshot())
     assertEquals(SuggestionSubmission.FINISHED, restored.uiState.value.submission)
+    assertTrue(restored.uiState.value.canClose)
+    assertFalse(restored.uiState.value.needsDiscard)
+    assertNull(restored.uiState.value.pendingResult)
     assertNull(restored.consumeSaved())
     restored.submit()
     runCurrent()
@@ -391,21 +502,97 @@ class SuggestionFormViewModelTest {
   }
 
   @Test
-  fun cancelledSaveDoesNotReportFailureOrConsumeTheDraft() = runTest {
-    val form = form()
+  fun cancellingTheSubmitJobPreservesTheDraftWithoutFailureFeedback() = runTest {
+    val handle = SavedStateHandle()
+    val form = form(handle)
     form.edit { validFields }
-    val cancellation = CancellationException("cancel")
+    lateinit var caller: Job
     var completion: Throwable? = null
     repository.beforeCreate = {
-      currentCoroutineContext().job.invokeOnCompletion { completion = it }
-      throw cancellation
+      caller = currentCoroutineContext().job
+      caller.invokeOnCompletion { completion = it }
+      awaitCancellation()
     }
     form.submit()
     runCurrent()
+    assertTrue(caller.isActive)
+    assertTrue(form.uiState.value.saving)
+
+    val cancellation = CancellationException("cancel caller")
+    caller.cancel(cancellation)
+    runCurrent()
+    assertTrue(caller.isCancelled)
     assertEquals(cancellation, completion)
     assertEquals(SuggestionSubmission.EDITING, form.uiState.value.submission)
+    assertNull(form.uiState.value.submission.message)
     assertEquals(validFields, form.uiState.value.fields)
     assertNull(form.consumeSaved())
+    assertNull(handle.get<String>("completion"))
+
+    repository.beforeCreate = {}
+    form.submit()
+    runCurrent()
+    assertEquals(repository.requests.first(), repository.requests.last())
+    assertEquals(repository.requests.first().id, form.consumeSaved())
+  }
+
+  @Test
+  fun nestedTimeoutInAnActiveSubmitJobIsRetryable() = runTest {
+    val form = form()
+    form.edit { validFields }
+    lateinit var caller: Job
+    repository.beforeCreate = {
+      caller = currentCoroutineContext().job
+      withTimeout(100) { awaitCancellation() }
+    }
+    form.submit()
+    runCurrent()
+    assertTrue(caller.isActive)
+    testScheduler.advanceTimeBy(100)
+    runCurrent()
+
+    assertTrue(caller.isCompleted)
+    assertFalse(caller.isCancelled)
+    assertEquals(SuggestionSubmission.NETWORK, form.uiState.value.submission)
+    assertEquals(validFields, form.uiState.value.fields)
+    assertTrue(form.uiState.value.canSubmit)
+    assertNull(form.consumeSaved())
+
+    repository.beforeCreate = {}
+    form.submit()
+    runCurrent()
+    assertEquals(repository.requests.first(), repository.requests.last())
+    assertEquals(repository.requests.first().id, form.consumeSaved())
+  }
+
+  @Test
+  fun cancelledOperationAfterPersistenceRetriesTheOriginalPair() = runTest {
+    val form = form()
+    form.edit { validFields }
+    lateinit var caller: Job
+    lateinit var original: SuggestionWithVote
+    repository.beforeCreate = { caller = currentCoroutineContext().job }
+    repository.afterCreate = {
+      original = it
+      throw CancellationException("repository task cancelled")
+    }
+    form.submit()
+    runCurrent()
+
+    assertTrue(caller.isCompleted)
+    assertFalse(caller.isCancelled)
+    assertEquals(SuggestionSubmission.UNKNOWN, form.uiState.value.submission)
+    assertEquals(validFields, form.uiState.value.fields)
+    assertTrue(form.uiState.value.canSubmit)
+    assertNull(form.consumeSaved())
+
+    repository.afterCreate = { it }
+    form.submit()
+    runCurrent()
+    assertEquals(repository.requests.first(), repository.requests.last())
+    assertEquals(original, repository.result)
+    assertEquals(listOf("Market"), repository.storedNames())
+    assertEquals(original.activity.uid, form.consumeSaved())
   }
 
   private fun SavedStateHandle.snapshot() = SavedStateHandle(keys().associateWith { get<Any?>(it) })
