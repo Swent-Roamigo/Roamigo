@@ -163,7 +163,7 @@ fun ActivityFormScreen(
         enabled = enabled,
         tag = ActivityFormTestTags.NAME,
     )
-    ActivityFormDateField(fields.date, onDateChange, enabled)
+    ActivityFormDateField(fields.date, onDateChange, enabled, initialDate = fields.date)
     if (state.isOutsideTrip) {
       OutsideTripWarning(
           stringResource(
@@ -216,6 +216,7 @@ fun ActivityFormScreen(
  * [fields] supplies the fields in reading order and can include explanatory text or additional
  * scheduling fields. [afterFields] puts feature-specific actions below any save failure and inside
  * the scroll area. [failure] identifies the message to bring into view when saving fails.
+ * [closeEnabled] lets a feature hold the form open while its confirmed result is pending.
  */
 @Composable
 internal fun ActivityFormContent(
@@ -228,6 +229,7 @@ internal fun ActivityFormContent(
     onSubmit: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    closeEnabled: Boolean = !isSaving,
     afterFields: @Composable () -> Unit = {},
     fields: @Composable () -> Unit,
 ) {
@@ -250,7 +252,7 @@ internal fun ActivityFormContent(
         Modifier.weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.large),
     ) {
-      Header(title, subtitle, closeEnabled = !isSaving, onClose = onClose)
+      Header(title, subtitle, closeEnabled = closeEnabled, onClose = onClose)
       fields()
       failure?.let {
         ErrorText(
@@ -281,29 +283,47 @@ internal fun ActivityFormContent(
 }
 
 @Composable
-private fun rememberFormDayFormatter(): DateTimeFormatter {
+internal fun rememberFormDayFormatter(): DateTimeFormatter {
   val locale = LocalConfiguration.current.locales[0]
   return remember(locale) { bestPatternFormatter(locale, DAY_SKELETON) }
 }
 
-/** Shows the activity day and opens the picker without editing it until confirmation. */
+/**
+ * Shows a day and commits changes only on confirmation. [initialDate] only seeds an empty picker.
+ * Supply [onClear] for a form that can return to an empty date.
+ */
 @Composable
 internal fun ActivityFormDateField(
-    date: LocalDate,
+    date: LocalDate?,
     onDateChange: (LocalDate) -> Unit,
     enabled: Boolean,
+    initialDate: LocalDate,
+    @StringRes label: Int = R.string.activity_form_date,
+    @StringRes error: Int? = null,
+    onClear: (() -> Unit)? = null,
 ) {
+  val dayFormat = rememberFormDayFormatter()
   var pickingDate by rememberSaveable { mutableStateOf(false) }
   PickerField(
-      label = stringResource(R.string.activity_form_date),
-      value = date.format(rememberFormDayFormatter()),
+      label = stringResource(label),
+      value = date?.format(dayFormat) ?: stringResource(R.string.suggestion_date_hint),
+      isPlaceholder = date == null,
       icon = Icons.Outlined.CalendarToday,
       onClick = { pickingDate = true },
       enabled = enabled,
       tag = ActivityFormTestTags.DATE,
+      error = error,
+      trailing =
+          if (date != null && onClear != null) {
+            {
+              IconButton(onClick = onClear, enabled = enabled) {
+                Icon(Icons.Default.Close, stringResource(R.string.suggestion_clear_date))
+              }
+            }
+          } else null,
   )
   if (pickingDate) {
-    ActivityDateDialog(date, onDateChange, onDismiss = { pickingDate = false })
+    ActivityDateDialog(date ?: initialDate, onDateChange, onDismiss = { pickingDate = false })
   }
 }
 
@@ -356,11 +376,12 @@ internal fun ActivityFormTimeField(
     onTimeChange: (LocalTime?) -> Unit,
     enabled: Boolean,
     @StringRes error: Int?,
+    @StringRes label: Int = R.string.activity_form_time,
 ) {
   val timeFormat = rememberTimeFormatter()
   var pickingTime by rememberSaveable { mutableStateOf(false) }
   PickerField(
-      label = stringResource(R.string.activity_form_time),
+      label = stringResource(label),
       value = time?.format(timeFormat) ?: stringResource(R.string.activity_form_time_placeholder),
       isPlaceholder = time == null,
       icon = Icons.Outlined.Schedule,

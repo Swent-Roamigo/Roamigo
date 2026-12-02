@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import com.swent.roamigo.R
 import com.swent.roamigo.ui.components.NotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
@@ -175,6 +176,9 @@ class ActivityFormScreenTest {
   @Test
   fun pickersAnnounceTheirLabelAndValue() {
     show(editState)
+    compose
+        .onNodeWithContentDescription(compose.activity.getString(R.string.suggestion_clear_date))
+        .assertDoesNotExist()
     mapOf(
             ActivityFormTestTags.DATE to ("Date" to "Tue, Oct 13"),
             ActivityFormTestTags.PLACE to ("Place" to "Time Out Market"),

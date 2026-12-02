@@ -513,6 +513,51 @@ class ActivityFormViewModelTest {
   // Process death
 
   @Test
+  fun restoresLegacyDateOnlyDraftWithEmptyTextFields() {
+    val savedDate = day.plusDays(1)
+    val savedState = SavedStateHandle(mapOf("activity_form_date" to savedDate.toString()))
+
+    val restored = createForm(savedState = savedState).uiState.value
+
+    assertEquals(ActivityFormFields(date = savedDate), restored.fields)
+    assertTrue(restored.isDirty)
+  }
+
+  @Test
+  fun discardsIncompleteSavedPlaceWithoutLosingTheRestOfTheDraft() {
+    val savedFields =
+        mapOf(
+            "activity_form_name" to "Dinner",
+            "activity_form_date" to day.toString(),
+            "activity_form_time" to "19:30",
+            "activity_form_description" to "Bring cash",
+            "activity_form_place_name" to "Time Out Market",
+            "activity_form_place_latitude" to 38.7,
+            "activity_form_place_longitude" to -9.1,
+            "activity_form_place_country" to "PT",
+        )
+    val expected =
+        ActivityFormFields(
+            name = "Dinner",
+            date = day,
+            time = LocalTime.of(19, 30),
+            description = "Bring cash",
+        )
+
+    for (missingKey in
+        listOf(
+            "activity_form_place_name",
+            "activity_form_place_latitude",
+            "activity_form_place_longitude",
+        )) {
+      val savedState = SavedStateHandle(savedFields - missingKey)
+      val restored = createForm(savedState = savedState).uiState.value
+
+      assertEquals("Restored draft with missing ${missingKey}", expected, restored.fields)
+    }
+  }
+
+  @Test
   fun draftAndErrorsSurviveProcessDeath() {
     val savedState = SavedStateHandle()
     val first = createForm(savedState = savedState)
