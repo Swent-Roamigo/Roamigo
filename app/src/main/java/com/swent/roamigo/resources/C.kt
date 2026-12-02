@@ -56,6 +56,7 @@ object C {
     const val profile_notifications_chevron = "profile_notifications_chevron"
     const val profile_action = "profile_screen_action"
     const val profile_log_out = "profile_screen_log_out"
+    const val profile_signing_out_progress = "profile_screen_signing_out_progress"
     const val trips_screen = "trips_screen"
     const val trips_main_trip_card = "trips_main_trip_card"
     const val trips_next_activity_card = "trips_next_activity_card"
