@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.runningFold
@@ -34,13 +35,15 @@ import kotlinx.coroutines.flow.stateIn
  * the suggestions whose vote is still open.
  *
  * The repository listeners only run while the UI is subscribed. Dates use the [clock]'s zone, which
- * is also the zone used for the trip's start and end dates.
+ * is also the zone used for the trip's start and end dates. The activities in [hiddenActivityIds],
+ * whose removal is pending or stored, are left out.
  */
 class ItineraryViewModel(
     private val tripId: String,
     private val activityRepository: ActivityRepository,
     private val voteRepository: VoteRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
 ) : ViewModel() {
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
@@ -60,8 +63,13 @@ class ItineraryViewModel(
   private val votes = attempts.observeKeepingLast { voteRepository.observeVotes(tripId) }
 
   val uiState: StateFlow<ItineraryUiState> =
-      combine(activities, votes, tripDays, chosenDay) { activities, votes, days, chosen ->
-            val loaded = activities.value
+      combine(activities, votes, tripDays, chosenDay, hiddenActivityIds) {
+              activities,
+              votes,
+              days,
+              chosen,
+              hidden ->
+            val loaded = activities.value?.filterNot { it.uid in hidden }
             when {
               loaded != null ->
                   readyState(
@@ -163,13 +171,24 @@ class ItineraryViewModel(
      */
     internal const val STOP_TIMEOUT_MILLIS = 5_000L
 
-    /** Creates the ViewModel for [tripId] backed by [activityRepository] and [voteRepository]. */
+    /**
+     * Creates the ViewModel for [tripId] backed by [activityRepository] and [voteRepository],
+     * leaving out the activities in [hiddenActivityIds].
+     */
     fun factory(
         tripId: String,
         activityRepository: ActivityRepository,
         voteRepository: VoteRepository,
+        hiddenActivityIds: Flow<Set<String>>,
     ): ViewModelProvider.Factory = viewModelFactory {
-      initializer { ItineraryViewModel(tripId, activityRepository, voteRepository) }
+      initializer {
+        ItineraryViewModel(
+            tripId,
+            activityRepository,
+            voteRepository,
+            hiddenActivityIds = hiddenActivityIds,
+        )
+      }
     }
   }
 }

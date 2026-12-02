@@ -276,11 +276,6 @@ private data class NotificationPresentation(val title: String, val icon: Painter
 @Composable
 private fun NotificationEvent.presentation(): NotificationPresentation =
     when (this) {
-      is NotificationEvent.FriendRequestReceived ->
-          NotificationPresentation(
-              title = stringResource(R.string.notifications_friend_request),
-              icon = painterResource(R.drawable.ic_users),
-          )
       is NotificationEvent.TripVoteCreated ->
           NotificationPresentation(
               title = stringResource(R.string.notifications_trip_vote),
