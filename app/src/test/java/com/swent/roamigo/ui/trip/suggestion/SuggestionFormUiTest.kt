@@ -1,0 +1,242 @@
+// Implemented with assistance from OpenAI Codex.
+package com.swent.roamigo.ui.trip.suggestion
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.R
+import com.swent.roamigo.model.trip.activity.ActivityCreationException
+import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
+import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
+import com.swent.roamigo.ui.trip.activity.waitForTag
+import java.time.LocalTime
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+class SuggestionFormUiTest {
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+  private fun openForm(
+      repository: SuggestionVoteRepository = FakeActivityRepository(),
+      fields: SuggestionFields = SuggestionFields(),
+  ) {
+    val viewModel = SuggestionFormViewModel(repository, TRIP_ID, trip, SavedStateHandle())
+    viewModel.edit { fields }
+    compose.setContent {
+      val state by viewModel.uiState.collectAsStateWithLifecycle()
+      RoamigoTheme {
+        SuggestionFormScreen(
+            state,
+            viewModel::edit,
+            { viewModel.edit { it.copy(place = place) } },
+            viewModel::submit,
+            {},
+        )
+      }
+    }
+  }
+
+  private fun label(id: Int) = compose.activity.getString(id)
+
+  private fun text(id: Int) = compose.onNodeWithText(label(id))
+
+  private fun node(tag: String) = compose.onNodeWithTag(tag)
+
+  private fun close() = compose.onNodeWithContentDescription(label(R.string.activity_form_close))
+
+  @Test
+  fun labelsIdentifyRequiredAndOptionalFieldsAndEmptySubmissionShowsRequiredErrors() {
+    openForm()
+    text(R.string.suggestion_name).assertIsDisplayed()
+    for ((tag, labelId) in
+        listOf(
+            ActivityFormTestTags.PLACE to R.string.suggestion_place,
+            ActivityFormTestTags.DATE to R.string.suggestion_date,
+            ActivityFormTestTags.TIME to R.string.suggestion_time,
+        )) {
+      node(tag)
+          .performScrollTo()
+          .assert(
+              SemanticsMatcher.expectValue(
+                  SemanticsProperties.ContentDescription,
+                  listOf(label(labelId)),
+              )
+          )
+    }
+    text(R.string.suggestion_description).performScrollTo().assertIsDisplayed()
+
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    text(R.string.suggestion_missing_name).performScrollTo().assertIsDisplayed()
+    text(R.string.suggestion_missing_place).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun proposedDateAndTimeCanBeSelectedAndClearedIndependently() {
+    openForm()
+    confirmPicker(ActivityFormTestTags.DATE, ActivityFormTestTags.DATE_DIALOG)
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    text(R.string.suggestion_missing_time).performScrollTo().assertIsDisplayed()
+
+    confirmPicker(ActivityFormTestTags.TIME, ActivityFormTestTags.TIME_DIALOG)
+    text(R.string.suggestion_missing_time).assertDoesNotExist()
+    clear(R.string.suggestion_clear_date)
+    text(R.string.suggestion_missing_date).performScrollTo().assertIsDisplayed()
+    clear(R.string.activity_form_time_clear)
+    text(R.string.suggestion_missing_date).assertDoesNotExist()
+  }
+
+  private fun confirmPicker(field: String, dialog: String) {
+    node(field).performScrollTo().performClick()
+    compose.waitForTag(dialog)
+    text(R.string.activity_form_dialog_confirm).performClick()
+  }
+
+  private fun clear(id: Int) {
+    compose.onNodeWithContentDescription(label(id)).performScrollTo().performClick()
+  }
+
+  @Test
+  fun outsideTripProposalDisplaysTheWarning() {
+    val fields = SuggestionFields("Market", place, day.minusMonths(1), LocalTime.NOON)
+    compose.setContent {
+      RoamigoTheme { SuggestionFormScreen(SuggestionFormUiState(trip, fields), {}, {}, {}, {}) }
+    }
+
+    node(ActivityFormTestTags.OUTSIDE_TRIP).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun savingDisablesEditingClosingAndSubmitting() {
+    val gate = CompletableDeferred<Unit>()
+    val storage = FakeActivityRepository()
+    openForm(
+        repository = { tripId, id, draft ->
+          gate.await()
+          storage.createSuggestionWithVote(tripId, id, draft)
+        }
+    )
+    node(ActivityFormTestTags.NAME).performTextInput("Market")
+    node(ActivityFormTestTags.PLACE).performScrollTo().performClick()
+    node(ActivityFormTestTags.SUBMIT).performClick()
+
+    text(R.string.suggestion_saving).assertIsDisplayed()
+    node(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
+    close().assertIsNotEnabled()
+    node(ActivityFormTestTags.NAME).assertIsNotEnabled()
+    node(ActivityFormTestTags.PLACE).assertIsNotEnabled()
+    node(ActivityFormTestTags.DATE).assertIsNotEnabled()
+    node(ActivityFormTestTags.TIME).assertIsNotEnabled()
+    node(ActivityFormTestTags.DESCRIPTION).assertIsNotEnabled()
+    gate.complete(Unit)
+  }
+
+  @Test
+  @Config(qualifiers = "w320dp-h480dp")
+  fun smallPortraitFormKeepsSubmitVisibleWhileScrolling() = verifyScrollableForm()
+
+  @Test
+  @Config(qualifiers = "w640dp-h320dp-land")
+  fun landscapeFormKeepsSubmitVisibleWhileScrolling() = verifyScrollableForm()
+
+  private fun verifyScrollableForm() {
+    openForm()
+    node(ActivityFormTestTags.SUBMIT).assertIsDisplayed()
+    node(ActivityFormTestTags.DESCRIPTION).performScrollTo().assertIsDisplayed()
+    node(ActivityFormTestTags.SUBMIT).assertIsDisplayed()
+  }
+
+  @Test
+  fun emptyPickersShowPlaceholdersAndCancellationLeavesThemEmpty() {
+    openForm()
+    for ((field, dialog, hint) in
+        listOf(
+            Triple(
+                ActivityFormTestTags.DATE,
+                ActivityFormTestTags.DATE_DIALOG,
+                R.string.suggestion_date_hint,
+            ),
+            Triple(
+                ActivityFormTestTags.TIME,
+                ActivityFormTestTags.TIME_DIALOG,
+                R.string.activity_form_time_placeholder,
+            ),
+        )) {
+      node(field).performScrollTo()
+      compose.onNodeWithText(label(hint), useUnmergedTree = true).assertIsDisplayed()
+      node(field).performClick()
+      compose.waitForTag(dialog)
+      text(R.string.activity_form_dialog_cancel).performClick()
+      compose.onNodeWithText(label(hint), useUnmergedTree = true).assertIsDisplayed()
+    }
+    compose.onNodeWithContentDescription(label(R.string.suggestion_clear_date)).assertDoesNotExist()
+    node(ActivityFormTestTags.TIME_CLEAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun formShowsTripAndVotingContextInFieldOrderWithoutEndTimeOrDeletion() {
+    openForm()
+    node(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    text(R.string.trip_add_suggestion).assertIsDisplayed()
+    compose
+        .onNodeWithText(compose.activity.getString(R.string.suggestion_trip_context, trip.name))
+        .assertIsDisplayed()
+    val fields =
+        listOf(
+            ActivityFormTestTags.NAME,
+            ActivityFormTestTags.PLACE,
+            ActivityFormTestTags.DATE,
+            ActivityFormTestTags.TIME,
+            ActivityFormTestTags.DESCRIPTION,
+        )
+    val positions = fields.map { node(it).fetchSemanticsNode().positionInRoot.y }
+    assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
+    text(R.string.trip_add_suggestion_hint).performScrollTo().assertIsDisplayed()
+    text(R.string.suggestion_submit).assertIsDisplayed()
+    node(ActivityFormTestTags.DELETE).assertDoesNotExist()
+    compose
+        .onAllNodes(
+            hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+        )
+        .assertCountEquals(3)
+  }
+
+  @Test
+  fun networkFailureShowsRetryAndKeepsTheDraft() {
+    openForm(
+        repository = { _, _, _ -> throw ActivityCreationException.Network() },
+        fields = SuggestionFields("Market", place),
+    )
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    node(ActivityFormTestTags.FAILURE).performScrollTo().assertIsDisplayed()
+    text(R.string.suggestion_network).assertIsDisplayed()
+    text(R.string.suggestion_retry).assertIsDisplayed()
+    compose.onNodeWithText("Market").performScrollTo().assertIsDisplayed()
+  }
+}
