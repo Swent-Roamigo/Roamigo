@@ -83,10 +83,10 @@ fun PlacePickerRoute(
       }
   // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
   val popular by
-      produceState(emptyList<PopularPlace>(), popularPlaces, city, countryCode) {
+      produceState(emptyList<PopularPlace>(), popularPlaces, city, countryCode, proximity) {
         value =
             if (popularPlaces == null || city == null) emptyList()
-            else popularPlaces.popularPlaces(city, countryCode)
+            else popularPlaces.popularPlaces(city, countryCode, proximity)
       }
   val currentOnPlacePicked by rememberUpdatedState(onPlacePicked)
   LaunchedEffect(state.finished) { picker.consumeResult()?.let { currentOnPlacePicked(it) } }

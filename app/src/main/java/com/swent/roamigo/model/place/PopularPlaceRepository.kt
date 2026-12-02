@@ -7,6 +7,7 @@ import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.destination.DESTINATION_USER_AGENT
 import com.swent.roamigo.model.network.await
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -26,16 +27,24 @@ data class PopularPlace(val place: Place, val photo: PlacePhoto)
 interface PopularPlaceRepository {
   /**
    * Up to [MAX_POPULAR_PLACES] places of [city], most visited first; empty when none are known or
-   * the lookup fails. It never throws, apart from cancellation.
+   * the lookup fails. When [near] is known, places around it complete a list that the city alone
+   * leaves short. It never throws, apart from cancellation.
    */
-  suspend fun popularPlaces(city: String, countryCode: String?): List<PopularPlace>
+  suspend fun popularPlaces(
+      city: String,
+      countryCode: String?,
+      near: PlaceProximity? = null,
+  ): List<PopularPlace>
 }
 
 const val MAX_POPULAR_PLACES = 10
 
 /**
  * Takes the places of the English Wikipedia category "Tourist attractions in <city>" that have a
- * photo and coordinates, ordered by the page views of the last 30 days.
+ * photo and coordinates, ordered by the page views of the last 30 days. Many cities, such as New
+ * York, have no such category or keep their places in sub-categories, so when it gives fewer than
+ * [MAX_POPULAR_PLACES] places the landmark-like articles around the city's coordinates fill the
+ * rest, again by page views.
  *
  * An answer is remembered until the process ends; a failed lookup is not, so that the next opening
  * of the picker tries again.
@@ -46,13 +55,20 @@ class WikipediaPopularPlaceRepository(
   private val lock = Mutex()
   private val answers = HashMap<String, List<PopularPlace>>()
 
-  override suspend fun popularPlaces(city: String, countryCode: String?): List<PopularPlace> {
+  override suspend fun popularPlaces(
+      city: String,
+      countryCode: String?,
+      near: PlaceProximity?,
+  ): List<PopularPlace> {
     val name = city.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
+    // Two destinations of the same name, such as Paris in France and in Texas, differ by position.
+    val key =
+        "${name.lowercase()}|${near?.let { "%.2f,%.2f".format(Locale.ROOT, it.latitude, it.longitude) }}"
     return lock.withLock {
-      answers[name.lowercase()]
+      answers[key]
           ?: try {
-            withContext(Dispatchers.IO) { lookUp(name, countryCode) }
-                .also { answers[name.lowercase()] = it }
+            withContext(Dispatchers.IO) { lookUp(name, countryCode, near) }
+                .also { answers[key] = it }
           } catch (_: IOException) {
             emptyList()
           } catch (_: JSONException) {
@@ -61,24 +77,63 @@ class WikipediaPopularPlaceRepository(
     }
   }
 
-  private suspend fun lookUp(city: String, countryCode: String?): List<PopularPlace> {
-    val first =
-        API_URL.toHttpUrl()
-            .newBuilder()
-            .addQueryParameter("action", "query")
-            .addQueryParameter("generator", "categorymembers")
-            .addQueryParameter("gcmtitle", "Category:Tourist attractions in $city")
-            .addQueryParameter("gcmnamespace", "0")
-            .addQueryParameter("gcmlimit", "max")
-            .addQueryParameter("prop", "pageviews|pageimages|coordinates")
-            .addQueryParameter("pvipdays", "30")
-            .addQueryParameter("piprop", "thumbnail|name")
-            .addQueryParameter("pithumbsize", "300")
-            .addQueryParameter("pilimit", "max")
-            .addQueryParameter("colimit", "max")
-            .addQueryParameter("format", "json")
-            .build()
-    // Wikipedia answers a long category in batches that each carry some of the properties of a
+  private suspend fun lookUp(
+      city: String,
+      countryCode: String?,
+      near: PlaceProximity?,
+  ): List<PopularPlace> {
+    val category =
+        rank(
+            readAllBatches(
+                query()
+                    .addQueryParameter("generator", "categorymembers")
+                    .addQueryParameter("gcmtitle", "Category:Tourist attractions in $city")
+                    .addQueryParameter("gcmnamespace", "0")
+                    .addQueryParameter("gcmlimit", "max")
+                    .build()
+            ),
+            countryCode,
+        )
+    if (category.size >= MAX_POPULAR_PLACES || near == null)
+        return category.take(MAX_POPULAR_PLACES)
+    val nearby =
+        rank(
+            readAllBatches(
+                query()
+                    .addQueryParameter("generator", "search")
+                    .addQueryParameter(
+                        "gsrsearch",
+                        "$LANDMARK_WORDS nearcoord:${NEARBY_KILOMETERS}km,${near.latitude},${near.longitude}",
+                    )
+                    .addQueryParameter("gsrnamespace", "0")
+                    .addQueryParameter("gsrlimit", NEARBY_LIMIT)
+                    .build()
+            ),
+            countryCode,
+        )
+    val known = category.map { it.place.name.lowercase() }.toSet()
+    // The article of the city itself is nearby too, but it is not a place to go to.
+    val own = setOf(city.lowercase(), "${city.lowercase()} city")
+    return (category + nearby.filter { it.place.name.lowercase() !in known + own }).take(
+        MAX_POPULAR_PLACES
+    )
+  }
+
+  /** The request that every lookup shares: the views, the photo and the coordinates of pages. */
+  private fun query(): HttpUrl.Builder =
+      API_URL.toHttpUrl()
+          .newBuilder()
+          .addQueryParameter("action", "query")
+          .addQueryParameter("prop", "pageviews|pageimages|coordinates")
+          .addQueryParameter("pvipdays", "30")
+          .addQueryParameter("piprop", "thumbnail|name")
+          .addQueryParameter("pithumbsize", "300")
+          .addQueryParameter("pilimit", "max")
+          .addQueryParameter("colimit", "max")
+          .addQueryParameter("format", "json")
+
+  private suspend fun readAllBatches(first: HttpUrl): Map<String, JSONObject> {
+    // Wikipedia answers a long list in batches that each carry some of the properties of a
     // page: the photo of the most visited place can be in the second one.
     val pages = LinkedHashMap<String, JSONObject>()
     var next: JSONObject? = null
@@ -102,7 +157,7 @@ class WikipediaPopularPlaceRepository(
       }
       next = answer.optJSONObject("continue")
     } while (next != null && ++batches < MAX_BATCHES)
-    return finish(pages, countryCode)
+    return pages
   }
 
   private suspend fun fetch(url: HttpUrl): String {
@@ -113,11 +168,10 @@ class WikipediaPopularPlaceRepository(
     }
   }
 
-  private fun finish(pages: Map<String, JSONObject>, countryCode: String?): List<PopularPlace> =
+  private fun rank(pages: Map<String, JSONObject>, countryCode: String?): List<PopularPlace> =
       pages.values
           .mapNotNull { popularPlaceOf(it, countryCode) }
           .sortedByDescending { it.first }
-          .take(MAX_POPULAR_PLACES)
           .map { it.second }
 
   /** The views and the place of [page], or `null` when it lacks a photo or valid coordinates. */
@@ -149,6 +203,11 @@ class WikipediaPopularPlaceRepository(
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
     const val MAX_BATCHES = 4
+    // The search ranks by relevance, so asking for landmark words keeps the streets, the schools
+    // and the news items of a big city out of the first hundred results.
+    const val LANDMARK_WORDS = "landmark OR museum OR park OR attraction OR bridge OR tower"
+    const val NEARBY_KILOMETERS = 10
+    const val NEARBY_LIMIT = "50"
     const val WIKIPEDIA_ATTRIBUTION = "Wikipedia"
     val defaultClient: OkHttpClient =
         OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()

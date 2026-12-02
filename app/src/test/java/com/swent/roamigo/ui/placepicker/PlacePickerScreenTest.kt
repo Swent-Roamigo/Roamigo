@@ -811,7 +811,11 @@ class PlacePickerScreenTest {
   private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
     val asked = mutableListOf<String>()
 
-    override suspend fun popularPlaces(city: String, countryCode: String?): List<PopularPlace> {
+    override suspend fun popularPlaces(
+        city: String,
+        countryCode: String?,
+        near: PlaceProximity?,
+    ): List<PopularPlace> {
       asked += "$city|$countryCode"
       return places
     }

@@ -187,4 +187,72 @@ class PopularPlaceRepositoryTest {
 
     assertEquals(4, requests.size)
   }
+
+  private val newYork = PlaceProximity(40.7128, -74.0060)
+
+  private fun isNearbySearch(request: Request) = request.url.queryParameter("generator") == "search"
+
+  @Test
+  fun aCityWithoutACategoryIsFilledWithTheLandmarksAroundIt() = runTest {
+    val repository = repository { request ->
+      200 to
+          if (isNearbySearch(request)) {
+            pages(
+                page("New York City", 900000),
+                page("Brooklyn Bridge", 40000),
+                page("Empire State Building", 70000),
+            )
+          } else pages()
+    }
+
+    val places = repository.popularPlaces("New York", "US", newYork)
+
+    // The city's own article is not a place to go to.
+    assertEquals(listOf("Empire State Building", "Brooklyn Bridge"), places.map { it.place.name })
+    val search = requests.single(::isNearbySearch)
+    assertEquals(
+        "nearcoord:10km,40.7128,-74.006",
+        search.url.queryParameter("gsrsearch")?.substringAfter("tower "),
+    )
+  }
+
+  @Test
+  fun theCategoryComesFirstAndTheLandmarksAroundItCompleteTheTen() = runTest {
+    val repository = repository { request ->
+      200 to
+          if (isNearbySearch(request)) {
+            pages(
+                page("Park Güell", 5),
+                *Array(12) { page("Nearby $it", 1000 - it) },
+            )
+          } else pages(page("Park Güell", 1), page("Casa Milà", 2))
+    }
+
+    val places = repository.popularPlaces("Barcelona", "ES", newYork).map { it.place.name }
+
+    assertEquals(MAX_POPULAR_PLACES, places.size)
+    // Casa Milà has fewer views than the nearby places but comes from the category, so it leads.
+    assertEquals(listOf("Casa Milà", "Park Güell", "Nearby 0"), places.take(3))
+  }
+
+  @Test
+  fun aFullCategoryOrAnUnknownPositionDoesNotSearchAround() = runTest {
+    val full = repository { 200 to pages(*Array(10) { page("Place $it", 10 - it) }) }
+    full.popularPlaces("Paris", null, newYork)
+    assertTrue(requests.none(::isNearbySearch))
+
+    requests.clear()
+    repository { 200 to pages() }.popularPlaces("Smalltown", null, null)
+    assertTrue(requests.none(::isNearbySearch))
+  }
+
+  @Test
+  fun theSameNameAtAnotherPositionIsAskedAgain() = runTest {
+    val repository = repository { 200 to pages() }
+
+    repository.popularPlaces("Paris", null, PlaceProximity(48.85, 2.35))
+    repository.popularPlaces("Paris", null, PlaceProximity(33.66, -95.55))
+
+    assertEquals(4, requests.size)
+  }
 }
