@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.friends.FriendRepository
+import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
@@ -34,6 +35,7 @@ internal data class InviteFriendRow(
     val pendingKey: DirectInvitationKey?,
 )
 
+/** Presentation state for the organizer's direct invitation tab. */
 internal data class InviteFriendsUiState(
     val loadState: InvitationLoadState = InvitationLoadState.LOADING,
     val friends: List<InviteFriendRow> = emptyList(),
@@ -65,8 +67,10 @@ internal class InviteFriendsViewModel(
 
   init {
     session.observe()
-    refresh()
   }
+
+  /** Checks whether invitation actions still belong to the original account. */
+  fun isSessionActive(): Boolean = session.isCurrent()
 
   fun refresh() = refresh(clearActionError = true)
 
@@ -162,17 +166,7 @@ internal class InviteFriendsViewModel(
 
       if (!session.isCurrent()) return
 
-      val ids =
-          friends
-              .mapNotNull { friendship ->
-                when (currentUserId) {
-                  friendship.firstUserId -> friendship.secondUserId
-                  friendship.secondUserId -> friendship.firstUserId
-                  else -> null
-                }
-              }
-              .filterNot { it == currentUserId }
-              .toSet()
+      val ids = friends.mapNotNull { it.otherUserId(currentUserId) }.toSet()
 
       val profiles: Map<String, User> =
           try {
@@ -204,7 +198,9 @@ internal class InviteFriendsViewModel(
                     pendingKey = pending[id]?.key?.takeUnless { id in members },
                 )
               }
-              .sortedWith(compareBy({ it.name.orEmpty().lowercase() }, { it.userId }))
+              .sortedWith(
+                  compareBy({ it.name == null }, { it.name.orEmpty().lowercase() }, { it.userId })
+              )
 
       mutableState.update {
         it.copy(
@@ -239,6 +235,7 @@ internal class InviteFriendsViewModel(
   }
 
   companion object {
+    /** Creates a ViewModel scoped to the trip and its current account. */
     fun factory(
         tripId: String,
         currentUserId: String,

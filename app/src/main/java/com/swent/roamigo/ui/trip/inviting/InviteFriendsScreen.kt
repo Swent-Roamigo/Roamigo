@@ -40,10 +40,9 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.friends.InitialAvatar
 import com.swent.roamigo.ui.theme.Spacing
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.first
 
-/** One sheet owns both tab ViewModels; closing it releases them, changing tabs does not. */
+/** One sheet owns both tab ViewModels and observes a single account session. */
 @Composable
 internal fun DirectInvitationSheetRoute(
     tripId: String,
@@ -62,83 +61,46 @@ internal fun DirectInvitationSheetRoute(
     return
   }
 
-  LaunchedEffect(authRepository, userId) {
-    try {
-      authRepository.observeCurrentUser().firstOrNull { it?.uid != userId }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      // A failed authentication observation must not retain private invitation data.
+  CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
+    val model: InviteFriendsViewModel =
+        viewModel(
+            key = "invite_friends_${tripId}_$userId",
+            factory =
+                InviteFriendsViewModel.factory(
+                    tripId,
+                    userId,
+                    service,
+                    friendRepository,
+                    tripRepository,
+                    userRepository,
+                    authRepository,
+                ),
+        )
+
+    LaunchedEffect(model) {
+      model.uiState.first { it.loadState == InvitationLoadState.SESSION_ENDED }
+      dismiss()
     }
 
-    dismiss()
-  }
-
-  // Same scoped owner as the revote sheet; it retains state across configuration changes.
-  CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
     InviteRoute(
         tripId = tripId,
         service = service,
-        sessionActive = { authRepository.getCurrentUser()?.uid == userId },
+        sessionActive = model::isSessionActive,
         friendsContent = {
-          InviteFriendsRoute(
-              tripId,
-              userId,
-              service,
-              friendRepository,
-              tripRepository,
-              userRepository,
-              authRepository,
-              onDismiss,
+          val state by model.uiState.collectAsStateWithLifecycle()
+
+          LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshOnResume() }
+
+          InviteFriendsScreen(
+              state,
+              model::refresh,
+              model::send,
+              model::revoke,
           )
         },
         onDismiss = onDismiss,
     )
   }
-}
-
-@Composable
-private fun InviteFriendsRoute(
-    tripId: String,
-    userId: String,
-    service: TripInvitationService,
-    friendRepository: FriendRepository,
-    tripRepository: TripRepository,
-    userRepository: UserRepository,
-    authRepository: AuthRepository,
-    onSessionEnded: () -> Unit,
-) {
-  val model: InviteFriendsViewModel =
-      viewModel(
-          key = "invite_friends_${tripId}_$userId",
-          factory =
-              InviteFriendsViewModel.factory(
-                  tripId,
-                  userId,
-                  service,
-                  friendRepository,
-                  tripRepository,
-                  userRepository,
-                  authRepository,
-              ),
-      )
-
-  val state by model.uiState.collectAsStateWithLifecycle()
-
-  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshOnResume() }
-
-  LaunchedEffect(state.loadState) {
-    if (state.loadState == InvitationLoadState.SESSION_ENDED) {
-      onSessionEnded()
-    }
-  }
-
-  InviteFriendsScreen(
-      state,
-      model::refresh,
-      model::send,
-      model::revoke,
-  )
 }
 
 /** Renders only presentation state; rows pass the exact invitation generation back to the model. */
@@ -148,9 +110,10 @@ internal fun InviteFriendsScreen(
     onRefresh: () -> Unit,
     onSend: (String) -> Unit,
     onRevoke: (String, DirectInvitationKey) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
   LazyColumn(
-      modifier = Modifier.fillMaxWidth().testTag(C.Tag.invite_friends_list),
+      modifier = modifier.fillMaxWidth().testTag(C.Tag.invite_friends_list),
       contentPadding =
           PaddingValues(
               horizontal = Spacing.screenPadding,

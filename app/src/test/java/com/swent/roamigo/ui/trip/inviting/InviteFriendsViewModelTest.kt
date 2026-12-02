@@ -5,9 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.friends.FakeFriendRepository
+import com.swent.roamigo.model.friends.Friendship
+import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
 import com.swent.roamigo.model.trip.TravelMode
@@ -21,11 +24,13 @@ import com.swent.roamigo.model.trip.inviting.OutgoingTripInvitation
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
+import com.swent.roamigo.model.users.UserRepository
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -58,8 +63,9 @@ class InviteFriendsViewModelTest {
       FakeUserRepository(
           User("alice", "Alice", null),
           listOf(
-              User("bob", "Same name", null),
-              User("carol", "Same name", null),
+              User("bob", "Same name", "https://example.com/bob.jpg"),
+              User("carol", "Same name", ""),
+              User("blank", " ", null),
           ),
       )
 
@@ -103,27 +109,73 @@ class InviteFriendsViewModelTest {
     }
   }
 
-  private fun model(service: TripInvitationService = fake) =
+  private fun model(
+      service: TripInvitationService = fake,
+      userRepository: UserRepository = users,
+  ) =
       ViewModelProvider(
-          models,
-          InviteFriendsViewModel.factory(
-              "trip",
-              "alice",
-              service,
-              friends,
-              trips,
-              users,
-              auth,
-          ),
-      )[InviteFriendsViewModel::class.java]
+              models,
+              InviteFriendsViewModel.factory(
+                  "trip",
+                  "alice",
+                  service,
+                  friends,
+                  trips,
+                  userRepository,
+                  auth,
+              ),
+          )[InviteFriendsViewModel::class.java]
+          .also { it.refresh() }
 
   private fun InviteFriendsViewModel.row(id: String) =
       uiState.value.friends.single { it.userId == id }
 
   @Test
+  fun profileFailuresPreserveEstablishedFriendships() =
+      runTest(dispatcher) {
+        befriend("bob")
+        var failure: Exception? = IllegalStateException("offline")
+        val repository =
+            object : UserRepository by users {
+              override suspend fun getUsers(userIds: Set<String>): List<User> {
+                failure?.let { throw it }
+                return users.getUsers(userIds)
+              }
+            }
+        val vm = model(userRepository = repository)
+        runCurrent()
+        assertNull(vm.row("bob").name)
+        assertTrue(vm.uiState.value.canAct)
+
+        failure = CancellationException("Cancelled task")
+        vm.refresh()
+        runCurrent()
+        assertNull(vm.row("bob").name)
+
+        failure = null
+        vm.refresh()
+        runCurrent()
+        assertEquals("Same name", vm.row("bob").name)
+      }
+
+  @Test
+  fun invitationErrorsHaveAppropriateFeedback() {
+    assertEquals(R.string.direct_invite_full, invitationActionError(InvitationException.Full()))
+    assertEquals(
+        R.string.direct_invite_not_allowed,
+        invitationActionError(InvitationException.NotAllowed()),
+    )
+    assertEquals(
+        R.string.direct_invite_action_failed,
+        invitationActionError(IllegalStateException()),
+    )
+  }
+
+  @Test
   fun loadsEstablishedFriendsWithFallbacksAndMembershipPrecedence() =
       runTest(dispatcher) {
-        befriend("bob", "carol", "unknown")
+        befriend("bob", "carol", "unknown", "blank")
+
         friends.sendFriendRequest("pending-friend")
 
         trip = trip.copy(memberIds = listOf("alice", "carol"))
@@ -143,11 +195,15 @@ class InviteFriendsViewModelTest {
         runCurrent()
 
         assertEquals(
-            setOf("bob", "carol", "unknown"),
-            vm.uiState.value.friends.map { it.userId }.toSet(),
+            listOf("bob", "carol", "blank", "unknown"),
+            vm.uiState.value.friends.map { it.userId },
         )
 
         assertNull(vm.row("unknown").name)
+        assertNull(vm.row("blank").name)
+        assertNull(vm.row("carol").photoUrl)
+        assertEquals("https://example.com/bob.jpg", vm.row("bob").photoUrl)
+
         assertEquals(vm.row("bob").name, vm.row("carol").name)
         assertTrue(vm.row("carol").isMember)
         assertNull(vm.row("carol").pendingKey)
@@ -155,10 +211,13 @@ class InviteFriendsViewModelTest {
         vm.send("carol")
         vm.send("alice")
         vm.send("pending-friend")
+        vm.revoke("carol", DirectInvitationKey("old", "r1"))
+        vm.revoke("stranger", DirectInvitationKey("old", "r1"))
 
         runCurrent()
 
         assertTrue(fake.directSentFor.isEmpty())
+        assertTrue(fake.directRevoked.isEmpty())
       }
 
   @Test
@@ -178,6 +237,7 @@ class InviteFriendsViewModelTest {
 
         assertEquals("bob", vm.uiState.value.processingUserId)
         assertFalse(vm.uiState.value.canAct)
+        vm.revoke("bob", DirectInvitationKey("old", "r1"))
         assertEquals(listOf("trip" to "bob"), fake.directSentFor)
 
         gate.complete(Unit)
@@ -205,21 +265,26 @@ class InviteFriendsViewModelTest {
       runTest(dispatcher) {
         befriend("bob")
 
-        trip =
-            trip.copy(
-                ownerId = "bob",
-                memberIds = listOf("alice", "bob"),
-            )
-
+        val original = trip
         val vm = model()
-        runCurrent()
 
-        assertEquals(InvitationLoadState.NOT_ALLOWED, vm.uiState.value.loadState)
+        for (invalidTrip in
+            listOf(
+                original.copy(ownerId = "bob", memberIds = listOf("alice", "bob")),
+                original.copy(memberIds = listOf("bob")),
+                original.copy(uid = "missing"),
+            )) {
+          trip = invalidTrip
+          vm.refresh()
+          runCurrent()
 
-        vm.send("bob")
+          assertEquals(InvitationLoadState.NOT_ALLOWED, vm.uiState.value.loadState)
+          vm.send("bob")
+          runCurrent()
 
-        assertTrue(fake.sentInvitationsRequestedFor.isEmpty())
-        assertTrue(fake.directSentFor.isEmpty())
+          assertTrue(fake.sentInvitationsRequestedFor.isEmpty())
+          assertTrue(fake.directSentFor.isEmpty())
+        }
       }
 
   @Test
@@ -380,10 +445,12 @@ class InviteFriendsViewModelTest {
         runCurrent()
 
         auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+        assertFalse(vm.isSessionActive())
 
         runCurrent()
 
         gate.complete(Unit)
+        assertFalse(vm.isSessionActive())
 
         vm.refresh()
         runCurrent()
@@ -503,5 +570,28 @@ class InviteFriendsViewModelTest {
         assertTrue(vm.uiState.value.canAct)
         assertNull(vm.row("bob").pendingKey)
         assertEquals(listOf(key), fake.directRevoked)
+      }
+
+  @Test
+  fun friendshipResolvesOnlyItsOwnParticipants() {
+    val friendship = Friendship("request", "alice", "bob", Instant.EPOCH)
+    assertEquals("bob", friendship.otherUserId("alice"))
+    assertEquals("alice", friendship.otherUserId("bob"))
+    assertNull(friendship.otherUserId("charlie"))
+  }
+
+  @Test
+  fun failedAuthObservationEndsTheSession() =
+      runTest(dispatcher) {
+        val brokenAuth =
+            object : AuthRepository by auth {
+              override fun observeCurrentUser() = flow<AuthenticatedUser?> { error("Unavailable") }
+            }
+        var ended = false
+        val session = DirectInvitationSession(brokenAuth, "alice", this) { ended = true }
+        session.observe()
+        runCurrent()
+        assertTrue(ended)
+        assertFalse(session.isCurrent())
       }
 }

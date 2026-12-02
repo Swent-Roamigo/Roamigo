@@ -112,7 +112,7 @@ fun InviteRoute(
               shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
               modifier = Modifier.testTag(C.Tag.invite_friends_tab),
           ) {
-            Text(stringResource(R.string.invite_title))
+            Text(stringResource(R.string.invite_friends_tab))
           }
         }
       }

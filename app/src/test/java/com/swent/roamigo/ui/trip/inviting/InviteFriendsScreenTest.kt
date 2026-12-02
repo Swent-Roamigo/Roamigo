@@ -11,8 +11,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.friends.FakeFriendRepository
+import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
@@ -121,6 +128,15 @@ class InviteFriendsScreenTest {
     rule.runOnIdle { state.value = InviteFriendsUiState(InvitationLoadState.READY) }
 
     rule.onNodeWithText("You have no friends to invite yet.").assertIsDisplayed()
+    rule.runOnIdle {
+      state.value =
+          InviteFriendsUiState(
+              loadState = InvitationLoadState.NOT_ALLOWED,
+              actionError = R.string.direct_invite_invalid,
+          )
+    }
+    rule.onNodeWithTag(C.Tag.direct_invite_error).assertIsDisplayed()
+    rule.onNodeWithTag(C.Tag.direct_invite_action_error).assertIsDisplayed()
 
     rule.runOnIdle { state.value = InviteFriendsUiState(InvitationLoadState.SESSION_ENDED) }
 
@@ -193,5 +209,37 @@ class InviteFriendsScreenTest {
 
     rule.onNodeWithTag(tag).assertIsDisplayed()
     rule.onNodeWithTag(C.Tag.invite_link_tab).assertIsDisplayed()
+  }
+
+  @Test
+  fun signedOutAccountCannotOpenInvitationSheet() {
+    val service = FakeTripInvitationService()
+    var dismissed = false
+
+    rule.setContent {
+      RoamigoTheme {
+        DirectInvitationSheetRoute(
+            tripId = "trip",
+            service = service,
+            friendRepository = FakeFriendRepository("alice"),
+            tripRepository = FakeTripRepository(),
+            userRepository = FakeUserRepository(User("alice", "Alice", null)),
+            authRepository =
+                FakeAuthRepository(
+                    AuthenticatedUser("alice", "Alice", null, null),
+                    initiallySignedIn = false,
+                ),
+            onDismiss = { dismissed = true },
+        )
+      }
+    }
+
+    rule.runOnIdle {
+      assertEquals(true, dismissed)
+      assertEquals(emptyList<String>(), service.createdFor)
+      assertEquals(emptyList<String>(), service.sentInvitationsRequestedFor)
+    }
+
+    rule.onNodeWithTag(C.Tag.invite_friends_tab).assertDoesNotExist()
   }
 }

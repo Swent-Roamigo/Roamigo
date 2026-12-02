@@ -494,6 +494,7 @@
     <string name="direct_invite_full">This trip is full. Invitations may be unavailable until a place opens.</string>
     <string name="direct_invite_send_to">Invite %1$s</string>
     <string name="direct_invite_revoke_for">Revoke invitation for %1$s</string>
+    <string name="invite_friends_tab">Invite friends</string>
 
     <string name="join_loading">Checking the invitation…</string>
     <string name="join_invited_by">%1$s invited you to join</string>

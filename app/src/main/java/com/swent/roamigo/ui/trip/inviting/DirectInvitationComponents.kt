@@ -21,11 +21,11 @@ import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 
 @Composable
-internal fun InvitationProgress() {
+internal fun InvitationProgress(modifier: Modifier = Modifier) {
   val label = stringResource(R.string.direct_invite_loading)
 
   Box(
-      Modifier.fillMaxWidth().padding(Spacing.medium),
+      modifier.fillMaxWidth().padding(Spacing.medium),
       contentAlignment = Alignment.Center,
   ) {
     CircularProgressIndicator(
@@ -38,12 +38,13 @@ internal fun InvitationProgress() {
 internal fun InvitationError(
     @StringRes error: Int,
     tag: String = C.Tag.direct_invite_error,
+    modifier: Modifier = Modifier,
 ) {
   Text(
       stringResource(error),
       color = MaterialTheme.colorScheme.error,
       style = MaterialTheme.typography.bodyMedium,
-      modifier = Modifier.testTag(tag),
+      modifier = modifier.testTag(tag),
   )
 }
 
@@ -51,12 +52,13 @@ internal fun InvitationError(
 internal fun InvitationRefresh(
     enabled: Boolean,
     onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
   TripActionButton(
       onClick = onRefresh,
       outlined = true,
       loading = !enabled,
-      modifier = Modifier.testTag(C.Tag.direct_invite_refresh),
+      modifier = modifier.testTag(C.Tag.direct_invite_refresh),
   ) {
     Text(stringResource(R.string.direct_invite_refresh))
   }

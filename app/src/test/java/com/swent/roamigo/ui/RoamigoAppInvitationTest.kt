@@ -147,6 +147,8 @@ class RoamigoAppInvitationTest {
 
     assertSheetOpenedForTheTrip()
 
+    assertEquals(emptyList<String>(), service.sentInvitationsRequestedFor)
+
     composeRule.onNodeWithTag(C.Tag.invite_friends_tab).performClick()
 
     val send = C.Tag.invite_friend_send_prefix + "bob"

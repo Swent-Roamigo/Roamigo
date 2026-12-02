@@ -13,11 +13,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
+/** Describes the availability of account-specific invitation data. */
 internal enum class InvitationLoadState {
+  /** Invitation data is being retrieved. */
   LOADING,
+  /** Data is ready for interaction. */
   READY,
+  /** Loading failed and may be retried. */
   FAILED,
+  /** The account is not authorized to manage these invitations. */
   NOT_ALLOWED,
+  /** The original authentication session has ended. */
   SESSION_ENDED,
 }
 
