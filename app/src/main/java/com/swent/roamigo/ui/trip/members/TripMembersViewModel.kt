@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -24,7 +25,10 @@ sealed interface TripMembersUiState {
 
   data object Error : TripMembersUiState
 
-  data class Loaded(val members: List<TripMemberUiModel>) : TripMembersUiState
+  data class Loaded(
+      val members: List<TripMemberUiModel>,
+      val canInvite: Boolean = false,
+  ) : TripMembersUiState
 }
 
 /**
@@ -70,7 +74,8 @@ class TripMembersViewModel(
             val ids = members.map { it.userId }.distinct()
             val names = userRepository.getUsers(ids.toSet()).associate { it.uid to it.displayName }
             TripMembersUiState.Loaded(
-                ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) }
+                members = ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) },
+                canInvite = trip.isOrganizer(currentUserId),
             )
           } catch (exception: CancellationException) {
             throw exception

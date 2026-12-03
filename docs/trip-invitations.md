@@ -110,9 +110,22 @@ The app talks to the real Firebase project, so the invitation functions must be 
 If an emulator cannot reach Google, restart it with `-dns-server 8.8.8.8,1.1.1.1`. Closing a
 `-read-only` emulator discards everything on it.
 
+## Direct invitation notifications
+
+A new direct invitation creates an unread entry in the recipient's Notifications inbox in the same
+transaction as the invitation. The recipient can open the inbox from Profile. The row shows the
+trip and inviter names captured when the invitation was sent, with localized fallbacks for missing
+names. Resending an active invitation preserves its entry and read state. A replacement invitation
+creates its own unread entry.
+
+The notification contributes to the Profile badge until the recipient marks it read or the
+invitation is accepted, declined, or revoked. Those responses mark the corresponding entry read
+while keeping it in the inbox as history. An expired invitation can stay unread until the
+recipient marks it read. Android controls for sending and responding to direct invitations are
+tracked in [#478](https://github.com/Swent-Roamigo/Roamigo/issues/478).
+
 ## Limits
 
 - `roamigo://` is not a web address, and many chat apps do not make it tappable. The code covers that.
   A web link needs Firebase Hosting and an app-links file.
 - The person needs Roamigo installed. There is no web page to fall back on.
-- Inviting a friend from the Friends list, and notifications about invitations, are not part of this.

@@ -61,7 +61,8 @@ class TripMembersScreenTest {
                 TripMemberUiModel("alex", "Alex", isOrganiser = true),
                 TripMemberUiModel("sam", "Sam", isOrganiser = false),
                 TripMemberUiModel("ghost", "", isOrganiser = false),
-            )
+            ),
+            canInvite = true,
         )
     )
 
@@ -134,8 +135,26 @@ class TripMembersScreenTest {
   }
 
   @Test
+  fun displayedOrganizerRoleDoesNotOverrideInvitationPermission() {
+    show(
+        TripMembersUiState.Loaded(
+            listOf(TripMemberUiModel("alex", "Alex", true)),
+            canInvite = false,
+        )
+    )
+
+    composeRule.onNodeWithText("Organiser").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertDoesNotExist()
+  }
+
+  @Test
   fun ownerCanInvite() {
-    show(TripMembersUiState.Loaded(listOf(TripMemberUiModel("alex", "Alex", true))))
+    show(
+        TripMembersUiState.Loaded(
+            listOf(TripMemberUiModel("alex", "Alex", true)),
+            canInvite = true,
+        )
+    )
 
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertTextEquals("Invite").performClick()
 
@@ -163,7 +182,7 @@ class TripMembersScreenTest {
               isOrganiser = it == 0,
           )
         }
-    show(TripMembersUiState.Loaded(members))
+    show(TripMembersUiState.Loaded(members, canInvite = true))
 
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
     composeRule
