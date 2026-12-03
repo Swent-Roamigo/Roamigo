@@ -53,8 +53,8 @@ import com.swent.roamigo.model.weather.ForecastWindow
 import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
+import com.swent.roamigo.ui.theme.LagoonMist
 import com.swent.roamigo.ui.theme.PaperSubtle
-import com.swent.roamigo.ui.theme.SlateMist
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.TextSecondaryAa
 import com.swent.roamigo.ui.theme.Warning
@@ -222,7 +222,7 @@ private fun DayTile(day: DailyForecast, modifier: Modifier) {
       // One item per day, so a screen reader reads the whole day in one go.
       modifier.testTag(C.Tag.weather_day_prefix + day.date).semantics(mergeDescendants = true) {},
       shape = MaterialTheme.shapes.small,
-      color = if (day.isWet) SlateMist else PaperSubtle,
+      color = if (day.isWet) LagoonMist else PaperSubtle,
   ) {
     Column(
         Modifier.padding(top = 10.dp, bottom = 8.dp),
