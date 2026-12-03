@@ -213,7 +213,8 @@ class MapboxPlaceRepository(
     private const val HTTP_FORBIDDEN = 403
     private const val HTTP_UNPROCESSABLE = 422
     private const val HTTP_TOO_MANY_REQUESTS = 429
-    private const val REQUEST_TIMEOUT_SECONDS = 12L
+    /** How long a request may take; the place picker backs this up with a slightly longer limit. */
+    internal const val REQUEST_TIMEOUT_SECONDS = 12L
     private val defaultClient =
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }

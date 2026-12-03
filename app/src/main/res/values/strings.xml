@@ -407,6 +407,7 @@
     <string name="discard_changes_confirm">Discard</string>
     <string name="discard_changes_keep_editing">Keep editing</string>
     <string name="profile_log_out">Log out</string>
+    <string name="profile_signing_out">Signing out…</string>
     <string name="profile_email">%1$s · Signed in with Google</string>
     <plurals name="profile_friend_count">
         <item quantity="one">%1$d friend · heatmaps visible to friends only</item>
@@ -456,7 +457,7 @@
     <string name="trip_ready_dates">%1$s · %2$s – %3$s</string>
     <string name="trip_ready_summary">%1$s · %2$s</string>
     <string name="trip_ready_invite">Invite your friends</string>
-    <string name="trip_ready_invite_detail">Share a link so they can join this trip</string>
+    <string name="trip_ready_invite_detail">Invite friends directly or share a link so they can join this trip</string>
     <string name="invite_title">Invite friends</string>
     <string name="invite_description">Anyone with this link can join the trip until it expires.</string>
     <string name="invite_description_until">Anyone with this link can join the trip until %1$s.</string>
@@ -476,6 +477,25 @@
     <string name="invite_not_allowed">Only the organiser can invite people to this trip.</string>
     <string name="invite_retry">Retry</string>
     <string name="invite_cancel">Cancel</string>
+
+    <string name="direct_invite_title">Invite people</string>
+    <string name="direct_invite_friends_description">Invite your Roamigo friends to this trip.</string>
+    <string name="direct_invite_no_friends">You have no friends to invite yet.</string>
+    <string name="direct_invite_pending">Invitation pending</string>
+    <string name="direct_invite_member">Already a member</string>
+    <string name="direct_invite_revoke">Revoke</string>
+    <string name="direct_invite_loading">Loading invitations</string>
+    <string name="direct_invite_working">Updating invitation…</string>
+    <string name="direct_invite_refresh">Refresh</string>
+    <string name="direct_invite_load_failed">Unable to refresh invitations. Check your connection and try again.</string>
+    <string name="direct_invite_action_failed">Could not confirm the invitation update. Check your connection and refresh before trying again.</string>
+    <string name="direct_invite_not_allowed">You cannot perform this invitation action with your current account.</string>
+    <string name="direct_invite_invalid">This invitation is no longer available.</string>
+    <string name="direct_invite_conflict">The trip membership has changed.</string>
+    <string name="direct_invite_full">This trip is full. Invitations may be unavailable until a place opens.</string>
+    <string name="direct_invite_send_to">Invite %1$s</string>
+    <string name="direct_invite_revoke_for">Revoke invitation for %1$s</string>
+    <string name="invite_friends_tab">Invite friends</string>
 
     <string name="join_loading">Checking the invitation…</string>
     <string name="join_invited_by">%1$s invited you to join</string>
@@ -713,6 +733,25 @@
     <string name="activity_form_time_dialog_title">Choose a time</string>
     <string name="activity_form_time_use_keyboard">Type the time</string>
     <string name="activity_form_time_use_clock">Use the clock</string>
+    <string name="activity_form_duration">Duration (optional)</string>
+    <string name="activity_form_duration_minutes">%1$d min</string>
+    <string name="activity_form_duration_hours">%1$d h</string>
+    <string name="activity_form_duration_hours_minutes">%1$d h %2$02d</string>
+    <string name="activity_form_duration_long">%1$s %2$s</string>
+    <plurals name="activity_form_duration_hours_long">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="activity_form_duration_minutes_long">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="activity_form_duration_custom">Custom</string>
+    <string name="activity_form_duration_custom_description">Custom duration</string>
+    <string name="activity_form_duration_dialog_title">Choose a duration</string>
+    <string name="activity_form_duration_remove">Remove</string>
+    <string name="activity_form_duration_ends_at">Ends at %1$s</string>
+    <string name="activity_form_duration_ends_on">Ends on %1$s at %2$s</string>
     <string name="activity_form_dialog_confirm">OK</string>
     <string name="activity_form_dialog_cancel">Cancel</string>
     <string name="activity_form_place">Place</string>
@@ -735,7 +774,7 @@
     <string name="activity_form_error_place_missing">Choose a place for the activity.</string>
     <string name="activity_form_error_place_invalid">This place has no usable location. Choose another place.</string>
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
-    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
+    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose another duration.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
     <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>
@@ -789,6 +828,13 @@
         <item quantity="other">%1$s: %2$s, high of %3$d degrees</item>
     </plurals>
 
+    <string name="suggestion_trip_context">For %1$s</string>
+    <string name="suggestion_name">Name (required)</string>
+    <string name="suggestion_name_hint">What place are you suggesting?</string>
+    <string name="suggestion_place">Place (required)</string>
+    <string name="suggestion_date">Proposed date (optional)</string>
+    <string name="suggestion_time">Proposed time (optional)</string>
+    <string name="suggestion_description">Description (optional)</string>
     <string name="suggestion_date_hint">Choose a date</string>
     <string name="suggestion_clear_date">Remove proposed date</string>
     <string name="suggestion_missing_name">Enter a name for the suggestion.</string>
@@ -798,7 +844,12 @@
     <string name="suggestion_sign_in">Sign in again to submit a suggestion.</string>
     <string name="suggestion_permission">You cannot add suggestions to this trip.</string>
     <string name="suggestion_conflict">Could not verify this suggestion and its vote. Close the form to return to the trip.</string>
+    <string name="suggestion_invalid_request">This suggestion request is invalid. Close the form to exit.</string>
     <string name="suggestion_already_saved">Your original suggestion was already saved. Your later changes were not applied.</string>
     <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
     <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
+    <string name="suggestion_added">Suggestion added</string>
+    <string name="suggestion_submit">Submit suggestion</string>
+    <string name="suggestion_saving">Submitting suggestion…</string>
+    <string name="suggestion_retry">Retry submission</string>
 </resources>

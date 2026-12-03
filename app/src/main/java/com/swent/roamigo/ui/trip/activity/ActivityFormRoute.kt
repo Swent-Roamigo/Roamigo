@@ -25,7 +25,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
-import com.swent.roamigo.model.place.PlaceSearchArea
+import com.swent.roamigo.model.place.PlaceSearchAreaState
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
@@ -39,35 +40,32 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * which removes the activity with a short Undo. Without [onDelete], it gives the unfinished-action
  * feedback.
  *
+ * @param tripRepository where the form reads the trip's destinations, which the place search looks
+ *   around. The picker reads its area once, so it is not opened until they are known.
  * @param trip the trip shown in the header, whose dates decide the outside-trip warning.
  * @param onClose called when the user leaves, after confirming if they changed something.
  * @param onActivitySaved called once with the ID of the created or changed activity, when the
  *   screen is resumed.
  * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
  *   form cannot delete.
- * @param placeSearchArea where the place search looks, normally around the trip's destinations.
- *   Null searches everywhere, as when the trip has no destination.
- * @param placeSearchAreaLoading true while [placeSearchArea] is still being looked up. The place
- *   picker reads its area once, so it is not opened until the area is known.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
 fun ActivityFormRoute(
     activityRepository: ActivityRepository,
+    tripRepository: TripRepository,
     placeRepository: PlaceRepository,
     mode: ActivityFormMode,
     trip: ActivityFormTrip,
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeSearchArea: PlaceSearchArea? = null,
-    placeSearchAreaLoading: Boolean = false,
     onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val factory =
-      remember(activityRepository, mode, trip) {
-        ActivityFormViewModel.factory(activityRepository, mode, trip)
+      remember(activityRepository, tripRepository, mode, trip) {
+        ActivityFormViewModel.factory(activityRepository, tripRepository, mode, trip)
       }
   val form: ActivityFormViewModel = viewModel(factory = viewModelFactory ?: factory)
   val state by form.uiState.collectAsStateWithLifecycle()
@@ -96,7 +94,8 @@ fun ActivityFormRoute(
     }
   }
 
-  if (pickingPlace && placeSearchAreaLoading) {
+  val searchArea = state.placeSearchArea
+  if (pickingPlace && searchArea is PlaceSearchAreaState.Loading) {
     val description = stringResource(R.string.place_picker_area_loading)
     Box(modifier.fillMaxSize().semantics { contentDescription = description }, Alignment.Center) {
       CircularProgressIndicator()
@@ -105,6 +104,7 @@ fun ActivityFormRoute(
     return
   }
   if (pickingPlace) {
+    val area = (searchArea as? PlaceSearchAreaState.Ready)?.area
     PlacePickerRoute(
         placeRepository = placeRepository,
         onPlacePicked = {
@@ -114,8 +114,8 @@ fun ActivityFormRoute(
         onCancel = { pickingPlace = false },
         modifier = modifier,
         initialLocation = state.fields.place,
-        proximity = placeSearchArea?.proximity,
-        countryCodes = placeSearchArea?.countryCodes.orEmpty(),
+        proximity = area?.proximity,
+        countryCodes = area?.countryCodes.orEmpty(),
         // What the user typed as the activity's name is the best guess for the place.
         initialQuery = state.fields.name,
     )
@@ -127,6 +127,7 @@ fun ActivityFormRoute(
       onNameChange = form::updateName,
       onDateChange = form::updateDate,
       onTimeChange = form::updateTime,
+      onDurationChange = form::updateDuration,
       onPlaceClick = { pickingPlace = true },
       onDescriptionChange = form::updateDescription,
       onSave = form::save,

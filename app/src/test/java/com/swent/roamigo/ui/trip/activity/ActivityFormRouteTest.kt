@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -30,15 +31,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.place.PlaceProximity
-import com.swent.roamigo.model.place.PlaceSearchArea
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.ui.components.NotImplemented
+import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.placepicker.PlacePickerTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
@@ -68,6 +72,7 @@ class ActivityFormRouteTest {
   private val candidate = PlaceCandidate("market", "Time Out Market", "Lisbon", "Provider")
   private val places = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
   private val activities = FakeActivityRepository()
+  private var tripRepository: TripRepository = FakeTripRepository()
   private var closed = 0
   private val saved = mutableListOf<String>()
 
@@ -78,7 +83,6 @@ class ActivityFormRouteTest {
       repository: ActivityRepository = activities,
       lifecycleOwner: LifecycleOwner? = null,
       onDelete: (() -> Unit)? = null,
-      placeSearchArea: PlaceSearchArea? = null,
   ) {
     compose.setContent {
       CompositionLocalProvider(
@@ -93,7 +97,7 @@ class ActivityFormRouteTest {
               onClose = { closed++ },
               onActivitySaved = { saved += it },
               modifier = modifier,
-              placeSearchArea = placeSearchArea,
+              tripRepository = tripRepository,
               viewModelFactory = viewModelFactory,
               onDelete = onDelete,
           )
@@ -106,6 +110,7 @@ class ActivityFormRouteTest {
   private fun filledCreateForm(repository: ActivityRepository): ActivityFormViewModel =
       ActivityFormViewModel(
               repository,
+              tripRepository,
               ActivityFormMode.Create(TRIP_ID, day),
               trip,
               SavedStateHandle(),
@@ -158,13 +163,21 @@ class ActivityFormRouteTest {
 
   @Test
   fun thePlaceSearchIsLimitedToTheAreaOfTheTrip() {
-    val london = PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB"))
-    show(placeSearchArea = london)
+    val london = PlaceProximity(51.5, -0.12)
+    tripRepository =
+        FakeTripRepository(
+            trips =
+                listOf(
+                    navigationTestTrip(TRIP_ID, "London")
+                        .copy(destinations = listOf(TripLocation(51.5, -0.12, "London", "GB")))
+                )
+        )
+    show()
 
     compose.pickPlace(candidate)
 
     compose.runOnIdle {
-      assertEquals(london.proximity, places.searchRequests.last().second)
+      assertEquals(london, places.searchRequests.last().second)
       assertEquals(setOf("GB"), places.searchCountries.last())
     }
   }
@@ -256,6 +269,7 @@ class ActivityFormRouteTest {
     compose
         .onNodeWithTag(ActivityFormTestTags.DELETE)
         .assert(SemanticsMatcher.expectValue(NotImplemented, true))
+        .performScrollTo()
         .performClick()
     compose.runOnIdle { assertEquals("Not implemented yet", ShadowToast.getTextOfLatestToast()) }
     ShadowToast.reset()
@@ -278,12 +292,12 @@ class ActivityFormRouteTest {
     var deletions = 0
     show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletions++ })
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithText("Delete this activity?").assertIsDisplayed()
     compose.onNodeWithText("Keep").performClick()
     compose.runOnIdle { assertEquals(0, deletions) }
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
     compose.runOnIdle {
       assertEquals(1, deletions)
@@ -386,6 +400,7 @@ class ActivityFormRouteTest {
         Text("tick $parentTick")
         ActivityFormRoute(
             activityRepository = activities,
+            tripRepository = tripRepository,
             placeRepository = places,
             // New but equal objects, as a parent rebuilding its arguments would pass.
             mode = ActivityFormMode.Create(TRIP_ID, day),

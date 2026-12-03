@@ -34,12 +34,15 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.isNotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,6 +61,8 @@ class ProfileRouteTest {
 
   private val emptyInbox = FakeNotificationRepository()
 
+  private val locations = FakeLocationRepository()
+
   private val auth =
       FakeAuthRepository(
           AuthenticatedUser("sam", "Sam", "sam@epfl.ch", null),
@@ -72,6 +77,7 @@ class ProfileRouteTest {
       CompositionLocalProvider(LocalLayoutDirection provides direction) {
         RoamigoTheme {
           ProfileRoute(
+              locationRepository = locations,
               authRepository = auth,
               notificationRepository = emptyInbox,
               onSignedOut = {},
@@ -111,6 +117,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = signedOutAuth,
             onSignedOut = {},
             notificationRepository = notifications,
@@ -128,6 +135,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = auth,
             notificationRepository = emptyInbox,
             onSignedOut = { signOutEvents++ },
@@ -157,6 +165,7 @@ class ProfileRouteTest {
     composeRule.setContent {
       RoamigoTheme {
         ProfileRoute(
+            locationRepository = locations,
             authRepository = auth,
             notificationRepository = emptyInbox,
             onSignedOut = {},
@@ -202,6 +211,7 @@ class ProfileRouteTest {
           val accountId = if (showOther) "taylor" else "sam"
           RoamigoTheme {
             ProfileRoute(
+                locationRepository = locations,
                 authRepository = if (showOther) otherAuth else auth,
                 notificationRepository = emptyInbox,
                 onSignedOut = { signedOutAccounts.add(accountId) },
@@ -262,6 +272,7 @@ class ProfileRouteTest {
         Column {
           Text("Parent updates: $parentUpdates")
           ProfileRoute(
+              locationRepository = locations,
               authRepository = repository,
               notificationRepository = emptyInbox,
               onSignedOut = onSignedOut,
@@ -294,6 +305,83 @@ class ProfileRouteTest {
       assertEquals(initialAccountReads, accountReads)
       assertEquals(1, signOutRequests)
       assertEquals(1, signOutEvents)
+    }
+  }
+
+  @Test
+  fun logOutStaysDisabledUntilSharingIsStoppedAndTheUserSignedOut() {
+    val removal = CompletableDeferred<Unit>()
+    locations.hasPermission = true
+    runBlocking { locations.startSharing("lisbon") }
+    locations.stopAllSharingGate = removal
+    var signOutEvents = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            locationRepository = locations,
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsNotEnabled()
+    composeRule.runOnIdle {
+      assertEquals("sam", auth.getCurrentUser()?.uid)
+      assertEquals(0, signOutEvents)
+    }
+
+    composeRule.runOnIdle { removal.complete(Unit) }
+    composeRule.waitUntil { signOutEvents == 1 }
+    composeRule.runOnIdle {
+      assertNull(auth.getCurrentUser())
+      assertTrue(locations.sharedTripIds.isEmpty())
+      assertEquals(1, locations.stopAllSharingCalls)
+      assertEquals(1, auth.signOutCalls)
+    }
+  }
+
+  @Test
+  fun bottomBarCannotLeaveProfileWhileSharingIsBeingStopped() {
+    val removal = CompletableDeferred<Unit>()
+    locations.stopAllSharingGate = removal
+    var navigations = 0
+    var signOutEvents = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            locationRepository = locations,
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+            onTripsClick = { navigations++ },
+            onFriendsClick = { navigations++ },
+            onMapClick = { navigations++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(0, navigations)
+      assertEquals("sam", auth.getCurrentUser()?.uid)
+    }
+
+    composeRule.runOnIdle { removal.complete(Unit) }
+    composeRule.waitUntil { signOutEvents == 1 }
+    composeRule.runOnIdle {
+      assertNull(auth.getCurrentUser())
+      assertEquals(0, navigations)
     }
   }
 }

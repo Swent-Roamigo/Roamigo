@@ -179,39 +179,41 @@ internal fun MainTripCard(
           Row(verticalAlignment = Alignment.CenterVertically) {
             MemberAvatars(trip.memberInitials)
 
-            Spacer(modifier = Modifier.width(14.dp))
+            if (trip.canInvite) {
+              Spacer(modifier = Modifier.width(14.dp))
 
-            Surface(
-                onClick = onInviteClick,
-                modifier =
-                    Modifier.markNotImplemented(onInviteClick).semantics {
-                      testTag = C.Tag.trips_invite_button
-                    },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-              Row(
+              Surface(
+                  onClick = onInviteClick,
                   modifier =
-                      Modifier.padding(
-                          horizontal = 14.dp,
-                          vertical = 8.dp,
-                      ),
-                  verticalAlignment = Alignment.CenterVertically,
+                      Modifier.markNotImplemented(onInviteClick).semantics {
+                        testTag = C.Tag.trips_invite_button
+                      },
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.surface,
               ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                Row(
+                    modifier =
+                        Modifier.padding(
+                            horizontal = 14.dp,
+                            vertical = 8.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                      imageVector = Icons.Default.Add,
+                      contentDescription = null,
+                      modifier = Modifier.size(20.dp),
+                      tint = MaterialTheme.colorScheme.primary,
+                  )
 
-                Spacer(modifier = Modifier.width(4.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
 
-                Text(
-                    text = stringResource(R.string.trips_invite),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                  Text(
+                      text = stringResource(R.string.trips_invite),
+                      style = MaterialTheme.typography.bodyLarge,
+                      color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
               }
             }
           }

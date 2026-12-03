@@ -3,6 +3,8 @@ package com.swent.roamigo.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +25,7 @@ import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripMember
 import com.swent.roamigo.model.trip.TripMemberRole
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
@@ -31,6 +34,7 @@ import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.TripReadyTestTags
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +48,15 @@ class RoamigoAppInvitationTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
   private val service = FakeTripInvitationService()
+
+  private val friendStore = FakeFriendRepository.Store()
+  private val friends = FakeFriendRepository("alex", friendStore)
+
+  private val auth =
+      FakeAuthRepository(
+          AuthenticatedUser("alex", "Alex", null, null),
+          initiallySignedIn = true,
+      )
   // The app reads the real clock, so the trip must be running now.
   private val now = Instant.now()
   private lateinit var navController: NavHostController
@@ -67,28 +80,33 @@ class RoamigoAppInvitationTest {
           createdAt = timestamp(now),
       )
 
-  private fun start() {
+  private fun start(
+      repository: TripRepository =
+          FakeTripRepository(
+              trips = listOf(trip),
+              membersByTripId =
+                  mapOf(
+                      trip.uid to
+                          listOf(
+                              TripMember(
+                                  "alex",
+                                  TripMemberRole.OWNER,
+                                  timestamp(now),
+                              )
+                          )
+                  ),
+          ),
+  ) {
     composeRule.setContent {
       navController = rememberNavController()
+
       RoamigoTheme {
         TestRoamigoApp(
             voteRepository = InMemoryVoteRepository(),
-            tripRepository =
-                FakeTripRepository(
-                    trips = listOf(trip),
-                    membersByTripId =
-                        mapOf(
-                            trip.uid to
-                                listOf(TripMember("alex", TripMemberRole.OWNER, timestamp(now)))
-                        ),
-                ),
+            tripRepository = repository,
             destinationRepository = sampleDestinationRepository(),
-            authRepository =
-                FakeAuthRepository(
-                    AuthenticatedUser("alex", "Alex", null, null),
-                    initiallySignedIn = true,
-                ),
-            friendRepository = FakeFriendRepository("alex"),
+            authRepository = auth,
+            friendRepository = friends,
             navController = navController,
             locationRepository = FakeLocationRepository(),
             invitationService = service,
@@ -106,6 +124,119 @@ class RoamigoAppInvitationTest {
     composeRule.waitUntil(5_000) { service.createdFor.isNotEmpty() }
     assertEquals(listOf(trip.uid), service.createdFor)
     composeRule.onNodeWithTag(C.Tag.invite_sheet).assertIsDisplayed()
+  }
+
+  private fun waitForEnabled(tag: String) =
+      composeRule.waitUntil(5_000) {
+        composeRule.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+      }
+
+  @Test
+  fun sendingAndRevokingThroughTheSheetKeepsPublicLinkState() {
+    runBlocking {
+      val request = friends.sendFriendRequest("bob")
+
+      FakeFriendRepository("bob", friendStore).acceptFriendRequest("alex", request.uid)
+    }
+
+    start()
+
+    waitForTag(C.Tag.trips_invite_button)
+
+    composeRule.onNodeWithTag(C.Tag.trips_invite_button).performClick()
+
+    assertSheetOpenedForTheTrip()
+
+    assertEquals(emptyList<String>(), service.sentInvitationsRequestedFor)
+
+    composeRule.onNodeWithTag(C.Tag.invite_friends_tab).performClick()
+
+    val send = C.Tag.invite_friend_send_prefix + "bob"
+    val revoke = C.Tag.invite_friend_revoke_prefix + "bob"
+
+    waitForEnabled(send)
+    composeRule.onNodeWithTag(send).performClick()
+
+    waitForEnabled(revoke)
+
+    composeRule.onNodeWithTag(C.Tag.invite_link_tab).performClick()
+
+    waitForTag(C.Tag.invite_code)
+
+    assertEquals(listOf(trip.uid), service.createdFor)
+
+    composeRule.onNodeWithTag(C.Tag.invite_friends_tab).performClick()
+
+    waitForEnabled(revoke)
+    composeRule.onNodeWithTag(revoke).performClick()
+
+    waitForEnabled(send)
+
+    assertEquals(listOf(trip.uid to "bob"), service.directSentFor)
+    assertEquals(1, service.directRevoked.size)
+  }
+
+  @Test
+  fun nonOrganizerCannotInviteFromTripsOrTripReady() {
+    val memberTrip =
+        trip.copy(
+            ownerId = "bob",
+            memberIds = listOf("alex", "bob"),
+        )
+
+    start(
+        repository =
+            FakeTripRepository(
+                trips = listOf(memberTrip),
+                membersByTripId =
+                    mapOf(
+                        memberTrip.uid to
+                            listOf(
+                                TripMember(
+                                    "bob",
+                                    TripMemberRole.OWNER,
+                                    timestamp(now),
+                                ),
+                                TripMember(
+                                    "alex",
+                                    TripMemberRole.EDITOR,
+                                    timestamp(now),
+                                ),
+                            )
+                    ),
+            )
+    )
+
+    waitForTag(C.Tag.trips_main_trip_card)
+
+    composeRule.onNodeWithTag(C.Tag.trips_invite_button).assertDoesNotExist()
+
+    composeRule.runOnUiThread { navController.navigate(Route.tripReady(memberTrip.uid)) }
+
+    waitForTag(TripReadyTestTags.ITINERARY)
+
+    composeRule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+  }
+
+  @Test
+  fun accountChangeClosesTheInvitationSheet() {
+    start()
+
+    waitForTag(C.Tag.trips_invite_button)
+
+    composeRule.onNodeWithTag(C.Tag.trips_invite_button).performClick()
+
+    waitForTag(C.Tag.invite_friends_tab)
+
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithTag(C.Tag.invite_friends_tab).fetchSemanticsNodes().isEmpty()
+    }
+
+    composeRule.onNodeWithTag(C.Tag.invite_code).assertDoesNotExist()
   }
 
   @Test

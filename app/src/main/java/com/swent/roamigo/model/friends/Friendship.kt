@@ -23,3 +23,11 @@ data class Friendship(
     require(firstUserId != secondUserId) { "A friendship requires two distinct users" }
   }
 }
+
+/** Returns the other participant, or null if the user is not part of this friendship. */
+fun Friendship.otherUserId(userId: String): String? =
+    when (userId) {
+      firstUserId -> secondUserId
+      secondUserId -> firstUserId
+      else -> null
+    }
