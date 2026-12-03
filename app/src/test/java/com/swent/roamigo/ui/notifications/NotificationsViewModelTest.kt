@@ -74,6 +74,38 @@ class NotificationsViewModelTest {
       }
 
   @Test
+  fun viewedVoteWaitsForTheInboxSnapshotBeforeMarkingItsNotificationRead() =
+      runTest(dispatcher) {
+        val entry = notification("opened-vote")
+        val model = viewModel()
+        model.markAsReadAfterViewing(entry.uid)
+        runCurrent()
+        assertTrue(repository.writes.isEmpty())
+
+        inbox.emit(entry)
+        runCurrent()
+
+        assertEquals(listOf(entry.uid), repository.writes)
+        assertEquals(listOf(entry), model.uiState.value.notifications)
+      }
+
+  @Test
+  fun viewedVoteFromAnOldAccountDoesNotWriteToTheInbox() =
+      runTest(dispatcher) {
+        val entry = notification("opened-vote")
+        val model = viewModel()
+        inbox.emit(entry)
+        runCurrent()
+
+        auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+        model.markAsReadAfterViewing(entry.uid)
+        runCurrent()
+
+        assertTrue(repository.writes.isEmpty())
+        assertEquals(NotificationsLoadState.SESSION_ENDED, model.uiState.value.loadState)
+      }
+
+  @Test
   fun retryRestartsFailedObservationOnceAndRetainsTheLastInbox() =
       runTest(dispatcher) {
         val previous = notification("previous")

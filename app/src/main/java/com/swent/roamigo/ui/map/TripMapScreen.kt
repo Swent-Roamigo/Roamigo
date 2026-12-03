@@ -1,9 +1,12 @@
 // Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.map
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -41,6 +44,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -50,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,7 +120,8 @@ import com.swent.roamigo.ui.theme.WarningSurface
  * @param modifier modifier applied to the screen.
  * @param permissionChecker tells whether the location permission is granted, and whether the system
  *   would ask for it again after a refusal.
- * @param startActivity starts the activity of an intent, such as the app's settings.
+ * @param startActivity starts the activity of an intent, such as the app's settings. A toast tells
+ *   the user when the device has no screen for it.
  * @param readOnly whether location sharing controls and permission requests are disabled.
  * @param currentUserId the signed-in user, for the photo viewer's fallback photographer name.
  * @param uriNavigator opens directions to an activity in another app. A toast tells the user when
@@ -165,11 +171,21 @@ fun TripMapRoute(
       when (effect) {
         LocationEffect.RequestPermission -> permissionLauncher.launch(LOCATION_PERMISSIONS)
         LocationEffect.OpenSettings ->
-            startActivity(
+            startSettingsOrTellUser(
+                context,
+                startActivity,
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", context.packageName, null),
-                )
+                ),
+                R.string.trip_map_app_settings_unavailable,
+            )
+        LocationEffect.OpenLocationSettings ->
+            startSettingsOrTellUser(
+                context,
+                startActivity,
+                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+                R.string.trip_map_location_settings_unavailable,
             )
       }
     }
@@ -187,6 +203,8 @@ fun TripMapRoute(
       staleMemberIds = locationUiState.staleMemberIds,
       myLocation = locationUiState.shownMyLocation,
       locationErrorMessage = locationUiState.errorMessageRes,
+      locationErrorActionLabel = locationUiState.errorActionLabelRes,
+      onLocationErrorAction = { locationViewModel?.onLocationErrorAction() },
       isOffline = locationUiState.isOffline,
       onRetry = tripMapViewModel::retryTrip,
       onRetryActivities = tripMapViewModel::retryActivities,
@@ -209,6 +227,24 @@ fun TripMapRoute(
         onOpenSettings = { locationViewModel?.onOpenSettings() },
         onDismiss = { locationViewModel?.onPermissionSheetDismissed() },
     )
+  }
+}
+
+/**
+ * Opens a settings screen through [startActivity], or shows [unavailableMessage] in a toast when
+ * the device has no screen for [intent], e.g. on a restricted profile or a device without the
+ * standard settings app. Without this, the failure would crash the map from its effect collector.
+ */
+private fun startSettingsOrTellUser(
+    context: Context,
+    startActivity: (Intent) -> Unit,
+    intent: Intent,
+    @StringRes unavailableMessage: Int,
+) {
+  try {
+    startActivity(intent)
+  } catch (_: ActivityNotFoundException) {
+    Toast.makeText(context, unavailableMessage, Toast.LENGTH_LONG).show()
   }
 }
 
@@ -254,6 +290,9 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  *   passes it only while the user shares their location.
  * @param locationErrorMessage message telling why the last location request failed, shown once in a
  *   snackbar, or null if none. The snackbar is dismissed when it becomes null.
+ * @param locationErrorActionLabel label of the snackbar action fixing [locationErrorMessage], or
+ *   null if it has none.
+ * @param onLocationErrorAction called when the user taps the snackbar action.
  * @param isOffline whether member locations cannot be refreshed because the device is offline.
  * @param nowMillis current time, in milliseconds since the epoch, used to tell how old each member
  *   location is. Refreshed every second by default while member locations are shown.
@@ -297,6 +336,8 @@ fun TripMapScreen(
     staleMemberIds: Set<String> = emptySet(),
     myLocation: MemberLocation? = null,
     @StringRes locationErrorMessage: Int? = null,
+    @StringRes locationErrorActionLabel: Int? = null,
+    onLocationErrorAction: () -> Unit = {},
     isOffline: Boolean = false,
     nowMillis: Long = rememberCurrentTimeMillis(isTicking = memberLocations.isNotEmpty()),
     isStartingSharing: Boolean = false,
@@ -313,16 +354,22 @@ fun TripMapScreen(
   val resources = LocalResources.current
   // Saved so that an error already shown is not shown again after a configuration change.
   var shownErrorMessage by rememberSaveable { mutableStateOf<Int?>(null) }
+  // The snackbar may outlive the recomposition that showed it.
+  val currentOnLocationErrorAction by rememberUpdatedState(onLocationErrorAction)
   LaunchedEffect(locationErrorMessage) {
     if (locationErrorMessage == null) {
       shownErrorMessage = null
       snackbarHostState.currentSnackbarData?.dismiss()
     } else if (locationErrorMessage != shownErrorMessage) {
       shownErrorMessage = locationErrorMessage
-      snackbarHostState.showSnackbar(
-          message = resources.getString(locationErrorMessage),
-          withDismissAction = true,
-      )
+      // With an action, the snackbar stays until the user answers it.
+      val result =
+          snackbarHostState.showSnackbar(
+              message = resources.getString(locationErrorMessage),
+              actionLabel = locationErrorActionLabel?.let(resources::getString),
+              withDismissAction = true,
+          )
+      if (result == SnackbarResult.ActionPerformed) currentOnLocationErrorAction()
     }
   }
 
