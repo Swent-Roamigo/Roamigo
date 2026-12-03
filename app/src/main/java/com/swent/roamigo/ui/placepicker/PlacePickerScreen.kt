@@ -91,39 +91,12 @@ fun PlacePickerScreen(
               style = MaterialTheme.typography.headlineMedium,
           )
         }
-        // The text that came with the picker (the activity's name) is selected the first time the
-        // user touches the field, so typing replaces it instead of having to delete it first.
-        // The query only changes through this field, so the text is kept here: syncing it back from
-        // the view model would reset it to an older value while the user is still typing.
-        var field by remember { mutableStateOf(TextFieldValue(state.query)) }
-        var selectAllPending by rememberSaveable { mutableStateOf(state.queryIsPrefilled) }
-        OutlinedTextField(
-            value = field,
-            onValueChange = { new ->
-              if (new.text != field.text) {
-                selectAllPending = false
-                field = new.limitedTo(MAX_PLACE_QUERY_LENGTH)
-                onQueryChange(field.text)
-              } else if (selectAllPending) {
-                // A tap on the field only moves the cursor, after focus was gained. The first one
-                // selects the whole text instead of placing the cursor.
-                selectAllPending = false
-                field = new.copy(selection = TextRange(0, new.text.length))
-              } else {
-                field = new
-              }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onRetry() }),
-            label = { Text(stringResource(R.string.place_picker_search)) },
+        PlaceQueryField(
+            initialQuery = state.query,
+            prefilled = state.queryIsPrefilled,
             enabled = !state.finished,
-            modifier =
-                Modifier.fillMaxWidth().testTag(PlacePickerTestTags.QUERY).onFocusChanged {
-                  if (it.isFocused && selectAllPending) {
-                    field = field.copy(selection = TextRange(0, field.text.length))
-                  }
-                },
+            onQueryChange = onQueryChange,
+            onSearch = onRetry,
         )
         state.selectedLocation?.let {
           Text(
@@ -278,6 +251,53 @@ private fun PlacePickerError.messageResource(): Int =
       PlacePickerError.INVALID_PLACE -> R.string.place_picker_invalid_place
       PlacePickerError.UNAVAILABLE -> R.string.place_picker_unavailable
     }
+
+/**
+ * The search field. The text that came with the picker (the activity's name) is selected the first
+ * time the user touches the field, so typing replaces it instead of having to delete it first.
+ *
+ * The query only changes through this field, so the text is kept here: syncing it back from the
+ * view model would reset it to an older value while the user is still typing.
+ */
+@Composable
+private fun PlaceQueryField(
+    initialQuery: String,
+    prefilled: Boolean,
+    enabled: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+) {
+  var field by remember { mutableStateOf(TextFieldValue(initialQuery)) }
+  var selectAllPending by rememberSaveable { mutableStateOf(prefilled) }
+  OutlinedTextField(
+      value = field,
+      onValueChange = { new ->
+        if (new.text != field.text) {
+          selectAllPending = false
+          field = new.limitedTo(MAX_PLACE_QUERY_LENGTH)
+          onQueryChange(field.text)
+        } else if (selectAllPending) {
+          // A tap on the field only moves the cursor, after focus was gained. The first one selects
+          // the whole text instead of placing the cursor.
+          selectAllPending = false
+          field = new.copy(selection = TextRange(0, new.text.length))
+        } else {
+          field = new
+        }
+      },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+      label = { Text(stringResource(R.string.place_picker_search)) },
+      enabled = enabled,
+      modifier =
+          Modifier.fillMaxWidth().testTag(PlacePickerTestTags.QUERY).onFocusChanged {
+            if (it.isFocused && selectAllPending) {
+              field = field.copy(selection = TextRange(0, field.text.length))
+            }
+          },
+  )
+}
 
 /** "350 m" below a kilometre, otherwise kilometres with one decimal in the user's number format. */
 @Composable
