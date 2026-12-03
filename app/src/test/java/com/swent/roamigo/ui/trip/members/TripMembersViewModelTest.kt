@@ -54,11 +54,23 @@ class TripMembersViewModelTest {
 
   @After fun tearDown() = Dispatchers.resetMain()
 
-  private fun viewModel(failure: Exception? = null) =
+  private fun viewModel(
+      failure: Exception? = null,
+      currentUserId: String? = null,
+      loadedTrip: Trip = trip,
+  ) =
       TripMembersViewModel(
           "trip",
-          FakeTripRepository(trips = listOf(trip), membersByTripId = mapOf("trip" to members)),
-          FakeUserRepository(User("alex", "Alex", null), listOf(User("sam", "Sam", null)), failure),
+          FakeTripRepository(
+              trips = listOf(loadedTrip),
+              membersByTripId = mapOf("trip" to members),
+          ),
+          FakeUserRepository(
+              User("alex", "Alex", null),
+              listOf(User("sam", "Sam", null)),
+              failure,
+          ),
+          currentUserId = currentUserId,
       )
 
   @Test
@@ -126,7 +138,8 @@ class TripMembersViewModelTest {
                 listOf(
                     TripMemberUiModel("alex", "Alex Account", isOrganiser = true),
                     TripMemberUiModel("sam", "Sam", isOrganiser = false),
-                )
+                ),
+                canInvite = true,
             ),
             model.uiState.value,
         )
@@ -150,5 +163,27 @@ class TripMembersViewModelTest {
 
         val loaded = model.uiState.value as TripMembersUiState.Loaded
         assertEquals("Alex", loaded.members.first().name)
+      }
+
+  @Test
+  fun invitationPermissionUsesAuthoritativeTripMembership() =
+      runTest(dispatcher) {
+        val cases =
+            listOf(
+                Triple(trip, "alex", true),
+                Triple(trip, "sam", false),
+                Triple(trip.copy(memberIds = listOf("sam")), "alex", false),
+                Triple(trip.copy(ownerId = "sam"), "alex", false),
+                Triple(trip, null, false),
+                Triple(trip, "", false),
+            )
+
+        for ((candidate, userId, expected) in cases) {
+          val model = viewModel(currentUserId = userId, loadedTrip = candidate)
+          advanceUntilIdle()
+
+          val loaded = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals(expected, loaded.canInvite)
+        }
       }
 }

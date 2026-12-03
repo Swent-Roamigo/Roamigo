@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.creation
 
 import android.os.Bundle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,7 +51,10 @@ class TripReadyScreenTest {
     )
   }
 
-  private fun ready(trip: Trip): TripReadyState.Ready {
+  private fun ready(
+      trip: Trip,
+      canInvite: Boolean = true,
+  ): TripReadyState.Ready {
     val start = trip.startDate.toLocalDate(ZoneId.systemDefault())
     val end = trip.endDate.toLocalDate(ZoneId.systemDefault())
     return TripReadyState.Ready(
@@ -58,6 +62,7 @@ class TripReadyScreenTest {
         start,
         end,
         java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1,
+        canInvite = canInvite,
     )
   }
 
@@ -143,6 +148,40 @@ class TripReadyScreenTest {
     rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).performScrollTo().assertIsDisplayed()
     rule.onNodeWithTag(TripReadyTestTags.SUGGEST_CARD).assertDoesNotExist()
     rule.onNodeWithTag(TripReadyTestTags.SHARE).assertDoesNotExist()
+  }
+
+  @Test
+  fun inviteIsHiddenWithoutPermissionOrCallback() {
+    val state = mutableStateOf(ready(trip(), canInvite = false))
+    val invite = mutableStateOf<(() -> Unit)?>({})
+
+    rule.setContent {
+      RoamigoTheme {
+        TripReadyScreen(
+            state = state.value,
+            photo = null,
+            onRetry = {},
+            onInviteClick = invite.value,
+            onShareLocationClick = {},
+            onOpenItineraryClick = {},
+            onShareTripClick = {},
+        )
+      }
+    }
+
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+    rule.onNodeWithTag(TripReadyTestTags.SHARE).performScrollTo().assertIsDisplayed()
+
+    rule.runOnIdle {
+      state.value = state.value.copy(canInvite = true)
+      invite.value = null
+    }
+
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+
+    rule.runOnIdle { invite.value = {} }
+
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -241,6 +280,40 @@ class TripReadyScreenTest {
     rule.onNodeWithTag(TripReadyTestTags.PHOTO_CREDITS).assertDoesNotExist()
   }
 
+  @Test
+  fun changingRouteAccountDoesNotReusePreviousInvitationPermission() {
+    val userId = mutableStateOf("owner")
+    val gate = CompletableDeferred<Unit>()
+    val delegate = FakeTripRepository(trips = listOf(trip()))
+    var calls = 0
+
+    val repository =
+        object : TripRepository by delegate {
+          override suspend fun getTrip(tripId: String): Trip? {
+            calls++
+            if (calls > 1) gate.await()
+            return delegate.getTrip(tripId)
+          }
+        }
+
+    rule.setContent { RoamigoTheme { TestTripReadyRoute(repository, null, userId.value) } }
+
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).performScrollTo().assertIsDisplayed()
+
+    rule.runOnIdle { userId.value = "another-user" }
+
+    rule.onNodeWithTag(TripReadyTestTags.LOADING).assertExists()
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+
+    gate.complete(Unit)
+
+    rule.waitUntil(5_000) {
+      rule.onAllNodesWithTag(TripReadyTestTags.ITINERARY).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+  }
+
   @Composable
   private fun TestTripReadyScreen(
       state: TripReadyState,
@@ -261,7 +334,11 @@ class TripReadyScreenTest {
   }
 
   @Composable
-  private fun TestTripReadyRoute(tripRepository: TripRepository, photo: Bundle?) {
+  private fun TestTripReadyRoute(
+      tripRepository: TripRepository,
+      photo: Bundle?,
+      currentUserId: String = "owner",
+  ) {
     val actions = rememberTripReadyTestActions()
     TripReadyRoute(
         tripRepository = tripRepository,
@@ -272,7 +349,7 @@ class TripReadyScreenTest {
         onShareLocationClick = actions.onShareLocationClick,
         onOpenItineraryClick = actions.onOpenItineraryClick,
         onShareTripClick = actions.onShareTripClick,
-        currentUserId = "owner",
+        currentUserId = currentUserId,
     )
   }
 

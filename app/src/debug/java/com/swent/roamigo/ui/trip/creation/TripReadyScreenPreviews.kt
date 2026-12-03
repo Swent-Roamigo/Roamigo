@@ -41,6 +41,7 @@ private fun TripReadyPreview() {
                 Instant.ofEpochSecond(1791763200).atZone(ZoneId.systemDefault()).toLocalDate(),
                 Instant.ofEpochSecond(1791763200).atZone(ZoneId.systemDefault()).toLocalDate(),
                 1,
+                canInvite = true,
             ),
         photo = null,
         onRetry = {},
