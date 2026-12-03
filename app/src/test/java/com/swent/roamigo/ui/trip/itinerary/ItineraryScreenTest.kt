@@ -3,9 +3,13 @@ package com.swent.roamigo.ui.trip.itinerary
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,6 +24,8 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +35,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
@@ -47,8 +55,8 @@ class ItineraryScreenTest {
 
   private val sat = LocalDate.of(2026, 10, 10)
   private val sun = sat.plusDays(1)
-  private val belem = ItineraryActivity("belem", "Belém Tower", "Belém", LocalTime.of(9, 30))
-  private val lx = ItineraryActivity("lx", "LX Factory", "Alcântara", LocalTime.of(14, 0))
+  private val belem = ItineraryActivity("belem", "Belém Tower", place("Belém"), LocalTime.of(9, 30))
+  private val lx = ItineraryActivity("lx", "LX Factory", place("Alcântara"), LocalTime.of(14, 0))
 
   private fun ready(
       activities: List<ItineraryActivity> = listOf(belem, lx),
@@ -91,6 +99,83 @@ class ItineraryScreenTest {
         )
       }
     }
+  }
+
+  private fun place(name: String) = TripLocation(38.7, -9.1, name)
+
+  private fun showWithPhotos(
+      activities: List<ItineraryActivity>,
+      opened: MutableList<String> = mutableListOf(),
+  ) {
+    val uriHandler =
+        object : UriHandler {
+          override fun openUri(uri: String) {
+            opened += uri
+          }
+        }
+    composeRule.setContent {
+      CompositionLocalProvider(
+          LocalInspectionMode provides true,
+          LocalUriHandler provides uriHandler,
+      ) {
+        RoamigoTheme { ItineraryScreen(ready(activities), {}, {}, {}, {}) }
+      }
+    }
+  }
+
+  private val creditLabel = "Photo of Belém. Open its source and license"
+  private val photo =
+      PlacePhoto(
+          "https://upload.wikimedia.org/belem.jpg",
+          "https://en.wikipedia.org/wiki/File:Belem.jpg",
+      )
+
+  @Test
+  fun aRowWithAPhotoOffersItsSourceAndLicense() {
+    val opened = mutableListOf<String>()
+    showWithPhotos(listOf(belem.copy(photo = photo), lx), opened)
+
+    composeRule.onNodeWithContentDescription(creditLabel).performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf(photo.sourceUrl), opened) }
+  }
+
+  @Test
+  fun aFoundPhotoSitsOnTheSamePlaceIconThatShowsWhileItLoadsOrFailsToLoad() {
+    showWithPhotos(listOf(belem.copy(photo = photo), lx))
+
+    // One icon under Belém's photo and one for LX Factory, which has none: no blank box.
+    composeRule
+        .onAllNodesWithTag(C.Tag.itinerary_place_icon, useUnmergedTree = true)
+        .assertCountEquals(2)
+  }
+
+  @Test
+  fun aRowWithoutAPhotoStaysCompleteAndOffersNoCredit() {
+    showWithPhotos(listOf(belem, lx))
+
+    composeRule.onNodeWithText("Belém Tower").assertIsDisplayed()
+    composeRule.onNodeWithText("Belém").assertIsDisplayed()
+    composeRule.onAllNodesWithContentDescription("Photo of", substring = true).assertCountEquals(0)
+  }
+
+  @Test
+  fun theCreditFollowsTheRowWhenItsPlaceChanges() {
+    var rows by mutableStateOf(listOf(belem.copy(photo = photo)))
+    composeRule.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { ItineraryScreen(ready(rows), {}, {}, {}, {}) }
+      }
+    }
+    composeRule.onNodeWithContentDescription(creditLabel).assertIsDisplayed()
+
+    // The same activity, now at another place with its own photo: the old credit must not stay.
+    rows = listOf(belem.copy(location = place("Park Güell"), photo = photo.copy(sourceUrl = "x")))
+
+    composeRule.onNodeWithContentDescription(creditLabel).assertDoesNotExist()
+    composeRule
+        .onNodeWithContentDescription("Photo of Park Güell. Open its source and license")
+        .assertIsDisplayed()
   }
 
   @Test
@@ -235,9 +320,14 @@ class ItineraryScreenTest {
 
   @Test
   fun activityNamesLineUpWhateverTheWidthOfTheirTime() {
-    val morning = ItineraryActivity("m", "Belém Tower", "Belém", LocalTime.of(9, 30))
+    val morning = ItineraryActivity("m", "Belém Tower", place("Belém"), LocalTime.of(9, 30))
     val noon =
-        ItineraryActivity("n", "Lunch at Time Out Market", "Cais do Sodré", LocalTime.of(12, 30))
+        ItineraryActivity(
+            "n",
+            "Lunch at Time Out Market",
+            place("Cais do Sodré"),
+            LocalTime.of(12, 30),
+        )
     show(ready(listOf(morning, noon)))
 
     // Each row merges its texts for TalkBack, so the names are read from the unmerged tree.
@@ -342,7 +432,9 @@ class ItineraryScreenTest {
   @Config(qualifiers = "en-rUS-w640dp-h320dp")
   fun everyRowIsReachableInLandscape() {
     val many =
-        (0 until 8).map { ItineraryActivity("a$it", "Stop $it", "Lisbon", LocalTime.of(8 + it, 0)) }
+        (0 until 8).map {
+          ItineraryActivity("a$it", "Stop $it", place("Lisbon"), LocalTime.of(8 + it, 0))
+        }
     show(ready(many))
 
     composeRule

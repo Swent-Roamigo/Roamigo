@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
@@ -34,6 +35,9 @@ class PlacePickerViewModelTest {
       handle: SavedStateHandle = SavedStateHandle(),
       initial: TripLocation? = null,
       proximity: PlaceProximity? = null,
+      countryCodes: Set<String> = emptySet(),
+      initialQuery: String = "",
+      photos: PlacePhotoRepository? = null,
   ): PlacePickerViewModel {
     val store = ViewModelStore().also { stores += it }
     return ViewModelProvider(
@@ -41,12 +45,338 @@ class PlacePickerViewModelTest {
         object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
           override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-              PlacePickerViewModel(repo, handle, initial, proximity) as T
+              PlacePickerViewModel(
+                  repo,
+                  handle,
+                  initial,
+                  proximity,
+                  countryCodes,
+                  initialQuery,
+                  photos,
+              )
+                  as T
         },
     )[PlacePickerViewModel::class.java]
   }
 
+  private val barcelona = PlaceProximity(41.38, 2.17)
+  private val photo = PlacePhoto("https://x/cafe.jpg", "https://x/file")
+
+  @Test
+  fun theResultsComeFirstAndTheirPhotosAreAddedToTheState() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        assertEquals(mapOf("cafe" to photo), vm.uiState.value.photos)
+        assertEquals(listOf("cafe|41.38|2.17"), photos.searches)
+      }
+
+  @Test
+  fun photosAreNotAskedForWithoutAUsableDestinationOrWithoutResults() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val noDestination = picker(repository(), proximity = null, photos = photos)
+        val invalid =
+            picker(repository(), proximity = PlaceProximity(Double.NaN, 2.17), photos = photos)
+        val empty =
+            picker(
+                FakePlaceRepository(search = { _, _ -> emptyList() }),
+                proximity = barcelona,
+                photos = photos,
+            )
+
+        listOf(noDestination, invalid, empty).forEach { it.updateQuery("cafe") }
+        advanceUntilIdle()
+
+        assertTrue(photos.searches.isEmpty())
+        assertTrue(noDestination.uiState.value.photos.isEmpty())
+      }
+
+  @Test
+  fun aSlowPhotoSearchNeverDelaysTheResultsAndNeverPutsOldPhotosOnNewResults() =
+      runTest(dispatcher) {
+        val gates = mapOf("cafe" to CompletableDeferred<Unit>(), "cafes" to CompletableDeferred())
+        val photos =
+            object : PlacePhotoRepository by FakePlacePhotoRepository() {
+              override suspend fun findPhotos(
+                  query: String,
+                  latitude: Double,
+                  longitude: Double,
+                  placeNames: List<String>,
+              ): List<PlacePhoto?> {
+                // Not cancellable, as a lookup that is already past its last suspension point.
+                withContext(NonCancellable) { gates.getValue(query).await() }
+                return placeNames.map { photo }
+              }
+            }
+        val other = PlaceCandidate("other", "Other cafe", "Paris")
+        val repo =
+            FakePlaceRepository(
+                search = { query, _ -> if (query == "cafe") listOf(candidate) else listOf(other) }
+            )
+        val vm = picker(repo, proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        // The results are already shown while the photos are still being found.
+        assertEquals(PlaceSearchStatus.RESULTS, vm.uiState.value.searchStatus)
+        assertTrue(vm.uiState.value.photos.isEmpty())
+
+        vm.updateQuery("cafes")
+        advanceUntilIdle()
+        gates.getValue("cafes").complete(Unit)
+        advanceUntilIdle()
+        // The lookup for the earlier results finishes last, and must not replace the newer photos.
+        gates.getValue("cafe").complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(other), vm.uiState.value.candidates)
+        assertEquals(setOf("other"), vm.uiState.value.photos.keys)
+      }
+
+  @Test
+  fun choosingAResultClearsItsPhotosAndCancelsTheSearchForThem() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        vm.selectCandidate(candidate)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.photos.isEmpty())
+      }
+
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+
+  @Test
+  fun aSearchThatNeverAnswersEndsWithAnErrorAndDoesNotBlockTheNextSearch() =
+      runTest(dispatcher) {
+        var answering = false
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> if (answering) listOf(candidate) else awaitCancellation() }
+            )
+        val vm = picker(repo)
+
+        vm.updateQuery("big ben")
+        runCurrent()
+        advanceTimeBy(300 + PLACE_REQUEST_TIMEOUT_MILLIS - 1)
+        runCurrent()
+        assertEquals(PlaceSearchStatus.LOADING, vm.uiState.value.searchStatus)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertEquals(PlaceSearchStatus.ERROR, vm.uiState.value.searchStatus)
+        assertEquals(PlacePickerError.UNAVAILABLE, vm.uiState.value.searchError)
+        // The search that gave up no longer holds the lock that every other search waits on.
+        answering = true
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(PlaceSearchStatus.RESULTS, vm.uiState.value.searchStatus)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun aPlaceThatNeverResolvesEndsWithAnErrorInsteadOfCheckingForever() =
+      runTest(dispatcher) {
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(candidate) },
+                resolve = { awaitCancellation() },
+            )
+        val vm = picker(repo)
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+
+        vm.selectCandidate(candidate)
+        runCurrent()
+        assertEquals(candidate.id, vm.uiState.value.resolvingCandidateId)
+        advanceTimeBy(PLACE_REQUEST_TIMEOUT_MILLIS)
+        runCurrent()
+
+        assertEquals(null, vm.uiState.value.resolvingCandidateId)
+        assertEquals(PlacePickerError.UNAVAILABLE, vm.uiState.value.resolutionError)
+      }
+
+  @Test
+  fun searchEverywhereRepeatsTheSearchWithoutTheCountryLimitAndKeepsTheProximity() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo, proximity = PlaceProximity(51.5, -0.12), countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.limitedToCountries)
+
+        vm.searchEverywhere()
+        runCurrent()
+
+        assertFalse(vm.uiState.value.limitedToCountries)
+        assertEquals(listOf(setOf("GB"), emptySet<String>()), repo.searchCountries)
+        assertEquals(PlaceProximity(51.5, -0.12), repo.searchRequests.last().second)
+        // The choice lasts: the next search is not limited again.
+        vm.updateQuery("tower bridge")
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), repo.searchCountries.last())
+      }
+
+  @Test
+  fun searchEverywhereDoesNothingWhenTheSearchWasNeverLimited() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo)
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.limitedToCountries)
+
+        vm.searchEverywhere()
+        advanceUntilIdle()
+
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
+  fun searchEverywhereIsIgnoredOnceAPlaceIsBeingResolvedOrTheMapIsOpen() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo, countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        vm.enterMap()
+
+        vm.searchEverywhere()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.limitedToCountries)
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
+  fun searchEverywhereIsIgnoredWhileAPlaceIsBeingChecked() =
+      runTest(dispatcher) {
+        val repo =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(candidate) },
+                resolve = { awaitCancellation() },
+            )
+        val vm = picker(repo, countryCodes = setOf("GB"))
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+        vm.selectCandidate(candidate)
+        runCurrent()
+        assertEquals(candidate.id, vm.uiState.value.resolvingCandidateId)
+
+        vm.searchEverywhere()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.limitedToCountries)
+        assertEquals(1, repo.searchRequests.size)
+      }
+
+  @Test
+  fun aRestoredPickerRemembersThatTheUserSearchedEverywhere() =
+      runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = picker(repository(), handle = handle, countryCodes = setOf("GB"))
+        first.updateQuery("big ben")
+        advanceUntilIdle()
+        first.searchEverywhere()
+        advanceUntilIdle()
+
+        val restoredRepo = repository()
+        val restored = picker(restoredRepo, handle = handle, countryCodes = setOf("GB"))
+        advanceUntilIdle()
+
+        assertFalse(restored.uiState.value.limitedToCountries)
+        assertEquals(listOf(emptySet<String>()), restoredRepo.searchCountries)
+      }
+
+  @Test
+  fun aGivenTextIsOfferedButNotSearchedUntilTheUserAsks() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm =
+            picker(repo, proximity = PlaceProximity(48.86, 2.35), initialQuery = "  Louvre Museum ")
+
+        runCurrent()
+
+        assertEquals("Louvre Museum", vm.uiState.value.query)
+        assertTrue(vm.uiState.value.queryIsPrefilled)
+        assertEquals(emptyList<Any>(), repo.searchRequests)
+
+        vm.retry()
+        runCurrent()
+
+        assertEquals(listOf("Louvre Museum" to PlaceProximity(48.86, 2.35)), repo.searchRequests)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun editingAGivenTextEndsItsPrefilledState() =
+      runTest(dispatcher) {
+        val vm = picker(repository(), initialQuery = "Louvre")
+
+        vm.updateQuery("Louvre Museum")
+
+        assertFalse(vm.uiState.value.queryIsPrefilled)
+      }
+
+  @Test
+  fun aGivenTextIsNotSearchedWhenAPlaceIsAlreadyChosen() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val chosen = TripLocation(48.86, 2.33, "Louvre Museum")
+
+        val vm = picker(repo, initial = chosen, initialQuery = "Eiffel Tower")
+        advanceUntilIdle()
+
+        assertEquals("", vm.uiState.value.query)
+        assertTrue(repo.searchRequests.isEmpty())
+        assertEquals(chosen, vm.uiState.value.selectedLocation)
+      }
+
+  @Test
+  fun aGivenTextTooShortToSearchIsShownButNotSent() =
+      runTest(dispatcher) {
+        val repo = repository()
+
+        val vm = picker(repo, initialQuery = "ab")
+        advanceUntilIdle()
+
+        assertEquals("ab", vm.uiState.value.query)
+        assertTrue(repo.searchRequests.isEmpty())
+      }
+
+  @Test
+  fun aRestoredPickerKeepsTheQueryTheUserLeftInsteadOfTheGivenText() =
+      runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = picker(repository(), handle = handle, initialQuery = "Louvre Museum")
+        first.updateQuery("Orsay Museum")
+        advanceUntilIdle()
+
+        val restored = picker(repository(), handle = handle, initialQuery = "Louvre Museum")
+
+        assertEquals("Orsay Museum", restored.uiState.value.query)
+      }
+
+  @Test
+  fun theResultsRememberTheQueryTheyAnswerWhileTheFieldMovesOn() =
+      runTest(dispatcher) {
+        val vm = picker(repository())
+
+        vm.updateQuery("louvre")
+        advanceUntilIdle()
+        vm.updateQuery("louvre mu")
+
+        assertEquals("louvre mu", vm.uiState.value.query)
+        assertEquals("louvre", vm.uiState.value.candidatesQuery)
+      }
 
   @Test
   fun queryIsLimitedAtProviderBoundary() =
@@ -154,6 +484,19 @@ class PlacePickerViewModelTest {
           assertEquals("Chosen", vm.uiState.value.selectedLocation?.name)
           assertNull(vm.uiState.value.resolutionError)
         }
+      }
+
+  @Test
+  fun everySearchCarriesTheCountriesOfTheTrip() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val vm = picker(repo, proximity = PlaceProximity(51.5, -0.12), countryCodes = setOf("GB"))
+
+        vm.updateQuery("big ben")
+        advanceUntilIdle()
+
+        assertEquals(PlaceProximity(51.5, -0.12), repo.searchRequests.single().second)
+        assertEquals(listOf(setOf("GB")), repo.searchCountries)
       }
 
   @Test
@@ -753,7 +1096,10 @@ class PlacePickerViewModelTest {
         val repo = repository().apply { search = { _, _ -> awaitCancellation() } }
         val vm = picker(repo, handle, original)
         vm.updateQuery("café")
-        advanceUntilIdle()
+        // Past the typing delay only: the search is in flight when the picker is lost. Idling
+        // would also run out the time the request is given, which ends it with an error instead.
+        advanceTimeBy(300)
+        runCurrent()
         vm.enterMap()
         stores.last().clear()
         val restoredRepo = repository()

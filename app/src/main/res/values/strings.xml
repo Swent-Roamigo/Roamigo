@@ -432,6 +432,10 @@
     <string name="notifications_load_failed">Could not load notifications</string>
     <string name="notifications_retry">Retry</string>
     <string name="notifications_trip_vote">New trip vote</string>
+    <string name="notifications_trip_invitation">Trip invitation</string>
+    <string name="notifications_trip_invitation_to">Trip invitation to %1$s</string>
+    <string name="notifications_trip_invited_by">Invited by %1$s</string>
+    <string name="notifications_trip_inviter_unknown">Invited by a friend</string>
     <string name="notifications_read">Read</string>
     <string name="notifications_unread">Unread</string>
     <string name="notifications_open">Open notification</string>
@@ -538,6 +542,7 @@
     <string name="trip_add_menu">Add to this trip</string>
     <string name="trip_add_activity">Add an activity</string>
     <!-- Itinerary (Plan tab) -->
+    <string name="itinerary_photo_credit">Photo of %1$s. Open its source and license</string>
     <string name="itinerary_loading">Loading the plan…</string>
     <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
     <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
@@ -696,6 +701,7 @@
     <string name="place_picker_map_description">Interactive map. Press and hold to select a location.</string>
     <string name="place_picker_map_error">Could not load the map. Check your connection or return to search. Your selection is kept.</string>
     <string name="place_picker_map_retry">Retry map</string>
+    <string name="place_picker_photo_credit">Photos: Wikipedia and Wikimedia Commons</string>
     <string name="place_picker_title">Choose a place</string>
     <string name="place_picker_cancel">Cancel place selection</string>
     <string name="place_picker_search">Search places or addresses</string>
@@ -704,6 +710,9 @@
         <item quantity="one">Enter at least %1$d character to search.</item>
         <item quantity="other">Enter at least %1$d characters to search.</item>
     </plurals>
+    <string name="place_picker_area_loading">Looking up the trip\'s destination</string>
+    <string name="place_picker_distance_m">%1$d m away</string>
+    <string name="place_picker_distance_km">%1$s km away</string>
     <string name="place_picker_selected">Selected place: %1$s</string>
     <string name="place_picker_searching">Searching places…</string>
     <string name="place_picker_resolving">Checking the selected place…</string>
@@ -714,6 +723,7 @@
     <string name="place_picker_invalid_place">This place has no usable location. Search again and choose another result.</string>
     <string name="place_picker_unavailable">Could not reach place search. Check your connection and try again.</string>
     <string name="place_picker_retry">Search again</string>
+    <string name="place_picker_search_everywhere">Search everywhere</string>
     <string name="place_picker_confirm">Confirm location</string>
     <string name="place_picker_confirm_named">Confirm %1$s</string>
     <string name="place_picker_attribution">© Mapbox and its suppliers · Terms and attribution</string>
