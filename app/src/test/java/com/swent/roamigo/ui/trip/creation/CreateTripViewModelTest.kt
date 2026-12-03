@@ -488,6 +488,36 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun createdTripStillOpensWhenTheDraftIsUnreadable() = runTest {
+    val repository = RecordingRepository()
+    val saved = SavedStateHandle()
+    val first =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    first.toggleDestination(sampleDestination("Lisbon"))
+    first.createTrip()
+    advanceUntilIdle()
+    val createdId = first.uiState.value.createdTripId
+    saved[CreateTripSavedStateKeys.START_DATE] = "not a date"
+
+    val restored =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+
+    assertEquals(createdId, restored.uiState.value.createdTripId)
+    assertFalse(restored.uiState.value.draftRestoreFailed)
+    restored.createTrip()
+    advanceUntilIdle()
+    assertEquals(1, repository.requests.size)
+  }
+
+  @Test
   fun inconsistentSavedDestinationsAreReported() {
     val saved = SavedStateHandle()
     createTestCreateTripViewModel(

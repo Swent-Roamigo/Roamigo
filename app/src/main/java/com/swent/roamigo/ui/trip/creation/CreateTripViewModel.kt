@@ -124,8 +124,12 @@ class CreateTripViewModel(
           savedStateHandle.clearTripDraft()
           savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ID)
           savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ZONE)
-          savedStateHandle.remove<String>(CreateTripSavedStateKeys.CREATED_TRIP_ID)
-          CreateTripUiState(draftRestoreFailed = true)
+          // A trip that was already created still opens, so it is never created twice.
+          val createdTripId = savedStateHandle.get<String>(CreateTripSavedStateKeys.CREATED_TRIP_ID)
+          CreateTripUiState(
+              createdTripId = createdTripId,
+              draftRestoreFailed = createdTripId == null,
+          )
         }
         is SavedTripDraft.Restored ->
             saved.state.copy(
