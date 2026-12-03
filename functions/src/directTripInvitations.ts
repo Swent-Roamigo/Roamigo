@@ -5,7 +5,7 @@ import {
 } from "firebase-functions/v2/https";
 import {FieldPath, getFirestore, Timestamp} from "firebase-admin/firestore";
 import {callableOptions, documentId, isDocumentId} from "./callable.js";
-import {createNotification} from "./notifications.js";
+import {createNotification, notificationRef} from "./notifications.js";
 import {
   addTripMember, ensureProfile, INVITATION_LIFETIME_MS, MAX_MEMBERS,
   requireOwner, userIdOf,
@@ -359,8 +359,9 @@ function invalidInvitation(): HttpsError {
  * Responds to a specific invitation generation.
  *
  * Acceptance and membership updates are atomic. Declining and revoking
- * never modify membership. Repeating a completed action does not rewrite
- * its response timestamp or affect a replacement invitation.
+ * never modify membership. Each response marks the corresponding inbox
+ * entry read. Repeating a completed action keeps its original response
+ * timestamp and cannot affect a replacement invitation.
  */
 async function respondToDirectInvitation(
   request: CallableRequest,
@@ -437,6 +438,9 @@ async function respondToDirectInvitation(
         )}`,
       ))).data()
       : undefined;
+    const notification = await tx.get(notificationRef(
+      db, invitation.inviteeUserId, "TRIP_INVITATION_RECEIVED", [id, requestId],
+    ));
 
     const now = Timestamp.now();
 
@@ -460,6 +464,9 @@ async function respondToDirectInvitation(
       status: response,
       respondedAt: now,
     });
+    if (notification.exists && notification.get("isRead") !== true) {
+      tx.update(notification.ref, {isRead: true});
+    }
 
     return {tripId};
   });
