@@ -403,15 +403,9 @@ class ActivityRepositoryFirestoreEmulatorTest {
             data + ("creationTime" to Timestamp(1, 0)),
             data + ("location" to "EPFL"),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 91.0, "longitude" to 0.0)),
-            data + ("location" to mapOf("name" to " ", "latitude" to 0.0, "longitude" to 0.0)),
+            data + ("location" to locationData(" ")),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 0.0)),
-            data +
-                ("location" to
-                    mapOf(
-                        "name" to "a".repeat(MAX_LOCATION_NAME_LENGTH + 1),
-                        "latitude" to 0.0,
-                        "longitude" to 0.0,
-                    )),
+            data + ("location" to locationData("a".repeat(MAX_LOCATION_NAME_LENGTH + 1))),
         )
 
     ActivityType.entries.forEach { type ->
@@ -466,12 +460,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
                 activityData(alice) +
                     ("name" to "a".repeat(MAX_ACTIVITY_NAME_LENGTH)) +
                     ("description" to "a".repeat(MAX_ACTIVITY_DESCRIPTION_LENGTH)) +
-                    ("location" to
-                        mapOf(
-                            "name" to "a".repeat(MAX_LOCATION_NAME_LENGTH),
-                            "latitude" to 0.0,
-                            "longitude" to 0.0,
-                        ))
+                    ("location" to locationData("a".repeat(MAX_LOCATION_NAME_LENGTH)))
             )
             .await()
       }
@@ -811,6 +800,10 @@ class ActivityRepositoryFirestoreEmulatorTest {
       draft
           .toActivity("activity", tripId, author.userId, Timestamp.now(), type)
           .toNewFirestoreData()
+
+  /** A raw location map, for names that a valid draft cannot hold. */
+  private fun locationData(name: String): Map<String, Any?> =
+      mapOf("name" to name, "latitude" to 0.0, "longitude" to 0.0)
 
   private fun addBobToTrip() {
     val members =

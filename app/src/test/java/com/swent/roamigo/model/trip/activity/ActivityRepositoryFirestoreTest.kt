@@ -97,11 +97,7 @@ class ActivityRepositoryFirestoreTest {
     `when`(votes.document("suggestion-activity-1")).thenReturn(voteDocument)
     `when`(transaction.get(voteDocument)).thenAnswer {
       val vote = storedVote
-      mock(DocumentSnapshot::class.java).also {
-        `when`(it.exists()).thenReturn(vote != null)
-        `when`(it.id).thenReturn(vote?.uid.orEmpty())
-        `when`(it.data).thenReturn(vote?.toVoteFirestoreData())
-      }
+      voteSnapshot(vote?.uid.orEmpty(), vote?.toVoteFirestoreData())
     }
     `when`(transaction.get(document)).thenAnswer { snapshot(stored) }
     `when`(document.get(Source.SERVER)).thenAnswer { successfulTask(snapshot(stored)) }
@@ -962,14 +958,18 @@ class ActivityRepositoryFirestoreTest {
       when (reference) {
         document -> stored = activityFromFirestore("activity-1", "trip-1", committed)
         voteDocument -> {
-          val snapshot = mock(DocumentSnapshot::class.java)
-          `when`(snapshot.id).thenReturn("suggestion-activity-1")
-          `when`(snapshot.data).thenReturn(committed)
-          storedVote = snapshot.toVote("trip-1")
+          storedVote = voteSnapshot("suggestion-activity-1", committed).toVote("trip-1")
         }
       }
     }
   }
+
+  private fun voteSnapshot(id: String, data: Map<String, Any?>?): DocumentSnapshot =
+      mock(DocumentSnapshot::class.java).also {
+        `when`(it.exists()).thenReturn(data != null)
+        `when`(it.id).thenReturn(id)
+        `when`(it.data).thenReturn(data)
+      }
 
   private fun snapshot(
       activity: Activity?,
