@@ -92,4 +92,13 @@ fun tripPhoto(
     latitude: Double? = null,
     longitude: Double? = null,
     image: ByteArray = byteArrayOf(1, 2, 3),
-) = TripPhoto(id, uploadedBy, takenAtMillis, latitude, longitude, image)
+) =
+    TripPhoto(
+        id,
+        uploadedBy,
+        takenAtMillis,
+        // Only a complete, valid pair is a position, as when a stored photo is read.
+        if (latitude != null && longitude != null) PhotoCoordinates.orNull(latitude, longitude)
+        else null,
+        image,
+    )

@@ -77,8 +77,7 @@ class PhotoGalleryFirestore(
         id = id,
         uploadedBy = getString(PhotoUploaderFirestore.UPLOADED_BY) ?: return null,
         takenAtMillis = getLong(PhotoUploaderFirestore.TAKEN_AT) ?: return null,
-        latitude = position?.latitude,
-        longitude = position?.longitude,
+        position = position,
         image = image,
     )
   }

@@ -19,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mapbox.maps.CameraState
 import com.swent.roamigo.R
 import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -157,7 +158,13 @@ class TripMapPhotoGesturesTest {
   }
 
   private fun photo(id: String, takenAtMillis: Long) =
-      TripPhoto(id, "alex", takenAtMillis, LISBON_LATITUDE, LISBON_LONGITUDE, byteArrayOf(1, 2, 3))
+      TripPhoto(
+          id,
+          "alex",
+          takenAtMillis,
+          PhotoCoordinates(LISBON_LATITUDE, LISBON_LONGITUDE),
+          byteArrayOf(1, 2, 3),
+      )
 
   private companion object {
     val MARKER_TAG = photoMarkerTag(MapCoordinate(LISBON_LATITUDE, LISBON_LONGITUDE))
