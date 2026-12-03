@@ -6,11 +6,16 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SnapshotMetadata
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * Firestore implementation of [TripRepository], following `model/database_structure.txt`.
@@ -26,29 +31,104 @@ class TripRepositoryFirestore(
   // A signed-out user belongs to no trip.
   override suspend fun getTrip(tripId: String): Trip? {
     val userId = currentUserId() ?: return null
-    val snapshot = trips().document(validDocumentId(tripId)).get().await()
+    val snapshot = tripDocument(tripId).get().await()
     if (!snapshot.exists()) return null
     return snapshot.toTrip().takeIf { userId in it.memberIds }
   }
 
   override suspend fun getTrips(): List<Trip> {
     val userId = currentUserId() ?: return emptyList()
-    return trips().whereArrayContains("memberIds", userId).get().await().documents.map {
-      it.toTrip()
-    }
+    return tripsForMember(userId).get().await().documents.map { it.toTrip() }
   }
 
   override suspend fun getActivitiesForTrip(tripId: String): List<Activity> =
-      trips()
-          .document(validDocumentId(tripId))
-          .collection("activities")
-          .get()
-          .await()
-          .documents
-          .map { activityFromFirestore(it.id, tripId, it.requireData()) }
+      activities(tripId).get().await().documents.map { it.toActivity(tripId) }
 
   override suspend fun getMembersForTrip(tripId: String): List<TripMember> =
-      members(tripId).get().await().documents.map { tripMemberFromFirestore(it.requireData()) }
+      members(tripId).get().await().documents.map { it.toMember() }
+
+  override suspend fun readTrips(): TripReadResult<List<Trip>> = readForCurrentUser { userId ->
+    readQuery(tripsForMember(userId), userId) { it.toTrip() }
+  }
+
+  override suspend fun readTrip(tripId: String): TripReadResult<Trip?> =
+      readForCurrentUser { userId ->
+        val snapshot =
+            readTripDocument(tripId) ?: return@readForCurrentUser TripReadResult.UnavailableOffline
+        if (!snapshot.exists()) {
+          return@readForCurrentUser if (snapshot.metadata.isFromCache) {
+            TripReadResult.UnavailableOffline
+          } else {
+            TripReadResult.ServerConfirmed(null)
+          }
+        }
+        val trip = snapshot.toTrip()
+        if (userId in trip.memberIds) {
+          snapshot.metadata.withValue(trip)
+        } else {
+          TripReadResult.PermissionDenied
+        }
+      }
+
+  override suspend fun readActivitiesForTrip(tripId: String): TripReadResult<List<Activity>> =
+      readForCurrentUser { userId ->
+        readQuery(activities(tripId), userId, tripId) { it.toActivity(tripId) }
+      }
+
+  override suspend fun readMembersForTrip(tripId: String): TripReadResult<List<TripMember>> =
+      readForCurrentUser { userId ->
+        readQuery(members(tripId), userId, tripId) { it.toMember() }
+      }
+
+  private suspend fun <T> readForCurrentUser(
+      read: suspend (String) -> TripReadResult<T>
+  ): TripReadResult<T> {
+    val userId = currentUserId() ?: return TripReadResult.SignedOut
+    val result =
+        withContext(Dispatchers.Default) {
+          try {
+            read(userId)
+          } catch (error: FirebaseFirestoreException) {
+            if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+            TripReadResult.PermissionDenied
+          }
+        }
+    return if (currentUserId() == userId) result else TripReadResult.SignedOut
+  }
+
+  private suspend fun readTripDocument(
+      tripId: String,
+      source: Source = Source.DEFAULT,
+  ): DocumentSnapshot? =
+      try {
+        tripDocument(tripId).get(source).await()
+      } catch (error: FirebaseFirestoreException) {
+        // Firestore's document get reports an unavailable server and cache as UNAVAILABLE.
+        if (error.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw error
+        null
+      }
+
+  private suspend fun <T> readQuery(
+      query: Query,
+      userId: String,
+      tripId: String? = null,
+      decode: (DocumentSnapshot) -> T,
+  ): TripReadResult<List<T>> {
+    val snapshot = query.get().await()
+    val metadata = snapshot.metadata
+    if (metadata.isFromCache && tripId != null) {
+      // Cached subcollections can be served locally without reevaluating the server's rules.
+      val trip = readTripDocument(tripId, Source.CACHE)
+      if (trip == null || !trip.exists()) return TripReadResult.UnavailableOffline
+      val memberIds = trip.get("memberIds") as? List<*>
+      if (memberIds?.contains(userId) != true) return TripReadResult.PermissionDenied
+    }
+    // An empty cache snapshot alone does not establish that the query was ever loaded.
+    if (metadata.isFromCache && snapshot.isEmpty && !metadata.hasPendingWrites()) {
+      return TripReadResult.UnavailableOffline
+    }
+    return metadata.withValue(snapshot.documents.map(decode))
+  }
 
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
     val ownerId = currentUserId() ?: throw TripCreationException.NotAuthenticated()
@@ -57,7 +137,7 @@ class TripRepositoryFirestore(
 
     val trip =
         try {
-          val tripDocument = trips().document(validDocumentId(tripId))
+          val tripDocument = tripDocument(tripId)
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
           db.runTransaction { transaction ->
                 val existing = transaction.get(tripDocument)
@@ -91,9 +171,26 @@ class TripRepositoryFirestore(
 
   private fun trips(): CollectionReference = db.collection("trips")
 
+  private fun tripsForMember(userId: String): Query =
+      trips().whereArrayContains("memberIds", userId)
+
+  private fun tripDocument(tripId: String) = trips().document(validDocumentId(tripId))
+
+  private fun activities(tripId: String): CollectionReference =
+      tripDocument(tripId).collection("activities")
+
   private fun members(tripId: String): CollectionReference =
-      trips().document(validDocumentId(tripId)).collection("members")
+      tripDocument(tripId).collection("members")
 }
+
+private fun <T> SnapshotMetadata.withValue(value: T): TripReadResult<T> =
+    if (isFromCache || hasPendingWrites()) TripReadResult.Cached(value)
+    else TripReadResult.ServerConfirmed(value)
+
+private fun DocumentSnapshot.toActivity(tripId: String): Activity =
+    activityFromFirestore(id, tripId, requireData())
+
+private fun DocumentSnapshot.toMember(): TripMember = tripMemberFromFirestore(requireData())
 
 private fun FirebaseFirestoreException.toTripCreationException(): TripCreationException =
     when (code) {
