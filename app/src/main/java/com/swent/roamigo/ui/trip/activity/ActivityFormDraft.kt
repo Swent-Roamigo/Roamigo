@@ -84,6 +84,7 @@ internal fun List<ActivityDraftError>.toFormErrors(placeChosen: Boolean): List<A
         ActivityDraftError.NameTooLong -> ActivityFormError.NAME_TOO_LONG
         ActivityDraftError.DescriptionTooLong -> ActivityFormError.DESCRIPTION_TOO_LONG
         ActivityDraftError.BlankLocationName,
+        ActivityDraftError.LocationNameTooLong,
         ActivityDraftError.InvalidLocationCoordinates ->
             if (placeChosen) ActivityFormError.INVALID_PLACE else ActivityFormError.MISSING_PLACE
         // The form never sets an end without a start, so both mean the start is missing.

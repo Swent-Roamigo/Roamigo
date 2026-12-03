@@ -816,11 +816,10 @@ class PlacePickerViewModelTest {
         val limit = "a".repeat(256)
         val longName = limit + " extra"
         val handle = SavedStateHandle()
-        val selection = original.copy(name = longName)
-        val vm = picker(handle = handle, initial = selection)
-        assertEquals(selection, vm.uiState.value.selectedLocation)
+        // A longer name could not be saved, so it is not offered as the selection.
+        assertNull(picker(initial = original.copy(name = longName)).uiState.value.selectedLocation)
+        val vm = picker(handle = handle, initial = original)
         vm.enterMap()
-        assertEquals(limit, vm.uiState.value.manualDraft.name)
         vm.updateMapName(limit)
         assertEquals(limit, vm.uiState.value.manualDraft.name)
         vm.updateMapName(longName)

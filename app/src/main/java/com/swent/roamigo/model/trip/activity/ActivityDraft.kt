@@ -6,6 +6,7 @@ import com.swent.roamigo.model.MAX_LONGITUDE
 import com.swent.roamigo.model.MIN_LATITUDE
 import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import java.time.Instant
 
 // firestore.rules cannot import these values, so its activity creation rule repeats them.
@@ -60,6 +61,7 @@ data class ActivityDraft(
 
   private fun locationErrors(): List<ActivityDraftError> = buildList {
     if (location.name.isBlank()) add(ActivityDraftError.BlankLocationName)
+    if (location.name.length > MAX_LOCATION_NAME_LENGTH) add(ActivityDraftError.LocationNameTooLong)
     if (!location.hasValidCoordinates()) add(ActivityDraftError.InvalidLocationCoordinates)
   }
 
@@ -90,6 +92,9 @@ sealed interface ActivityDraftError {
 
   /** The location name is empty or contains only whitespace. */
   data object BlankLocationName : ActivityDraftError
+
+  /** The location name has more than [MAX_LOCATION_NAME_LENGTH] characters. */
+  data object LocationNameTooLong : ActivityDraftError
 
   /** The location latitude or longitude is outside its valid range, or is not a number. */
   data object InvalidLocationCoordinates : ActivityDraftError
