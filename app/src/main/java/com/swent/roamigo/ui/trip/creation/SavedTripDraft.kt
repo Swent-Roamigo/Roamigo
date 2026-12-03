@@ -97,12 +97,12 @@ internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
 /**
  * Reads back the selections saved by [saveTripDraft], rejecting any that fail validation.
  *
- * @param currentMonth The earliest month the calendar may show.
+ * @param today The first day the user can still pick; earlier saved dates are replaced.
  */
-internal fun SavedStateHandle.restoreTripDraft(currentMonth: YearMonth): SavedTripDraft {
+internal fun SavedStateHandle.restoreTripDraft(today: LocalDate): SavedTripDraft {
   if (CreateTripSavedStateKeys.DRAFT.none { contains(it) }) return SavedTripDraft.None
   return try {
-    SavedTripDraft.Restored(readTripDraft(currentMonth))
+    SavedTripDraft.Restored(readTripDraft(today))
   } catch (_: IllegalArgumentException) {
     SavedTripDraft.Unreadable
   } catch (_: IllegalStateException) {
@@ -119,7 +119,7 @@ internal fun SavedStateHandle.clearTripDraft() {
   CreateTripSavedStateKeys.DRAFT.forEach { remove<Any?>(it) }
 }
 
-private fun SavedStateHandle.readTripDraft(currentMonth: YearMonth): CreateTripUiState {
+private fun SavedStateHandle.readTripDraft(today: LocalDate): CreateTripUiState {
   val startDate = LocalDate.parse(value<String>(START_DATE))
   val endDate = LocalDate.parse(value<String>(END_DATE))
   require(!endDate.isBefore(startDate))
@@ -165,17 +165,28 @@ private fun SavedStateHandle.readTripDraft(currentMonth: YearMonth): CreateTripU
       }
   require(destinations.distinctBy { it.stableId }.size == destinations.size)
 
-  return CreateTripUiState(
-      selectedDestinations = destinations,
-      // Show the restored dates, but never a month the calendar would not let the user reach.
-      visibleMonth = maxOf(YearMonth.from(startDate), currentMonth),
-      startDate = startDate,
-      endDate = endDate,
-      isSelectingEndDate = value(SELECTING_END_DATE),
-      flexibleDates = value(FLEXIBLE_DATES),
-      travelMode = travelMode,
-      travelerCount = travelerCount,
-  )
+  val restored =
+      CreateTripUiState(
+          selectedDestinations = destinations,
+          visibleMonth = YearMonth.from(startDate),
+          startDate = startDate,
+          endDate = endDate,
+          isSelectingEndDate = value(SELECTING_END_DATE),
+          flexibleDates = value(FLEXIBLE_DATES),
+          travelMode = travelMode,
+          travelerCount = travelerCount,
+      )
+  // Dates that have passed can no longer be picked, so the user starts from today again.
+  return if (startDate.isBefore(today)) {
+    restored.copy(
+        visibleMonth = YearMonth.from(today),
+        startDate = today,
+        endDate = today.plusDays(DEFAULT_TRIP_DURATION_DAYS - 1),
+        isSelectingEndDate = false,
+    )
+  } else {
+    restored
+  }
 }
 
 private inline fun <reified T : Any> SavedStateHandle.value(key: String): T =

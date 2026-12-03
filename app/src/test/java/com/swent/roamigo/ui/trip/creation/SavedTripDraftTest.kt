@@ -9,10 +9,11 @@ import com.swent.roamigo.model.trip.MIN_GROUP_TRAVELER_COUNT
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class SavedTripDraftTest {
-  private val currentMonth = YearMonth.of(2026, 12)
+  private val today = LocalDate.of(2026, 12, 3)
 
   @Test
   fun restoredCalendarOpensOnTheStartMonth() {
@@ -22,16 +23,30 @@ class SavedTripDraftTest {
   }
 
   @Test
-  fun restoredCalendarNeverOpensBeforeTheCurrentMonth() {
-    val restored = restore(startDate = LocalDate.of(2026, 10, 10))
+  fun pastDatesAreReplacedByARangeStartingToday() {
+    val handle = savedDraft(startDate = LocalDate.of(2026, 10, 10))
+    handle[CreateTripSavedStateKeys.SELECTING_END_DATE] = true
 
-    assertEquals(currentMonth, restored.visibleMonth)
-    assertEquals(LocalDate.of(2026, 10, 10), restored.startDate)
+    val restored = (handle.restoreTripDraft(today) as SavedTripDraft.Restored).state
+
+    assertEquals(today, restored.startDate)
+    assertEquals(today.plusDays(DEFAULT_TRIP_DURATION_DAYS - 1), restored.endDate)
+    assertFalse(restored.isSelectingEndDate)
+    assertEquals(YearMonth.from(today), restored.visibleMonth)
+    assertEquals(listOf(sampleDestination("Lisbon")), restored.selectedDestinations)
+  }
+
+  @Test
+  fun startDateTodayIsKept() {
+    val restored = restore(startDate = today)
+
+    assertEquals(today, restored.startDate)
+    assertEquals(today.plusDays(2), restored.endDate)
   }
 
   @Test
   fun nothingSavedRestoresNothing() {
-    assertEquals(SavedTripDraft.None, SavedStateHandle().restoreTripDraft(currentMonth))
+    assertEquals(SavedTripDraft.None, SavedStateHandle().restoreTripDraft(today))
   }
 
   @Test
@@ -61,7 +76,7 @@ class SavedTripDraftTest {
     handle[CreateTripSavedStateKeys.DESTINATION_IDS] =
         arrayListOf(sampleDestination("Lisbon").stableId, sampleDestination("Lisbon").stableId)
 
-    assertEquals(SavedTripDraft.Unreadable, handle.restoreTripDraft(currentMonth))
+    assertEquals(SavedTripDraft.Unreadable, handle.restoreTripDraft(today))
   }
 
   @Test
@@ -74,7 +89,7 @@ class SavedTripDraftTest {
     val handle = savedDraft()
     handle[key] = value
 
-    assertEquals(SavedTripDraft.Unreadable, handle.restoreTripDraft(currentMonth))
+    assertEquals(SavedTripDraft.Unreadable, handle.restoreTripDraft(today))
   }
 
   private fun savedDraft(
@@ -92,7 +107,7 @@ class SavedTripDraftTest {
       }
 
   private fun restore(startDate: LocalDate): CreateTripUiState {
-    val saved = savedDraft(startDate = startDate).restoreTripDraft(currentMonth)
+    val saved = savedDraft(startDate = startDate).restoreTripDraft(today)
     return (saved as SavedTripDraft.Restored).state
   }
 }

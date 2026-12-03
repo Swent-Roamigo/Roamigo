@@ -84,7 +84,8 @@ data class CreateTripUiState(
 }
 
 private const val DEFAULT_GROUP_SIZE = 3
-private const val DEFAULT_TRIP_DURATION_DAYS = 3L
+/** Length of the range offered before the user picks dates, in days. */
+internal const val DEFAULT_TRIP_DURATION_DAYS = 3L
 
 enum class DestinationSearchStatus {
   INITIAL,
@@ -118,7 +119,7 @@ class CreateTripViewModel(
   }
 
   private fun restoreDraft(): CreateTripUiState =
-      when (val saved = savedStateHandle.restoreTripDraft(YearMonth.now(zoneId))) {
+      when (val saved = savedStateHandle.restoreTripDraft(LocalDate.now(zoneId))) {
         SavedTripDraft.None -> {
           // A submission saved without its draft cannot be matched to one, so it is dropped.
           clearSubmission()
