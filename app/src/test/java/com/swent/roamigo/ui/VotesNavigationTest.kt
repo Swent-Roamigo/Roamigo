@@ -3,6 +3,9 @@ package com.swent.roamigo.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,12 +28,18 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
 import com.swent.roamigo.model.friends.FakeFriendRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
+import com.swent.roamigo.model.notification.Notification
+import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
@@ -39,13 +49,19 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.navigation.HIGHLIGHTED_VOTE_ID_ARG
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.itinerary.ItineraryViewModel
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +73,7 @@ class VotesNavigationTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private val tripId = "trip #1"
   private val tripName = "Lisbon & Porto / 2026?"
+  private val voteNotificationId = "vote-entry"
   private val vote =
       Vote(
           "vote #1",
@@ -79,10 +96,9 @@ class VotesNavigationTest {
           initiallySignedIn = true,
       )
   private lateinit var navController: NavHostController
+  private val inboxRepository = FakeNotificationRepository()
 
-  private fun openVotes(historical: Boolean = false) {
-    val now = Instant.now().epochSecond
-    val trip = navigationTestTrip(tripId, tripName, ended = historical)
+  private fun showApp(tripRepository: TripRepository, authRepository: AuthRepository = auth) {
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
@@ -91,26 +107,28 @@ class VotesNavigationTest {
             userRepository = FakeUserRepository(User("member", "Member", null)),
             voteRepository = repository,
             destinationRepository = sampleDestinationRepository(),
-            tripRepository =
-                FakeTripRepository(
-                    trips =
-                        listOf(
-                            trip,
-                            trip.copy(
-                                uid = "other",
-                                name = "Other trip",
-                                startDate = Timestamp(now + 86400, 0),
-                                endDate = Timestamp(now + 172800, 0),
-                                status = TripStatus.PLANNED,
-                            ),
-                        )
-                ),
-            authRepository = auth,
+            tripRepository = tripRepository,
+            notificationRepository = inboxRepository,
+            authRepository = authRepository,
             navController = navController,
             locationRepository = FakeLocationRepository(),
         )
       }
     }
+  }
+
+  private fun openVotes(historical: Boolean = false) {
+    val now = Instant.now().epochSecond
+    val trip = navigationTestTrip(tripId, tripName, ended = historical)
+    val otherTrip =
+        trip.copy(
+            uid = "other",
+            name = "Other trip",
+            startDate = Timestamp(now + 86400, 0),
+            endDate = Timestamp(now + 172800, 0),
+            status = TripStatus.PLANNED,
+        )
+    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)))
     if (historical) {
       composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
       val cardTag = C.Tag.trip_history_card_prefix + tripId
@@ -129,6 +147,206 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Votes").performClick()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
   }
+
+  @Test
+  fun notificationHighlightsTheExactOlderVoteAndMarksOnlyThatEntryRead() {
+    val newer = vote.copy(uid = "newer", question = "Lunch?", creationTime = Timestamp(2, 0))
+    runBlocking { repository.createVote(newer) }
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips)
+    composeRule.runOnIdle {
+      val entry = inboxRepository.entries.value.single()
+      inboxRepository.entries.value = listOf(entry, entry.copy(uid = "other-entry"))
+    }
+    openInboxEntry()
+
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).assertIsSelected()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS_FOR_VOTE, navController.currentDestination?.route)
+      assertEquals(tripId, navController.currentBackStackEntry?.arguments?.getString("tripId"))
+      assertEquals(
+          vote.uid,
+          navController.currentBackStackEntry?.arguments?.getString(HIGHLIGHTED_VOTE_ID_ARG),
+      )
+    }
+    val highlightedQuestion =
+        composeRule.onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+    highlightedQuestion.assertIsDisplayed()
+    val newerQuestion = composeRule.onNodeWithText(newer.question).assertIsDisplayed()
+    assertTrue(
+        highlightedQuestion.fetchSemanticsNode().boundsInRoot.top <
+            newerQuestion.fetchSemanticsNode().boundsInRoot.top
+    )
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
+    assertVoteNotificationRead()
+    assertFalse(inboxRepository.entries.value.single { it.uid == "other-entry" }.isRead)
+
+    composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun voteRouteWithoutNotificationContextStillOpensTheHighlightedVote() {
+    showApp(FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName))))
+    composeRule.runOnIdle { navController.navigate(Route.tripDetailsForVote(tripId, vote.uid)) }
+
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertTrue(inboxRepository.writes.isEmpty())
+  }
+
+  @Test
+  fun notificationTapIsIgnoredAfterAccountSwitchBeforeAuthObserverCatchesUp() {
+    val observedAccount = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = observedAccount
+        }
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips, authRepository = delayedAuth)
+
+    val nextAccount = AuthenticatedUser("other", "Other", null, null)
+    composeRule.runOnIdle { auth.setCurrentAccount(nextAccount) }
+    openInboxEntry()
+
+    composeRule.runOnIdle {
+      assertEquals(Route.NOTIFICATIONS, navController.currentDestination?.route)
+      observedAccount.value = nextAccount
+    }
+    composeRule.onNodeWithTag(C.Tag.notifications_screen).assertDoesNotExist()
+    assertVoteNotificationUnread()
+  }
+
+  @Test
+  fun missingNotifiedVoteShowsFeedbackAndKeepsOtherVotesAccessible() {
+    openVoteFromInbox("deleted")
+
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
+    composeRule.onNode(highlightedVote()).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
+    assertVoteNotificationUnread()
+  }
+
+  @Test
+  fun unavailableNotifiedTripOffersRetryAndBack() {
+    openVoteFromInbox(vote.uid, tripAvailable = false)
+
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.vote_retry)).assertHasClickAction()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+    composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun notificationTripLoadFailureShowsRetryAndRecoversToTheHighlightedVote() {
+    val trips = listOf(navigationTestTrip(tripId, tripName))
+    val tripLookupFails = MutableStateFlow(false)
+    val tripRepository =
+        object : TripRepository by FakeTripRepository(trips = trips) {
+          override suspend fun getTrips(): List<Trip> {
+            if (tripLookupFails.value) throw IOException("Trip lookup unavailable")
+            return trips
+          }
+        }
+    openInboxWithVote(vote.uid, tripRepository)
+    composeRule.runOnIdle { tripLookupFails.value = true }
+    openInboxEntry()
+
+    val error = composeRule.onNodeWithText(label(R.string.trip_map_trip_load_error))
+    error.assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertDoesNotExist()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+
+    composeRule.runOnIdle { tripLookupFails.value = false }
+    composeRule.onNodeWithText(label(R.string.vote_retry)).performClick()
+
+    error.assertDoesNotExist()
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationRead()
+  }
+
+  @Test
+  fun notificationShowsTripLoadingUntilTheVoteCanBeOpened() {
+    val trips = listOf(navigationTestTrip(tripId, tripName))
+    val allowTripLookup = CompletableDeferred<Unit>()
+    val holdTripLookup = MutableStateFlow(false)
+    val tripRepository =
+        object : TripRepository by FakeTripRepository(trips = trips) {
+          override suspend fun getTrips(): List<Trip> {
+            if (holdTripLookup.value) allowTripLookup.await()
+            return trips
+          }
+        }
+    openInboxWithVote(vote.uid, tripRepository)
+    composeRule.runOnIdle { holdTripLookup.value = true }
+    openInboxEntry()
+
+    composeRule.onNodeWithText(label(R.string.trip_map_trip_loading)).assertIsDisplayed()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+
+    allowTripLookup.complete(Unit)
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationRead()
+  }
+
+  private fun openVoteFromInbox(voteId: String, tripAvailable: Boolean = true) {
+    val trips = if (tripAvailable) listOf(navigationTestTrip(tripId, tripName)) else emptyList()
+    openInboxWithVote(voteId, FakeTripRepository(trips = trips))
+    openInboxEntry()
+  }
+
+  private fun openInboxWithVote(
+      voteId: String,
+      tripRepository: TripRepository,
+      authRepository: AuthRepository = auth,
+  ) {
+    inboxRepository.entries.value =
+        listOf(
+            Notification(
+                voteNotificationId,
+                "member",
+                NotificationEvent.TripVoteCreated(tripId, voteId),
+                Instant.EPOCH,
+                false,
+            )
+        )
+    showApp(tripRepository, authRepository)
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo().performClick()
+  }
+
+  private fun openInboxEntry() {
+    composeRule.onNodeWithTag(C.Tag.notifications_row_prefix + voteNotificationId).performClick()
+  }
+
+  private fun assertVoteNotificationRead() {
+    composeRule.waitUntil {
+      inboxRepository.entries.value.any { it.uid == voteNotificationId && it.isRead }
+    }
+    assertEquals(listOf(voteNotificationId), inboxRepository.writes)
+  }
+
+  private fun assertVoteNotificationUnread() {
+    assertFalse(inboxRepository.entries.value.single { it.uid == voteNotificationId }.isRead)
+    assertTrue(inboxRepository.writes.isEmpty())
+  }
+
+  private fun highlightedVote() =
+      SemanticsMatcher.expectValue(
+          SemanticsProperties.StateDescription,
+          label(R.string.vote_from_notification),
+      )
+
+  private fun label(id: Int) = composeRule.activity.getString(id)
 
   @Test
   fun historicalTripLetsMembersReadAnOpenVoteWithoutSubmitting() {
