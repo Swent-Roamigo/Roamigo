@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 data class CreateTripUiState(
@@ -205,11 +206,12 @@ class CreateTripViewModel(
       )
 
   private fun edit(update: (CreateTripUiState) -> CreateTripUiState) {
-    _uiState.update { state ->
+    val before = _uiState.value
+    val after = _uiState.updateAndGet { state ->
       if (state.isSubmitting || state.createdTripId != null) state
       else update(state).copy(creationError = null, draftRestoreFailed = false)
     }
-    saveDraft()
+    if (after != before) saveDraft()
   }
 
   private fun saveDraft() {

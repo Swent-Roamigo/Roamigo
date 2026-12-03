@@ -135,6 +135,27 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun editIgnoredWhileSubmittingDoesNotRewriteTheSavedDraft() = runTest {
+    val repository = RecordingRepository().apply { gate = CompletableDeferred() }
+    val saved = SavedStateHandle()
+    val viewModel =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    viewModel.toggleDestination(sampleDestination("Lisbon"))
+    viewModel.createTrip()
+    runCurrent()
+    // Marks the saved state so a rewrite would show.
+    saved.remove<Any?>(CreateTripSavedStateKeys.DESTINATION_IDS)
+
+    viewModel.toggleDestination(sampleDestination("Porto"))
+
+    assertFalse(saved.contains(CreateTripSavedStateKeys.DESTINATION_IDS))
+  }
+
+  @Test
   fun changedRestoredSubmissionUsesNewId() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()
