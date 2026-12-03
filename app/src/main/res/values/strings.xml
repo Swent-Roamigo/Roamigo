@@ -102,6 +102,12 @@
         <item quantity="one">Starts in %1$d day</item>
         <item quantity="other">Starts in %1$d days</item>
     </plurals>
+    <string name="trips_countdown_today">%1$s starts today</string>
+    <string name="trips_countdown_in_progress">%1$s is in progress</string>
+    <plurals name="trips_countdown_in_days">
+        <item quantity="one">%1$s in %2$d day</item>
+        <item quantity="other">%1$s in %2$d days</item>
+    </plurals>
     <string name="trips_new_trip">New trip</string>
     <string name="trips_retry">Retry</string>
     <string name="trips_load_error">Unable to load trips.</string>

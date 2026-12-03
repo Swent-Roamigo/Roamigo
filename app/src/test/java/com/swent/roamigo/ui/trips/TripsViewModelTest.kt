@@ -368,6 +368,8 @@ class TripsViewModelTest {
     assertNull(state.errorMessage)
 
     assertEquals("Good morning", state.greeting)
+    assertEquals("Thursday, 8 October", state.todayLabel)
+    assertEquals(TripsCountdown.InProgress("Lisbon & Porto"), state.countdown)
     assertEquals("Alex", state.currentUserName)
     assertEquals("A", state.currentUserInitial)
 

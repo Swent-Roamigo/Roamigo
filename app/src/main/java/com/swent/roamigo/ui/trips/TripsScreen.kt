@@ -223,6 +223,8 @@ fun TripsScreen(
         item {
           TripsHeader(
               greeting = uiState.greeting,
+              todayLabel = uiState.todayLabel,
+              countdown = uiState.countdown,
               userName = uiState.currentUserName,
               userInitial = uiState.currentUserInitial,
               photoUrl = uiState.currentUserPhotoUrl,

@@ -104,6 +104,7 @@ class TripsViewModel(
         _uiState.value =
             _uiState.value.copy(
                 greeting = greetingFor(now),
+                todayLabel = now.format(TODAY_FORMATTER),
                 currentUserName = firstName,
                 currentUserInitial = firstName.take(1).uppercase(),
                 currentUserPhotoUrl = currentUser.profilePictureUrl?.takeIf { it.isNotBlank() },
@@ -631,6 +632,10 @@ private fun Activity.toUiModel(
  * here, so the dates match them.
  */
 private val TRIPS_HOME_LOCALE: Locale = Locale.ENGLISH
+
+/** Today's date as the Trips home header writes it, for example "Thursday, 3 December". */
+private val TODAY_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEEE, d MMMM", TRIPS_HOME_LOCALE)
 
 /**
  * How far, in degrees of latitude and of longitude, a searched destination may be from the main
