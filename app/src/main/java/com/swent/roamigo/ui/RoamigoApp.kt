@@ -46,6 +46,7 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
@@ -451,24 +452,7 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
-              // The account can switch before the inbox's auth observer clears its rows.
-              if (
-                  authRepository.getCurrentUser()?.uid == userId &&
-                      navController.currentDestination?.route == Route.NOTIFICATIONS
-              ) {
-                when (val event = notification.event) {
-                  is NotificationEvent.TripVoteCreated -> {
-                    navController.navigate(Route.tripDetailsForVote(event.tripId, event.voteId))
-                    navController
-                        .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
-                        .savedStateHandle
-                        .set(
-                            VOTE_NOTIFICATION_CONTEXT,
-                            OpenedVoteNotification(notification.uid, userId),
-                        )
-                  }
-                }
-              }
+              openVoteNotification(navController, authRepository, userId, notification)
             },
         )
       }
@@ -552,19 +536,10 @@ private fun RoamigoNavigation(
     }
     composable(Route.TRIP_DETAILS) { TripDetailsDestination(it) }
     composable(Route.TRIP_DETAILS_FOR_VOTE) { entry ->
-      val notification by
-          entry.savedStateHandle
-              .getStateFlow<OpenedVoteNotification?>(VOTE_NOTIFICATION_CONTEXT, null)
-              .collectAsStateWithLifecycle()
-      val onVisible = notification?.let { opened ->
-        // The inbox stays on the back stack when it opens a vote notification.
-        val inboxEntry = remember(entry) { navController.getBackStackEntry(Route.NOTIFICATIONS) }
-        val inbox =
-            inboxViewModel(notificationRepository, authRepository, opened.userId, inboxEntry)
-        val markRead: () -> Unit = { inbox.markAsReadAfterViewing(opened.notificationId) }
-        markRead
-      }
-      TripDetailsDestination(entry, onVisible)
+      TripDetailsDestination(
+          entry,
+          voteNotificationReadAction(entry, navController, notificationRepository, authRepository),
+      )
     }
 
     composable(Route.TRIP_READY) { entry ->
@@ -815,6 +790,45 @@ private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
 
 private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
     Serializable
+
+private fun openVoteNotification(
+    navController: NavController,
+    authRepository: AuthRepository,
+    userId: String,
+    notification: Notification,
+) {
+  // The account can switch before the inbox's auth observer clears its rows.
+  if (
+      authRepository.getCurrentUser()?.uid != userId ||
+          navController.currentDestination?.route != Route.NOTIFICATIONS
+  )
+      return
+
+  val vote = notification.event as? NotificationEvent.TripVoteCreated ?: return
+  navController.navigate(Route.tripDetailsForVote(vote.tripId, vote.voteId))
+  navController
+      .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
+      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] =
+      OpenedVoteNotification(notification.uid, userId)
+}
+
+@Composable
+private fun voteNotificationReadAction(
+    entry: NavBackStackEntry,
+    navController: NavController,
+    notificationRepository: NotificationRepository,
+    authRepository: AuthRepository,
+): (() -> Unit)? {
+  val notification by
+      entry.savedStateHandle
+          .getStateFlow<OpenedVoteNotification?>(VOTE_NOTIFICATION_CONTEXT, null)
+          .collectAsStateWithLifecycle()
+  val opened = notification ?: return null
+  // The inbox stays on the back stack when it opens a vote notification.
+  val inboxEntry = remember(entry) { navController.getBackStackEntry(Route.NOTIFICATIONS) }
+  val inbox = inboxViewModel(notificationRepository, authRepository, opened.userId, inboxEntry)
+  return { inbox.markAsReadAfterViewing(opened.notificationId) }
+}
 
 /**
  * Asks Trips home to reload. Trips home is missing from the back stack only when a link was opened
