@@ -341,6 +341,13 @@ class DestinationScreenTest {
     composeRule.onNodeWithText("Continue · 1 stop").assertIsDisplayed()
   }
 
+  @Test
+  fun discardedDraftTellsTheUser() {
+    showScreen(CreateTripUiState(draftRestoreFailed = true))
+
+    composeRule.onNodeWithTag(DestinationScreenTestTags.DRAFT_RESTORE_ERROR).assertIsDisplayed()
+  }
+
   private fun showRoute(repository: DestinationRepository) {
     val trips = FakeTripRepository()
     val savedStateHandle = SavedStateHandle()

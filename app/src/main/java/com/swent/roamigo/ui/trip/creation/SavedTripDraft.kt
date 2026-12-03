@@ -1,0 +1,160 @@
+// AI assistance was used for implementation support.
+package com.swent.roamigo.ui.trip.creation
+
+import androidx.lifecycle.SavedStateHandle
+import com.swent.roamigo.model.destination.Destination
+import com.swent.roamigo.model.destination.DestinationKind
+import com.swent.roamigo.model.trip.TravelMode
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.YearMonth
+
+/** What [restoreTripDraft] found in a [SavedStateHandle]. */
+internal sealed interface SavedTripDraft {
+  /** No draft was saved. */
+  data object None : SavedTripDraft
+
+  /** A draft was saved but cannot be read back. */
+  data object Unreadable : SavedTripDraft
+
+  /** The saved selections, applied to a fresh [CreateTripUiState]. */
+  data class Restored(val state: CreateTripUiState) : SavedTripDraft
+}
+
+private const val START_DATE = "draft_start_date"
+private const val END_DATE = "draft_end_date"
+private const val SELECTING_END_DATE = "draft_selecting_end_date"
+private const val FLEXIBLE_DATES = "draft_flexible_dates"
+private const val TRAVEL_MODE = "draft_travel_mode"
+private const val TRAVELER_COUNT = "draft_traveler_count"
+private const val DESTINATION_IDS = "draft_destination_ids"
+private const val DESTINATION_KINDS = "draft_destination_kinds"
+private const val DESTINATION_NAMES = "draft_destination_names"
+private const val DESTINATION_COUNTRY_NAMES = "draft_destination_country_names"
+private const val DESTINATION_COUNTRY_CODES = "draft_destination_country_codes"
+private const val DESTINATION_LATITUDES = "draft_destination_latitudes"
+private const val DESTINATION_LONGITUDES = "draft_destination_longitudes"
+private const val DESTINATION_GEONAME_IDS = "draft_destination_geoname_ids"
+
+private val DRAFT_KEYS =
+    listOf(
+        START_DATE,
+        END_DATE,
+        SELECTING_END_DATE,
+        FLEXIBLE_DATES,
+        TRAVEL_MODE,
+        TRAVELER_COUNT,
+        DESTINATION_IDS,
+        DESTINATION_KINDS,
+        DESTINATION_NAMES,
+        DESTINATION_COUNTRY_NAMES,
+        DESTINATION_COUNTRY_CODES,
+        DESTINATION_LATITUDES,
+        DESTINATION_LONGITUDES,
+        DESTINATION_GEONAME_IDS,
+    )
+
+/** Saves the user's selections from [state] so they survive process death. */
+internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
+  val destinations = state.selectedDestinations
+  this[START_DATE] = state.startDate.toString()
+  this[END_DATE] = state.endDate.toString()
+  this[SELECTING_END_DATE] = state.isSelectingEndDate
+  this[FLEXIBLE_DATES] = state.flexibleDates
+  this[TRAVEL_MODE] = state.travelMode.name
+  this[TRAVELER_COUNT] = state.travelerCount
+  this[DESTINATION_IDS] = ArrayList(destinations.map { it.stableId })
+  this[DESTINATION_KINDS] = ArrayList(destinations.map { it.kind.name })
+  this[DESTINATION_NAMES] = ArrayList(destinations.map { it.name })
+  this[DESTINATION_COUNTRY_NAMES] = ArrayList(destinations.map { it.countryName })
+  this[DESTINATION_COUNTRY_CODES] = ArrayList(destinations.map { it.countryCode })
+  this[DESTINATION_LATITUDES] = destinations.map { it.latitude }.toDoubleArray()
+  this[DESTINATION_LONGITUDES] = destinations.map { it.longitude }.toDoubleArray()
+  this[DESTINATION_GEONAME_IDS] = destinations.map { it.geonameId }.toIntArray()
+}
+
+/** Reads back the selections saved by [saveTripDraft], rejecting any that fail validation. */
+internal fun SavedStateHandle.restoreTripDraft(): SavedTripDraft {
+  if (DRAFT_KEYS.none { contains(it) }) return SavedTripDraft.None
+  return try {
+    SavedTripDraft.Restored(readTripDraft())
+  } catch (_: IllegalArgumentException) {
+    SavedTripDraft.Unreadable
+  } catch (_: IllegalStateException) {
+    SavedTripDraft.Unreadable
+  } catch (_: ClassCastException) {
+    SavedTripDraft.Unreadable
+  } catch (_: DateTimeException) {
+    SavedTripDraft.Unreadable
+  }
+}
+
+/** Removes the selections saved by [saveTripDraft]. */
+internal fun SavedStateHandle.clearTripDraft() {
+  DRAFT_KEYS.forEach { remove<Any?>(it) }
+}
+
+private fun SavedStateHandle.readTripDraft(): CreateTripUiState {
+  val startDate = LocalDate.parse(value<String>(START_DATE))
+  val endDate = LocalDate.parse(value<String>(END_DATE))
+  require(!endDate.isBefore(startDate))
+  val travelMode = TravelMode.valueOf(value(TRAVEL_MODE))
+  val travelerCount = value<Int>(TRAVELER_COUNT)
+  require(travelerCount in travelMode.allowedTravelerCounts)
+
+  val ids = strings(DESTINATION_IDS)
+  val kinds = strings(DESTINATION_KINDS)
+  val names = strings(DESTINATION_NAMES)
+  val countryNames = strings(DESTINATION_COUNTRY_NAMES)
+  val countryCodes = strings(DESTINATION_COUNTRY_CODES)
+  val latitudes = value<DoubleArray>(DESTINATION_LATITUDES)
+  val longitudes = value<DoubleArray>(DESTINATION_LONGITUDES)
+  val geonameIds = value<IntArray>(DESTINATION_GEONAME_IDS)
+  require(
+      listOf(
+              kinds.size,
+              names.size,
+              countryNames.size,
+              countryCodes.size,
+              latitudes.size,
+              longitudes.size,
+              geonameIds.size,
+          )
+          .all { it == ids.size }
+  )
+  val destinations =
+      ids.indices.map { index ->
+        Destination(
+                stableId = ids[index],
+                kind = DestinationKind.valueOf(kinds[index]),
+                name = names[index],
+                countryName = countryNames[index],
+                countryCode = countryCodes[index],
+                latitude = latitudes[index],
+                longitude = longitudes[index],
+                geonameId = geonameIds[index],
+            )
+            .also {
+              require(it.name.isNotBlank() && it.latitude.isFinite() && it.longitude.isFinite())
+            }
+      }
+  require(destinations.distinctBy { it.stableId }.size == destinations.size)
+
+  return CreateTripUiState(
+      selectedDestinations = destinations,
+      // Show the restored dates, but never a month the calendar would not let the user reach.
+      visibleMonth = maxOf(YearMonth.from(startDate), YearMonth.now()),
+      startDate = startDate,
+      endDate = endDate,
+      isSelectingEndDate = value(SELECTING_END_DATE),
+      flexibleDates = value(FLEXIBLE_DATES),
+      travelMode = travelMode,
+      travelerCount = travelerCount,
+  )
+}
+
+private inline fun <reified T : Any> SavedStateHandle.value(key: String): T =
+    checkNotNull(get<Any?>(key) as? T) { "Missing or invalid saved draft field $key" }
+
+private fun SavedStateHandle.strings(key: String): List<String> =
+    value<List<*>>(key).map { it as String }

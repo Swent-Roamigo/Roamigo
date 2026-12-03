@@ -344,6 +344,171 @@ class CreateTripViewModelTest {
     }
   }
 
+  @Test
+  fun recreatedFromSavedStateAloneGetsSelectionsBack() {
+    val saved = SavedStateHandle()
+    val first =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    val start = LocalDate.now().plusMonths(2)
+    first.toggleDestination(sampleDestination("Lisbon"))
+    first.toggleDestination(sampleDestination("Porto"))
+    first.selectDate(start)
+    first.selectDate(start.plusDays(4))
+    first.setFlexibleDates(true)
+    first.incrementTravelers()
+
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+
+    val before = first.uiState.value
+    val after = restored.uiState.value
+    assertEquals(before.selectedDestinations, after.selectedDestinations)
+    assertEquals(start, after.startDate)
+    assertEquals(start.plusDays(4), after.endDate)
+    assertFalse(after.isSelectingEndDate)
+    assertTrue(after.flexibleDates)
+    assertEquals(TravelMode.GROUP, after.travelMode)
+    assertEquals(before.travelerCount, after.travelerCount)
+    assertEquals(java.time.YearMonth.from(start), after.visibleMonth)
+    assertFalse(after.draftRestoreFailed)
+  }
+
+  @Test
+  fun recreatedFromSavedStateKeepsSoloMode() {
+    val saved = SavedStateHandle()
+    val first =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    first.selectTravelMode(TravelMode.SOLO)
+
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+
+    assertEquals(TravelMode.SOLO, restored.uiState.value.travelMode)
+    assertEquals(1, restored.uiState.value.travelerCount)
+  }
+
+  @Test
+  fun unreadableSavedDraftIsClearedAndReported() {
+    val saved = SavedStateHandle()
+    createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+        .toggleDestination(sampleDestination("Lisbon"))
+    saved["draft_start_date"] = "not a date"
+    saved["submission_id"] = "stale-id"
+
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+
+    assertTrue(restored.uiState.value.draftRestoreFailed)
+    assertTrue(restored.uiState.value.selectedDestinations.isEmpty())
+    assertTrue(saved.keys().none { it.startsWith("draft_") || it.startsWith("submission_") })
+  }
+
+  @Test
+  fun inconsistentSavedDestinationsAreReported() {
+    val saved = SavedStateHandle()
+    createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+        .toggleDestination(sampleDestination("Lisbon"))
+    saved["draft_destination_latitudes"] = doubleArrayOf()
+
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+
+    assertTrue(restored.uiState.value.draftRestoreFailed)
+    assertTrue(restored.uiState.value.selectedDestinations.isEmpty())
+  }
+
+  @Test
+  fun editingAfterAFailedRestoreHidesTheMessageAndSavesAgain() {
+    val saved = SavedStateHandle(mapOf("draft_travel_mode" to "BOAT"))
+    val viewModel =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    assertTrue(viewModel.uiState.value.draftRestoreFailed)
+
+    viewModel.toggleDestination(sampleDestination("Lisbon"))
+
+    assertFalse(viewModel.uiState.value.draftRestoreFailed)
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+    assertEquals(
+        listOf(sampleDestination("Lisbon")),
+        restored.uiState.value.selectedDestinations,
+    )
+  }
+
+  @Test
+  fun draftEditedAfterAFailedSubmissionUsesNewIdAfterRestore() = runTest {
+    val repository = RecordingRepository().apply { failure = IllegalStateException("offline") }
+    val saved = SavedStateHandle()
+    val first =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    first.toggleDestination(sampleDestination("Lisbon"))
+    first.createTrip()
+    advanceUntilIdle()
+    val failedId = repository.requests.single().first
+    first.toggleDestination(sampleDestination("Porto"))
+    repository.failure = null
+
+    val restored =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+    restored.createTrip()
+    advanceUntilIdle()
+
+    assertEquals(2, restored.uiState.value.selectedDestinations.size)
+    assertNotEquals(failedId, repository.requests.last().first)
+  }
+
+  /** Keeps only what the handle holds, as Android does when it recreates the process. */
+  private fun processDeath(handle: SavedStateHandle) =
+      SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) })
+
   private class RecordingRepository(
       private val delegate: TripRepository = FakeTripRepository(currentUserId = "owner")
   ) : TripRepository by delegate {

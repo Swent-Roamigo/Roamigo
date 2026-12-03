@@ -60,6 +60,8 @@ data class CreateTripUiState(
     val isSubmitting: Boolean = false,
     val creationError: TripCreationException? = null,
     val createdTripId: String? = null,
+    /** A saved draft could not be read back after the app restarted, so it was discarded. */
+    val draftRestoreFailed: Boolean = false,
 ) {
   val visibleDestinations: List<Destination>
     get() = destinations
@@ -100,51 +102,34 @@ class CreateTripViewModel(
     private val requestDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-  private var submissionId: String? = savedStateHandle["submission_id"]
   private var searchJob: Job? = null
   private val requestedPhotoIds = mutableSetOf<String>()
-  private val _uiState = MutableStateFlow(restoreSubmission())
+  private val _uiState = MutableStateFlow(restoreDraft())
   val uiState: StateFlow<CreateTripUiState> = _uiState.asStateFlow()
+  // Only saved while the saved draft is the submitted one, so a restored ID always matches it.
+  private var submissionId: String? = savedStateHandle[SUBMISSION_ID_KEY]
   // Keep the submitted draft separate from subsequent edits so retries retain the right ID.
-  private var submittedDraft: TripDraft? =
-      if (submissionId != null && savedStateHandle.contains("submission_state")) {
-        val submittedZone = runCatching {
-          ZoneId.of(savedStateHandle.get<String>("submission_zone") ?: zoneId.id)
-        }
-            .getOrDefault(zoneId)
-        _uiState.value.toTripDraft(submittedZone)
-      } else null
-
-  private fun restoreSubmission(): CreateTripUiState {
-    val values =
-        savedStateHandle.get<ArrayList<String>>("submission_state") ?: return CreateTripUiState()
-    return try {
-      val destinations =
-          values.drop(5).chunked(8).map { item ->
-            Destination(
-                item[0],
-                com.swent.roamigo.model.destination.DestinationKind.valueOf(item[1]),
-                item[2],
-                item[3],
-                item[4],
-                item[5].toDouble(),
-                item[6].toDouble(),
-                item[7].toInt(),
-            )
-          }
-      CreateTripUiState(
-          selectedDestinations = destinations,
-          startDate = LocalDate.parse(values[0]),
-          endDate = LocalDate.parse(values[1]),
-          flexibleDates = values[2].toBooleanStrict(),
-          travelMode = TravelMode.valueOf(values[3]),
-          travelerCount = values[4].toInt(),
-          createdTripId = savedStateHandle["created_trip_id"],
-      )
-    } catch (_: Exception) {
-      CreateTripUiState()
+  private var submittedDraft: TripDraft? = submissionId?.let {
+    val submittedZone = runCatching {
+      ZoneId.of(savedStateHandle.get<String>(SUBMISSION_ZONE_KEY) ?: zoneId.id)
     }
+        .getOrDefault(zoneId)
+    _uiState.value.toTripDraft(submittedZone)
   }
+
+  private fun restoreDraft(): CreateTripUiState =
+      when (val saved = savedStateHandle.restoreTripDraft()) {
+        SavedTripDraft.None -> CreateTripUiState()
+        SavedTripDraft.Unreadable -> {
+          savedStateHandle.clearTripDraft()
+          savedStateHandle.remove<String>(SUBMISSION_ID_KEY)
+          savedStateHandle.remove<String>(SUBMISSION_ZONE_KEY)
+          savedStateHandle.remove<String>(CREATED_TRIP_ID_KEY)
+          CreateTripUiState(draftRestoreFailed = true)
+        }
+        is SavedTripDraft.Restored ->
+            saved.state.copy(createdTripId = savedStateHandle[CREATED_TRIP_ID_KEY])
+      }
 
   /** Saves the current draft, retaining its ID for an unchanged retry. */
   fun createTrip() {
@@ -161,37 +146,14 @@ class CreateTripViewModel(
       submissionId = UUID.randomUUID().toString()
     }
     val tripId = requireNotNull(submissionId)
-    savedStateHandle["submission_id"] = tripId
-    savedStateHandle["submission_zone"] = zoneId.id
-    savedStateHandle["submission_state"] =
-        arrayListOf(
-                state.startDate.toString(),
-                state.endDate.toString(),
-                state.flexibleDates.toString(),
-                state.travelMode.name,
-                state.travelerCount.toString(),
-            )
-            .apply {
-              state.selectedDestinations.forEach { destination ->
-                addAll(
-                    listOf(
-                        destination.stableId,
-                        destination.kind.name,
-                        destination.name,
-                        destination.countryName,
-                        destination.countryCode,
-                        destination.latitude.toString(),
-                        destination.longitude.toString(),
-                        destination.geonameId.toString(),
-                    )
-                )
-              }
-            }
+    savedStateHandle.saveTripDraft(state)
+    savedStateHandle[SUBMISSION_ID_KEY] = tripId
+    savedStateHandle[SUBMISSION_ZONE_KEY] = zoneId.id
     _uiState.update { it.copy(isSubmitting = true, creationError = null) }
     viewModelScope.launch {
       try {
         repository.createTrip(tripId, draft)
-        savedStateHandle["created_trip_id"] = tripId
+        savedStateHandle[CREATED_TRIP_ID_KEY] = tripId
         _uiState.update { it.copy(isSubmitting = false, createdTripId = tripId) }
       } catch (error: CancellationException) {
         _uiState.update { it.copy(isSubmitting = false) }
@@ -230,7 +192,19 @@ class CreateTripViewModel(
   private fun edit(update: (CreateTripUiState) -> CreateTripUiState) {
     _uiState.update { state ->
       if (state.isSubmitting || state.createdTripId != null) state
-      else update(state).copy(creationError = null)
+      else update(state).copy(creationError = null, draftRestoreFailed = false)
+    }
+    saveDraft()
+  }
+
+  private fun saveDraft() {
+    val state = uiState.value
+    savedStateHandle.saveTripDraft(state)
+    val id = submissionId
+    if (id != null && state.toTripDraft(zoneId) == submittedDraft) {
+      savedStateHandle[SUBMISSION_ID_KEY] = id
+    } else {
+      savedStateHandle.remove<String>(SUBMISSION_ID_KEY)
     }
   }
 
@@ -431,3 +405,6 @@ class CreateTripViewModel(
 }
 
 private const val DESTINATION_SEARCH_DEBOUNCE_MS = 300L
+private const val SUBMISSION_ID_KEY = "submission_id"
+private const val SUBMISSION_ZONE_KEY = "submission_zone"
+private const val CREATED_TRIP_ID_KEY = "created_trip_id"
