@@ -298,6 +298,57 @@ class PopularPlaceRepositoryTest {
   }
 
   @Test
+  fun answersWithOtherStatusesGiveNothingAndAreAskedAgain() = runTest {
+    val repository = repository { 404 to "" }
+
+    assertTrue(repository.popularPlaces("Barcelona", "ES").isEmpty())
+    assertTrue(repository.popularPlaces("Barcelona", "ES").isEmpty())
+
+    assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun pagesThatCannotBeUsedAreLeftOutWhateverIsWrongWithThem() = runTest {
+    val photo =
+        """"thumbnail":{"source":"https://upload.wikimedia.org/a.jpg"},"pageimage":"a.jpg""""
+    fun odd(key: String, title: String, thumbnail: String, point: String) =
+        """"$key":{"title":"$title",$thumbnail,"coordinates":[$point]}"""
+    val repository = repository {
+      200 to
+          pages(
+              """"1":5""",
+              odd("2", "", photo, """{"lat":41.4,"lon":2.1}"""),
+              odd(
+                  "3",
+                  "No source",
+                  """"thumbnail":{"source":""},"pageimage":"a.jpg"""",
+                  """{"lat":41.4,"lon":2.1}""",
+              ),
+              odd("4", "Too far north", photo, """{"lat":95.0,"lon":2.1}"""),
+              odd("5", "Too far east", photo, """{"lat":41.4,"lon":200.0}"""),
+              page("Casa Milà", 2, latitude = 41.4),
+          )
+    }
+
+    val places = repository.popularPlaces("Barcelona", "ES").map { it.place.name }
+
+    assertEquals(listOf("Casa Milà"), places)
+  }
+
+  @Test
+  fun onlyTheLatestAnswersAreRemembered() = runTest {
+    val repository = repository { 200 to pages(page("Casa Milà", 2)) }
+    for (index in 1..21) repository.popularPlaces("City $index", "ES")
+    val asked = requests.size
+
+    // The newest is still remembered, the oldest has been dropped and is asked for again.
+    repository.popularPlaces("City 21", "ES")
+    assertEquals(asked, requests.size)
+    repository.popularPlaces("City 1", "ES")
+    assertEquals(asked + 1, requests.size)
+  }
+
+  @Test
   fun anUnreadableSearchAroundKeepsTheCategoryPlacesToo() = runTest {
     val repository = repository { request ->
       if (isNearbySearch(request)) 200 to "not json"
