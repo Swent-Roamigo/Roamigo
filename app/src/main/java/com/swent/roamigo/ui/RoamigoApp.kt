@@ -349,6 +349,7 @@ private fun RoamigoNavigation(
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
+            placePhotos = placePhotoRepository,
         )
       }
     }

@@ -297,6 +297,84 @@ class PlacePickerScreenTest {
     compose.onAllNodesWithText("away", substring = true).assertCountEquals(2)
   }
 
+  private fun campNouPhoto() = FakePlacePhotoRepository { name ->
+    PlacePhoto("https://x/nou.jpg", "https://x/file").takeIf { name == "Camp Nou" }
+  }
+
+  private fun showResultsWithPhotos(photos: PlacePhotoRepository?, proximity: PlaceProximity?) {
+    val repo =
+        FakePlaceRepository(
+            search = { _, _ ->
+              listOf(
+                  PlaceCandidate("nou", "Camp Nou", "Barcelona"),
+                  PlaceCandidate("bar", "Bar Camp", "Barcelona"),
+              )
+            }
+        )
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(
+              repo,
+              {},
+              {},
+              proximity = proximity,
+              initialQuery = "camp",
+              placePhotos = photos,
+          )
+        }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate("nou"))
+  }
+
+  /** The thumbnail sits inside its result's button, so it is only found in the unmerged tree. */
+  private fun photoCount(candidateId: String) =
+      compose
+          .onAllNodesWithTag(
+              PlacePickerTestTags.candidatePhoto(candidateId),
+              useUnmergedTree = true,
+          )
+          .fetchSemanticsNodes()
+          .size
+
+  @Test
+  fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
+
+    compose.waitUntil(5_000) { photoCount("nou") == 1 }
+    assertEquals(0, photoCount("bar"))
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
+    assertEquals(listOf("camp|41.38|2.17"), photos.searches)
+  }
+
+  @Test
+  fun aDestinationWithoutValidCoordinatesAsksForNoPhotos() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, PlaceProximity(Double.NaN, 2.17))
+    // The photos arrive after the results, so wait until nothing is still being asked for.
+    compose.waitForIdle()
+
+    assertEquals(0, photoCount("nou"))
+    assertTrue(photos.searches.isEmpty())
+  }
+
+  @Test
+  fun withoutProximityOrAPhotoSourceResultsShowNoPhotosAndNoCredit() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, proximity = null)
+    compose.waitForIdle()
+    assertEquals(0, photoCount("nou"))
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
+    assertTrue(photos.searches.isEmpty())
+  }
+
   @Test
   fun searchAndResolveAreSeparateAndConfirmationReturnsOnlyOnce() {
     val search = CompletableDeferred<List<PlaceCandidate>>()

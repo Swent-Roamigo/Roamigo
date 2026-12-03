@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,8 +33,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -46,6 +50,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
@@ -137,16 +143,40 @@ fun PlacePickerScreen(
                           Modifier.fillMaxWidth()
                               .testTag(PlacePickerTestTags.candidate(candidate.id)),
                   ) {
-                    Column(Modifier.fillMaxWidth()) {
-                      Text(candidate.name, style = MaterialTheme.typography.titleSmall)
-                      candidate.address?.takeIf(String::isNotBlank)?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(Modifier.weight(1f)) {
+                        Text(candidate.name, style = MaterialTheme.typography.titleSmall)
+                        candidate.address?.takeIf(String::isNotBlank)?.let {
+                          Text(it, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        candidate.distanceMeters?.let {
+                          Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+                        }
                       }
-                      candidate.distanceMeters?.let {
-                        Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+                      state.photos[candidate.id]?.let {
+                        AsyncImage(
+                            model = it.imageUrl,
+                            // Decorative: the button already says the name.
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier =
+                                Modifier.size(CANDIDATE_PHOTO_SIZE)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
+                        )
                       }
                     }
                   }
+                }
+                if (state.photos.isNotEmpty()) {
+                  Text(
+                      stringResource(R.string.place_picker_photo_credit),
+                      style = MaterialTheme.typography.bodySmall,
+                  )
                 }
                 if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
               }
@@ -337,3 +367,5 @@ private fun SearchEverywhereButton(onClick: () -> Unit) {
 private fun TextFieldValue.limitedTo(length: Int): TextFieldValue =
     if (text.length <= length) this
     else copy(text = text.take(length), selection = TextRange(length))
+
+private val CANDIDATE_PHOTO_SIZE = 48.dp

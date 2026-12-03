@@ -73,6 +73,13 @@ class ItineraryViewModelTest {
       asked += "$placeName|$activityName|$latitude|$longitude"
       return photo
     }
+
+    override suspend fun findPhotos(
+        query: String,
+        latitude: Double,
+        longitude: Double,
+        placeNames: List<String>,
+    ): List<PlacePhoto?> = placeNames.map { photo }
   }
 
   @Before

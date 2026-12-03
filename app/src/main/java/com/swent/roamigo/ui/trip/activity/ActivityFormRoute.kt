@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.TripRepository
@@ -48,6 +49,7 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  *   screen is resumed.
  * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
  *   form cannot delete.
+ * @param placePhotos adds photos to the place search results; `null` shows none.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -60,6 +62,7 @@ fun ActivityFormRoute(
     onClose: () -> Unit,
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placePhotos: PlacePhotoRepository? = null,
     onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
@@ -118,6 +121,7 @@ fun ActivityFormRoute(
         countryCodes = area?.countryCodes.orEmpty(),
         // What the user typed as the activity's name is the best guess for the place.
         initialQuery = state.fields.name,
+        placePhotos = placePhotos,
     )
     return
   }

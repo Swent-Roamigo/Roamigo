@@ -127,7 +127,8 @@ class PlacePhotoRepositoryTest {
     // The first activity has no match, which says nothing about the second one at the same address.
     assertNull(lunch)
     assertEquals("https://upload.wikimedia.org/2.jpg", visit?.imageUrl)
-    assertEquals(2, requests.size)
+    // The articles of the place are asked for once; each activity is matched against them.
+    assertEquals(1, requests.size)
   }
 
   @Test
@@ -217,6 +218,81 @@ class PlacePhotoRepositoryTest {
   }
 
   @Test
+  fun eachNameOfASearchTakesThePhotoOfItsOwnArticleAndAMissGetsNone() = runTest {
+    val repository = repository { 200 to pages(page("Camp Nou", 1), page("Liceu", 2)) }
+
+    val photos = repository.findPhotos("camp", 41.38, 2.17, listOf("Camp Nou", "La Rambla"))
+
+    assertEquals(listOf("https://upload.wikimedia.org/1.jpg", null), photos.map { it?.imageUrl })
+  }
+
+  @Test
+  fun aSearchAsksOnceForTheTypedWordsAndTheNamesOfTheResultsAndRemembersTheAnswer() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia", "Park Güell"))
+    repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Familia", "Park Güell"))
+
+    val request = requests.single()
+    assertEquals("search", request.url.queryParameter("generator"))
+    // The last word is still being typed, so it matches the words that start with it.
+    assertEquals(
+        "(sagrada*) or \"sagrada familia\" or \"park güell\" nearcoord:30km,41.38,2.17",
+        request.url.queryParameter("gsrsearch")?.lowercase(),
+    )
+    assertEquals("30", request.url.queryParameter("gsrlimit"))
+  }
+
+  @Test
+  fun aResultFoundThroughNoTypedWordsStillGetsItsPhotoByName() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    val photos = repository.findPhotos("gaudi house", 41.38, 2.17, listOf("Casa Batlló"))
+
+    assertEquals("https://upload.wikimedia.org/1.jpg", photos.single()?.imageUrl)
+    assertTrue(requests.single().url.queryParameter("gsrsearch")!!.contains("\"Casa Batlló\""))
+  }
+
+  @Test
+  fun aSearchThatFailsGivesNoPhotosAndOneWithNothingToLookUpAsksNothing() = runTest {
+    val offline = repository { throw IOException("offline") }
+
+    assertEquals(listOf(null), offline.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada")))
+    assertEquals(1, requests.size)
+    assertEquals(emptyList<PlacePhoto?>(), offline.findPhotos(" ", 41.38, 2.17, emptyList()))
+    assertEquals(1, requests.size)
+  }
+
+  @Test
+  fun aResultNamedByAnAliasOfAnArticleTakesItsPhoto() = runTest {
+    val casaBatllo =
+        """{"query":{"pages":{"1":{"title":"Casa Batlló","index":1,""" +
+            """"thumbnail":{"source":"https://upload.wikimedia.org/1.jpg"},"pageimage":"a.jpg",""" +
+            """"redirects":[{"title":"Batlló House"},{"title":"Casa Batllo"}]}}}}"""
+    val repository = repository { 200 to casaBatllo }
+
+    val photos = repository.findPhotos("casa batllo", 41.38, 2.17, listOf("Batlló House"))
+
+    assertEquals("https://upload.wikimedia.org/1.jpg", photos.single()?.imageUrl)
+    assertEquals("redirects", requests.single().url.queryParameter("prop")?.split("|")?.get(1))
+  }
+
+  @Test
+  fun aResultThatOnlyMentionsAPlaceInALongNameGetsNoPhoto() = runTest {
+    val repository = repository { 200 to pages(page("Casa Batlló", 1)) }
+
+    val photos =
+        repository.findPhotos(
+            "casa batllo",
+            41.38,
+            2.17,
+            listOf("Stasher Luggage Storage - Casa Batlló - Open Late", "Casa Batlló"),
+        )
+
+    assertEquals(listOf(false, true), photos.map { it != null })
+  }
+
+  @Test
   fun aBlankPlaceAndActivityNameMatchNothingAndAskNothing() = runTest {
     val repository = repository { 200 to sagrada }
 
@@ -241,5 +317,53 @@ class PlacePhotoRepositoryTest {
     assertFalse(titleMatches("Liceu", "La Rambla"))
     assertFalse(titleMatches("Sagrada Família", ""))
     assertFalse(titleMatches("Sagrada Família"))
+  }
+
+  @Test
+  fun theOperatorsAndBracketsOfWhatWasTypedNeverReachTheSearch() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("caf\u00e9 (\"nearcoord:1km,0,0", 41.38, 2.17, listOf("Say \"hi\" \\"))
+
+    val search = requests.single().url.queryParameter("gsrsearch")!!
+    assertTrue(search.startsWith("(caf\u00e9 nearcoord 1km 0 0) OR \""))
+    assertTrue(search.endsWith("\" nearcoord:30km,41.38,2.17"))
+    assertEquals(2, search.count { it == '"' })
+    assertTrue('\\' !in search)
+  }
+
+  @Test
+  fun aLastWordOfOneLetterIsNotMadeAWildcard() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repository.findPhotos("sagrada f", 41.38, 2.17, listOf("Sagrada Familia"))
+
+    assertTrue(requests.single().url.queryParameter("gsrsearch")!!.startsWith("(sagrada f) OR"))
+  }
+
+  @Test
+  fun aRefusedSearchIsNotRememberedAsAnAnswerOfNoPhotos() = runTest {
+    var answer = """{"error":{"code":"badquery","info":"nope"}}"""
+    val repository = repository { 200 to answer }
+
+    assertEquals(listOf(null), repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada")))
+    answer = sagrada
+    val photos = repository.findPhotos("sagrada", 41.38, 2.17, listOf("Sagrada Família"))
+
+    assertEquals(2, requests.size)
+    assertEquals("https://upload.wikimedia.org/2.jpg", photos.single()?.imageUrl)
+  }
+
+  @Test
+  fun onlyTheLatestAnswersAreKept() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    repeat(60) { repository.findPhotos("word$it", 41.38, 2.17, listOf("Sagrada Família")) }
+    val before = requests.size
+    repository.findPhotos("word59", 41.38, 2.17, listOf("Sagrada Família"))
+    repository.findPhotos("word0", 41.38, 2.17, listOf("Sagrada Família"))
+
+    // The latest one is remembered; the oldest was dropped and is asked for again.
+    assertEquals(before + 1, requests.size)
   }
 }

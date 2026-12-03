@@ -696,6 +696,7 @@
     <string name="place_picker_map_description">Interactive map. Press and hold to select a location.</string>
     <string name="place_picker_map_error">Could not load the map. Check your connection or return to search. Your selection is kept.</string>
     <string name="place_picker_map_retry">Retry map</string>
+    <string name="place_picker_photo_credit">Photos: Wikipedia and Wikimedia Commons</string>
     <string name="place_picker_title">Choose a place</string>
     <string name="place_picker_cancel">Cancel place selection</string>
     <string name="place_picker_search">Search places or addresses</string>
