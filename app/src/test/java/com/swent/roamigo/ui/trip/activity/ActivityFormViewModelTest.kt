@@ -4,9 +4,14 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.lifecycle.SavedStateHandle
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlaceProximity
+import com.swent.roamigo.model.place.PlaceSearchArea
+import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -15,6 +20,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_DESCRIPTION_LENGTH
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
+import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
@@ -64,14 +70,22 @@ class ActivityFormViewModelTest {
     Dispatchers.resetMain()
   }
 
+  private fun tripsAround(destination: TripLocation) =
+      FakeTripRepository(
+          trips =
+              listOf(navigationTestTrip(TRIP_ID, "Trip").copy(destinations = listOf(destination)))
+      )
+
   private fun createForm(
       repository: ActivityRepository = FakeActivityRepository(),
       defaultDate: LocalDate? = day,
       zone: ZoneId = this.zone,
       savedState: SavedStateHandle = SavedStateHandle(),
+      trips: TripRepository = FakeTripRepository(),
   ) =
       ActivityFormViewModel(
           repository,
+          trips,
           ActivityFormMode.Create(TRIP_ID, defaultDate),
           trip,
           savedState,
@@ -81,9 +95,11 @@ class ActivityFormViewModelTest {
   private fun editForm(
       activity: Activity = storedActivity(),
       repository: ActivityRepository = FakeActivityRepository(listOf(activity)),
+      trips: TripRepository = FakeTripRepository(),
   ) =
       ActivityFormViewModel(
           repository,
+          trips,
           ActivityFormMode.Edit(TRIP_ID, activity),
           trip,
           SavedStateHandle(),
@@ -171,6 +187,45 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun theSearchAreaIsLoadingUntilTheTripIsRead() = runTest {
+    val form = createForm(trips = tripsAround(TripLocation(51.5, -0.12, "London", "GB")))
+    assertEquals(PlaceSearchAreaState.Loading, form.uiState.value.placeSearchArea)
+
+    advanceUntilIdle()
+
+    assertEquals(
+        PlaceSearchAreaState.Ready(
+            PlaceSearchArea(
+                PlaceProximity(51.5, -0.12),
+                setOf("GB"),
+            )
+        ),
+        form.uiState.value.placeSearchArea,
+    )
+  }
+
+  @Test
+  fun theSearchAreaIsReadForAnEditedActivityToo() = runTest {
+    val form = editForm(trips = tripsAround(TripLocation(38.7, -9.1, "Lisbon")))
+
+    advanceUntilIdle()
+
+    val ready = form.uiState.value.placeSearchArea as PlaceSearchAreaState.Ready
+    assertEquals(PlaceProximity(38.7, -9.1), ready.area?.proximity)
+  }
+
+  @Test
+  fun aTripThatCannotBeReadOrFoundSearchesEverywhere() = runTest {
+    val unreadable = createForm(trips = FakeTripRepository(failure = IllegalStateException("off")))
+    val missing = createForm(trips = FakeTripRepository())
+
+    advanceUntilIdle()
+
+    assertEquals(PlaceSearchAreaState.Ready(null), unreadable.uiState.value.placeSearchArea)
+    assertEquals(PlaceSearchAreaState.Ready(null), missing.uiState.value.placeSearchArea)
+  }
+
+  @Test
   fun withoutAZoneTheFormUsesTheDeviceZone() = runTest {
     val deviceZone = TimeZone.getDefault()
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
@@ -179,6 +234,7 @@ class ActivityFormViewModelTest {
       val form =
           ActivityFormViewModel(
               repository,
+              FakeTripRepository(),
               ActivityFormMode.Create(TRIP_ID, day),
               trip,
               SavedStateHandle(),
@@ -1026,6 +1082,7 @@ class ActivityFormViewModelTest {
     val form =
         ActivityFormViewModel(
             FakeActivityRepository(listOf(activity)),
+            FakeTripRepository(),
             ActivityFormMode.Edit(TRIP_ID, activity),
             trip,
             SavedStateHandle(),
