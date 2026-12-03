@@ -1,11 +1,8 @@
 package com.swent.roamigo.model.place
 
-import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
-import com.swent.roamigo.model.network.await
 import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -14,7 +11,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -53,11 +49,12 @@ interface PlacePhotoRepository {
  * article is only used when [titleMatches] the place or the activity name, so that a long street
  * does not get the photo of a neighbouring square.
  *
- * Lookups run one at a time and are remembered, a miss included, until the process ends. After
- * Wikipedia throttles or fails with a server error, nothing is asked for ten minutes.
+ * Lookups run one at a time and the latest are remembered, a miss included. After Wikipedia
+ * throttles or fails with a server error, nothing is asked for as long as it says (a minute when it
+ * does not, five at most). Lookups that were refused are not remembered.
  */
 class WikipediaPlacePhotoRepository(
-    private val client: OkHttpClient = defaultClient,
+    private val client: OkHttpClient = wikipediaClient,
     private val now: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PlacePhotoRepository {
@@ -125,7 +122,7 @@ class WikipediaPlacePhotoRepository(
   }
 
   private fun query(generator: String, vararg parameters: Pair<String, String>): HttpUrl =
-      API_URL.toHttpUrl()
+      WIKIPEDIA_API_URL.toHttpUrl()
           .newBuilder()
           .addQueryParameter("action", "query")
           .addQueryParameter("generator", generator)
@@ -134,7 +131,7 @@ class WikipediaPlacePhotoRepository(
           .addQueryParameter("piprop", "thumbnail|name")
           .addQueryParameter("rdlimit", "max")
           .addQueryParameter("rdnamespace", "0")
-          .addQueryParameter("pithumbsize", THUMBNAIL_SIZE_PIXELS.toString())
+          .addQueryParameter("pithumbsize", WIKIPEDIA_THUMBNAIL_PIXELS.toString())
           .addQueryParameter("format", "json")
           .build()
 
@@ -146,8 +143,8 @@ class WikipediaPlacePhotoRepository(
     if (now() < blockedUntil) return@withLock null
     try {
       withContext(ioDispatcher) { lookUp(url) }.also { answers[key] = it }
-    } catch (_: Throttled) {
-      blockedUntil = now() + PAUSE_MILLIS
+    } catch (throttled: WikipediaThrottled) {
+      blockedUntil = now() + throttled.pauseMillis
       null
     } catch (_: IOException) {
       null
@@ -157,13 +154,7 @@ class WikipediaPlacePhotoRepository(
   }
 
   private suspend fun lookUp(url: HttpUrl): List<Article> {
-    val request = Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build()
-    val body =
-        client.newCall(request).await().use { response ->
-          if (response.code == 429 || response.code >= 500) throw Throttled()
-          if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-          response.body?.string() ?: throw IOException("Empty answer")
-        }
+    val body = client.fetchWikipedia(url)
     val answer = JSONObject(body)
     // A refused question is not an answer of "no photos", so it is not remembered.
     if (answer.has("error")) throw IOException("Wikipedia refused the search")
@@ -181,7 +172,7 @@ class WikipediaPlacePhotoRepository(
               Article(
                   listOf(page.optString("title")) + redirectTitles(page),
                   page.optInt("index", Int.MAX_VALUE),
-                  PlacePhoto(photo, fileUrl(file)),
+                  PlacePhoto(photo, wikipediaFileUrl(file)),
               )
         }
         .sortedBy { it.index }
@@ -216,20 +207,8 @@ class WikipediaPlacePhotoRepository(
 
   private class Article(val titles: List<String>, val index: Int, val photo: PlacePhoto)
 
-  private fun fileUrl(file: String) =
-      "https://en.wikipedia.org/wiki/"
-          .toHttpUrl()
-          .newBuilder()
-          .addPathSegment("File:$file")
-          .build()
-          .toString()
-
   /** Wikipedia refused for now: too many requests, or a server error. */
-  private class Throttled : IOException()
-
   private companion object {
-    const val API_URL = "https://en.wikipedia.org/w/api.php"
-    const val PAUSE_MILLIS = 10 * 60_000L
     const val MAX_ANSWERS = 50
     val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
     val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")
@@ -237,10 +216,6 @@ class WikipediaPlacePhotoRepository(
     const val MAX_SEARCH_ARTICLES = 30
     const val SEARCH_RADIUS_METERS = 300
     const val MAX_ARTICLES = 8
-    const val THUMBNAIL_SIZE_PIXELS = 300
-    const val REQUEST_TIMEOUT_SECONDS = 12L
-    val defaultClient: OkHttpClient =
-        OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
 

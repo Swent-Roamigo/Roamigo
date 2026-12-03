@@ -21,8 +21,11 @@ object PlacePickerTestTags {
   const val CONFIRM = "place_picker_confirm"
   const val CANCEL = "place_picker_cancel"
   const val ATTRIBUTION = "place_picker_attribution"
+  const val POPULAR = "place_picker_popular"
 
   fun candidate(id: String) = "place_picker_candidate_$id"
+
+  fun popular(name: String) = "place_picker_popular_$name"
 
   fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
 }
