@@ -10,6 +10,7 @@ import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
@@ -324,6 +325,16 @@ class ActivityFormViewModelTest {
     form.updateName("Dinner")
     form.updateTime(LocalTime.NOON)
     form.updatePlace(TripLocation(120.0, 0.0, "Nowhere"))
+    form.save()
+    assertEquals(listOf(ActivityFormError.INVALID_PLACE), form.uiState.value.errors)
+  }
+
+  @Test
+  fun placeWithTooLongNameIsReportedAsInvalid() {
+    val form = createForm()
+    form.updateName("Dinner")
+    form.updateTime(LocalTime.NOON)
+    form.updatePlace(TripLocation(0.0, 0.0, "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)))
     form.save()
     assertEquals(listOf(ActivityFormError.INVALID_PLACE), form.uiState.value.errors)
   }
@@ -766,6 +777,21 @@ class ActivityFormViewModelTest {
     // A second request would fail with the same NotFound, so only the count shows it was skipped.
     assertEquals(1, repository.updateCalls)
     assertTrue(repository.delegate.stored().isEmpty())
+  }
+
+  @Test
+  fun editKeepsALocationNameStoredBeforeTheLengthLimit() = runTest {
+    val activity =
+        storedActivity()
+            .copy(location = place.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)))
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
+    form.updateName("Lunch")
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(emptyList<ActivityFormError>(), form.uiState.value.errors)
+    assertEquals(listOf(activity.copy(name = "Lunch")), repository.stored())
   }
 
   @Test

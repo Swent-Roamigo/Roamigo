@@ -7,6 +7,7 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
@@ -17,10 +18,14 @@ import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.toFirestoreData
+import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
+import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
+import com.swent.roamigo.model.trip.voting.toVote
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -64,9 +69,14 @@ class ActivityRepositoryFirestoreTest {
   private var transactionFailure: Exception? = null
   private var afterRecoveryRead: (() -> Unit)? = null
   private var commitFailure: (() -> Exception)? = null
+  // Fails the transactions that write nothing, such as the read-back of a new suggestion pair.
+  private var readOnlyFailure: Exception? = null
   private var listener: EventListener<QuerySnapshot>? = null
   // Recorded set calls are staged mutations, even when the mock commit fails.
   private val stagedWrites = mutableListOf<Map<String, Any?>>()
+  // The writes of the running transaction, stored once it commits.
+  private val pendingWrites = mutableListOf<Pair<DocumentReference, Map<String, Any?>>>()
+  private val serverTime = Timestamp(1_800_000_000, 123_000)
 
   private val draft =
       ActivityDraft(
@@ -89,16 +99,13 @@ class ActivityRepositoryFirestoreTest {
     `when`(votes.document("suggestion-activity-1")).thenReturn(voteDocument)
     `when`(transaction.get(voteDocument)).thenAnswer {
       val vote = storedVote
-      mock(DocumentSnapshot::class.java).also {
-        `when`(it.exists()).thenReturn(vote != null)
-        `when`(it.id).thenReturn(vote?.uid.orEmpty())
-        `when`(it.data).thenReturn(vote?.toVoteFirestoreData())
-      }
+      voteSnapshot(vote?.uid.orEmpty(), vote?.toVoteFirestoreData())
     }
     `when`(transaction.get(document)).thenAnswer { snapshot(stored) }
     `when`(document.get(Source.SERVER)).thenAnswer { successfulTask(snapshot(stored)) }
     doAnswer {
           stagedWrites += it.getArgument<Map<String, Any?>>(1)
+          pendingWrites += it.getArgument<DocumentReference>(0) to it.getArgument(1)
           transaction
         }
         .`when`(transaction)
@@ -115,11 +122,18 @@ class ActivityRepositoryFirestoreTest {
           transactionFailure?.let { error ->
             return@doAnswer failedTask<Any?>(error)
           }
+          pendingWrites.clear()
           val result = function.apply(transaction)
           commitFailure?.let { failCommit ->
             commitFailure = null
             return@doAnswer failedTask<Any?>(failCommit())
           }
+          if (pendingWrites.isEmpty()) {
+            readOnlyFailure?.let { error ->
+              return@doAnswer failedTask<Any?>(error)
+            }
+          }
+          commitPendingWrites()
           afterRecoveryRead?.invoke()
           successfulTask(result)
         }
@@ -139,11 +153,52 @@ class ActivityRepositoryFirestoreTest {
     assertEquals("ACCEPTED", stagedWrites.single()["activityType"])
     assertEquals("alice", stagedWrites.single()["createdByUserId"])
     assertEquals("Visit EPFL", stagedWrites.single()["name"])
+    // The device clock is never written: the creation time is the server's, read back.
+    assertEquals(FieldValue.serverTimestamp(), stagedWrites.single()["creationTime"])
+    assertEquals(serverTime, created.creationTime)
+  }
+
+  @Test
+  fun create_returnsTheWrittenActivityWhenItCannotBeReadBack() = runTest {
+    val offline =
+        failedTask<DocumentSnapshot>(FirebaseFirestoreException("offline", Code.UNAVAILABLE))
+    `when`(document.get(Source.SERVER)).thenReturn(offline)
+
+    val created = repository.createActivity("trip-1", "activity-1", draft)
+
+    // The activity is stored, so the creation is not reported as failed.
+    assertEquals(stored, created.copy(creationTime = serverTime))
+  }
+
+  @Test
+  fun createSuggestion_returnsTheWrittenPairWhenItCannotBeReadBack() = runTest {
+    readOnlyFailure = FirebaseFirestoreException("offline", Code.UNAVAILABLE)
+
+    val (activity, vote) = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+
+    assertEquals(stored, activity.copy(creationTime = serverTime))
+    assertEquals(storedVote, vote.copy(creationTime = serverTime))
+    assertEquals(activity.creationTime, vote.creationTime)
+  }
+
+  @Test
+  fun newSuggestionPair_keepsItsCreationTimeToMicroseconds() {
+    val pair =
+        draft.newSuggestionPair(
+            "trip-1",
+            "activity-1",
+            "suggestion-activity-1",
+            "alice",
+            now = Timestamp(1_800_000_000, 123_456_789),
+        )
+
+    // The time is one Firestore could store, so an estimate compares like a stored time.
+    assertEquals(Timestamp(1_800_000_000, 123_456_000), pair.activity.creationTime)
+    assertEquals(pair.activity.creationTime, pair.vote.creationTime)
   }
 
   @Test
   fun createSuggestion_writesAnUnscheduledSuggestionWithRepositoryMetadata() = runTest {
-    val before = Timestamp.now().let { Timestamp(it.seconds, it.nanoseconds / 1_000 * 1_000) }
     val created =
         repository.createSuggestionWithVote(
             "trip-1",
@@ -156,7 +211,7 @@ class ActivityRepositoryFirestoreTest {
     assertEquals("trip-1", activity.tripId)
     assertEquals(ActivityType.SUGGESTION, activity.activityType)
     assertEquals("alice", activity.createdByUserId)
-    assertTrue(activity.creationTime >= before && activity.creationTime <= Timestamp.now())
+    assertEquals(serverTime, activity.creationTime)
     assertNull(activity.startTime)
     assertNull(activity.endTime)
     assertNull(activity.description)
@@ -165,7 +220,6 @@ class ActivityRepositoryFirestoreTest {
     assertEquals(activity.uid, vote.suggestionId)
     assertEquals(activity.tripId, vote.tripId)
     assertEquals(activity.createdByUserId, vote.createdByUserId)
-    assertEquals(0, activity.creationTime.nanoseconds % 1_000)
     assertEquals(activity.creationTime, vote.creationTime)
     assertEquals(activity.name, vote.question)
     assertEquals(listOf("YES", "NO"), vote.options.map { it.uid })
@@ -176,12 +230,13 @@ class ActivityRepositoryFirestoreTest {
     assertNull(vote.winningOptionId)
     assertNull(vote.resolvedOptionId)
     assertNull(vote.resolvedByUserId)
-    assertEquals(listOf(activity.toFirestoreData(), vote.toVoteFirestoreData()), stagedWrites)
+    val writes = listOf(activity.toNewFirestoreData(), vote.toNewVoteFirestoreData())
+    assertEquals(writes, stagedWrites)
     val order = org.mockito.Mockito.inOrder(transaction)
     order.verify(transaction).get(document)
     order.verify(transaction).get(voteDocument)
-    order.verify(transaction).set(document, activity.toFirestoreData())
-    order.verify(transaction).set(voteDocument, vote.toVoteFirestoreData())
+    order.verify(transaction).set(document, writes[0])
+    order.verify(transaction).set(voteDocument, writes[1])
   }
 
   @Test
@@ -203,7 +258,7 @@ class ActivityRepositoryFirestoreTest {
     val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", invalid) }
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     assertEquals(
-        listOf(first.activity.toFirestoreData(), first.vote.toVoteFirestoreData()),
+        listOf(first.activity.toNewFirestoreData(), first.vote.toNewVoteFirestoreData()),
         stagedWrites,
     )
   }
@@ -939,6 +994,28 @@ class ActivityRepositoryFirestoreTest {
       assertSame(denied, it.exceptionOrNull()?.cause)
     }
   }
+
+  /** Stores the committed writes, with the server time in place of each server timestamp. */
+  private fun commitPendingWrites() {
+    for ((reference, data) in pendingWrites) {
+      val committed = data.mapValues { (_, value) ->
+        if (value is FieldValue) serverTime else value
+      }
+      when (reference) {
+        document -> stored = activityFromFirestore("activity-1", "trip-1", committed)
+        voteDocument -> {
+          storedVote = voteSnapshot("suggestion-activity-1", committed).toVote("trip-1")
+        }
+      }
+    }
+  }
+
+  private fun voteSnapshot(id: String, data: Map<String, Any?>?): DocumentSnapshot =
+      mock(DocumentSnapshot::class.java).also {
+        `when`(it.exists()).thenReturn(data != null)
+        `when`(it.id).thenReturn(id)
+        `when`(it.data).thenReturn(data)
+      }
 
   private fun snapshot(
       activity: Activity?,

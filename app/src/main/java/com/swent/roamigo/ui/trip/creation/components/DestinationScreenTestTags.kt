@@ -7,4 +7,5 @@ internal object DestinationScreenTestTags {
   const val EMPTY = "destination_search_empty"
   const val ERROR = "destination_search_error"
   const val RETRY = "destination_search_retry"
+  const val DRAFT_RESTORE_ERROR = "create_trip_draft_restore_error"
 }

@@ -22,6 +22,7 @@ import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchException
 import com.swent.roamigo.model.place.PopularPlaceRepository
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.validCountryCodeOrNull
 import com.swent.roamigo.ui.map.MapCoordinate
 import java.util.WeakHashMap
@@ -36,8 +37,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-
-private const val MAX_MANUAL_PLACE_NAME_LENGTH = 256
 
 /** A little above the repository's own limit, which this only backs up. */
 internal const val PLACE_REQUEST_TIMEOUT_MILLIS =
@@ -350,7 +349,7 @@ class PlacePickerViewModel(
         state.selectedLocation?.let {
           PlacePickerManualDraft(
               MapCoordinate(it.latitude, it.longitude),
-              it.name.take(MAX_MANUAL_PLACE_NAME_LENGTH),
+              it.name.take(MAX_LOCATION_NAME_LENGTH),
               it.countryCode,
           )
         } ?: PlacePickerManualDraft()
@@ -389,7 +388,7 @@ class PlacePickerViewModel(
   fun updateMapName(name: String) {
     val state = uiState.value
     if (!state.isMapMode || state.finished || state.manualDraft.point == null) return
-    val draft = state.manualDraft.copy(name = name.take(MAX_MANUAL_PLACE_NAME_LENGTH))
+    val draft = state.manualDraft.copy(name = name.take(MAX_LOCATION_NAME_LENGTH))
     saveManualDraft(draft)
     _uiState.update { it.copy(manualDraft = draft) }
   }
@@ -425,7 +424,7 @@ class PlacePickerViewModel(
         else null
     return PlacePickerManualDraft(
         point,
-        savedStateHandle.get<String>("mapName").orEmpty().take(MAX_MANUAL_PLACE_NAME_LENGTH),
+        savedStateHandle.get<String>("mapName").orEmpty().take(MAX_LOCATION_NAME_LENGTH),
         savedStateHandle.get<String>("mapCountry").validCountryCodeOrNull(),
     )
   }
@@ -559,7 +558,9 @@ private fun Place.validatedLocation(): TripLocation? =
             (countryCode != null && countryCode.validCountryCodeOrNull() == null)
     )
         null
-    else copy(name = name.trim()).toTripLocation()
+    // A longer name would be rejected when the trip or activity is saved, so it is shortened, as
+    // a name typed on the map is.
+    else copy(name = name.trim().take(MAX_LOCATION_NAME_LENGTH).trim()).toTripLocation()
 
 private fun TripLocation.validated(): TripLocation? =
     Place(name, null, latitude, longitude, countryCode).validatedLocation()

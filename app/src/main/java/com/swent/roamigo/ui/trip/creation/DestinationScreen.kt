@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,16 @@ fun DestinationScreen(
       primaryActionEnabled = uiState.selectedDestinations.isNotEmpty(),
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
+      if (uiState.draftRestoreFailed) {
+        Text(
+            text = stringResource(R.string.create_trip_draft_restore_error),
+            color = MaterialTheme.colorScheme.error,
+            modifier =
+                Modifier.padding(bottom = 12.dp).semantics {
+                  testTag = DestinationScreenTestTags.DRAFT_RESTORE_ERROR
+                },
+        )
+      }
       DestinationSearchBar(
           query = uiState.destinationQuery,
           onQueryChange = onQueryChange,
