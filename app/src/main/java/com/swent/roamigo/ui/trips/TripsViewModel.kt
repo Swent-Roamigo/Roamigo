@@ -246,6 +246,16 @@ class TripsViewModel(
     if (key == null || previousPhoto != null || destinationRepository == null) return
 
     try {
+      // A trip that stores its city's id reads the photo kept for it, without searching.
+      key.location.destinationId?.let { id ->
+        destinationRepository.findCachedPhoto(id)?.let { photo ->
+          cachedPhoto = key to photo
+          _uiState.update {
+            it.copy(mainTripPhoto = photo, mainTripPhotoAttempt = it.mainTripPhotoAttempt + 1)
+          }
+          return
+        }
+      }
       val destination =
           destinationRepository
               .searchDestinations(key.location.name)

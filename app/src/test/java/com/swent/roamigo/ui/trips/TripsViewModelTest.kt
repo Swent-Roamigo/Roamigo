@@ -451,6 +451,90 @@ class TripsViewModelTest {
     assertEquals(2, searchCount)
   }
 
+  @Test
+  fun aTripThatStoresItsCityIdShowsTheKeptPhotoWithoutSearching() = runTest {
+    val photo =
+        DestinationPhoto("https://example.com/p.jpg", "A", "https://example.com", "CC BY", null)
+    var searches = 0
+    var asked: String? = null
+    val destinations =
+        object : DestinationRepository {
+          override suspend fun searchDestinations(query: String): List<Destination> {
+            searches++
+            return emptyList()
+          }
+
+          override suspend fun findPhoto(destination: Destination): DestinationPhoto? = null
+
+          override suspend fun findCachedPhoto(destinationId: String): DestinationPhoto? {
+            asked = destinationId
+            return photo
+          }
+        }
+    val withId =
+        trip("lisbon", "Lisbon", "2026-10-08T00:00:00Z", "2026-10-10T23:00:00Z", TripStatus.ACTIVE)
+            .let { it.copy(destinations = listOf(location.copy(destinationId = "geonames:1"))) }
+
+    val vm =
+        TripsViewModel(
+            FakeTripRepository(trips = listOf(withId)),
+            FakeUserRepository(currentUser = alex),
+            Clock.fixed(Instant.parse("2026-10-08T10:00:00Z"), ZoneOffset.UTC),
+            destinations,
+        )
+    advanceUntilIdle()
+
+    assertEquals(photo, vm.uiState.value.mainTripPhoto)
+    assertEquals("geonames:1", asked)
+    assertEquals(0, searches)
+  }
+
+  @Test
+  fun aTripWhoseKeptPhotoIsGoneFallsBackToSearchingByName() = runTest {
+    val lisbon =
+        Destination(
+            "geonames:1",
+            DestinationKind.CITY,
+            "Lisbon",
+            "Portugal",
+            "PT",
+            38.7223,
+            -9.1393,
+            1,
+        )
+    val photo =
+        DestinationPhoto("https://example.com/p.jpg", "A", "https://example.com", "CC BY", null)
+    var searches = 0
+    val destinations =
+        object : DestinationRepository {
+          override suspend fun searchDestinations(query: String): List<Destination> {
+            searches++
+            return listOf(lisbon)
+          }
+
+          override suspend fun findPhoto(destination: Destination): DestinationPhoto? = photo
+        }
+    val withId =
+        trip("lisbon", "Lisbon", "2026-10-08T00:00:00Z", "2026-10-10T23:00:00Z", TripStatus.ACTIVE)
+            .let { it.copy(destinations = listOf(location.copy(destinationId = "geonames:1"))) }
+    val withoutId =
+        trip("lisbon", "Lisbon", "2026-10-08T00:00:00Z", "2026-10-10T23:00:00Z", TripStatus.ACTIVE)
+
+    for (stored in listOf(withId, withoutId)) {
+      val vm =
+          TripsViewModel(
+              FakeTripRepository(trips = listOf(stored)),
+              FakeUserRepository(currentUser = alex),
+              Clock.fixed(Instant.parse("2026-10-08T10:00:00Z"), ZoneOffset.UTC),
+              destinations,
+          )
+      advanceUntilIdle()
+      assertEquals(photo, vm.uiState.value.mainTripPhoto)
+    }
+    // The id found nothing kept, and an older trip has no id: both search by name.
+    assertEquals(2, searches)
+  }
+
   /** A fake whose "today" is 8 October, the day of the clock these tests use. */
   private fun weatherFake(
       days: List<DailyForecast> = emptyList(),

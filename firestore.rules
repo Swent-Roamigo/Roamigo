@@ -70,11 +70,31 @@ service cloud.firestore {
           && (destinations.size() <= 9 || isValidDestination(destinations[9]));
     }
 
-    function isValidNewTrip(trip) {
-      return hasExactly(trip, [
+    // Optional: the id of each destination's city, one per destination (MAX_DESTINATION_ID_LENGTH in
+    // model/trip/Trip.kt). Stored beside the destinations, not in them, because every destination is
+    // already checked against the request's expression limit. join() fails on a value that is not
+    // a string, which denies the request, and it bounds the total size.
+    function hasValidDestinationIds(trip) {
+      return trip.destinationIds is list
+          && trip.destinationIds.size() == trip.destinations.size()
+          && trip.destinationIds.join('|').size() <= 1400;
+    }
+
+    function hasNewTripFields(trip) {
+      return trip.keys().hasAll([
             'name', 'description', 'destinations', 'startDate', 'endDate', 'flexibleDates',
             'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status', 'createdAt'
           ])
+          && trip.keys().hasOnly([
+            'name', 'description', 'destinations', 'destinationIds', 'startDate', 'endDate',
+            'flexibleDates', 'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status',
+            'createdAt'
+          ])
+          && (!('destinationIds' in trip) || hasValidDestinationIds(trip));
+    }
+
+    function isValidNewTrip(trip) {
+      return hasNewTripFields(trip)
           && trip.name is string
           && (trip.description == null || trip.description is string)
           && hasValidDestinations(trip.destinations)
