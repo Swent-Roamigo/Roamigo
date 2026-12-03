@@ -98,6 +98,13 @@ function respondDirect(action, invitation, actor) {
   }, actor);
 }
 
+function directInvitationNotification(recipient, invitation) {
+  const notificationId = directHash(JSON.stringify([
+    'TRIP_INVITATION_RECEIVED', invitation.invitationId, invitation.requestId,
+  ]));
+  return db.doc(`users/${recipient.uid}/notifications/${notificationId}`);
+}
+
 async function directFixture(extra = {}) {
   const ref = await trip(extra);
   const recipient = await account();
@@ -479,6 +486,7 @@ test('expiry, decline and revoke create new request generations', async () => {
   assert.equal(stored.requestId, fourth.requestId);
   assert.equal(stored.status, 'PENDING');
   assert.equal(stored.respondedAt, null);
+  assert.equal((await directInvitationNotification(recipient, fourth).get()).get('isRead'), false);
 
   await assertMembership(ref, recipient, false);
 });
@@ -977,6 +985,36 @@ test('direct responses require authentication, the right actor and both IDs', as
 
   assert.equal((await doc.get()).get('status'), 'PENDING');
   await assertMembership(ref, recipient, false);
+});
+
+for (const [action, status] of [
+  ['accept', 'ACCEPTED'],
+  ['decline', 'DECLINED'],
+  ['revoke', 'REVOKED'],
+]) {
+  test(`${action} marks the matching direct invitation notification read`, async () => {
+    const {ref, recipient, invitation, doc} = await directFixture();
+    const entry = directInvitationNotification(recipient, invitation);
+    const original = (await entry.get()).data();
+    assert.equal(original.isRead, false);
+
+    const actor = action === 'revoke' ? owner : recipient;
+    assert.equal(succeeded(await respondDirect(action, invitation, actor)).tripId, ref.id);
+
+    assert.equal((await doc.get()).get('status'), status);
+    assert.deepEqual((await entry.get()).data(), {...original, isRead: true});
+  });
+}
+
+test('accepting a direct invitation without an inbox entry still joins the trip', async () => {
+  const {ref, recipient, invitation} = await directFixture();
+  const entry = directInvitationNotification(recipient, invitation);
+  await entry.delete();
+
+  assert.equal(succeeded(await respondDirect('accept', invitation, recipient)).tripId, ref.id);
+
+  await assertMembership(ref, recipient, true);
+  assert.equal((await entry.get()).exists, false);
 });
 
 test('direct acceptance joins atomically and retries preserve membership and timestamps', async () => {

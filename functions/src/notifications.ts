@@ -17,6 +17,19 @@ type NotificationEvent =
 
 const ALREADY_EXISTS = 6; // gRPC status for a document that already exists.
 
+/** Returns the stable inbox document for this recipient and source event. */
+export function notificationRef(
+  db: Firestore,
+  recipientUserId: string,
+  type: NotificationEvent["type"],
+  sourceIds: readonly string[],
+) {
+  const notificationId = createHash("sha256")
+    .update(JSON.stringify([type, ...sourceIds]))
+    .digest("hex");
+  return db.doc(`users/${recipientUserId}/notifications/${notificationId}`);
+}
+
 /**
  * Creates one inbox entry per recipient and event. A deterministic ID and a create-only write
  * preserve existing entries when a trigger retries after partial delivery. Callers creating
@@ -29,10 +42,7 @@ export async function createNotification(
   event: NotificationEvent,
   transaction?: Transaction,
 ): Promise<void> {
-  const notificationId = createHash("sha256")
-    .update(JSON.stringify([event.type, ...sourceIds]))
-    .digest("hex");
-  const entry = db.doc(`users/${recipientUserId}/notifications/${notificationId}`);
+  const entry = notificationRef(db, recipientUserId, event.type, sourceIds);
   const data = {
     ...event,
     recipientUserId,
