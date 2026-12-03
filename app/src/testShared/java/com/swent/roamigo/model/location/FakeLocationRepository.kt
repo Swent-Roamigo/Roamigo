@@ -49,6 +49,9 @@ class FakeLocationRepository(
   var restoreSharingCalls = 0
     private set
 
+  var stopAllSharingCalls = 0
+    private set
+
   /** Thrown by [startSharing] instead of starting, when set. */
   var startSharingError: Exception? = null
 
@@ -57,6 +60,18 @@ class FakeLocationRepository(
 
   /** Thrown by [stopSharing] after stopping, when set, like a failed removal from the database. */
   var stopSharingError: Exception? = null
+
+  /**
+   * Thrown by [stopAllSharing] after stopping every sharing, when set, like a failed removal from
+   * the database.
+   */
+  var stopAllSharingError: Exception? = null
+
+  /**
+   * Awaited by [stopAllSharing] after stopping every sharing, when set, like a slow removal from
+   * the database while offline.
+   */
+  var stopAllSharingGate: CompletableDeferred<Unit>? = null
 
   /**
    * Makes the running [observeMemberLocations] flows throw [exception], like a database listener
@@ -113,7 +128,10 @@ class FakeLocationRepository(
   }
 
   override suspend fun stopAllSharing() {
+    stopAllSharingCalls++
     sharingTripIds.value = emptySet()
+    stopAllSharingGate?.await()
+    stopAllSharingError?.let { throw it }
   }
 
   override suspend fun restoreSharing() {

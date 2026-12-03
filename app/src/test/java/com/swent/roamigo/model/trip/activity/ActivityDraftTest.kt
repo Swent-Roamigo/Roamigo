@@ -2,6 +2,7 @@
 package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -70,6 +71,35 @@ class ActivityDraftTest {
     assertEquals(
         listOf(ActivityDraftError.BlankLocationName),
         invalid.validate(startRequired = true),
+    )
+  }
+
+  @Test
+  fun locationNameIsLimitedToMaxLocationNameLength() {
+    val atLimit =
+        draft.copy(location = draft.location.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH)))
+    val tooLong = draft.copy(location = atLimit.location.copy(name = atLimit.location.name + "a"))
+
+    assertEquals(emptyList<ActivityDraftError>(), atLimit.validate(startRequired = true))
+    assertEquals(
+        listOf(ActivityDraftError.LocationNameTooLong),
+        tooLong.validate(startRequired = false),
+    )
+  }
+
+  @Test
+  fun keptLocationMayHaveALongerNameButANewOneMayNot() {
+    val longName = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)
+    val kept = draft.location.copy(name = longName)
+    val other = kept.copy(name = longName + "b")
+
+    assertEquals(
+        emptyList<ActivityDraftError>(),
+        draft.copy(location = kept).validate(startRequired = true, keptLocation = kept),
+    )
+    assertEquals(
+        listOf(ActivityDraftError.LocationNameTooLong),
+        draft.copy(location = other).validate(startRequired = true, keptLocation = kept),
     )
   }
 

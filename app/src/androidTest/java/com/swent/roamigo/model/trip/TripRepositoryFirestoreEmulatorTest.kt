@@ -16,6 +16,7 @@ import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
+import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.FirestoreSession
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
@@ -94,12 +95,14 @@ class TripRepositoryFirestoreEmulatorTest {
   fun createTrip_isReadBackWithItsSingleOwner() = runBlocking {
     val created = alice.repository.createTrip(tripId, draft)
 
+    // Equal to the stored trip, so the returned creation time is the one the server set.
     assertEquals(listOf(created), alice.repository.getTrips().filter { it.uid == tripId })
     assertEquals(draft.destinations, created.destinations)
     val members = alice.repository.getMembersForTrip(tripId)
     assertEquals(1, members.size)
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
+    assertEquals(created.createdAt, members.single().joinTime)
   }
 
   @Test
@@ -319,6 +322,8 @@ class TripRepositoryFirestoreEmulatorTest {
     val lisbon = mapOf("name" to "Lisbon", "latitude" to 38.7223, "longitude" to -9.1393)
     val malformedEntries =
         listOf(
+            // isValidDestination relies on keys() and trim() failing for a non-map and a non-string
+            // name, so these entries guard that.
             "Lisbon",
             lisbon - "latitude",
             lisbon + ("country" to "Portugal"),
@@ -360,8 +365,40 @@ class TripRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun directWriteWithDestinationNameUpToTheLimitIsAllowed() = runBlocking {
+    val lisbon = draft.destinations.first()
+    val atLimit = lisbon.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH))
+    // Every index is checked, so the longest names on the most destinations stay within limits.
+    writeTripDirectly(alice, tripOwnedBy(alice).copy(destinations = List(10) { atLimit }))
+
+    val tooLong = lisbon.copy(name = atLimit.name + "a")
+    assertPermissionDenied {
+      writeTripDirectly(
+          alice,
+          tripOwnedBy(alice).copy(destinations = listOf(lisbon, tooLong)),
+          "$tripId-long",
+      )
+    }
+  }
+
+  @Test
+  fun directWriteWithAClientCreationTimeIsDenied() = runBlocking {
+    val data = tripOwnedBy(alice).toNewFirestoreData()
+
+    listOf(Timestamp.now(), Timestamp(1, 0)).forEach { clientTime ->
+      assertPermissionDenied {
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .set(data + ("createdAt" to clientTime))
+            .await()
+      }
+    }
+  }
+
+  @Test
   fun directWriteWithAnUnknownOrMissingFieldIsDenied() = runBlocking {
-    val data = tripOwnedBy(alice).toFirestoreData()
+    val data = tripOwnedBy(alice).toNewFirestoreData()
 
     listOf(data + ("extra" to true), data - "description").forEach { fields ->
       assertPermissionDenied { alice.db.collection("trips").document(tripId).set(fields).await() }
@@ -372,19 +409,24 @@ class TripRepositoryFirestoreEmulatorTest {
   fun ownerMemberWithAnUnknownOrMissingFieldIsDenied() = runBlocking {
     val member = ownerMemberData(alice.userId)
 
-    listOf(member + ("extra" to true), member - "joinTime").forEach { fields ->
-      assertPermissionDenied {
-        alice.db
-            .batch()
-            .set(
-                alice.db.collection("trips").document(tripId),
-                tripOwnedBy(alice).toFirestoreData(),
-            )
-            .set(memberDocument(alice, tripId), fields)
-            .commit()
-            .await()
-      }
-    }
+    listOf(
+            member + ("extra" to true),
+            member - "joinTime",
+            member + ("joinTime" to Timestamp.now()),
+        )
+        .forEach { fields ->
+          assertPermissionDenied {
+            alice.db
+                .batch()
+                .set(
+                    alice.db.collection("trips").document(tripId),
+                    tripOwnedBy(alice).toNewFirestoreData(),
+                )
+                .set(memberDocument(alice, tripId), fields)
+                .commit()
+                .await()
+          }
+        }
     assertTrue(alice.repository.getTrips().none { it.uid == tripId })
   }
 
@@ -811,38 +853,6 @@ class TripRepositoryFirestoreEmulatorTest {
   }
 
   /** Emulator-only fixtures; client rules still forbid membership changes. */
-  private fun updateAsAdmin(documentPath: String, fields: JSONObject) {
-    val update =
-        JSONObject()
-            .put("name", "projects/$PROJECT_ID/databases/(default)/documents/$documentPath")
-            .put("fields", fields)
-    val write =
-        JSONObject()
-            .put("update", update)
-            .put(
-                "updateMask",
-                JSONObject().put("fieldPaths", JSONArray(fields.keys().asSequence().toList())),
-            )
-    val body = JSONObject().put("writes", JSONArray().put(write)).toString()
-    val connection =
-        URL(
-                "http://$HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/(default)/documents:commit"
-            )
-            .openConnection() as HttpURLConnection
-    try {
-      connection.requestMethod = "POST"
-      connection.setRequestProperty("Authorization", "Bearer owner")
-      connection.setRequestProperty("Content-Type", "application/json")
-      connection.doOutput = true
-      connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      check(connection.responseCode == HttpURLConnection.HTTP_OK) {
-        "Seeding Firestore failed with HTTP ${connection.responseCode}"
-      }
-    } finally {
-      connection.disconnect()
-    }
-  }
-
   private fun tripOwnedBy(owner: User) =
       Trip(
           uid = tripId,
@@ -862,12 +872,12 @@ class TripRepositoryFirestoreEmulatorTest {
 
   // Bypasses the repository and its Kotlin validation, so only the rules decide.
   private suspend fun writeTripDirectly(user: User, trip: Trip, id: String = tripId) {
-    user.db.collection("trips").document(id).set(trip.toFirestoreData()).await()
+    user.db.collection("trips").document(id).set(trip.toNewFirestoreData()).await()
   }
 
   // Writes raw destination entries that a TripLocation cannot represent.
   private suspend fun writeTripDirectly(user: User, destinations: List<Any?>) {
-    val data = tripOwnedBy(user).toFirestoreData() + ("destinations" to destinations)
+    val data = tripOwnedBy(user).toNewFirestoreData() + ("destinations" to destinations)
     user.db.collection("trips").document(tripId).set(data).await()
   }
 
@@ -875,7 +885,8 @@ class TripRepositoryFirestoreEmulatorTest {
       user.db.collection("trips").document(tripId).collection("members").document(user.userId)
 
   private fun ownerMemberData(userId: String) =
-      TripMember(userId, TripMemberRole.OWNER, Timestamp.now()).toFirestoreData()
+      TripMember(userId, TripMemberRole.OWNER, Timestamp.now()).toFirestoreData() +
+          ("joinTime" to FieldValue.serverTimestamp())
 
   private suspend fun assertFailedPrecondition(block: suspend () -> Unit) {
     val error = runCatching { block() }.exceptionOrNull()

@@ -37,7 +37,17 @@ class UnsupportedActionsTest {
             TripsUiState(
                 isLoading = false,
                 currentUserInitial = "S",
-                mainTrip = MainTripUiModel("trip", "Trip", "Oct 15", 3, 0, emptyList(), null),
+                mainTrip =
+                    MainTripUiModel(
+                        "trip",
+                        "Trip",
+                        "Oct 15",
+                        3,
+                        0,
+                        emptyList(),
+                        null,
+                        canInvite = true,
+                    ),
             )
         )
       }

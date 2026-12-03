@@ -122,7 +122,7 @@ internal fun Activity.withDetailsOf(draft: ActivityDraft): Activity {
   if (activityType != ActivityType.ACCEPTED) {
     throw ActivityChangeException.NotAccepted(activityType)
   }
-  val errors = draft.validate(startRequired = true)
+  val errors = draft.validate(startRequired = true, keptLocation = location)
   if (errors.isNotEmpty()) throw ActivityChangeException.Validation(errors)
   // toActivity is the only conversion of a draft, so a new draft field is kept by edits too.
   return draft
