@@ -60,7 +60,7 @@ trips/{tripId}
     members/{userId}
         userId: string
         role: "OWNER" | "EDITOR" | "VIEWER"
-        joinTime: timestamp
+        joinTime: timestamp        // set by the server; the owner's equals the trip's createdAt
     activities/{activityId}
         activityType: "SUGGESTION" | "ACCEPTED"
         name: string               // not blank, at most 100 characters

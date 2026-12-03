@@ -80,6 +80,7 @@ class TripRepositoryFirestoreTest {
     val created = repository.createTrip("trip-1", draft)
 
     assertEquals(FieldValue.serverTimestamp(), writes.getValue(tripDocument)["createdAt"])
+    assertEquals(FieldValue.serverTimestamp(), writes.getValue(memberDocument)["joinTime"])
     assertEquals(serverTime, created.createdAt)
   }
 

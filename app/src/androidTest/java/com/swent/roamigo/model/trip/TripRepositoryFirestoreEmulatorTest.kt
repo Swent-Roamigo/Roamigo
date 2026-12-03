@@ -93,6 +93,7 @@ class TripRepositoryFirestoreEmulatorTest {
     assertEquals(1, members.size)
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
+    assertEquals(created.createdAt, members.single().joinTime)
   }
 
   @Test
@@ -317,19 +318,24 @@ class TripRepositoryFirestoreEmulatorTest {
   fun ownerMemberWithAnUnknownOrMissingFieldIsDenied() = runBlocking {
     val member = ownerMemberData(alice.userId)
 
-    listOf(member + ("extra" to true), member - "joinTime").forEach { fields ->
-      assertPermissionDenied {
-        alice.db
-            .batch()
-            .set(
-                alice.db.collection("trips").document(tripId),
-                tripOwnedBy(alice).toNewFirestoreData(),
-            )
-            .set(memberDocument(alice, tripId), fields)
-            .commit()
-            .await()
-      }
-    }
+    listOf(
+            member + ("extra" to true),
+            member - "joinTime",
+            member + ("joinTime" to Timestamp.now()),
+        )
+        .forEach { fields ->
+          assertPermissionDenied {
+            alice.db
+                .batch()
+                .set(
+                    alice.db.collection("trips").document(tripId),
+                    tripOwnedBy(alice).toNewFirestoreData(),
+                )
+                .set(memberDocument(alice, tripId), fields)
+                .commit()
+                .await()
+          }
+        }
     assertTrue(alice.repository.getTrips().none { it.uid == tripId })
   }
 
@@ -818,7 +824,8 @@ class TripRepositoryFirestoreEmulatorTest {
       user.db.collection("trips").document(tripId).collection("members").document(user.userId)
 
   private fun ownerMemberData(userId: String) =
-      TripMember(userId, TripMemberRole.OWNER, Timestamp.now()).toFirestoreData()
+      TripMember(userId, TripMemberRole.OWNER, Timestamp.now()).toFirestoreData() +
+          ("joinTime" to FieldValue.serverTimestamp())
 
   private suspend fun assertFailedPrecondition(block: suspend () -> Unit) {
     val error = runCatching { block() }.exceptionOrNull()

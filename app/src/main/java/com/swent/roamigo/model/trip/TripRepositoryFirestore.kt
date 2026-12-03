@@ -67,10 +67,11 @@ class TripRepositoryFirestore(
                     val existing = transaction.get(tripDocument)
                     if (existing.exists()) return@runTransaction existing.toTrip()
                     transaction.set(tripDocument, created.toNewFirestoreData())
+                    // The owner joins in the same commit, so both times are the server's.
                     transaction.set(
                         memberDocument,
                         TripMember(ownerId, TripMemberRole.OWNER, created.createdAt)
-                            .toFirestoreData(),
+                            .toFirestoreData() + ("joinTime" to FieldValue.serverTimestamp()),
                     )
                     null
                   }

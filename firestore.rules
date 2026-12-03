@@ -489,7 +489,8 @@ service cloud.firestore {
             && hasExactly(request.resource.data, ['userId', 'role', 'joinTime'])
             && request.resource.data.userId == userId
             && request.resource.data.role == 'OWNER'
-            && request.resource.data.joinTime is timestamp
+            // Set by the server, in the same commit as the trip's createdAt.
+            && request.resource.data.joinTime == request.time
             && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerId
                 == request.auth.uid;
         allow read: if isMember(tripId);
