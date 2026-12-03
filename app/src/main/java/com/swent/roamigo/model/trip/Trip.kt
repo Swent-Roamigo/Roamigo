@@ -20,6 +20,10 @@ data class Trip(
     val createdAt: Timestamp,
 )
 
+/** Whether the given user is the trip owner and still belongs to the trip. */
+fun Trip.isOrganizer(userId: String?): Boolean =
+    !userId.isNullOrBlank() && ownerId == userId && userId in memberIds
+
 // Placeholder
 enum class TripStatus {
   PLANNED,
