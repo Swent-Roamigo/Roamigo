@@ -62,6 +62,7 @@ class ActivityRepositoryFirestore(
             val errors = draft.validate(startRequired = true)
             if (errors.isNotEmpty()) return@runTransaction CreationOutcome.InvalidDraft(errors)
 
+            // toNewFirestoreData replaces this device time with the server's.
             val created = draft.toActivity(activityId, tripId, authorId, Timestamp.now(), type)
             transaction.set(document, created.toNewFirestoreData())
             null
