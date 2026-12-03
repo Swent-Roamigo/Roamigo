@@ -5,6 +5,20 @@ import androidx.lifecycle.SavedStateHandle
 import com.swent.roamigo.model.destination.Destination
 import com.swent.roamigo.model.destination.DestinationKind
 import com.swent.roamigo.model.trip.TravelMode
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_COUNTRY_CODES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_COUNTRY_NAMES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_GEONAME_IDS
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_IDS
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_KINDS
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_LATITUDES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_LONGITUDES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_NAMES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.END_DATE
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.FLEXIBLE_DATES
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.SELECTING_END_DATE
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.START_DATE
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.TRAVELER_COUNT
+import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.TRAVEL_MODE
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.YearMonth
@@ -21,38 +35,45 @@ internal sealed interface SavedTripDraft {
   data class Restored(val state: CreateTripUiState) : SavedTripDraft
 }
 
-private const val START_DATE = "draft_start_date"
-private const val END_DATE = "draft_end_date"
-private const val SELECTING_END_DATE = "draft_selecting_end_date"
-private const val FLEXIBLE_DATES = "draft_flexible_dates"
-private const val TRAVEL_MODE = "draft_travel_mode"
-private const val TRAVELER_COUNT = "draft_traveler_count"
-private const val DESTINATION_IDS = "draft_destination_ids"
-private const val DESTINATION_KINDS = "draft_destination_kinds"
-private const val DESTINATION_NAMES = "draft_destination_names"
-private const val DESTINATION_COUNTRY_NAMES = "draft_destination_country_names"
-private const val DESTINATION_COUNTRY_CODES = "draft_destination_country_codes"
-private const val DESTINATION_LATITUDES = "draft_destination_latitudes"
-private const val DESTINATION_LONGITUDES = "draft_destination_longitudes"
-private const val DESTINATION_GEONAME_IDS = "draft_destination_geoname_ids"
+/** [androidx.lifecycle.SavedStateHandle] keys of the trip-creation flow, shared with its tests. */
+internal object CreateTripSavedStateKeys {
+  const val START_DATE = "draft_start_date"
+  const val END_DATE = "draft_end_date"
+  const val SELECTING_END_DATE = "draft_selecting_end_date"
+  const val FLEXIBLE_DATES = "draft_flexible_dates"
+  const val TRAVEL_MODE = "draft_travel_mode"
+  const val TRAVELER_COUNT = "draft_traveler_count"
+  const val DESTINATION_IDS = "draft_destination_ids"
+  const val DESTINATION_KINDS = "draft_destination_kinds"
+  const val DESTINATION_NAMES = "draft_destination_names"
+  const val DESTINATION_COUNTRY_NAMES = "draft_destination_country_names"
+  const val DESTINATION_COUNTRY_CODES = "draft_destination_country_codes"
+  const val DESTINATION_LATITUDES = "draft_destination_latitudes"
+  const val DESTINATION_LONGITUDES = "draft_destination_longitudes"
+  const val DESTINATION_GEONAME_IDS = "draft_destination_geoname_ids"
+  const val SUBMISSION_ID = "submission_id"
+  const val SUBMISSION_ZONE = "submission_zone"
+  const val CREATED_TRIP_ID = "created_trip_id"
 
-private val DRAFT_KEYS =
-    listOf(
-        START_DATE,
-        END_DATE,
-        SELECTING_END_DATE,
-        FLEXIBLE_DATES,
-        TRAVEL_MODE,
-        TRAVELER_COUNT,
-        DESTINATION_IDS,
-        DESTINATION_KINDS,
-        DESTINATION_NAMES,
-        DESTINATION_COUNTRY_NAMES,
-        DESTINATION_COUNTRY_CODES,
-        DESTINATION_LATITUDES,
-        DESTINATION_LONGITUDES,
-        DESTINATION_GEONAME_IDS,
-    )
+  /** Keys written by [saveTripDraft]. */
+  val DRAFT =
+      listOf(
+          START_DATE,
+          END_DATE,
+          SELECTING_END_DATE,
+          FLEXIBLE_DATES,
+          TRAVEL_MODE,
+          TRAVELER_COUNT,
+          DESTINATION_IDS,
+          DESTINATION_KINDS,
+          DESTINATION_NAMES,
+          DESTINATION_COUNTRY_NAMES,
+          DESTINATION_COUNTRY_CODES,
+          DESTINATION_LATITUDES,
+          DESTINATION_LONGITUDES,
+          DESTINATION_GEONAME_IDS,
+      )
+}
 
 /** Saves the user's selections from [state] so they survive process death. */
 internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
@@ -75,7 +96,7 @@ internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
 
 /** Reads back the selections saved by [saveTripDraft], rejecting any that fail validation. */
 internal fun SavedStateHandle.restoreTripDraft(): SavedTripDraft {
-  if (DRAFT_KEYS.none { contains(it) }) return SavedTripDraft.None
+  if (CreateTripSavedStateKeys.DRAFT.none { contains(it) }) return SavedTripDraft.None
   return try {
     SavedTripDraft.Restored(readTripDraft())
   } catch (_: IllegalArgumentException) {
@@ -91,7 +112,7 @@ internal fun SavedStateHandle.restoreTripDraft(): SavedTripDraft {
 
 /** Removes the selections saved by [saveTripDraft]. */
 internal fun SavedStateHandle.clearTripDraft() {
-  DRAFT_KEYS.forEach { remove<Any?>(it) }
+  CreateTripSavedStateKeys.DRAFT.forEach { remove<Any?>(it) }
 }
 
 private fun SavedStateHandle.readTripDraft(): CreateTripUiState {

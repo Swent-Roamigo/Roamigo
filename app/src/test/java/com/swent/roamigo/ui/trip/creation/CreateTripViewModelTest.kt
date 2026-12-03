@@ -412,8 +412,8 @@ class CreateTripViewModelTest {
             savedStateHandle = saved,
         )
         .toggleDestination(sampleDestination("Lisbon"))
-    saved["draft_start_date"] = "not a date"
-    saved["submission_id"] = "stale-id"
+    saved[CreateTripSavedStateKeys.START_DATE] = "not a date"
+    saved[CreateTripSavedStateKeys.SUBMISSION_ID] = "stale-id"
 
     val restored =
         createTestCreateTripViewModel(
@@ -424,7 +424,11 @@ class CreateTripViewModelTest {
 
     assertTrue(restored.uiState.value.draftRestoreFailed)
     assertTrue(restored.uiState.value.selectedDestinations.isEmpty())
-    assertTrue(saved.keys().none { it.startsWith("draft_") || it.startsWith("submission_") })
+    val clearedKeys =
+        CreateTripSavedStateKeys.DRAFT +
+            CreateTripSavedStateKeys.SUBMISSION_ID +
+            CreateTripSavedStateKeys.SUBMISSION_ZONE
+    assertTrue(clearedKeys.none { saved.contains(it) })
   }
 
   @Test
@@ -436,7 +440,7 @@ class CreateTripViewModelTest {
             savedStateHandle = saved,
         )
         .toggleDestination(sampleDestination("Lisbon"))
-    saved["draft_destination_latitudes"] = doubleArrayOf()
+    saved[CreateTripSavedStateKeys.DESTINATION_LATITUDES] = doubleArrayOf()
 
     val restored =
         createTestCreateTripViewModel(
@@ -451,7 +455,7 @@ class CreateTripViewModelTest {
 
   @Test
   fun editingAfterAFailedRestoreHidesTheMessageAndSavesAgain() {
-    val saved = SavedStateHandle(mapOf("draft_travel_mode" to "BOAT"))
+    val saved = SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
     val viewModel =
         createTestCreateTripViewModel(
             RecordingRepository(),
