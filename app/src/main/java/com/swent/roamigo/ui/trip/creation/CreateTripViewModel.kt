@@ -118,7 +118,7 @@ class CreateTripViewModel(
   }
 
   private fun restoreDraft(): CreateTripUiState =
-      when (val saved = savedStateHandle.restoreTripDraft()) {
+      when (val saved = savedStateHandle.restoreTripDraft(YearMonth.now(zoneId))) {
         SavedTripDraft.None -> CreateTripUiState()
         SavedTripDraft.Unreadable -> {
           savedStateHandle.clearTripDraft()

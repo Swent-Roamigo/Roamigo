@@ -94,11 +94,15 @@ internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
   this[DESTINATION_GEONAME_IDS] = destinations.map { it.geonameId }.toIntArray()
 }
 
-/** Reads back the selections saved by [saveTripDraft], rejecting any that fail validation. */
-internal fun SavedStateHandle.restoreTripDraft(): SavedTripDraft {
+/**
+ * Reads back the selections saved by [saveTripDraft], rejecting any that fail validation.
+ *
+ * @param currentMonth The earliest month the calendar may show.
+ */
+internal fun SavedStateHandle.restoreTripDraft(currentMonth: YearMonth): SavedTripDraft {
   if (CreateTripSavedStateKeys.DRAFT.none { contains(it) }) return SavedTripDraft.None
   return try {
-    SavedTripDraft.Restored(readTripDraft())
+    SavedTripDraft.Restored(readTripDraft(currentMonth))
   } catch (_: IllegalArgumentException) {
     SavedTripDraft.Unreadable
   } catch (_: IllegalStateException) {
@@ -115,7 +119,7 @@ internal fun SavedStateHandle.clearTripDraft() {
   CreateTripSavedStateKeys.DRAFT.forEach { remove<Any?>(it) }
 }
 
-private fun SavedStateHandle.readTripDraft(): CreateTripUiState {
+private fun SavedStateHandle.readTripDraft(currentMonth: YearMonth): CreateTripUiState {
   val startDate = LocalDate.parse(value<String>(START_DATE))
   val endDate = LocalDate.parse(value<String>(END_DATE))
   require(!endDate.isBefore(startDate))
@@ -164,7 +168,7 @@ private fun SavedStateHandle.readTripDraft(): CreateTripUiState {
   return CreateTripUiState(
       selectedDestinations = destinations,
       // Show the restored dates, but never a month the calendar would not let the user reach.
-      visibleMonth = maxOf(YearMonth.from(startDate), YearMonth.now()),
+      visibleMonth = maxOf(YearMonth.from(startDate), currentMonth),
       startDate = startDate,
       endDate = endDate,
       isSelectingEndDate = value(SELECTING_END_DATE),
