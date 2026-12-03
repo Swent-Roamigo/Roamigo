@@ -430,13 +430,13 @@ internal fun validCoordinates(latitude: Double, longitude: Double) =
 private fun Place.validatedLocation(): TripLocation? =
     if (
         name.isBlank() ||
-            // A longer name would be rejected when the trip or activity is saved.
-            name.trim().length > MAX_LOCATION_NAME_LENGTH ||
             !validCoordinates(latitude, longitude) ||
             (countryCode != null && countryCode.validCountryCodeOrNull() == null)
     )
         null
-    else copy(name = name.trim()).toTripLocation()
+    // A longer name would be rejected when the trip or activity is saved, so it is shortened, as
+    // a name typed on the map is.
+    else copy(name = name.trim().take(MAX_LOCATION_NAME_LENGTH).trim()).toTripLocation()
 
 private fun TripLocation.validated(): TripLocation? =
     Place(name, null, latitude, longitude, countryCode).validatedLocation()

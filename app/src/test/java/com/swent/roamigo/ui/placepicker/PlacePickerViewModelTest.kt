@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.*
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.*
@@ -154,6 +155,21 @@ class PlacePickerViewModelTest {
           assertEquals("Chosen", vm.uiState.value.selectedLocation?.name)
           assertNull(vm.uiState.value.resolutionError)
         }
+      }
+
+  @Test
+  fun searchResultWithALongerNameStaysSelectableWithItsNameShortened() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val limit = "a".repeat(MAX_LOCATION_NAME_LENGTH)
+        repo.resolve = { Place(limit + " b", null, 46.0, 6.0, "CH") }
+        val vm = picker(repo)
+        vm.updateQuery("café")
+        advanceUntilIdle()
+        vm.selectCandidate(candidate)
+        advanceUntilIdle()
+        vm.confirm()
+        assertEquals(TripLocation(46.0, 6.0, limit, "CH"), vm.consumeResult())
       }
 
   @Test
@@ -816,10 +832,11 @@ class PlacePickerViewModelTest {
         val limit = "a".repeat(256)
         val longName = limit + " extra"
         val handle = SavedStateHandle()
-        // A longer name could not be saved, so it is not offered as the selection.
-        assertNull(picker(initial = original.copy(name = longName)).uiState.value.selectedLocation)
-        val vm = picker(handle = handle, initial = original)
+        // A longer name could not be saved, so the selection keeps it shortened.
+        val vm = picker(handle = handle, initial = original.copy(name = longName))
+        assertEquals(original.copy(name = limit), vm.uiState.value.selectedLocation)
         vm.enterMap()
+        assertEquals(limit, vm.uiState.value.manualDraft.name)
         vm.updateMapName(limit)
         assertEquals(limit, vm.uiState.value.manualDraft.name)
         vm.updateMapName(longName)
