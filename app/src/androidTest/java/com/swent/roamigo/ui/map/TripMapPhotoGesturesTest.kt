@@ -106,7 +106,9 @@ class TripMapPhotoGesturesTest {
   private fun showTripWithPhotos() {
     val trip = lisbonTripMapState.trip
     val photoRepository =
-        FakePhotoRepository().apply { setUploaded(listOf(photo("newest", 2), photo("older", 1))) }
+        FakePhotoRepository().apply {
+          setUploaded(listOf(lisbonPhoto("newest", 2), lisbonPhoto("older", 1)))
+        }
     val factory =
         TripMapViewModel.factory(
             tripId = trip.uid,
@@ -154,8 +156,6 @@ class TripMapPhotoGesturesTest {
   private fun cameraState(): CameraState = composeRule.runOnIdle {
     composeRule.findMapView().mapboxMap.cameraState
   }
-
-  private fun photo(id: String, takenAtMillis: Long) = lisbonPhoto(id, takenAtMillis)
 
   private companion object {
     val MARKER_TAG = photoMarkerTag(MapCoordinate(LISBON_LATITUDE, LISBON_LONGITUDE))

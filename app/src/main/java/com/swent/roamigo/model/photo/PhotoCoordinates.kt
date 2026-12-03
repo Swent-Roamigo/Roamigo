@@ -4,8 +4,8 @@ package com.swent.roamigo.model.photo
 /**
  * A valid position where a photo was taken.
  *
- * @throws IllegalArgumentException if a value is not finite or is out of range. Use [orNull] for
- *   values that are not known to be valid.
+ * @throws IllegalArgumentException if a value is not finite or is out of range. Use [orNull] or
+ *   [fromStored] for values that are not known to be valid.
  */
 data class PhotoCoordinates(val latitude: Double, val longitude: Double) {
   init {
@@ -25,7 +25,7 @@ data class PhotoCoordinates(val latitude: Double, val longitude: Double) {
      * The coordinates for a stored pair, or null when either value is missing or the pair is not a
      * valid position: a position is both coordinates or none.
      */
-    fun orNull(latitude: Double?, longitude: Double?): PhotoCoordinates? =
+    fun fromStored(latitude: Double?, longitude: Double?): PhotoCoordinates? =
         if (latitude != null && longitude != null) orNull(latitude, longitude) else null
 
     private fun isValid(latitude: Double, longitude: Double): Boolean =
