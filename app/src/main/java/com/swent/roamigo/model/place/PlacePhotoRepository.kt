@@ -246,8 +246,6 @@ class WikipediaPlacePhotoRepository(
 
 private const val MIN_SHARE = 0.5
 
-/** The most results of one search, which is also the most the place search returns. */
-
 /** Short words that say nothing about which place is meant. */
 private val ARTICLES = setOf("the", "del", "les", "los", "las", "der", "die", "das")
 

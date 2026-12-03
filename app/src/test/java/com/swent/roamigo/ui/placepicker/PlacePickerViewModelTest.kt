@@ -97,9 +97,9 @@ class PlacePickerViewModelTest {
       }
 
   @Test
-  fun aSlowPhotoSearchNeverDelaysTheResultsAndIsDroppedWhenTheyChange() =
+  fun aSlowPhotoSearchNeverDelaysTheResultsAndNeverPutsOldPhotosOnNewResults() =
       runTest(dispatcher) {
-        val gate = CompletableDeferred<Unit>()
+        val gates = mapOf("cafe" to CompletableDeferred<Unit>(), "cafes" to CompletableDeferred())
         val photos =
             object : PlacePhotoRepository by FakePlacePhotoRepository() {
               override suspend fun findPhotos(
@@ -108,11 +108,17 @@ class PlacePickerViewModelTest {
                   longitude: Double,
                   placeNames: List<String>,
               ): List<PlacePhoto?> {
-                gate.await()
+                // Not cancellable, as a lookup that is already past its last suspension point.
+                withContext(NonCancellable) { gates.getValue(query).await() }
                 return placeNames.map { photo }
               }
             }
-        val vm = picker(repository(), proximity = barcelona, photos = photos)
+        val other = PlaceCandidate("other", "Other cafe", "Paris")
+        val repo =
+            FakePlaceRepository(
+                search = { query, _ -> if (query == "cafe") listOf(candidate) else listOf(other) }
+            )
+        val vm = picker(repo, proximity = barcelona, photos = photos)
 
         vm.updateQuery("cafe")
         advanceUntilIdle()
@@ -121,12 +127,15 @@ class PlacePickerViewModelTest {
         assertTrue(vm.uiState.value.photos.isEmpty())
 
         vm.updateQuery("cafes")
-        gate.complete(Unit)
+        advanceUntilIdle()
+        gates.getValue("cafes").complete(Unit)
+        advanceUntilIdle()
+        // The lookup for the earlier results finishes last, and must not replace the newer photos.
+        gates.getValue("cafe").complete(Unit)
         advanceUntilIdle()
 
-        // Photos found for the earlier results are not put on the newer ones.
-        assertEquals(setOf("cafe"), vm.uiState.value.photos.keys)
-        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+        assertEquals(listOf(other), vm.uiState.value.candidates)
+        assertEquals(setOf("other"), vm.uiState.value.photos.keys)
       }
 
   @Test
