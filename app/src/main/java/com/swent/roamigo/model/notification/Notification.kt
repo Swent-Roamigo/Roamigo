@@ -12,6 +12,7 @@ data class Notification(
 )
 
 sealed interface NotificationEvent {
+  /** [tripName] and [inviterName] are captured at send time and may be null. */
   data class TripInvitationReceived(
       val invitationId: String,
       val requestId: String,

@@ -105,6 +105,11 @@ function directInvitationNotification(recipient, invitation) {
   return db.doc(`users/${recipient.uid}/notifications/${notificationId}`);
 }
 
+function directInvitationInbox(user) {
+  return db.collection(`users/${user.uid}/notifications`)
+    .where('type', '==', 'TRIP_INVITATION_RECEIVED');
+}
+
 async function directFixture(extra = {}) {
   const ref = await trip(extra);
   const recipient = await account();
@@ -310,17 +315,20 @@ test('concurrent sends are idempotent and keep expiry unchanged', async () => {
   assert.equal(docs.size, 1);
 });
 
-test('only a new direct invitation generation adds to the invited friend’s inbox', async () => {
+test('direct invitation inbox stays empty when the recipient is not a friend', async () => {
   const ref = await trip();
-  const [recipient, outsider] = await Promise.all([account(), account()]);
-  const inbox = user => db.collection(`users/${user.uid}/notifications`)
-    .where('type', '==', 'TRIP_INVITATION_RECEIVED');
+  const recipient = await account();
 
   await link(ref);
   failed(await call('sendDirectTripInvitation', {
     tripId: ref.id, inviteeUserId: recipient.uid,
   }, owner), 'PERMISSION_DENIED');
-  assert.equal((await inbox(recipient).get()).size, 0);
+  assert.equal((await directInvitationInbox(recipient).get()).size, 0);
+});
+
+test('concurrent direct invitation sends create a single unread inbox entry', async () => {
+  const ref = await trip();
+  const recipient = await account();
 
   await seedAcceptedFriend(recipient);
   await db.doc(`users/${owner.uid}`).set({displayName: 'Olivia'});
@@ -329,7 +337,7 @@ test('only a new direct invitation generation adds to the invited friend’s inb
   ]);
   assert.deepEqual(concurrentSend, sent);
 
-  const entries = await inbox(recipient).get();
+  const entries = await directInvitationInbox(recipient).get();
   assert.equal(entries.size, 1);
   const [entry] = entries.docs;
   const createdAt = entry.get('createdAt');
@@ -345,31 +353,53 @@ test('only a new direct invitation generation adds to the invited friend’s inb
     createdAt,
     isRead: false,
   });
+});
 
-  const notificationUrl = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/demo-roamigo/databases/(default)/documents/${entry.ref.path}`;
+test('only the direct invitation recipient can read the inbox entry', async () => {
+  const {recipient, invitation} = await directFixture();
+  const outsider = await account();
+  const entry = directInvitationNotification(recipient, invitation);
+
+  const notificationUrl = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/demo-roamigo/databases/(default)/documents/${entry.path}`;
   for (const [account, status] of [[recipient, 200], [outsider, 403], [owner, 403]]) {
     const response = await fetch(notificationUrl, {
       headers: {Authorization: `Bearer ${account.token}`},
     });
     assert.equal(response.status, status, await response.text());
   }
-  await entry.ref.update({isRead: true});
-  assert.deepEqual(await sendDirect(ref, recipient), sent);
-  assert.equal((await inbox(recipient).get()).size, 1);
-  assert.deepEqual((await entry.ref.get()).data(), {...entry.data(), isRead: true});
 
-  await db.doc(`directTripInvitations/${sent.invitationId}`).update({
+  for (const user of [owner, outsider]) {
+    const inbox = directInvitationInbox(user).where('invitationId', '==', invitation.invitationId);
+    assert.equal((await inbox.get()).size, 0);
+  }
+});
+
+test('retrying a direct invitation preserves its read inbox entry', async () => {
+  const {ref, recipient, invitation} = await directFixture();
+  const entry = directInvitationNotification(recipient, invitation);
+  const original = (await entry.get()).data();
+  await entry.update({isRead: true});
+
+  assert.deepEqual(await sendDirect(ref, recipient), invitation);
+  assert.equal((await directInvitationInbox(recipient).get()).size, 1);
+  assert.deepEqual((await entry.get()).data(), {...original, isRead: true});
+});
+
+test('replacing an expired direct invitation adds a new unread inbox entry', async () => {
+  const {ref, recipient, invitation, doc} = await directFixture();
+  const original = directInvitationNotification(recipient, invitation);
+  await original.update({isRead: true});
+  await doc.update({
     expirationTime: Timestamp.fromMillis(Date.now() - 1000),
   });
+
   const replacement = await sendDirect(ref, recipient);
-  assert.equal(replacement.invitationId, sent.invitationId);
-  assert.notEqual(replacement.requestId, sent.requestId);
-  const replacedInbox = await inbox(recipient).get();
-  assert.equal(replacedInbox.size, 2);
-  assert.equal(replacedInbox.docs.find(doc => doc.get('requestId') === replacement.requestId)
-    .get('isRead'), false);
-  assert.equal((await inbox(owner).get()).size, 0);
-  assert.equal((await inbox(outsider).get()).size, 0);
+  assert.equal(replacement.invitationId, invitation.invitationId);
+  assert.notEqual(replacement.requestId, invitation.requestId);
+  assert.equal((await directInvitationInbox(recipient).get()).size, 2);
+  assert.equal((await original.get()).get('isRead'), true);
+  const newEntry = directInvitationNotification(recipient, replacement);
+  assert.equal((await newEntry.get()).get('isRead'), false);
 });
 
 test('direct invitation previews use the Roamigo profile name and omit the auth name', async () => {
