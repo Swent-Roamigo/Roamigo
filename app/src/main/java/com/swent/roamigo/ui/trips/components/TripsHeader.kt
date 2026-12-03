@@ -127,9 +127,11 @@ internal fun TripsHeader(
 /** "Barcelona in 12 days", "Barcelona starts today" or "Barcelona is in progress". */
 @Composable
 private fun countdownText(tripName: String, badge: MainTripBadge): String =
-    when (badge) {
-      MainTripBadge.InProgress -> stringResource(R.string.trips_countdown_in_progress, tripName)
-      MainTripBadge.StartsToday -> stringResource(R.string.trips_countdown_today, tripName)
-      is MainTripBadge.StartsIn ->
+    when {
+      // Not an exhaustive `when` on the sealed type: its implicit else is a branch no test can
+      // reach.
+      badge is MainTripBadge.StartsIn ->
           pluralStringResource(R.plurals.trips_countdown_in_days, badge.days, tripName, badge.days)
+      badge == MainTripBadge.StartsToday -> stringResource(R.string.trips_countdown_today, tripName)
+      else -> stringResource(R.string.trips_countdown_in_progress, tripName)
     }
