@@ -19,6 +19,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
@@ -45,7 +46,7 @@ internal fun TestRoamigoApp(
     activityRepository: ActivityRepository = remember { FakeActivityRepository() },
     suggestionVoteRepository: SuggestionVoteRepository =
         activityRepository as? SuggestionVoteRepository
-            ?: SuggestionVoteRepository { _, _, _ -> error("Provide a suggestion repository") },
+            ?: MissingSuggestionRepository,
     userRepository: UserRepository = remember { FakeUserRepository(User("alex", "Alex", null)) },
     navController: NavHostController = rememberNavController(),
     credentialManager: CredentialManager? = null,
@@ -76,4 +77,19 @@ internal fun TestRoamigoApp(
       invitationService = invitationService,
       notificationRepository = notificationRepository,
   )
+}
+
+private object MissingSuggestionRepository : SuggestionVoteRepository {
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+  ): Nothing = error("Provide a suggestion repository")
+
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String,
+  ): Nothing = error("Provide a suggestion repository")
 }

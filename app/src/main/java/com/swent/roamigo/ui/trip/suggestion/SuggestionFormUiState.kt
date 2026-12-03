@@ -31,7 +31,7 @@ internal enum class SuggestionSubmission(
   /** The user can edit and submit the draft. */
   EDITING,
 
-  /** The atomic write of the suggestion and its linked vote is in progress. */
+  /** Trip validation or the atomic suggestion and vote write is in progress. */
   SAVING,
 
   /** Persistence is confirmed and [SuggestionFormUiState.pendingResult] awaits acknowledgement. */
@@ -54,6 +54,9 @@ internal enum class SuggestionSubmission(
 
   /** An earlier submission was stored, but the details changed since then were not persisted. */
   ALREADY_SAVED(R.string.suggestion_already_saved),
+
+  /** The trip is currently unavailable for suggestion creation. */
+  TRIP_UNWRITABLE(R.string.suggestion_trip_unwritable, true),
 
   /** A network failure left the submission unconfirmed. */
   NETWORK(R.string.suggestion_network, true),
@@ -83,6 +86,7 @@ internal data class SuggestionFormUiState(
     val fields: SuggestionFields = SuggestionFields(),
     val submission: SuggestionSubmission = SuggestionSubmission.EDITING,
     val errors: List<ActivityFormError> = emptyList(),
+    val accountInvalidated: Boolean = false,
     val pendingResult: SuggestionFormResult? = null,
 ) {
   /** Whether the atomic write is in progress. */

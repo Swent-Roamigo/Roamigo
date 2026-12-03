@@ -26,6 +26,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +39,7 @@ import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.activity.SuggestionWithVote
@@ -54,6 +56,7 @@ import com.swent.roamigo.ui.trip.activity.pickPlace
 import com.swent.roamigo.ui.trip.activity.storeDraft
 import com.swent.roamigo.ui.trip.suggestion.SuggestionFields
 import com.swent.roamigo.ui.trip.suggestion.SuggestionFormResult
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormSession
 import com.swent.roamigo.ui.trip.suggestion.SuggestionFormViewModel
 import com.swent.roamigo.ui.trip.suggestion.SuggestionSubmission
 import java.time.ZoneId
@@ -97,7 +100,7 @@ class SuggestionFormNavigationTest {
         navigationTestTrip(
             tripId,
             tripName,
-            memberIds = if (member) listOf("owner", "member") else listOf("owner"),
+            memberIds = if (member) listOf("owner", "member", "other") else listOf("owner"),
             ended = ended,
         )
     ShadowToast.reset()
@@ -107,22 +110,31 @@ class SuggestionFormNavigationTest {
             initiallySignedIn = true,
         )
     val places = FakePlaceRepository(search = { _, _ -> listOf(place) })
-    val suggestions = SuggestionVoteRepository { id, suggestionId, draft ->
-      submissions++
-      gate?.await()
-      if (failure != null) throw failure
-      activities
-          .createSuggestionWithVote(
-              id,
-              suggestionId,
-              draft.copy(name = persistedName ?: draft.name),
-          )
-          .also {
-            results += it
-            // Both Firestore readers see the documents from the same atomic write.
-            votes.snapshots.value = Result.success(listOf(it.vote))
+    val suggestions =
+        object : SuggestionVoteRepository by activities {
+          override suspend fun createSuggestionWithVote(
+              tripId: String,
+              suggestionId: String,
+              draft: ActivityDraft,
+              expectedAuthorId: String,
+          ): SuggestionWithVote {
+            submissions++
+            gate?.await()
+            if (failure != null) throw failure
+            return activities
+                .createSuggestionWithVote(
+                    tripId,
+                    suggestionId,
+                    draft.copy(name = persistedName ?: draft.name),
+                    expectedAuthorId,
+                )
+                .also {
+                  results += it
+                  // Both Firestore readers see the documents from the same atomic write.
+                  votes.snapshots.value = Result.success(listOf(it.vote))
+                }
           }
-    }
+        }
     val content: @Composable () -> Unit = {
       nav = rememberNavController()
       RoamigoTheme {
@@ -323,6 +335,112 @@ class SuggestionFormNavigationTest {
       open()
     }
     compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
+  }
+
+  @Test
+  fun accountSwitchRejectsQueuedSubmitAndHidesTheOriginalDraft() {
+    showTrip()
+    openSuggestion()
+    fillSuggestion()
+    val submit = compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).clickAction()
+    val picker = compose.onNodeWithTag(ActivityFormTestTags.PLACE).clickAction()
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+    val discard = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM).clickAction()
+
+    compose.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+      submit()
+      picker()
+      discard()
+    }
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
+    compose.onNodeWithTag(PlacePickerTestTags.CANCEL).assertDoesNotExist()
+    compose.runOnIdle { assertEquals(0, submissions) }
+  }
+
+  @Test
+  fun signingOutWhileTheFormIsOpenReturnsToAuthentication() {
+    showTrip()
+    openSuggestion()
+    fillSuggestion()
+
+    compose.runOnIdle { auth.signOut() }
+
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(Route.AUTHENTICATION, nav.currentDestination?.route)
+      assertEquals(0, submissions)
+    }
+  }
+
+  @Test
+  fun accountSwitchWhileSuccessIsPendingSuppressesConfirmation() {
+    val gate = CompletableDeferred<Unit>()
+    showTrip(gate = gate)
+    openSuggestion()
+    fillSuggestion()
+    val form = compose.runOnIdle {
+      ViewModelProvider(checkNotNull(nav.currentBackStackEntry))[
+          SuggestionFormViewModel::class.java]
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { form.uiState.value.pendingResult != null }
+    compose.runOnUiThread {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(1, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun accountSwitchAsTheTripResumesSuppressesItsSuggestionResult() {
+    showTrip()
+    openSuggestion()
+    fillSuggestion()
+    val switchOnReturn = NavController.OnDestinationChangedListener { _, destination, _ ->
+      if (destination.route == Route.TRIP_DETAILS) {
+        auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+      }
+    }
+    compose.runOnIdle { nav.addOnDestinationChangedListener(switchOnReturn) }
+
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.runOnIdle {
+      nav.removeOnDestinationChangedListener(switchOnReturn)
+      assertEquals(1, submissions)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun restoredSuggestionFromReadOnlyTripCannotSubmitToAnActiveTrip() {
+    showTrip(readOnly = true)
+    compose.runOnIdle {
+      val origin = checkNotNull(nav.currentBackStackEntry)
+      navigateToSuggestion().savedStateHandle.apply {
+        this[SUGGESTION_AUTHOR_KEY] = "member"
+        this["suggestion_origin"] = origin.id
+      }
+    }
+    fillSuggestion()
+
+    compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    compose.onNodeWithText(text(R.string.suggestion_trip_unwritable)).assertIsDisplayed()
+    compose.onNodeWithText("Visit the market").assertIsDisplayed()
+    compose.runOnIdle { assertEquals(0, submissions) }
   }
 
   @Test
@@ -649,6 +767,24 @@ class SuggestionFormNavigationTest {
       replaceStack: Boolean = false,
       configureEntry: (NavBackStackEntry) -> Unit = {},
   ): SuggestionFormViewModel {
+    val entry = navigateToSuggestion(replaceStack)
+    entry.savedStateHandle[SUGGESTION_AUTHOR_KEY] = "member"
+    configureEntry(entry)
+    val factory = viewModelFactory {
+      initializer {
+        val handle = createSavedStateHandle()
+        handle["completion"] = completion.name
+        handle.storeDraft(SuggestionFields(name = "Persisted suggestion"))
+        val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+        val session =
+            SuggestionFormSession(auth, trips, entry.savedStateHandle.get(SUGGESTION_AUTHOR_KEY))
+        SuggestionFormViewModel(activities, tripId, entry.activityFormTrip(), handle, session)
+      }
+    }
+    return ViewModelProvider(entry, factory)[SuggestionFormViewModel::class.java]
+  }
+
+  private fun navigateToSuggestion(replaceStack: Boolean = false): NavBackStackEntry {
     val trip = navigationTestTrip(tripId, tripName)
     val zone = ZoneId.systemDefault()
     val arguments =
@@ -660,17 +796,7 @@ class SuggestionFormNavigationTest {
     nav.navigate(Route.newSuggestion(tripId, arguments)) {
       if (replaceStack) popUpTo(Route.TRIPS) { inclusive = true }
     }
-    val entry = checkNotNull(nav.currentBackStackEntry)
-    configureEntry(entry)
-    val factory = viewModelFactory {
-      initializer {
-        val handle = createSavedStateHandle()
-        handle["completion"] = completion.name
-        handle.storeDraft(SuggestionFields(name = "Persisted suggestion"))
-        SuggestionFormViewModel(activities, tripId, entry.activityFormTrip(), handle)
-      }
-    }
-    return ViewModelProvider(entry, factory)[SuggestionFormViewModel::class.java]
+    return checkNotNull(nav.currentBackStackEntry)
   }
 
   private fun pressBack() {

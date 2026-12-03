@@ -1,6 +1,7 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip.suggestion
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,13 +26,25 @@ internal fun SuggestionFormRoute(
     onClose: () -> Unit,
     isCurrent: () -> Boolean,
     onSaved: () -> Unit,
+    session: SuggestionFormSession,
+    onAccountInvalidated: () -> Unit,
 ) {
   val form: SuggestionFormViewModel =
-      viewModel(factory = SuggestionFormViewModel.factory(repository, tripId, trip))
+      viewModel(factory = SuggestionFormViewModel.factory(repository, tripId, trip, session))
   val state by form.uiState.collectAsStateWithLifecycle()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val currentIsCurrent by rememberUpdatedState(isCurrent)
   val currentOnSaved by rememberUpdatedState(onSaved)
+  val currentOnAccountInvalidated by rememberUpdatedState(onAccountInvalidated)
+  if (state.accountInvalidated || !form.isOriginatingAccountCurrent()) {
+    // A system Back while the invalidated form is leaving must not restore the old trip entry.
+    BackHandler {}
+    LaunchedEffect(lifecycle) {
+      form.hasOriginatingAccount()
+      lifecycle.withResumed { if (currentIsCurrent()) currentOnAccountInvalidated() }
+    }
+    return
+  }
   val result = state.pendingResult
   // Keep a background completion pending until navigation can handle it synchronously.
   LaunchedEffect(result, lifecycle) {
@@ -45,7 +58,8 @@ internal fun SuggestionFormRoute(
       placeRepository = placeRepository,
       place = state.fields.place,
       onPlacePicked = { place -> form.edit { it.copy(place = place) } },
-      canClose = { form.uiState.value.canClose },
+      canOpenPicker = { form.hasOriginatingAccount() && form.uiState.value.canSubmit },
+      canClose = { form.hasOriginatingAccount() && form.uiState.value.canClose },
       needsDiscard = { form.uiState.value.needsDiscard },
       onClose = onClose,
       discardMessage = R.string.suggestion_discard,
@@ -53,7 +67,7 @@ internal fun SuggestionFormRoute(
     SuggestionFormScreen(
         state = state,
         onEdit = form::edit,
-        onPlace = { if (form.uiState.value.canSubmit) openPicker() },
+        onPlace = openPicker,
         onSubmit = form::submit,
         onClose = close,
     )

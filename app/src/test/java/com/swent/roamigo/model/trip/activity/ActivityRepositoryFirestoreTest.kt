@@ -59,6 +59,7 @@ class ActivityRepositoryFirestoreTest {
   private val transaction = mock(Transaction::class.java)
   private val registration = mock(ListenerRegistration::class.java)
   private var userId: String? = "alice"
+  private var authorLookups = 0
   private var stored: Activity? = null
   private var storedVote: Vote? = null
   private var transactionFailure: Exception? = null
@@ -77,7 +78,11 @@ class ActivityRepositoryFirestoreTest {
           endTime = Instant.ofEpochSecond(1_900_003_600),
       )
 
-  private val repository = ActivityRepositoryFirestore(db) { userId }
+  private val repository =
+      ActivityRepositoryFirestore(db) {
+        authorLookups++
+        userId
+      }
 
   @Before
   fun setUp() {
@@ -182,6 +187,30 @@ class ActivityRepositoryFirestoreTest {
     order.verify(transaction).get(voteDocument)
     order.verify(transaction).set(document, activity.toFirestoreData())
     order.verify(transaction).set(voteDocument, vote.toVoteFirestoreData())
+  }
+
+  @Test
+  fun boundSuggestionRejectsReplacementAndSignedOutAuthorsBeforeStagingWrites() = runTest {
+    userId = "bob"
+    val replaced = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(replaced.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    userId = null
+    val signedOut = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(signedOut.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
+    assertTrue(stagedWrites.isEmpty())
+    verifyNoInteractions(transaction)
+
+    userId = "alice"
+    authorLookups = 0
+    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    assertEquals(1, authorLookups)
+    assertEquals("alice", pair.activity.createdByUserId)
+    assertEquals("alice", pair.vote.createdByUserId)
+    assertEquals(2, stagedWrites.size)
   }
 
   @Test

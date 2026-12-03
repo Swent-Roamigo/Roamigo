@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
@@ -82,6 +83,7 @@ class ActivityFormRouteTest {
             placeRepository = places,
             place = null,
             onPlacePicked = {},
+            canOpenPicker = { true },
             canClose = closeAllowed.value,
             needsDiscard = { true },
             onClose = { closed++ },
@@ -280,12 +282,50 @@ class ActivityFormRouteTest {
     val deletion = mutableStateOf<(() -> Unit)?>({ deletions++ })
     show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletion.value })
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertIsDisplayed()
     compose.runOnIdle { deletion.value = null }
 
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
     compose.runOnIdle { assertEquals(0, deletions) }
+  }
+
+  @Test
+  fun queuedPickerCallbackCannotOpenDuringAnActivitySave() {
+    val gate = CompletableDeferred<Unit>()
+    val gated =
+        object : ActivityRepository by activities {
+          override suspend fun createActivity(
+              tripId: String,
+              activityId: String,
+              draft: ActivityDraft,
+          ): Activity {
+            gate.await()
+            return activities.createActivity(tripId, activityId, draft)
+          }
+        }
+    val form = filledCreateForm(gated)
+    show(viewModelFactory = form.factory())
+    val openPicker =
+        checkNotNull(
+            compose
+                .onNodeWithTag(ActivityFormTestTags.PLACE)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action
+        )
+
+    compose.runOnIdle {
+      form.save()
+      openPicker()
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.onNodeWithTag(PlacePickerTestTags.CANCEL).assertDoesNotExist()
+    assertTrue(form.uiState.value.isSaving)
+    gate.complete(Unit)
+    compose.waitUntil { saved.isNotEmpty() }
+    assertEquals(1, saved.size)
   }
 
   @Test

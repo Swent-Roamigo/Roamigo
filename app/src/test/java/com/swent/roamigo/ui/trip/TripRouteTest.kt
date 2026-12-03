@@ -752,6 +752,12 @@ class TripRouteTest {
 
     composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.trip_add_button).assertDoesNotExist()
+
+    composeRule.runOnIdle { historyMode.value = false }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertIsDisplayed()
   }
 
   @Test

@@ -849,6 +849,7 @@
     <string name="suggestion_network">Could not confirm the save. Check your connection and try again.</string>
     <string name="suggestion_unknown">Could not confirm the save. Try again.</string>
     <string name="suggestion_discard">Leave this form and discard your unsaved changes?</string>
+    <string name="suggestion_trip_unwritable">Suggestions are unavailable for this trip.</string>
     <string name="suggestion_added">Suggestion added</string>
     <string name="suggestion_submit">Submit suggestion</string>
     <string name="suggestion_saving">Submitting suggestion…</string>

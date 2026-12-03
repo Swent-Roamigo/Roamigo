@@ -75,6 +75,7 @@ fun ActivityFormRoute(
       placeRepository = placeRepository,
       place = state.fields.place,
       onPlacePicked = form::updatePlace,
+      canOpenPicker = { form.uiState.value.canSave },
       canClose = { !form.uiState.value.isSaving },
       // Ask only about changes that can still be saved. Saved or removed activities can exit.
       needsDiscard = { form.uiState.value.let { it.isDirty && it.canSave } },

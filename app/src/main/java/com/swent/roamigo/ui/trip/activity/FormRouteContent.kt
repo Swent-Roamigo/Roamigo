@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ internal fun FormRouteContent(
     placeRepository: PlaceRepository,
     place: TripLocation?,
     onPlacePicked: (TripLocation) -> Unit,
+    canOpenPicker: () -> Boolean,
     canClose: () -> Boolean,
     needsDiscard: () -> Boolean,
     onClose: () -> Unit,
@@ -28,6 +30,7 @@ internal fun FormRouteContent(
     modifier: Modifier = Modifier,
     form: @Composable (openPicker: () -> Unit, close: () -> Unit) -> Unit,
 ) {
+  val latestCanOpenPicker by rememberUpdatedState(canOpenPicker)
   var pickingPlace by rememberSaveable { mutableStateOf(false) }
   var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
   if (pickingPlace) {
@@ -49,7 +52,7 @@ internal fun FormRouteContent(
     }
   }
   BackHandler(onBack = close)
-  form({ pickingPlace = true }, close)
+  form({ if (latestCanOpenPicker()) pickingPlace = true }, close)
   if (confirmingDiscard) {
     DestructiveConfirmationDialog(
         title = stringResource(R.string.activity_form_discard_title),

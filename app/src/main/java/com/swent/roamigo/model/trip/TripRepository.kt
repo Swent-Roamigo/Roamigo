@@ -15,6 +15,12 @@ interface TripRepository {
   /** Returns a trip visible to the current user, or null if absent. */
   suspend fun getTrip(tripId: String): Trip? = getTrips().firstOrNull { it.uid == tripId }
 
+  /**
+   * Reads the trip from the authoritative data source for a write precondition. Remote
+   * implementations must propagate lookup failures without falling back to cached data.
+   */
+  suspend fun getCurrentTrip(tripId: String): Trip?
+
   /** Returns the activities belonging to the requested trip. */
   suspend fun getActivitiesForTrip(tripId: String): List<Activity>
 

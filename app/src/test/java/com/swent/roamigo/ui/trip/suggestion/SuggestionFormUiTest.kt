@@ -25,10 +25,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
+import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
+import com.swent.roamigo.model.trip.activity.SuggestionWithVote
+import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
@@ -51,10 +57,10 @@ class SuggestionFormUiTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private fun openForm(
-      repository: SuggestionVoteRepository = FakeActivityRepository(),
+      repository: SuggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
       fields: SuggestionFields = SuggestionFields(),
   ) {
-    val viewModel = SuggestionFormViewModel(repository, TRIP_ID, trip, SavedStateHandle())
+    val viewModel = SuggestionFormViewModel(repository, TRIP_ID, trip, SavedStateHandle(), session)
     viewModel.edit { fields }
     compose.setContent {
       val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,6 +76,21 @@ class SuggestionFormUiTest {
     }
   }
 
+  private fun gatedRepository(gate: CompletableDeferred<Unit>): SuggestionVoteRepository {
+    val storage = FakeActivityRepository(currentUserId = "member")
+    return object : SuggestionVoteRepository by storage {
+      override suspend fun createSuggestionWithVote(
+          tripId: String,
+          suggestionId: String,
+          draft: ActivityDraft,
+          expectedAuthorId: String,
+      ): SuggestionWithVote {
+        gate.await()
+        return storage.createSuggestionWithVote(tripId, suggestionId, draft, expectedAuthorId)
+      }
+    }
+  }
+
   private fun label(id: Int) = compose.activity.getString(id)
 
   private fun text(id: Int) = compose.onNodeWithText(label(id))
@@ -77,6 +98,16 @@ class SuggestionFormUiTest {
   private fun node(tag: String) = compose.onNodeWithTag(tag)
 
   private fun close() = compose.onNodeWithContentDescription(label(R.string.activity_form_close))
+
+  private val session =
+      SuggestionFormSession(
+          FakeAuthRepository(
+              AuthenticatedUser("member", "Member", null, null),
+              initiallySignedIn = true,
+          ),
+          FakeTripRepository(trips = listOf(navigationTestTrip(TRIP_ID, trip.name))),
+          "member",
+      )
 
   @Test
   fun labelsIdentifyRequiredAndOptionalFieldsAndEmptySubmissionShowsRequiredErrors() {
@@ -142,13 +173,7 @@ class SuggestionFormUiTest {
   @Test
   fun savingDisablesEditingClosingAndSubmitting() {
     val gate = CompletableDeferred<Unit>()
-    val storage = FakeActivityRepository()
-    openForm(
-        repository = { tripId, id, draft ->
-          gate.await()
-          storage.createSuggestionWithVote(tripId, id, draft)
-        }
-    )
+    openForm(repository = gatedRepository(gate))
     node(ActivityFormTestTags.NAME).performTextInput("Market")
     node(ActivityFormTestTags.PLACE).performScrollTo().performClick()
     node(ActivityFormTestTags.SUBMIT).performClick()
@@ -242,7 +267,12 @@ class SuggestionFormUiTest {
       form =
           ViewModelProvider(
               compose.activity,
-              SuggestionFormViewModel.factory(FakeActivityRepository(), TRIP_ID, trip),
+              SuggestionFormViewModel.factory(
+                  FakeActivityRepository(currentUserId = "member"),
+                  TRIP_ID,
+                  trip,
+                  session,
+              ),
           )[SuggestionFormViewModel::class.java]
       form.edit { SuggestionFields("Market", place) }
     }
@@ -263,11 +293,21 @@ class SuggestionFormUiTest {
   fun openDiscardDialogKeepsTheDraftAndUsesTheUpdatedCloseCallback() {
     val callbacks = mutableListOf<String>()
     val onClose = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
-    val repository = FakeActivityRepository()
+    val repository = FakeActivityRepository(currentUserId = "member")
     val places = FakePlaceRepository()
     compose.setContent {
       RoamigoTheme {
-        SuggestionFormRoute(repository, places, TRIP_ID, trip, onClose.value, { true }, {})
+        SuggestionFormRoute(
+            repository,
+            places,
+            TRIP_ID,
+            trip,
+            onClose.value,
+            { true },
+            {},
+            session,
+            {},
+        )
       }
     }
     node(ActivityFormTestTags.NAME).performTextInput("Market")
@@ -287,17 +327,23 @@ class SuggestionFormUiTest {
   @Test
   fun pendingSaveUsesUpdatedCallbackWhenTheRouteResumes() {
     val gate = CompletableDeferred<Unit>()
-    val storage = FakeActivityRepository()
-    val repository = SuggestionVoteRepository { tripId, id, draft ->
-      gate.await()
-      storage.createSuggestionWithVote(tripId, id, draft)
-    }
+    val repository = gatedRepository(gate)
     val places = FakePlaceRepository()
     val callbacks = mutableListOf<String>()
     val onSaved = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
     compose.setContent {
       RoamigoTheme {
-        SuggestionFormRoute(repository, places, TRIP_ID, trip, {}, { true }, onSaved.value)
+        SuggestionFormRoute(
+            repository,
+            places,
+            TRIP_ID,
+            trip,
+            {},
+            { true },
+            onSaved.value,
+            session,
+            {},
+        )
       }
     }
     val form = compose.runOnIdle {
@@ -324,7 +370,11 @@ class SuggestionFormUiTest {
   @Test
   fun networkFailureShowsRetryAndKeepsTheDraft() {
     openForm(
-        repository = { _, _, _ -> throw ActivityCreationException.Network() },
+        repository =
+            FakeActivityRepository(
+                failure = ActivityCreationException.Network(),
+                currentUserId = "member",
+            ),
         fields = SuggestionFields("Market", place),
     )
     node(ActivityFormTestTags.SUBMIT).performClick()

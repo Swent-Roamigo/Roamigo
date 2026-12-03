@@ -35,6 +35,19 @@ class FakeActivityRepositoryTest {
   private val later = draft.startTime!!.plusSeconds(3600)
 
   @Test
+  fun boundSuggestionRejectsWrongAuthorBeforeStoringEitherDocument() = runBlocking {
+    val repository = FakeActivityRepository(currentUserId = "member")
+    val result = runCatching {
+      repository.createSuggestionWithVote("trip-1", "suggestion", draft, "other")
+    }
+    assertTrue(result.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    assertTrue(repository.observeActivities("trip-1").first().isEmpty())
+    val pair = repository.createSuggestionWithVote("trip-1", "suggestion", draft, "member")
+    assertEquals("member", pair.activity.createdByUserId)
+    assertEquals("member", pair.vote.createdByUserId)
+  }
+
+  @Test
   fun suggestionsWithOptionalSchedulesAreStoredAndObservedAlongsideAcceptedActivities() =
       runBlocking {
         val repository = FakeActivityRepository(currentUserId = "user-1")
