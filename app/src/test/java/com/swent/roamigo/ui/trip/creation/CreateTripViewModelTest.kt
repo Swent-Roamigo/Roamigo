@@ -382,6 +382,30 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun recreatedFromSavedStateKeepsAHalfSelectedRange() {
+    val saved = SavedStateHandle()
+    val first =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+    val start = LocalDate.now().plusDays(10)
+    first.selectDate(start)
+
+    val restored =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = processDeath(saved),
+        )
+    restored.selectDate(start.plusDays(3))
+
+    assertEquals(start, restored.uiState.value.startDate)
+    assertEquals(start.plusDays(3), restored.uiState.value.endDate)
+  }
+
+  @Test
   fun recreatedFromSavedStateKeepsSoloMode() {
     val saved = SavedStateHandle()
     val first =
