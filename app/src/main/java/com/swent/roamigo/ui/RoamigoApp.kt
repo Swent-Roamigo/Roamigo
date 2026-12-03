@@ -17,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,8 +49,6 @@ import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
-import com.swent.roamigo.model.place.PlaceSearchArea
-import com.swent.roamigo.model.place.placeSearchAreaOf
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.inviting.InvitationLinks
@@ -332,36 +329,16 @@ private fun RoamigoNavigation(
       val day = remember(entry) { entry.activityFormDay() }
       val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) { userId ->
-        // The place search looks around the trip's destinations. It is read for the signed-in
-        // member only, and the picker waits for it, because the picker reads its area once.
-        val searchArea by
-            produceState<Pair<Boolean, PlaceSearchArea?>>(
-                false to null,
-                tripId,
-                userId,
-                tripRepository,
-            ) {
-              val area =
-                  try {
-                    tripRepository.getTrip(tripId)?.destinations?.let(::placeSearchAreaOf)
-                  } catch (cancelled: CancellationException) {
-                    throw cancelled
-                  } catch (_: Exception) {
-                    null
-                  }
-              value = true to area
-            }
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             mode = ActivityFormMode.Create(tripId, defaultDate = day),
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
-            placeSearchArea = searchArea.second,
-            placeSearchAreaLoading = !searchArea.first,
         )
       }
     }
@@ -375,6 +352,7 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             tripId = tripId,
             activityId = activityId,

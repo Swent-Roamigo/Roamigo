@@ -144,6 +144,21 @@ class ActivityFormNavigationTest {
   }
 
   @Test
+  fun editingAnActivitySearchesAroundTheDestinationOfTheTripToo() {
+    val lunch = addLunchToday()
+    openTrip()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
+    composeRule.waitForTag(ActivityFormTestTags.SCREEN)
+
+    composeRule.pickPlace(candidate)
+
+    composeRule.runOnIdle {
+      assertEquals(Route.EDIT_ACTIVITY, currentRoute())
+      assertEquals(PlaceProximity(38.7, -9.1), places.searchRequests.last().second)
+    }
+  }
+
+  @Test
   fun aTripThatCannotBeReadSearchesEverywhere() {
     openTrip { trips ->
       object : TripRepository by trips {

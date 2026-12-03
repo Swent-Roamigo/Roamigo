@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.annotation.StringRes
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.Activity
 import java.time.LocalDate
 import java.time.LocalTime
@@ -163,6 +164,7 @@ sealed interface ActivityFormResult {
  * @property errors the problems with [fields], shown once the user has tried to save.
  * @property failure why the last save failed, or `null`.
  * @property pendingResult the outcome of the last save, until the Route consumes it.
+ * @property placeSearchArea where the place picker searches, once the trip's destinations are read.
  */
 data class ActivityFormUiState(
     val isEdit: Boolean,
@@ -173,6 +175,7 @@ data class ActivityFormUiState(
     val errors: List<ActivityFormError> = emptyList(),
     val failure: ActivityFormFailure? = null,
     val pendingResult: ActivityFormResult? = null,
+    val placeSearchArea: PlaceSearchAreaState = PlaceSearchAreaState.Loading,
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean

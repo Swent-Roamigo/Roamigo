@@ -284,14 +284,18 @@ private fun PlacePickerError.messageResource(): Int =
 private fun distanceText(meters: Int): String =
     if (meters < METERS_PER_KILOMETER) stringResource(R.string.place_picker_distance_m, meters)
     else {
-      val kilometers =
-          NumberFormat.getNumberInstance(LocalConfiguration.current.locales[0])
-              .apply {
-                minimumFractionDigits = 1
-                maximumFractionDigits = 1
-              }
-              .format(meters / METERS_PER_KILOMETER.toDouble())
-      stringResource(R.string.place_picker_distance_km, kilometers)
+      val locale = LocalConfiguration.current.locales[0]
+      val format =
+          remember(locale) {
+            NumberFormat.getNumberInstance(locale).apply {
+              minimumFractionDigits = 1
+              maximumFractionDigits = 1
+            }
+          }
+      stringResource(
+          R.string.place_picker_distance_km,
+          format.format(meters / METERS_PER_KILOMETER.toDouble()),
+      )
     }
 
 private const val METERS_PER_KILOMETER = 1000
