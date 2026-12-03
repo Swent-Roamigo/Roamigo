@@ -115,6 +115,7 @@ class MapboxPlaceRepositoryTest {
   fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
     assertEquals("id", supportedLanguage("in"))
     assertEquals("he", supportedLanguage("iw"))
+    assertEquals("yi", supportedLanguage("ji"))
     assertEquals("fr", supportedLanguage("FR"))
     assertNull(supportedLanguage("fil"))
     assertNull(supportedLanguage(""))

@@ -37,6 +37,7 @@ import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -180,6 +181,26 @@ class ActivityFormRouteTest {
       assertEquals(london, places.searchRequests.last().second)
       assertEquals(setOf("GB"), places.searchCountries.last())
     }
+  }
+
+  @Test
+  fun thePlacePickerWaitsForTheTripsDestinationsAndBackReturnsToTheForm() {
+    val neverLoads = CompletableDeferred<Trip?>()
+    tripRepository =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun getTrip(tripId: String): Trip? = neverLoads.await()
+        }
+    show()
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+
+    // The picker reads its area once, so it must not open before the area is known.
+    compose
+        .onNodeWithContentDescription("Looking up the trip's destination", substring = true)
+        .assertIsDisplayed()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertDoesNotExist()
+    pressBack()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
   }
 
   @Test
