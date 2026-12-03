@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="roamigo_slate">#404B53</color>
-    <color name="roamigo_ink">#2C353B</color>
-    <color name="roamigo_paper">#FDFDFA</color>
+    <color name="roamigo_ink">#1B2A30</color>
+    <color name="roamigo_paper">#FFFFFF</color>
     <color name="roamigo_ochre">#E2A04A</color>
+    <!-- The brighter palette: the window behind the Compose content must match its background. -->
+    <color name="roamigo_lagoon">#0B7A82</color>
+    <color name="roamigo_sun">#FFB020</color>
+    <color name="roamigo_canvas">#FFF8EE</color>
 </resources>

@@ -110,7 +110,11 @@ internal fun TripScreen(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
       )
     }
-    SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+    // The same background as the header above it, not the white of a surface.
+    SecondaryTabRow(
+        selectedTabIndex = selectedTab.ordinal,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
       TripSection.entries.forEach { section ->
         Tab(
             selected = section == selectedTab,
