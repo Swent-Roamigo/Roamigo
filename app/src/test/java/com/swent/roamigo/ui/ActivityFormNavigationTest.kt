@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.navigation.NavHostController
@@ -369,7 +370,7 @@ class ActivityFormNavigationTest {
     openTrip()
     composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).performClick()
     composeRule.waitForTag(ActivityFormTestTags.SCREEN)
-    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE).performClick()
+    composeRule.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
     composeRule.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).performClick()
 
     composeRule.waitForTag(C.Tag.trip_add_button)

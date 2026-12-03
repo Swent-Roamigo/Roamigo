@@ -127,6 +127,7 @@ fun ActivityFormRoute(
       onNameChange = form::updateName,
       onDateChange = form::updateDate,
       onTimeChange = form::updateTime,
+      onDurationChange = form::updateDuration,
       onPlaceClick = { pickingPlace = true },
       onDescriptionChange = form::updateDescription,
       onSave = form::save,

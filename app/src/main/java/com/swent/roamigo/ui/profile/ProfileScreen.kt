@@ -1,6 +1,7 @@
 // Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.profile
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -64,13 +69,19 @@ import com.swent.roamigo.ui.theme.Spacing
  * Connects [authRepository] to [ProfileScreen] and forwards successful sign-out.
  *
  * @param notificationRepository Supplies the Profile account's unread notification count.
+ * @param locationRepository The app-wide instance, whose sharings are stopped before signing out
+ *   because a signed-out user can no longer remove their published positions.
  * @param onEditNameClick Edits the display name; its button is hidden while it is null.
  * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
+ *
+ * Navigation away from Profile is blocked while signing out (see [ProfileScreen]), because leaving
+ * clears the ViewModel and would cancel the sign-out after sharing had already been stopped.
  */
 @Composable
 fun ProfileRoute(
     authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
     onSignedOut: () -> Unit,
     modifier: Modifier = Modifier,
     onTripsClick: () -> Unit = rememberNotImplementedAction(),
@@ -80,7 +91,12 @@ fun ProfileRoute(
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
 ) {
-  val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository) }
+  val viewModel =
+      viewModel(
+          ProfileViewModel::class,
+          factory =
+              ProfileViewModel.factory(authRepository, notificationRepository, locationRepository),
+      )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }
@@ -101,6 +117,11 @@ fun ProfileRoute(
 /**
  * Shows the signed-in account. A null [onEditNameClick] or [onChangePictureClick] hides its button,
  * so the screen never offers an action that does nothing.
+ *
+ * While [ProfileUiState.signingOut] is true, which can last several seconds offline, the bottom
+ * bar, Back and the rows that open other screens do nothing or are hidden. Leaving Profile would
+ * either cancel the sign-out, leaving the user signed in with location sharing silently stopped, or
+ * let it finish unseen in the background.
  */
 @Composable
 fun ProfileScreen(
@@ -116,14 +137,16 @@ fun ProfileScreen(
     onNotificationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
+  val canLeave = !state.signingOut
+  BackHandler(enabled = state.signingOut) {}
   Scaffold(
       modifier = modifier,
       bottomBar = {
         AppBottomBar(
-            onTripsClick = onTripsClick,
-            onMapClick = onMapClick,
+            onTripsClick = if (canLeave) onTripsClick else ({}),
+            onMapClick = if (canLeave) onMapClick else ({}),
             tripsSelected = false,
-            onFriendsClick = onFriendsClick,
+            onFriendsClick = if (canLeave) onFriendsClick else ({}),
         )
       },
   ) { padding ->
@@ -189,15 +212,19 @@ fun ProfileScreen(
             R.drawable.ic_user,
             stringResource(R.string.profile_display_name),
             state.user.displayName,
-            action = onEditNameClick?.let { rowAction(R.string.profile_edit, it) },
+            action =
+                onEditNameClick?.takeIf { canLeave }?.let { rowAction(R.string.profile_edit, it) },
         )
         InfoRow(
             R.drawable.ic_camera,
             stringResource(R.string.profile_picture),
             stringResource(R.string.profile_picture_description),
-            action = onChangePictureClick?.let { rowAction(R.string.profile_change, it) },
+            action =
+                onChangePictureClick
+                    ?.takeIf { canLeave }
+                    ?.let { rowAction(R.string.profile_change, it) },
         )
-        if (onNotificationsClick != null && !state.signedOut) {
+        if (onNotificationsClick != null && !state.signedOut && canLeave) {
           ProfileNotificationsRow(unreadCount, onNotificationsClick)
         }
         InfoRow(
@@ -212,7 +239,7 @@ fun ProfileScreen(
         ) {
           RowAction(
               label = stringResource(R.string.profile_view),
-              onClick = onFriendsClick,
+              onClick = { if (canLeave) onFriendsClick() },
           )
         }
       }
@@ -221,10 +248,19 @@ fun ProfileScreen(
       }
       OutlinedButton(
           onClick = { confirmingLogOut = true },
-          enabled = !state.signedOut,
+          enabled = !state.signedOut && !state.signingOut,
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.profile_log_out),
       ) {
-        Text(stringResource(R.string.profile_log_out))
+        if (state.signingOut) {
+          CircularProgressIndicator(
+              modifier = Modifier.size(18.dp).testTag(C.Tag.profile_signing_out_progress),
+              strokeWidth = 2.dp,
+          )
+          Spacer(Modifier.width(Spacing.small))
+          Text(stringResource(R.string.profile_signing_out))
+        } else {
+          Text(stringResource(R.string.profile_log_out))
+        }
       }
     }
   }
