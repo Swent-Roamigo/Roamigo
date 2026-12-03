@@ -179,6 +179,8 @@ class ActivityRepositoryFirestoreTest {
     assertEquals(stored, activity.copy(creationTime = serverTime))
     assertEquals(storedVote, vote.copy(creationTime = serverTime))
     assertEquals(activity.creationTime, vote.creationTime)
+    // The estimate is a time Firestore could store, so it compares like a stored one.
+    assertEquals(0, activity.creationTime.nanoseconds % 1_000)
   }
 
   @Test

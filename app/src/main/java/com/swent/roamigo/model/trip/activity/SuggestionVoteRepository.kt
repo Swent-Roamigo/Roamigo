@@ -59,9 +59,11 @@ internal fun ActivityDraft.newSuggestionPair(
 ): SuggestionWithVote {
   val errors = validate(startRequired = false)
   if (errors.isNotEmpty()) throw ActivityCreationException.Validation(errors)
-  // The Firestore repository stores the server's time instead; this one only serves in-memory
-  // repositories. Both documents share it, as the rules require.
-  val createdAt = Timestamp.now()
+  // The Firestore repository stores the server's time instead, and returns this one only as an
+  // estimate when it cannot read that back. Firestore keeps microseconds, so the estimate and the
+  // in-memory values stay ones it could store. Both documents share it, as the rules require.
+  val now = Timestamp.now()
+  val createdAt = Timestamp(now.seconds, now.nanoseconds / 1_000 * 1_000)
   val activity =
       copy(
               startTime = startTime?.truncatedTo(ChronoUnit.MICROS),
