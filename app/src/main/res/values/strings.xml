@@ -176,6 +176,10 @@
     <string name="trip_map_my_location">Your location</string>
     <string name="trip_map_error_permission_required">Allow location access to share your location.</string>
     <string name="trip_map_error_sharing_failed">Unable to update location sharing. Please try again.</string>
+    <string name="trip_map_error_location_disabled">Your device location is off. Turn it on to share your location.</string>
+    <string name="trip_map_turn_on_location">Turn on location</string>
+    <string name="trip_map_location_settings_unavailable">The location settings cannot be opened here. Turn on location in your device settings.</string>
+    <string name="trip_map_app_settings_unavailable">The settings cannot be opened here. Allow location for Roamigo in your device settings.</string>
     <string name="trip_map_error_locations_unavailable">Unable to load trip members\' locations.</string>
     <string name="trip_map_location_rationale_title">Share your location with the group?</string>
     <string name="trip_map_location_rationale_description">Roamigo uses your location only while sharing is on. Only trip members can see it, and you can pause any time.</string>
@@ -427,6 +431,10 @@
     <string name="notifications_load_failed">Could not load notifications</string>
     <string name="notifications_retry">Retry</string>
     <string name="notifications_trip_vote">New trip vote</string>
+    <string name="notifications_trip_invitation">Trip invitation</string>
+    <string name="notifications_trip_invitation_to">Trip invitation to %1$s</string>
+    <string name="notifications_trip_invited_by">Invited by %1$s</string>
+    <string name="notifications_trip_inviter_unknown">Invited by a friend</string>
     <string name="notifications_read">Read</string>
     <string name="notifications_unread">Unread</string>
     <string name="notifications_open">Open notification</string>
@@ -443,6 +451,7 @@
     </plurals>
     <string name="votes_decided">Decided</string>
     <string name="votes_live_vote">Live vote</string>
+    <string name="vote_from_notification">Vote from notification</string>
     <string name="votes_unresolved">Unresolved</string>
     <string name="votes_loading">Loading votes…</string>
     <string name="votes_empty_title">No votes yet</string>
@@ -532,6 +541,7 @@
     <string name="trip_add_menu">Add to this trip</string>
     <string name="trip_add_activity">Add an activity</string>
     <!-- Itinerary (Plan tab) -->
+    <string name="itinerary_photo_credit">Photo of %1$s. Open its source and license</string>
     <string name="itinerary_loading">Loading the plan…</string>
     <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
     <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
@@ -690,6 +700,7 @@
     <string name="place_picker_map_description">Interactive map. Press and hold to select a location.</string>
     <string name="place_picker_map_error">Could not load the map. Check your connection or return to search. Your selection is kept.</string>
     <string name="place_picker_map_retry">Retry map</string>
+    <string name="place_picker_photo_credit">Photos: Wikipedia and Wikimedia Commons</string>
     <string name="place_picker_title">Choose a place</string>
     <string name="place_picker_cancel">Cancel place selection</string>
     <string name="place_picker_search">Search places or addresses</string>
@@ -698,6 +709,9 @@
         <item quantity="one">Enter at least %1$d character to search.</item>
         <item quantity="other">Enter at least %1$d characters to search.</item>
     </plurals>
+    <string name="place_picker_area_loading">Looking up the trip\'s destination</string>
+    <string name="place_picker_distance_m">%1$d m away</string>
+    <string name="place_picker_distance_km">%1$s km away</string>
     <string name="place_picker_selected">Selected place: %1$s</string>
     <string name="place_picker_searching">Searching places…</string>
     <string name="place_picker_resolving">Checking the selected place…</string>
@@ -708,6 +722,7 @@
     <string name="place_picker_invalid_place">This place has no usable location. Search again and choose another result.</string>
     <string name="place_picker_unavailable">Could not reach place search. Check your connection and try again.</string>
     <string name="place_picker_retry">Search again</string>
+    <string name="place_picker_search_everywhere">Search everywhere</string>
     <string name="place_picker_confirm">Confirm location</string>
     <string name="place_picker_confirm_named">Confirm %1$s</string>
     <string name="place_picker_attribution">© Mapbox and its suppliers · Terms and attribution</string>
@@ -728,6 +743,25 @@
     <string name="activity_form_time_dialog_title">Choose a time</string>
     <string name="activity_form_time_use_keyboard">Type the time</string>
     <string name="activity_form_time_use_clock">Use the clock</string>
+    <string name="activity_form_duration">Duration (optional)</string>
+    <string name="activity_form_duration_minutes">%1$d min</string>
+    <string name="activity_form_duration_hours">%1$d h</string>
+    <string name="activity_form_duration_hours_minutes">%1$d h %2$02d</string>
+    <string name="activity_form_duration_long">%1$s %2$s</string>
+    <plurals name="activity_form_duration_hours_long">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="activity_form_duration_minutes_long">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="activity_form_duration_custom">Custom</string>
+    <string name="activity_form_duration_custom_description">Custom duration</string>
+    <string name="activity_form_duration_dialog_title">Choose a duration</string>
+    <string name="activity_form_duration_remove">Remove</string>
+    <string name="activity_form_duration_ends_at">Ends at %1$s</string>
+    <string name="activity_form_duration_ends_on">Ends on %1$s at %2$s</string>
     <string name="activity_form_dialog_confirm">OK</string>
     <string name="activity_form_dialog_cancel">Cancel</string>
     <string name="activity_form_place">Place</string>
@@ -750,7 +784,7 @@
     <string name="activity_form_error_place_missing">Choose a place for the activity.</string>
     <string name="activity_form_error_place_invalid">This place has no usable location. Choose another place.</string>
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
-    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
+    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose another duration.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
     <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>

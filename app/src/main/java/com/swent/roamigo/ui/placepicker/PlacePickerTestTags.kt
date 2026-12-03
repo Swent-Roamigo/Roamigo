@@ -17,9 +17,12 @@ object PlacePickerTestTags {
   const val RESOLVING = "place_picker_resolving"
   const val SELECTED = "place_picker_selected"
   const val RETRY = "place_picker_retry"
+  const val SEARCH_EVERYWHERE = "place_picker_search_everywhere"
   const val CONFIRM = "place_picker_confirm"
   const val CANCEL = "place_picker_cancel"
   const val ATTRIBUTION = "place_picker_attribution"
 
   fun candidate(id: String) = "place_picker_candidate_$id"
+
+  fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CardTravel
 import androidx.compose.material.icons.outlined.HowToVote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -191,7 +192,15 @@ private fun NotificationRow(
     onOpen: () -> Unit,
     onMarkAsRead: () -> Unit,
 ) {
-  val (title, icon) = entry.event.presentation()
+  val presentation = entry.event.presentation(onOpen)
+  val openAction =
+      presentation.onOpen?.let { open ->
+        Modifier.clickable(
+            onClickLabel = stringResource(R.string.notifications_open),
+            role = Role.Button,
+            onClick = open,
+        )
+      } ?: Modifier
   val readStatus =
       stringResource(
           if (entry.isRead) R.string.notifications_read else R.string.notifications_unread
@@ -211,11 +220,7 @@ private fun NotificationRow(
               Modifier.weight(1f)
                   .testTag(C.Tag.notifications_row_prefix + entry.uid)
                   .semantics { stateDescription = readStatus }
-                  .clickable(
-                      onClickLabel = stringResource(R.string.notifications_open),
-                      role = Role.Button,
-                      onClick = onOpen,
-                  )
+                  .then(openAction)
                   .padding(horizontal = Spacing.cardPadding, vertical = Spacing.medium),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -226,7 +231,7 @@ private fun NotificationRow(
             contentAlignment = Alignment.Center,
         ) {
           Icon(
-              painter = icon,
+              painter = presentation.icon,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onPrimaryContainer,
           )
@@ -236,10 +241,13 @@ private fun NotificationRow(
             verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
           Text(
-              title,
+              presentation.title,
               style = MaterialTheme.typography.titleMedium,
               fontWeight = if (entry.isRead) FontWeight.Medium else FontWeight.Bold,
           )
+          presentation.subtitle?.let { subtitle ->
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+          }
           Text(
               timestamp,
               style = MaterialTheme.typography.bodySmall,
@@ -253,16 +261,18 @@ private fun NotificationRow(
             )
           }
         }
-        Icon(
-            painterResource(chevronResource(back = false)),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (presentation.onOpen != null) {
+          Icon(
+              painterResource(chevronResource(back = false)),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
       if (!entry.isRead) {
         MarkReadButton(
             notificationId = entry.uid,
-            title = title,
+            title = presentation.title,
             markingRead = markingRead,
             onMarkAsRead = onMarkAsRead,
         )
@@ -271,15 +281,31 @@ private fun NotificationRow(
   }
 }
 
-private data class NotificationPresentation(val title: String, val icon: Painter)
+private data class NotificationPresentation(
+    val title: String,
+    val icon: Painter,
+    val subtitle: String? = null,
+    val onOpen: (() -> Unit)? = null,
+)
 
 @Composable
-private fun NotificationEvent.presentation(): NotificationPresentation =
+private fun NotificationEvent.presentation(onOpen: () -> Unit): NotificationPresentation =
     when (this) {
       is NotificationEvent.TripVoteCreated ->
           NotificationPresentation(
               title = stringResource(R.string.notifications_trip_vote),
               icon = rememberVectorPainter(Icons.Outlined.HowToVote),
+              onOpen = onOpen,
+          )
+      is NotificationEvent.TripInvitationReceived ->
+          NotificationPresentation(
+              title =
+                  tripName?.let { stringResource(R.string.notifications_trip_invitation_to, it) }
+                      ?: stringResource(R.string.notifications_trip_invitation),
+              icon = rememberVectorPainter(Icons.Outlined.CardTravel),
+              subtitle =
+                  inviterName?.let { stringResource(R.string.notifications_trip_invited_by, it) }
+                      ?: stringResource(R.string.notifications_trip_inviter_unknown),
           )
     }
 

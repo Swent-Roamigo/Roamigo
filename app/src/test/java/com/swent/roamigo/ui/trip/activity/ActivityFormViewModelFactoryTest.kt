@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
+import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
@@ -28,7 +29,12 @@ class ActivityFormViewModelFactoryTest {
   private fun formIn(screen: ComponentActivity): ActivityFormViewModel =
       ViewModelProvider(
           screen,
-          ActivityFormViewModel.factory(repository, ActivityFormMode.Create(TRIP_ID, day), trip),
+          ActivityFormViewModel.factory(
+              repository,
+              FakeTripRepository(),
+              ActivityFormMode.Create(TRIP_ID, day),
+              trip,
+          ),
       )[ActivityFormViewModel::class.java]
 
   @Test

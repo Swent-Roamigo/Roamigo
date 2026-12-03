@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
@@ -137,6 +138,27 @@ class NotificationsScreenTest {
         .onNodeWithContentDescription(context.getString(R.string.notifications_back))
         .performClick()
     assertEquals(1, backClicks)
+  }
+
+  @Test
+  fun invitationWithoutPreviewNamesUsesFallbacksAndCanBeMarkedRead() {
+    val invite =
+        vote.copy(
+            uid = "invite",
+            event = NotificationEvent.TripInvitationReceived("id", "request", "friend", null, null),
+        )
+    val marked = mutableListOf<String>()
+    show(onMarkRead = { marked += it }) { ready(invite) }
+
+    row(invite).assertHasNoClickAction()
+    composeRule
+        .onNodeWithText(context.getString(R.string.notifications_trip_invitation))
+        .assertIsDisplayed()
+    composeRule
+        .onNodeWithText(context.getString(R.string.notifications_trip_inviter_unknown))
+        .assertIsDisplayed()
+    markRead(invite).performClick()
+    assertEquals(listOf(invite.uid), marked)
   }
 
   @Test
