@@ -22,7 +22,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -439,6 +441,26 @@ class VoteViewModelTest {
     advanceUntilIdle()
     assertEquals(VoteSubmissionState.Idle, ready().submissionState)
     assertEquals("b", ready().persistedOptionId)
+  }
+
+  @Test
+  fun voteSavedIsEmittedOnlyAfterASuccessfulWrite() = runTest {
+    createViewModel()
+    advanceUntilIdle()
+    var saved = 0
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+      viewModel.voteSaved.collect { saved++ }
+    }
+    repository.submitFailure = IllegalStateException("backend detail")
+    viewModel.selectOption("a")
+    viewModel.submitVote()
+    advanceUntilIdle()
+    assertEquals(0, saved)
+    repository.submitFailure = null
+    viewModel.submitVote()
+    advanceUntilIdle()
+    assertEquals(1, saved)
+    assertEquals("a", ready().persistedOptionId)
   }
 
   @Test
