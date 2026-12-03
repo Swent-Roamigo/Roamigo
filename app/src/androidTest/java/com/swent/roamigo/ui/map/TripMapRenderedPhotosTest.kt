@@ -16,7 +16,6 @@ import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.CameraState
 import com.swent.roamigo.R
 import com.swent.roamigo.model.location.MemberLocation
-import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -246,14 +245,7 @@ class TripMapRenderedPhotosTest {
   private fun group(coordinate: MapCoordinate, vararg photos: TripPhoto) =
       PhotoMarkerUiState(coordinate, photos.toList())
 
-  private fun photo(id: String, takenAtMillis: Long) =
-      TripPhoto(
-          id,
-          "alex",
-          takenAtMillis,
-          PhotoCoordinates(LISBON_LATITUDE, LISBON_LONGITUDE),
-          byteArrayOf(1, 2, 3),
-      )
+  private fun photo(id: String, takenAtMillis: Long) = lisbonPhoto(id, takenAtMillis)
 
   private companion object {
     const val ACTIVITY_ID = "activity_museum"

@@ -98,7 +98,6 @@ fun tripPhoto(
         uploadedBy,
         takenAtMillis,
         // Only a complete, valid pair is a position, as when a stored photo is read.
-        if (latitude != null && longitude != null) PhotoCoordinates.orNull(latitude, longitude)
-        else null,
+        PhotoCoordinates.orNull(latitude, longitude),
         image,
     )

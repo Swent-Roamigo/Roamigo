@@ -70,9 +70,7 @@ class PhotoGalleryFirestore(
     val latitude = getDouble(PhotoUploaderFirestore.LATITUDE)
     val longitude = getDouble(PhotoUploaderFirestore.LONGITUDE)
     // The position is one valid value: both coordinates, or none.
-    val position =
-        if (latitude != null && longitude != null) PhotoCoordinates.orNull(latitude, longitude)
-        else null
+    val position = PhotoCoordinates.orNull(latitude, longitude)
     return TripPhoto(
         id = id,
         uploadedBy = getString(PhotoUploaderFirestore.UPLOADED_BY) ?: return null,
