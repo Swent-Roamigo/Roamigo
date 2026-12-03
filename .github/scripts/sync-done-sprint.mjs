@@ -81,8 +81,9 @@ if (iterationsByDate.length !== 1) {
 }
 const sprint = iterationsByDate[0];
 const doneSprintNumber = sprintNumber(sprint.title);
-const doneOption = statusField.options.find((option) => option.name === `Done in S${doneSprintNumber}`);
-if (!doneOption) throw new Error(`Status option "Done in S${doneSprintNumber}" does not exist.`);
+const doneStatus = `Done in S${doneSprintNumber}`;
+const doneOption = statusField.options.find((option) => option.name === doneStatus);
+if (!doneOption) throw new Error(`Status option "${doneStatus}" does not exist.`);
 
 await api(`
   mutation(
@@ -114,4 +115,4 @@ await api(`
   statusFieldId: statusField.id,
   statusValue: { singleSelectOptionId: doneOption.id },
 });
-console.log(`Updated issue #${issueNumber}: Sprint ${doneSprintNumber}, Done in S${doneSprintNumber}.`);
+console.log(`Updated issue #${issueNumber}: Sprint ${doneSprintNumber}, ${doneStatus}.`);
