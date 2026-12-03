@@ -337,6 +337,7 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             mode = ActivityFormMode.Create(tripId, defaultDate = day),
             trip = trip,
@@ -355,6 +356,7 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             tripId = tripId,
             activityId = activityId,

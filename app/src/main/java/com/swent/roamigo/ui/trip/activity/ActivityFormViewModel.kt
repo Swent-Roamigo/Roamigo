@@ -9,8 +9,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.atZone
+import com.swent.roamigo.model.place.PlaceSearchAreaState
+import com.swent.roamigo.model.place.placeSearchAreaOf
 import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -37,11 +40,16 @@ import kotlinx.coroutines.launch
  * the user must choose the time. Dates and times are read in [zone], since trips have no time zone
  * of their own.
  *
+ * It also reads the trip's destinations once, for both modes, into
+ * [ActivityFormUiState.placeSearchArea]: the place picker only reads its area when it opens, so it
+ * waits for the answer.
+ *
  * The draft and its activity ID are kept in [savedState], so the form survives process death while
  * the user is in the place picker, and a retry after it still reuses the same ID.
  */
 class ActivityFormViewModel(
     private val repository: ActivityRepository,
+    private val tripRepository: TripRepository,
     private val mode: ActivityFormMode,
     trip: ActivityFormTrip,
     private val savedState: SavedStateHandle,
@@ -83,6 +91,10 @@ class ActivityFormViewModel(
       )
   /** The state the form screen renders. */
   val uiState: StateFlow<ActivityFormUiState> = _uiState.asStateFlow()
+
+  init {
+    loadPlaceSearchArea()
+  }
 
   /** Changes the activity name. */
   fun updateName(name: String) = edit { it.copy(name = name) }
@@ -152,6 +164,21 @@ class ActivityFormViewModel(
       } catch (failure: Exception) {
         showFailure(failure)
       }
+    }
+  }
+
+  private fun loadPlaceSearchArea() {
+    viewModelScope.launch {
+      val area =
+          try {
+            tripRepository.getTrip(mode.tripId)?.destinations?.let(::placeSearchAreaOf)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            // Searching everywhere is better than a form that cannot pick a place.
+            null
+          }
+      _uiState.update { it.copy(placeSearchArea = PlaceSearchAreaState.Ready(area)) }
     }
   }
 
@@ -227,11 +254,21 @@ class ActivityFormViewModel(
     /** Builds the form's ViewModel; the place picker gets its own repository from the Route. */
     fun factory(
         repository: ActivityRepository,
+        tripRepository: TripRepository,
         mode: ActivityFormMode,
         trip: ActivityFormTrip,
         zone: ZoneId = ZoneId.systemDefault(),
     ) = viewModelFactory {
-      initializer { ActivityFormViewModel(repository, mode, trip, createSavedStateHandle(), zone) }
+      initializer {
+        ActivityFormViewModel(
+            repository,
+            tripRepository,
+            mode,
+            trip,
+            createSavedStateHandle(),
+            zone,
+        )
+      }
     }
   }
 }
