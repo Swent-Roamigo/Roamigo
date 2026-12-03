@@ -54,23 +54,13 @@ class CreateTripViewModelTest {
   fun restoredUncertainSubmissionRetriesSameId() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(repository, saved)
     first.toggleDestination(sampleDestination("Lisbon"))
     first.createTrip()
     runCurrent()
     val initialId = repository.requests.single().first
     repository.gate = null
-    val restored =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val restored = draftViewModel(repository, saved)
     restored.createTrip()
     advanceUntilIdle()
     assertEquals(initialId, repository.requests.last().first)
@@ -82,12 +72,7 @@ class CreateTripViewModelTest {
     for (zone in listOf(null, "Not/AZone")) {
       val repository = RecordingRepository().apply { gate = CompletableDeferred() }
       val saved = SavedStateHandle()
-      val first =
-          createTestCreateTripViewModel(
-              repository,
-              destinationRepository = FakeDestinationRepository(),
-              savedStateHandle = saved,
-          )
+      val first = draftViewModel(repository, saved)
       first.toggleDestination(sampleDestination("Lisbon"))
       first.createTrip()
       runCurrent()
@@ -96,12 +81,7 @@ class CreateTripViewModelTest {
       if (zone == null) saved.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ZONE)
       else saved[CreateTripSavedStateKeys.SUBMISSION_ZONE] = zone
 
-      val restored =
-          createTestCreateTripViewModel(
-              repository,
-              destinationRepository = FakeDestinationRepository(),
-              savedStateHandle = processDeath(saved),
-          )
+      val restored = draftViewModel(repository, processDeath(saved))
       restored.createTrip()
       advanceUntilIdle()
 
@@ -119,12 +99,7 @@ class CreateTripViewModelTest {
                 CreateTripSavedStateKeys.SUBMISSION_ZONE to ZoneId.systemDefault().id,
             )
         )
-    val viewModel =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val viewModel = draftViewModel(repository, saved)
 
     assertFalse(saved.contains(CreateTripSavedStateKeys.SUBMISSION_ID))
     assertFalse(saved.contains(CreateTripSavedStateKeys.SUBMISSION_ZONE))
@@ -138,12 +113,7 @@ class CreateTripViewModelTest {
   fun editIgnoredWhileSubmittingDoesNotRewriteTheSavedDraft() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()
-    val viewModel =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val viewModel = draftViewModel(repository, saved)
     viewModel.toggleDestination(sampleDestination("Lisbon"))
     viewModel.createTrip()
     runCurrent()
@@ -159,23 +129,13 @@ class CreateTripViewModelTest {
   fun changedRestoredSubmissionUsesNewId() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(repository, saved)
     first.toggleDestination(sampleDestination("Lisbon"))
     first.createTrip()
     runCurrent()
     val initialId = repository.requests.single().first
     repository.gate = null
-    val restored =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val restored = draftViewModel(repository, saved)
     restored.toggleDestination(sampleDestination("Porto"))
     restored.createTrip()
     advanceUntilIdle()
@@ -425,12 +385,7 @@ class CreateTripViewModelTest {
   @Test
   fun recreatedFromSavedStateAloneGetsSelectionsBack() {
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(savedStateHandle = saved)
     val start = LocalDate.now().plusMonths(2)
     first.toggleDestination(sampleDestination("Lisbon"))
     first.toggleDestination(sampleDestination("Porto"))
@@ -439,12 +394,7 @@ class CreateTripViewModelTest {
     first.setFlexibleDates(true)
     first.incrementTravelers()
 
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(savedStateHandle = processDeath(saved))
 
     val before = first.uiState.value
     val after = restored.uiState.value
@@ -462,21 +412,11 @@ class CreateTripViewModelTest {
   @Test
   fun recreatedFromSavedStateKeepsAHalfSelectedRange() {
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(savedStateHandle = saved)
     val start = LocalDate.now().plusDays(10)
     first.selectDate(start)
 
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(savedStateHandle = processDeath(saved))
     restored.selectDate(start.plusDays(3))
 
     assertEquals(start, restored.uiState.value.startDate)
@@ -486,20 +426,10 @@ class CreateTripViewModelTest {
   @Test
   fun recreatedFromSavedStateKeepsSoloMode() {
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(savedStateHandle = saved)
     first.selectTravelMode(TravelMode.SOLO)
 
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(savedStateHandle = processDeath(saved))
 
     assertEquals(TravelMode.SOLO, restored.uiState.value.travelMode)
     assertEquals(1, restored.uiState.value.travelerCount)
@@ -508,21 +438,11 @@ class CreateTripViewModelTest {
   @Test
   fun unreadableSavedDraftIsClearedAndReported() {
     val saved = SavedStateHandle()
-    createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
-        .toggleDestination(sampleDestination("Lisbon"))
+    draftViewModel(savedStateHandle = saved).toggleDestination(sampleDestination("Lisbon"))
     saved[CreateTripSavedStateKeys.START_DATE] = "not a date"
     saved[CreateTripSavedStateKeys.SUBMISSION_ID] = "stale-id"
 
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val restored = draftViewModel(savedStateHandle = saved)
 
     assertTrue(restored.uiState.value.draftRestoreFailed)
     assertTrue(restored.uiState.value.selectedDestinations.isEmpty())
@@ -537,24 +457,14 @@ class CreateTripViewModelTest {
   fun createdTripStillOpensWhenTheDraftIsUnreadable() = runTest {
     val repository = RecordingRepository()
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(repository, saved)
     first.toggleDestination(sampleDestination("Lisbon"))
     first.createTrip()
     advanceUntilIdle()
     val createdId = first.uiState.value.createdTripId
     saved[CreateTripSavedStateKeys.START_DATE] = "not a date"
 
-    val restored =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(repository, processDeath(saved))
 
     assertEquals(createdId, restored.uiState.value.createdTripId)
     assertFalse(restored.uiState.value.draftRestoreFailed)
@@ -566,20 +476,10 @@ class CreateTripViewModelTest {
   @Test
   fun inconsistentSavedDestinationsAreReported() {
     val saved = SavedStateHandle()
-    createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
-        .toggleDestination(sampleDestination("Lisbon"))
+    draftViewModel(savedStateHandle = saved).toggleDestination(sampleDestination("Lisbon"))
     saved[CreateTripSavedStateKeys.DESTINATION_LATITUDES] = doubleArrayOf()
 
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val restored = draftViewModel(savedStateHandle = saved)
 
     assertTrue(restored.uiState.value.draftRestoreFailed)
     assertTrue(restored.uiState.value.selectedDestinations.isEmpty())
@@ -588,11 +488,9 @@ class CreateTripViewModelTest {
   @Test
   fun typingASearchAfterAFailedRestoreHidesTheMessage() {
     val viewModel =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
+        draftViewModel(
             savedStateHandle =
-                SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT")),
+                SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
         )
     assertTrue(viewModel.uiState.value.draftRestoreFailed)
 
@@ -604,23 +502,13 @@ class CreateTripViewModelTest {
   @Test
   fun editingAfterAFailedRestoreHidesTheMessageAndSavesAgain() {
     val saved = SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
-    val viewModel =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val viewModel = draftViewModel(savedStateHandle = saved)
     assertTrue(viewModel.uiState.value.draftRestoreFailed)
 
     viewModel.toggleDestination(sampleDestination("Lisbon"))
 
     assertFalse(viewModel.uiState.value.draftRestoreFailed)
-    val restored =
-        createTestCreateTripViewModel(
-            RecordingRepository(),
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(savedStateHandle = processDeath(saved))
     assertEquals(
         listOf(sampleDestination("Lisbon")),
         restored.uiState.value.selectedDestinations,
@@ -631,12 +519,7 @@ class CreateTripViewModelTest {
   fun draftEditedAfterAFailedSubmissionUsesNewIdAfterRestore() = runTest {
     val repository = RecordingRepository().apply { failure = IllegalStateException("offline") }
     val saved = SavedStateHandle()
-    val first =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = saved,
-        )
+    val first = draftViewModel(repository, saved)
     first.toggleDestination(sampleDestination("Lisbon"))
     first.createTrip()
     advanceUntilIdle()
@@ -644,18 +527,23 @@ class CreateTripViewModelTest {
     first.toggleDestination(sampleDestination("Porto"))
     repository.failure = null
 
-    val restored =
-        createTestCreateTripViewModel(
-            repository,
-            destinationRepository = FakeDestinationRepository(),
-            savedStateHandle = processDeath(saved),
-        )
+    val restored = draftViewModel(repository, processDeath(saved))
     restored.createTrip()
     advanceUntilIdle()
 
     assertEquals(2, restored.uiState.value.selectedDestinations.size)
     assertNotEquals(failedId, repository.requests.last().first)
   }
+
+  private fun draftViewModel(
+      repository: TripRepository = RecordingRepository(),
+      savedStateHandle: SavedStateHandle,
+  ) =
+      createTestCreateTripViewModel(
+          repository,
+          destinationRepository = FakeDestinationRepository(),
+          savedStateHandle = savedStateHandle,
+      )
 
   /** Keeps only what the handle holds, as Android does when it recreates the process. */
   private fun processDeath(handle: SavedStateHandle) =
