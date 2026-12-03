@@ -88,6 +88,22 @@ class ActivityDraftTest {
   }
 
   @Test
+  fun keptLocationMayHaveALongerNameButANewOneMayNot() {
+    val longName = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)
+    val kept = draft.location.copy(name = longName)
+    val other = kept.copy(name = longName + "b")
+
+    assertEquals(
+        emptyList<ActivityDraftError>(),
+        draft.copy(location = kept).validate(startRequired = true, keptLocation = kept),
+    )
+    assertEquals(
+        listOf(ActivityDraftError.LocationNameTooLong),
+        draft.copy(location = other).validate(startRequired = true, keptLocation = kept),
+    )
+  }
+
+  @Test
   fun outOfRangeOrNonNumericCoordinatesAreRejected() {
     val locations =
         listOf(

@@ -46,10 +46,16 @@ data class ActivityDraft(
    * one, while a suggestion may leave it out.
    *
    * @param startRequired whether a missing [startTime] is an error.
+   * @param keptLocation the location the edited activity already has. Keeping it is allowed even
+   *   when its name is longer than [MAX_LOCATION_NAME_LENGTH], which older versions accepted, so
+   *   such an activity stays editable.
    * @return the problems found in this draft, or an empty list when it is valid.
    */
-  fun validate(startRequired: Boolean): List<ActivityDraftError> =
-      textErrors() + locationErrors() + scheduleErrors(startRequired)
+  fun validate(
+      startRequired: Boolean,
+      keptLocation: TripLocation? = null,
+  ): List<ActivityDraftError> =
+      textErrors() + locationErrors(keptLocation) + scheduleErrors(startRequired)
 
   private fun textErrors(): List<ActivityDraftError> = buildList {
     if (name.isBlank()) add(ActivityDraftError.BlankName)
@@ -59,9 +65,11 @@ data class ActivityDraft(
     }
   }
 
-  private fun locationErrors(): List<ActivityDraftError> = buildList {
+  private fun locationErrors(keptLocation: TripLocation?): List<ActivityDraftError> = buildList {
     if (location.name.isBlank()) add(ActivityDraftError.BlankLocationName)
-    if (location.name.length > MAX_LOCATION_NAME_LENGTH) add(ActivityDraftError.LocationNameTooLong)
+    if (location != keptLocation && location.name.length > MAX_LOCATION_NAME_LENGTH) {
+      add(ActivityDraftError.LocationNameTooLong)
+    }
     if (!location.hasValidCoordinates()) add(ActivityDraftError.InvalidLocationCoordinates)
   }
 

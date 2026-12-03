@@ -722,6 +722,21 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun editKeepsALocationNameStoredBeforeTheLengthLimit() = runTest {
+    val activity =
+        storedActivity()
+            .copy(location = place.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)))
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
+    form.updateName("Lunch")
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(emptyList<ActivityFormError>(), form.uiState.value.errors)
+    assertEquals(listOf(activity.copy(name = "Lunch")), repository.stored())
+  }
+
+  @Test
   fun failedEditCanBeRetried() = runTest {
     val activity = storedActivity()
     val delegate = FakeActivityRepository(listOf(activity))

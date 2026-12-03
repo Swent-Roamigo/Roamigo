@@ -495,6 +495,31 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun anActivityWhoseLocationNamePredatesTheLimitStaysEditable() = runBlocking {
+    val original = alice.repository.createActivity(tripId, "legacy", draft)
+    val longName = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1)
+    // Earlier rules accepted any length, so the stored name is written as the backend.
+    val name = JSONObject().put("name", JSONObject().put("stringValue", longName))
+    updateAsAdmin(
+        "trips/$tripId/activities/${original.uid}",
+        JSONObject()
+            .put("location", JSONObject().put("mapValue", JSONObject().put("fields", name))),
+        listOf("location.name"),
+    )
+    val legacy = requireNotNull(alice.repository.getAcceptedActivity(tripId, original.uid))
+    assertEquals(longName, legacy.location.name)
+
+    val renamed = draft.copy(name = "Renamed", location = legacy.location)
+    assertEquals(
+        legacy.copy(name = "Renamed"),
+        alice.repository.updateActivity(tripId, original.uid, renamed),
+    )
+    assertPermissionDenied {
+      activityDocument(alice, original.uid).update("location.name", longName + "b").await()
+    }
+  }
+
+  @Test
   fun anotherMemberEditsAnActivityAndObserversSeeTheChange() = runBlocking {
     addBobToTrip()
     val original = alice.repository.createActivity(tripId, "activity-1", draft)
@@ -812,18 +837,20 @@ class ActivityRepositoryFirestoreEmulatorTest {
         JSONObject()
             .put("memberIds", JSONObject().put("arrayValue", JSONObject().put("values", members)))
     // Emulator-only fixture; client rules still forbid membership changes.
+    updateAsAdmin("trips/$tripId", fields, listOf("memberIds"))
+  }
+
+  /** Writes [fields] at [documentPath] as the backend, so that no client rule applies. */
+  private fun updateAsAdmin(documentPath: String, fields: JSONObject, fieldPaths: List<String>) {
     val write =
         JSONObject()
             .put(
                 "update",
                 JSONObject()
-                    .put(
-                        "name",
-                        "projects/$PROJECT_ID/databases/(default)/documents/trips/$tripId",
-                    )
+                    .put("name", "projects/$PROJECT_ID/databases/(default)/documents/$documentPath")
                     .put("fields", fields),
             )
-            .put("updateMask", JSONObject().put("fieldPaths", JSONArray(listOf("memberIds"))))
+            .put("updateMask", JSONObject().put("fieldPaths", JSONArray(fieldPaths)))
     val body = JSONObject().put("writes", JSONArray().put(write)).toString()
     val connection =
         URL(
