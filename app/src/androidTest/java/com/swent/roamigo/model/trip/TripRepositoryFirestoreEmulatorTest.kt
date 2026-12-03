@@ -230,6 +230,8 @@ class TripRepositoryFirestoreEmulatorTest {
     val lisbon = mapOf("name" to "Lisbon", "latitude" to 38.7223, "longitude" to -9.1393)
     val malformedEntries =
         listOf(
+            // isValidDestination relies on keys() and trim() failing for a non-map and a non-string
+            // name, so these entries guard that.
             "Lisbon",
             lisbon - "latitude",
             lisbon + ("country" to "Portugal"),

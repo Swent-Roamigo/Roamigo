@@ -401,7 +401,9 @@ class ActivityRepositoryFirestoreEmulatorTest {
             // Only the server may set the creation time, whatever the device clock says.
             data + ("creationTime" to Timestamp.now()),
             data + ("creationTime" to Timestamp(1, 0)),
+            // isValidDestination relies on keys() and trim() failing for these two.
             data + ("location" to "EPFL"),
+            data + ("location" to locationData(" ") + ("name" to 42)),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 91.0, "longitude" to 0.0)),
             data + ("location" to locationData(" ")),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 0.0)),
