@@ -132,8 +132,6 @@ class ActivityRepositoryFirestoreEmulatorTest {
     assertEquals(bob.userId, scheduled.createdByUserId)
     assertEquals(draft.startTime?.epochSecond, scheduled.startTime?.seconds)
     assertEquals(draft.endTime?.epochSecond, scheduled.endTime?.seconds)
-    assertEquals(0, unscheduled.creationTime.nanoseconds % 1_000)
-    assertEquals(0, scheduled.creationTime.nanoseconds % 1_000)
     assertEquals(unscheduled.creationTime, unscheduledVote.creationTime)
     assertEquals(scheduled.creationTime, scheduledVote.creationTime)
     val expected = setOf(itinerary, unscheduled, scheduled)
