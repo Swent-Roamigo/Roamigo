@@ -297,25 +297,8 @@ class PlacePickerScreenTest {
     compose.onAllNodesWithText("away", substring = true).assertCountEquals(2)
   }
 
-  private class FakePhotos(val photoFor: Map<String, PlacePhoto>) : PlacePhotoRepository {
-    val searches = mutableListOf<String>()
-
-    override suspend fun findPhoto(
-        placeName: String,
-        activityName: String,
-        latitude: Double,
-        longitude: Double,
-    ): PlacePhoto? = null
-
-    override suspend fun findPhotos(
-        query: String,
-        latitude: Double,
-        longitude: Double,
-        placeNames: List<String>,
-    ): List<PlacePhoto?> {
-      searches += "$query|$latitude|$longitude"
-      return placeNames.map { photoFor[it] }
-    }
+  private fun campNouPhoto() = FakePlacePhotoRepository { name ->
+    PlacePhoto("https://x/nou.jpg", "https://x/file").takeIf { name == "Camp Nou" }
   }
 
   private fun showResultsWithPhotos(photos: PlacePhotoRepository?, proximity: PlaceProximity?) {
@@ -359,7 +342,7 @@ class PlacePickerScreenTest {
 
   @Test
   fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
 
@@ -371,9 +354,11 @@ class PlacePickerScreenTest {
 
   @Test
   fun aDestinationWithoutValidCoordinatesAsksForNoPhotos() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, PlaceProximity(Double.NaN, 2.17))
+    // The photos arrive after the results, so wait until nothing is still being asked for.
+    compose.waitForIdle()
 
     assertEquals(0, photoCount("nou"))
     assertTrue(photos.searches.isEmpty())
@@ -381,9 +366,10 @@ class PlacePickerScreenTest {
 
   @Test
   fun withoutProximityOrAPhotoSourceResultsShowNoPhotosAndNoCredit() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, proximity = null)
+    compose.waitForIdle()
     assertEquals(0, photoCount("nou"))
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
     assertTrue(photos.searches.isEmpty())
@@ -860,12 +846,13 @@ class PlacePickerScreenTest {
       popular: PopularPlaceRepository?,
       city: String? = "Barcelona",
       initialQuery: String = "",
+      places: PlaceRepository = FakePlaceRepository(),
   ) {
     compose.setContent {
       CompositionLocalProvider(LocalInspectionMode provides true) {
         RoamigoTheme {
           PlacePickerRoute(
-              FakePlaceRepository(),
+              places,
               {},
               {},
               popularPlaces = popular,
@@ -886,8 +873,10 @@ class PlacePickerScreenTest {
 
     awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
     compose.onNodeWithText("Popular in Barcelona").assertExists()
-    // The thumbnail is decorative: the button already says the name.
-    compose.onNodeWithContentDescription("Photo of Sagrada Família").assertDoesNotExist()
+    // The thumbnail is decorative: the button says the name once and nothing else.
+    compose
+        .onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família"))
+        .assertTextEquals("Sagrada Família")
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
     assertEquals(listOf("Barcelona|ES"), popular.asked)
     compose.onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família")).performClick()
@@ -898,10 +887,17 @@ class PlacePickerScreenTest {
 
   @Test
   fun typingReplacesThePopularPlacesWithTheSearch() {
-    showPopular(FakePopular(listOf(sagradaFamilia)))
+    showPopular(
+        FakePopular(listOf(sagradaFamilia)),
+        places =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(PlaceCandidate("nou", "Camp Nou", null)) }
+            ),
+    )
     awaitTag(PlacePickerTestTags.POPULAR)
 
-    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("ca")
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("camp")
+    awaitTag(PlacePickerTestTags.candidate("nou"))
 
     compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
   }

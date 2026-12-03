@@ -57,7 +57,6 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
-import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.ui.theme.Spacing
 import java.text.NumberFormat
@@ -74,9 +73,6 @@ fun PlacePickerScreen(
     modifier: Modifier = Modifier,
     onChooseOnMap: () -> Unit = {},
     onSearchEverywhere: () -> Unit = {},
-    photos: Map<String, PlacePhoto> = emptyMap(),
-    popularCity: String? = null,
-    popularPlaces: List<PopularPlace> = emptyList(),
     onPopularPlaceClick: (PopularPlace) -> Unit = {},
 ) {
   Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -130,14 +126,10 @@ fun PlacePickerScreen(
             when (state.searchStatus) {
               PlaceSearchStatus.INITIAL ->
                   InitialHint(state) {
-                    if (
-                        (state.query.isBlank() ||
-                            (state.searchStatus == PlaceSearchStatus.INITIAL &&
-                                state.selectedLocation == null)) && popularPlaces.isNotEmpty()
-                    ) {
+                    if (state.showPopularPlaces) {
                       PopularPlaces(
-                          popularCity,
-                          popularPlaces,
+                          state.popularCity,
+                          state.popularPlaces,
                           !state.finished,
                           onPopularPlaceClick,
                       )
@@ -178,14 +170,14 @@ fun PlacePickerScreen(
                           Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
                         }
                       }
-                      photos[candidate.id]?.let {
+                      state.photos[candidate.id]?.let {
                         AsyncImage(
                             model = it.imageUrl,
                             // Decorative: the button already says the name.
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier =
-                                Modifier.size(48.dp)
+                                Modifier.size(CANDIDATE_PHOTO_SIZE)
                                     .clip(MaterialTheme.shapes.small)
                                     .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
                         )
@@ -193,7 +185,7 @@ fun PlacePickerScreen(
                     }
                   }
                 }
-                if (photos.isNotEmpty()) {
+                if (state.photos.isNotEmpty()) {
                   Text(
                       stringResource(R.string.place_picker_photo_credit),
                       style = MaterialTheme.typography.bodySmall,
@@ -441,3 +433,5 @@ private fun SearchEverywhereButton(onClick: () -> Unit) {
 private fun TextFieldValue.limitedTo(length: Int): TextFieldValue =
     if (text.length <= length) this
     else copy(text = text.take(length), selection = TextRange(length))
+
+private val CANDIDATE_PHOTO_SIZE = 48.dp

@@ -6,6 +6,9 @@ const val MIN_PLACE_QUERY_LENGTH = 3
 /** Maximum query length accepted by Mapbox Search Box. */
 const val MAX_PLACE_QUERY_LENGTH = 256
 
+/** The most places a search returns, so that a provider and the photos of its results agree. */
+const val MAX_PLACE_RESULTS = 10
+
 /** Searches places by name or address. Separate from the destination search, which finds cities. */
 interface PlaceRepository {
   /**

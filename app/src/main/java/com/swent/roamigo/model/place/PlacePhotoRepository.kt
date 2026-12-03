@@ -1,11 +1,8 @@
 package com.swent.roamigo.model.place
 
-import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
-import com.swent.roamigo.model.network.await
 import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -14,7 +11,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -58,7 +54,7 @@ interface PlacePhotoRepository {
  * does not, five at most). Lookups that were refused are not remembered.
  */
 class WikipediaPlacePhotoRepository(
-    private val client: OkHttpClient = defaultClient,
+    private val client: OkHttpClient = wikipediaClient,
     private val now: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PlacePhotoRepository {
@@ -107,16 +103,17 @@ class WikipediaPlacePhotoRepository(
                 .takeIf { it.isNotEmpty() }
                 ?.let { if (it.substringAfterLast(' ').length > 1) "($it*)" else "($it)" }
         ) +
-            placeNames.distinct().take(MAX_NAMES).map {
+            placeNames.distinct().take(MAX_PLACE_RESULTS).map {
               "\"${it.replace(QUOTE_OR_BACKSLASH, " ")}\""
             }
     val found =
         if (terms.isEmpty()) null
         else {
-          val search = "${terms.joinToString(" OR ")} nearcoord:30km,$latitude,$longitude"
+          val search =
+              "${terms.joinToString(" OR ")} nearcoord:${SEARCH_NEAR_KM}km,$latitude,$longitude"
           articles(
               search.lowercase(),
-              query("search", "gsrsearch" to search, "gsrlimit" to "30"),
+              query("search", "gsrsearch" to search, "gsrlimit" to MAX_SEARCH_ARTICLES.toString()),
           )
         }
     // A result named after a place in a longer name ("Luggage storage - Casa Batlló") is not that
@@ -125,7 +122,7 @@ class WikipediaPlacePhotoRepository(
   }
 
   private fun query(generator: String, vararg parameters: Pair<String, String>): HttpUrl =
-      API_URL.toHttpUrl()
+      WIKIPEDIA_API_URL.toHttpUrl()
           .newBuilder()
           .addQueryParameter("action", "query")
           .addQueryParameter("generator", generator)
@@ -134,7 +131,7 @@ class WikipediaPlacePhotoRepository(
           .addQueryParameter("piprop", "thumbnail|name")
           .addQueryParameter("rdlimit", "max")
           .addQueryParameter("rdnamespace", "0")
-          .addQueryParameter("pithumbsize", THUMBNAIL_SIZE_PIXELS.toString())
+          .addQueryParameter("pithumbsize", WIKIPEDIA_THUMBNAIL_PIXELS.toString())
           .addQueryParameter("format", "json")
           .build()
 
@@ -157,15 +154,7 @@ class WikipediaPlacePhotoRepository(
   }
 
   private suspend fun lookUp(url: HttpUrl): List<Article> {
-    val request = Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build()
-    val body =
-        client.newCall(request).await().use { response ->
-          if (response.code == 429 || response.code >= 500) {
-            throw WikipediaThrottled(pauseMillisOf(response.header("Retry-After")))
-          }
-          if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-          response.body?.string() ?: throw IOException("Empty answer")
-        }
+    val body = client.fetchWikipedia(url)
     val answer = JSONObject(body)
     // A refused question is not an answer of "no photos", so it is not remembered.
     if (answer.has("error")) throw IOException("Wikipedia refused the search")
@@ -183,7 +172,7 @@ class WikipediaPlacePhotoRepository(
               Article(
                   listOf(page.optString("title")) + redirectTitles(page),
                   page.optInt("index", Int.MAX_VALUE),
-                  PlacePhoto(photo, fileUrl(file)),
+                  PlacePhoto(photo, wikipediaFileUrl(file)),
               )
         }
         .sortedBy { it.index }
@@ -191,14 +180,16 @@ class WikipediaPlacePhotoRepository(
   }
 
   /**
-   * The photo of the article with the larger share of its words in [names]; nearest on a tie. An
-   * article is also known by the titles that redirect to it ("Batlló House" for "Casa Batlló").
-   * With [strict], [names] must be mostly made of those words too.
+   * The photo of the article with the larger share of its words in [names]; the first in the
+   * answer's order on a tie. An article is also known by the titles that redirect to it ("Batlló
+   * House" for "Casa Batlló"). With [strict], [names] must be mostly made of those words too.
    */
   private fun List<Article>.bestFor(names: Set<String>, strict: Boolean = false): PlacePhoto? =
       mapNotNull { article ->
         article.titles
-            .filter { !strict || matchedShare(names, words(it)) >= MIN_SHARE }
+            // Swapped on purpose: how much of the alias's words the names cover, so that a result
+            // named after a place in a longer name does not get that place's photo.
+            .filter { !strict || matchedShare(title = names, names = words(it)) >= MIN_SHARE }
             .maxOfOrNull { matchedShare(it, names) }
             ?.takeIf { it >= MIN_SHARE }
             ?.let { article to it }
@@ -216,33 +207,21 @@ class WikipediaPlacePhotoRepository(
 
   private class Article(val titles: List<String>, val index: Int, val photo: PlacePhoto)
 
-  private fun fileUrl(file: String) =
-      "https://en.wikipedia.org/wiki/"
-          .toHttpUrl()
-          .newBuilder()
-          .addPathSegment("File:$file")
-          .build()
-          .toString()
-
   /** Wikipedia refused for now: too many requests, or a server error. */
   private companion object {
-    const val API_URL = "https://en.wikipedia.org/w/api.php"
     const val MAX_ANSWERS = 50
     val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
     val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")
+    const val SEARCH_NEAR_KM = 30
+    const val MAX_SEARCH_ARTICLES = 30
     const val SEARCH_RADIUS_METERS = 300
     const val MAX_ARTICLES = 8
-    const val THUMBNAIL_SIZE_PIXELS = 300
-    const val REQUEST_TIMEOUT_SECONDS = 12L
-    val defaultClient: OkHttpClient =
-        OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
 
 private const val MIN_SHARE = 0.5
 
 /** The most results of one search, which is also the most the place search returns. */
-private const val MAX_NAMES = 10
 
 /** Short words that say nothing about which place is meant. */
 private val ARTICLES = setOf("the", "del", "les", "los", "las", "der", "die", "das")

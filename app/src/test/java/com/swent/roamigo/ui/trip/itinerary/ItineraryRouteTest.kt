@@ -14,7 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
-import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.FakePlacePhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
@@ -119,31 +119,14 @@ class ItineraryRouteTest {
             createdByUserId = "member",
             creationTime = Timestamp.now(),
         )
-    val asked = mutableListOf<String>()
-    val photos =
-        object : PlacePhotoRepository {
-          override suspend fun findPhoto(
-              placeName: String,
-              activityName: String,
-              latitude: Double,
-              longitude: Double,
-          ): PlacePhoto? {
-            asked += "$placeName|$activityName|$latitude|$longitude"
-            return null
-          }
-
-          override suspend fun findPhotos(
-              query: String,
-              latitude: Double,
-              longitude: Double,
-              placeNames: List<String>,
-          ): List<PlacePhoto?> = placeNames.map { null }
-        }
+    val photos = FakePlacePhotoRepository()
 
     showRoute(FakeActivityRepository(listOf(dinner)), placePhotos = photos)
 
-    composeRule.waitUntil(5_000) { asked.isNotEmpty() }
-    composeRule.runOnIdle { assertEquals(listOf("Time Out Market|Dinner|38.7|-9.1"), asked) }
+    composeRule.waitUntil(5_000) { photos.lookups.isNotEmpty() }
+    composeRule.runOnIdle {
+      assertEquals(listOf("Time Out Market|Dinner|38.7|-9.1"), photos.lookups)
+    }
   }
 
   @Test

@@ -17,9 +17,11 @@ import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MapboxPlaceRepository
 import com.swent.roamigo.model.place.Place
 import com.swent.roamigo.model.place.PlaceCandidate
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchException
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.validCountryCodeOrNull
 import com.swent.roamigo.ui.map.MapCoordinate
 import java.util.WeakHashMap
@@ -51,6 +53,10 @@ class PlacePickerViewModel(
     proximity: PlaceProximity? = null,
     private val countryCodes: Set<String> = emptySet(),
     initialQuery: String = "",
+    private val photoRepository: PlacePhotoRepository? = null,
+    private val popularRepository: PopularPlaceRepository? = null,
+    private val city: String? = null,
+    private val countryCode: String? = null,
 ) : ViewModel() {
   private val session = synchronized(sessions) { sessions.getOrPut(repository) { PickerSession() } }
   private val proximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
@@ -66,6 +72,7 @@ class PlacePickerViewModel(
           PlacePickerUiState(
               query = savedStateHandle["query"] ?: startingQuery,
               queryIsPrefilled = savedStateHandle["prefilled"] ?: startingQuery.isNotBlank(),
+              popularCity = city,
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
@@ -83,6 +90,7 @@ class PlacePickerViewModel(
   private var operation: Job? = null
   private var generation = 0L
   private var candidateRevision = -1L
+  private var photoJob: Job? = null
   private var pendingResult: TripLocation? =
       if (savedStateHandle.get<Boolean>("resultPending") == true) selection else null
 
@@ -90,9 +98,27 @@ class PlacePickerViewModel(
     saveSelection(selection)
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
+    loadPopularPlaces()
     // The text is only offered, not searched: it is free text the user wrote for another purpose,
     // and searching it would send it to the provider without the user asking.
     if (startingQuery.isNotEmpty()) savedStateHandle["query"] = startingQuery
+  }
+
+  // Suggested while nothing is typed, so the first thing the user sees is not an empty page. Only
+  // asked for when they can be shown: the lookup costs up to 14 requests that share Wikipedia's
+  // rate
+  // limit with the photos, so a picker that opens on a chosen place, on the map or in the middle of
+  // a search does not make it.
+  private fun loadPopularPlaces() {
+    val repository = popularRepository ?: return
+    val cityName = city ?: return
+    val state = uiState.value
+    if (state.selectedLocation != null || state.isMapMode || state.finished) return
+    if (savedStateHandle.get<Boolean>("searchActive") == true) return
+    viewModelScope.launch {
+      val found = repository.popularPlaces(cityName, countryCode, proximity)
+      _uiState.update { it.copy(popularPlaces = found) }
+    }
   }
 
   private fun resumeActiveSearch() {
@@ -130,9 +156,11 @@ class PlacePickerViewModel(
     val query = uiState.value.query.trim()
     val request = supersede()
     savedStateHandle["searchActive"] = query.length >= MIN_PLACE_QUERY_LENGTH
+    photoJob?.cancel()
     _uiState.update {
       it.copy(
           candidates = emptyList(),
+          photos = emptyMap(),
           resolvingCandidateId = null,
           searchError = null,
           resolutionError = null,
@@ -210,6 +238,30 @@ class PlacePickerViewModel(
           attribution = attribution,
       )
     }
+    loadPhotos(candidates, query)
+  }
+
+  // The results are shown first and their photos added after, so a slow lookup never delays them.
+  private fun loadPhotos(candidates: List<PlaceCandidate>, query: String) {
+    val photos = photoRepository ?: return
+    val near = proximity ?: return
+    if (candidates.isEmpty()) return
+    photoJob?.cancel()
+    photoJob = viewModelScope.launch {
+      val found =
+          photos.findPhotos(query, near.latitude, near.longitude, candidates.map { it.name })
+      _uiState.update { state ->
+        if (state.candidates != candidates) state
+        else
+            state.copy(
+                photos =
+                    candidates
+                        .zip(found)
+                        .mapNotNull { (candidate, photo) -> photo?.let { candidate.id to it } }
+                        .toMap()
+            )
+      }
+    }
   }
 
   fun selectCandidate(candidate: PlaceCandidate) {
@@ -226,9 +278,11 @@ class PlacePickerViewModel(
       return
     }
     val request = supersede()
+    photoJob?.cancel()
     _uiState.update {
       it.copy(
           candidates = emptyList(),
+          photos = emptyMap(),
           searchStatus = PlaceSearchStatus.INITIAL,
           resolvingCandidateId = candidate.id,
           resolutionError = null,
@@ -465,6 +519,10 @@ class PlacePickerViewModel(
         proximity: PlaceProximity?,
         countryCodes: Set<String> = emptySet(),
         initialQuery: String = "",
+        photoRepository: PlacePhotoRepository? = null,
+        popularRepository: PopularPlaceRepository? = null,
+        city: String? = null,
+        countryCode: String? = null,
     ) = viewModelFactory {
       initializer {
         PlacePickerViewModel(
@@ -474,6 +532,10 @@ class PlacePickerViewModel(
             proximity,
             countryCodes,
             initialQuery,
+            photoRepository,
+            popularRepository,
+            city,
+            countryCode,
         )
       }
     }

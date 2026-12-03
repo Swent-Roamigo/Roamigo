@@ -55,7 +55,7 @@ class MapboxPlaceRepository(
         baseUrl()
             .addPathSegments("suggest")
             .addQueryParameter("q", normalized)
-            .addQueryParameter("limit", MAX_SUGGESTIONS.toString())
+            .addQueryParameter("limit", MAX_PLACE_RESULTS.toString())
             .apply {
               supportedLanguage(language())?.let { addQueryParameter("language", it) }
               if (proximity != null) {
@@ -205,8 +205,6 @@ class MapboxPlaceRepository(
 
   companion object {
     private const val SEARCH_BOX_URL = "https://api.mapbox.com/search/searchbox/v1/"
-    // The most Mapbox allows, so that demoting listings still leaves real places to choose from.
-    private const val MAX_SUGGESTIONS = 10
     private const val GENERIC_MARKER = "marker"
     private const val HTTP_BAD_REQUEST = 400
     private const val HTTP_UNAUTHORIZED = 401

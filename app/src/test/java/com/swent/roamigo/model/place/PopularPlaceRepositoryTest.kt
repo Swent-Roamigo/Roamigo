@@ -35,7 +35,7 @@ class PopularPlaceRepositoryTest {
                   .build()
             }
             .build()
-    return WikipediaPopularPlaceRepository(client) { now }
+    return WikipediaPopularPlaceRepository(client, now = { now })
   }
 
   private fun page(
@@ -69,7 +69,7 @@ class PopularPlaceRepositoryTest {
     val first = places.first()
     assertEquals(41.4, first.place.latitude, 0.0)
     assertEquals(2.17, first.place.longitude, 0.0)
-    assertEquals("ES", first.place.countryCode)
+    assertEquals(null, first.place.countryCode)
     assertEquals("https://upload.wikimedia.org/Sagrada Família.jpg", first.photo.imageUrl)
     assertEquals(
         "https://en.wikipedia.org/wiki/File:Sagrada%20Fam%C3%ADlia.jpg",
@@ -395,7 +395,7 @@ class PopularPlaceRepositoryTest {
                       .build()
                 }
                 .build()
-        val repository = WikipediaPopularPlaceRepository(client) { now }
+        val repository = WikipediaPopularPlaceRepository(client, now = { now })
 
         assertTrue(repository.popularPlaces("Paris", null).isEmpty())
         now = 29_000L
@@ -427,14 +427,18 @@ class PopularPlaceRepositoryTest {
   }
 
   @Test
-  fun theSamePlaceOfAnotherCountryCodeIsAskedAgainSoItKeepsItsOwnCountry() = runTest {
+  fun theSameNameOfAnotherCountryIsAskedAgainAndThePlacesCarryNoCountry() = runTest {
     val repository = repository { 200 to pages(page("Louvre", 10)) }
 
     val french = repository.popularPlaces("Paris", "FR", barcelona).single()
+    val asked = requests.size
     val american = repository.popularPlaces("Paris", "US", barcelona).single()
 
-    assertEquals("FR", french.place.countryCode)
-    assertEquals("US", american.place.countryCode)
+    // Both were asked for, and neither place claims the city's country: one across a border would
+    // be saved with the wrong one.
+    assertEquals(asked * 2, requests.size)
+    assertEquals(null, french.place.countryCode)
+    assertEquals(null, american.place.countryCode)
   }
 
   @Test

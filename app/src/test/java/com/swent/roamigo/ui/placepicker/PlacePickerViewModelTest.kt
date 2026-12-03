@@ -37,6 +37,9 @@ class PlacePickerViewModelTest {
       proximity: PlaceProximity? = null,
       countryCodes: Set<String> = emptySet(),
       initialQuery: String = "",
+      photos: PlacePhotoRepository? = null,
+      popular: PopularPlaceRepository? = null,
+      city: String? = "Barcelona",
   ): PlacePickerViewModel {
     val store = ViewModelStore().also { stores += it }
     return ViewModelProvider(
@@ -44,11 +47,179 @@ class PlacePickerViewModelTest {
         object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
           override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-              PlacePickerViewModel(repo, handle, initial, proximity, countryCodes, initialQuery)
+              PlacePickerViewModel(
+                  repo,
+                  handle,
+                  initial,
+                  proximity,
+                  countryCodes,
+                  initialQuery,
+                  photos,
+                  popular,
+                  city,
+                  "ES",
+              )
                   as T
         },
     )[PlacePickerViewModel::class.java]
   }
+
+  private val barcelona = PlaceProximity(41.38, 2.17)
+  private val photo = PlacePhoto("https://x/cafe.jpg", "https://x/file")
+
+  @Test
+  fun theResultsComeFirstAndTheirPhotosAreAddedToTheState() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        assertEquals(mapOf("cafe" to photo), vm.uiState.value.photos)
+        assertEquals(listOf("cafe|41.38|2.17"), photos.searches)
+      }
+
+  @Test
+  fun photosAreNotAskedForWithoutAUsableDestinationOrWithoutResults() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val noDestination = picker(repository(), proximity = null, photos = photos)
+        val invalid =
+            picker(repository(), proximity = PlaceProximity(Double.NaN, 2.17), photos = photos)
+        val empty =
+            picker(
+                FakePlaceRepository(search = { _, _ -> emptyList() }),
+                proximity = barcelona,
+                photos = photos,
+            )
+
+        listOf(noDestination, invalid, empty).forEach { it.updateQuery("cafe") }
+        advanceUntilIdle()
+
+        assertTrue(photos.searches.isEmpty())
+        assertTrue(noDestination.uiState.value.photos.isEmpty())
+      }
+
+  @Test
+  fun aSlowPhotoSearchNeverDelaysTheResultsAndIsDroppedWhenTheyChange() =
+      runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val photos =
+            object : PlacePhotoRepository by FakePlacePhotoRepository() {
+              override suspend fun findPhotos(
+                  query: String,
+                  latitude: Double,
+                  longitude: Double,
+                  placeNames: List<String>,
+              ): List<PlacePhoto?> {
+                gate.await()
+                return placeNames.map { photo }
+              }
+            }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        // The results are already shown while the photos are still being found.
+        assertEquals(PlaceSearchStatus.RESULTS, vm.uiState.value.searchStatus)
+        assertTrue(vm.uiState.value.photos.isEmpty())
+
+        vm.updateQuery("cafes")
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // Photos found for the earlier results are not put on the newer ones.
+        assertEquals(setOf("cafe"), vm.uiState.value.photos.keys)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun choosingAResultClearsItsPhotosAndCancelsTheSearchForThem() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        vm.selectCandidate(candidate)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.photos.isEmpty())
+      }
+
+  private val sagrada =
+      PopularPlace(
+          Place("Sagrada Família", null, 41.4036, 2.1744, null, "Wikipedia"),
+          PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
+      )
+
+  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+    val asked = mutableListOf<String>()
+
+    override suspend fun popularPlaces(
+        city: String,
+        countryCode: String?,
+        near: PlaceProximity?,
+    ): List<PopularPlace> {
+      asked += "$city|$countryCode"
+      return places
+    }
+  }
+
+  @Test
+  fun aFreshPickerSuggestsThePopularPlacesOfTheCityAndKeepsThemInItsState() =
+      runTest(dispatcher) {
+        val popular = FakePopular(listOf(sagrada))
+        val vm = picker(popular = popular)
+
+        advanceUntilIdle()
+
+        assertEquals(listOf("Barcelona|ES"), popular.asked)
+        assertEquals("Barcelona", vm.uiState.value.popularCity)
+        assertEquals(listOf(sagrada), vm.uiState.value.popularPlaces)
+        assertTrue(vm.uiState.value.showPopularPlaces)
+      }
+
+  @Test
+  fun thePopularPlacesAreNotAskedForWhenTheyCannotBeShown() =
+      runTest(dispatcher) {
+        val popular = FakePopular(listOf(sagrada))
+
+        // Opened on a place already chosen: they would never be shown, and cost up to 14 requests.
+        picker(popular = popular, initial = TripLocation(41.4, 2.17, "Park Güell"))
+        // Without a city, and without any source.
+        picker(popular = popular, city = null)
+        picker(popular = null)
+        // Resumed in the middle of a search.
+        picker(
+            popular = popular,
+            handle =
+                SavedStateHandle(
+                    mapOf("initialized" to true, "searchActive" to true, "query" to "big ben")
+                ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(popular.asked.isEmpty())
+      }
+
+  @Test
+  fun thePopularPlacesGiveWayToASearchAndToAChosenPlace() =
+      runTest(dispatcher) {
+        val vm = picker(repository(), popular = FakePopular(listOf(sagrada)))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showPopularPlaces)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showPopularPlaces)
+
+        val other = picker(popular = FakePopular(listOf(sagrada)))
+        advanceUntilIdle()
+        other.selectPopularPlace(sagrada.place)
+        assertFalse(other.uiState.value.showPopularPlaces)
+      }
 
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
 

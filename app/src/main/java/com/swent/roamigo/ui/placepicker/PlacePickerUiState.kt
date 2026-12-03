@@ -3,6 +3,8 @@ package com.swent.roamigo.ui.placepicker
 
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlaceCandidate
+import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.ui.map.MapCoordinate
 
 /** Search and resolution have independent feedback; failures never discard a valid selection. */
@@ -12,6 +14,8 @@ data class PlacePickerUiState(
     val candidates: List<PlaceCandidate> = emptyList(),
     /** The query that [candidates] answer, which is not the text of the field while it changes. */
     val candidatesQuery: String = "",
+    /** The photo of each candidate that has one, by candidate ID; it arrives after the results. */
+    val photos: Map<String, PlacePhoto> = emptyMap(),
     val resolvingCandidateId: String? = null,
     val searchError: PlacePickerError? = null,
     val resolutionError: PlacePickerError? = null,
@@ -27,7 +31,19 @@ data class PlacePickerUiState(
     val limitedToCountries: Boolean = false,
     /** True while [query] is the text the picker was opened with and the user has not edited it. */
     val queryIsPrefilled: Boolean = false,
+    /** The city whose best-known places are suggested, or `null` when it is not known. */
+    val popularCity: String? = null,
+    /** The best-known places of [popularCity], once they are found. */
+    val popularPlaces: List<PopularPlace> = emptyList(),
 ) {
+  /** Whether the popular places are suggested: nothing was searched or chosen yet. */
+  val showPopularPlaces: Boolean
+    get() =
+        popularPlaces.isNotEmpty() &&
+            !finished &&
+            selectedLocation == null &&
+            searchStatus == PlaceSearchStatus.INITIAL
+
   val canConfirm: Boolean
     get() =
         !finished &&

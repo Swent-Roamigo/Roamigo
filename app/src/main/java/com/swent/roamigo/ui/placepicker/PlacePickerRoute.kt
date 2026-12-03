@@ -5,22 +5,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.model.TripLocation
-import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
-import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.model.place.PopularPlaceRepository
 
 /**
@@ -53,59 +48,32 @@ fun PlacePickerRoute(
 ) {
   val owner = rememberViewModelStoreOwner()
   val factory =
-      remember(placeRepository, initialLocation, proximity, countryCodes, initialQuery) {
+      remember(
+          placeRepository,
+          initialLocation,
+          proximity,
+          countryCodes,
+          initialQuery,
+          placePhotos,
+          popularPlaces,
+          city,
+          countryCode,
+      ) {
         PlacePickerViewModel.factory(
             placeRepository,
             initialLocation,
             proximity,
             countryCodes,
             initialQuery,
+            placePhotos,
+            popularPlaces,
+            city,
+            countryCode,
         )
       }
   val picker: PlacePickerViewModel =
       viewModel(viewModelStoreOwner = owner, factory = viewModelFactory ?: factory)
   val state by picker.uiState.collectAsStateWithLifecycle()
-  // The results come first and their photos after, so a slow photo lookup never delays them.
-  val candidates = state.candidates
-  val query = state.candidatesQuery
-  val photoProximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
-  val photos by
-      produceState(emptyMap<String, PlacePhoto>(), candidates, query, placePhotos, photoProximity) {
-        value =
-            if (placePhotos == null || photoProximity == null || candidates.isEmpty()) emptyMap()
-            else {
-              val found =
-                  placePhotos.findPhotos(
-                      query,
-                      photoProximity.latitude,
-                      photoProximity.longitude,
-                      candidates.map { it.name },
-                  )
-              candidates.zip(found).mapNotNull { (c, p) -> p?.let { c.id to it } }.toMap()
-            }
-      }
-  // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
-  // Asked for once the suggestions can be shown, which is until a search starts: the lookup costs
-  // up to eight requests, so it is not made for a picker that opens on a place or on the map.
-  var popularWanted by remember { mutableStateOf(false) }
-  if (state.query.isBlank() || state.searchStatus == PlaceSearchStatus.INITIAL) {
-    popularWanted = true
-  }
-  val popular by
-      produceState(
-          emptyList<PopularPlace>(),
-          popularPlaces,
-          city,
-          countryCode,
-          proximity,
-          popularWanted,
-      ) {
-        // A new city must not keep showing the places of the previous one while it loads.
-        value = emptyList()
-        if (popularWanted && popularPlaces != null && city != null) {
-          value = popularPlaces.popularPlaces(city, countryCode, proximity)
-        }
-      }
   val currentOnPlacePicked by rememberUpdatedState(onPlacePicked)
   LaunchedEffect(state.finished) { picker.consumeResult()?.let { currentOnPlacePicked(it) } }
   val cancel = { if (state.isMapMode) picker.backToSearch() else if (picker.cancel()) onCancel() }
@@ -138,9 +106,6 @@ fun PlacePickerRoute(
           modifier,
           onChooseOnMap = picker::enterMap,
           onSearchEverywhere = picker::searchEverywhere,
-          photos = photos,
-          popularCity = city,
-          popularPlaces = popular,
           onPopularPlaceClick = { picker.selectPopularPlace(it.place) },
       )
 }
