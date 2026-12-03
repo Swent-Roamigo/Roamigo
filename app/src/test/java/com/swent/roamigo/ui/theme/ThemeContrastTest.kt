@@ -40,6 +40,12 @@ class ThemeContrastTest {
             "primary on surface (links, icons)" to (scheme.primary to scheme.surface),
             "Success on surface" to (Success to scheme.surface),
             "Success on SuccessSurface" to (Success to SuccessSurface),
+            "Warning on surface" to (Warning to scheme.surface),
+            "Warning on background" to (Warning to scheme.background),
+            "Warning on surfaceVariant" to (Warning to scheme.surfaceVariant),
+            "Warning on WarningSurface" to (Warning to WarningSurface),
+            "SunText on SunSoft" to (SunText to SunSoft),
+            "InkMuted on surfaceDim" to (InkMuted to scheme.surfaceDim),
         )
     val failing = pairs.filter { (_, pair) -> contrast(pair.first, pair.second) < 4.5 }
     assertTrue(

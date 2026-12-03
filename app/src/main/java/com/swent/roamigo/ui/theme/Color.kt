@@ -24,10 +24,6 @@ val Border = Color(0xFFE8DFD0)
 val Danger = Color(0xFFC0392B)
 val DangerSoft = Color(0xFFFBE4E0)
 
-// Small secondary text. InkMuted now clears 4.5:1 on every surface, so this is the same value; it
-// stays as its own name for the places that already ask for it.
-val TextSecondaryAa = InkMuted
-
 // Authentication feedback banners from Figma (2394:80 and 2398:85).
 val AuthErrorSurface = Color(0xFFFBEAE8)
 val AuthErrorBorder = Color(0xFFF0C4BF)
@@ -41,7 +37,7 @@ val Success = Color(0xFF1F7A4D)
 val SuccessSurface = Color(0xFFDFF3E8)
 
 // Something is waiting on the user or the connection, but nothing is wrong yet.
-val Warning = Color(0xFFB87819)
+val Warning = Color(0xFF8F5A00)
 val WarningSurface = Color(0xFFFDF3E1)
 val WarningBorder = Color(0xFFF0DCB0)
 
