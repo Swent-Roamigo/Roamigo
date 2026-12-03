@@ -4,6 +4,7 @@ package com.swent.roamigo.model.trip
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
@@ -264,6 +265,10 @@ internal fun Trip.toFirestoreData(): Map<String, Any?> =
         "createdAt" to createdAt,
     )
 
+/** The server sets `createdAt` when a trip is first written. */
+internal fun Trip.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("createdAt" to FieldValue.serverTimestamp())
+
 internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
     Trip(
         uid = id,
@@ -328,6 +333,10 @@ internal fun Activity.toFirestoreData(): Map<String, Any?> =
         "createdByUserId" to createdByUserId,
         "creationTime" to creationTime,
     ) + (linkedVoteId?.let { mapOf("linkedVoteId" to it) } ?: emptyMap())
+
+/** The server sets `creationTime` when an activity is first written. */
+internal fun Activity.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp())
 
 private fun TripLocation.toFirestoreData(): Map<String, Any?> = buildMap {
   put("name", name)

@@ -35,10 +35,10 @@ data class ProfileUiState(
     val friendCount: Int,
     val signedOut: Boolean = false,
     @StringRes val errorMessageRes: Int? = null,
-    val isSigningOut: Boolean = false,
+    val signingOut: Boolean = false,
 ) {
-  val signingOut: Boolean
-    get() = isSigningOut
+  val isSigningOut: Boolean
+    get() = signingOut
 }
 
 /**
@@ -69,8 +69,8 @@ class ProfileViewModel(
 
   /** Ends the current session; navigation reacts only after successful sign-out. */
   fun signOut() {
-    if (_uiState.value.signedOut || _uiState.value.isSigningOut) return
-    _uiState.value = _uiState.value.copy(isSigningOut = true, errorMessageRes = null)
+    if (_uiState.value.signedOut || _uiState.value.signingOut) return
+    _uiState.value = _uiState.value.copy(signingOut = true, errorMessageRes = null)
     viewModelScope.launch {
       try {
         locationRepository?.stopAllSharing()
@@ -81,7 +81,7 @@ class ProfileViewModel(
       result.exceptionOrNull()?.let { Log.w("ProfileViewModel", "Sign-out failed", it) }
       _uiState.value =
           _uiState.value.copy(
-              isSigningOut = false,
+              signingOut = false,
               signedOut = result.isSuccess,
               errorMessageRes = R.string.profile_sign_out_failed.takeIf { result.isFailure },
           )
