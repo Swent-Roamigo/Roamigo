@@ -3,6 +3,10 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.trip.creation
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +19,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.destination.Destination
 import com.swent.roamigo.model.destination.DestinationKind
@@ -346,6 +353,51 @@ class DestinationScreenTest {
     showScreen(CreateTripUiState(draftRestoreFailed = true))
 
     composeRule.onNodeWithTag(DestinationScreenTestTags.DRAFT_RESTORE_ERROR).assertIsDisplayed()
+  }
+
+  @Test
+  fun unreadableDraftAfterARestartReturnsToTheDestinationStep() {
+    val handle = SavedStateHandle()
+    val firstProcess =
+        object : ViewModelStoreOwner {
+          override val viewModelStore = ViewModelStore()
+        }
+    val restartedProcess =
+        object : ViewModelStoreOwner {
+          override val viewModelStore = ViewModelStore()
+        }
+    var restarted by mutableStateOf(false)
+    val london = PopularDestinations.all.first { it.name == "London" }
+    composeRule.setContent {
+      CompositionLocalProvider(
+          LocalViewModelStoreOwner provides if (restarted) restartedProcess else firstProcess
+      ) {
+        RoamigoTheme {
+          CreateTripRoute(
+              tripRepository = FakeTripRepository(),
+              destinationRepository = FakeDestinationRepository(),
+              savedStateHandle = handle,
+              onClose = {},
+              onSignIn = {},
+              onTripCreated = { _, _ -> },
+          )
+        }
+      }
+    }
+    composeRule
+        .onNodeWithTag(DestinationCardTestTags.forDestination(london.stableId))
+        .performClick()
+    composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
+    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertExists()
+
+    // A new ViewModel store stands for the restarted process; the dates step stays selected.
+    composeRule.runOnIdle {
+      handle[CreateTripSavedStateKeys.START_DATE] = "not a date"
+      restarted = true
+    }
+
+    composeRule.onNodeWithTag(DestinationScreenTestTags.DRAFT_RESTORE_ERROR).assertIsDisplayed()
+    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertDoesNotExist()
   }
 
   private fun showRoute(repository: DestinationRepository) {
