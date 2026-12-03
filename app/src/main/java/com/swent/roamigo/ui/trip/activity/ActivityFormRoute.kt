@@ -27,6 +27,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchAreaState
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
@@ -50,6 +51,8 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
  * @param onDelete called once the user confirmed deleting the edited activity, or `null` when the
  *   form cannot delete.
  * @param placePhotos adds photos to the place search results; `null` shows none.
+ * @param popularPlaces suggests the best-known places of the trip's city before anything is typed;
+ *   `null` suggests none.
  * @param viewModelFactory replaces the default factory, for tests.
  */
 @Composable
@@ -63,6 +66,7 @@ fun ActivityFormRoute(
     onActivitySaved: (String) -> Unit,
     modifier: Modifier = Modifier,
     placePhotos: PlacePhotoRepository? = null,
+    popularPlaces: PopularPlaceRepository? = null,
     onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
@@ -122,6 +126,9 @@ fun ActivityFormRoute(
         // What the user typed as the activity's name is the best guess for the place.
         initialQuery = state.fields.name,
         placePhotos = placePhotos,
+        popularPlaces = popularPlaces,
+        city = area?.city,
+        countryCode = area?.cityCountryCode,
     )
     return
   }
