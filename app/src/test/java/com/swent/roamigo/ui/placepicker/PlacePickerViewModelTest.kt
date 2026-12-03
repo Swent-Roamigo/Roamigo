@@ -39,6 +39,8 @@ class PlacePickerViewModelTest {
       countryCodes: Set<String> = emptySet(),
       initialQuery: String = "",
       photos: PlacePhotoRepository? = null,
+      popular: PopularPlaceRepository? = null,
+      city: String? = "Barcelona",
   ): PlacePickerViewModel {
     val store = ViewModelStore().also { stores += it }
     return ViewModelProvider(
@@ -54,6 +56,9 @@ class PlacePickerViewModelTest {
                   countryCodes,
                   initialQuery,
                   photos,
+                  popular,
+                  city,
+                  "ES",
               )
                   as T
         },
@@ -151,6 +156,79 @@ class PlacePickerViewModelTest {
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.photos.isEmpty())
+      }
+
+  private val sagrada =
+      PopularPlace(
+          Place("Sagrada Família", null, 41.4036, 2.1744, null, "Wikipedia"),
+          PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
+      )
+
+  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+    val asked = mutableListOf<String>()
+
+    override suspend fun popularPlaces(
+        city: String,
+        countryCode: String?,
+        near: PlaceProximity?,
+    ): List<PopularPlace> {
+      asked += "$city|$countryCode"
+      return places
+    }
+  }
+
+  @Test
+  fun aFreshPickerSuggestsThePopularPlacesOfTheCityAndKeepsThemInItsState() =
+      runTest(dispatcher) {
+        val popular = FakePopular(listOf(sagrada))
+        val vm = picker(popular = popular)
+
+        advanceUntilIdle()
+
+        assertEquals(listOf("Barcelona|ES"), popular.asked)
+        assertEquals("Barcelona", vm.uiState.value.popularCity)
+        assertEquals(listOf(sagrada), vm.uiState.value.popularPlaces)
+        assertTrue(vm.uiState.value.showPopularPlaces)
+      }
+
+  @Test
+  fun thePopularPlacesAreNotAskedForWhenTheyCannotBeShown() =
+      runTest(dispatcher) {
+        val popular = FakePopular(listOf(sagrada))
+
+        // Opened on a place already chosen: they would never be shown, and cost up to 14 requests.
+        picker(popular = popular, initial = TripLocation(41.4, 2.17, "Park Güell"))
+        // Without a city, and without any source.
+        picker(popular = popular, city = null)
+        picker(popular = null)
+        // Resumed in the middle of a search.
+        picker(
+            popular = popular,
+            handle =
+                SavedStateHandle(
+                    mapOf("initialized" to true, "searchActive" to true, "query" to "big ben")
+                ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(popular.asked.isEmpty())
+      }
+
+  @Test
+  fun thePopularPlacesGiveWayToASearchAndToAChosenPlace() =
+      runTest(dispatcher) {
+        val vm = picker(repository(), popular = FakePopular(listOf(sagrada)))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showPopularPlaces)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showPopularPlaces)
+
+        val other = picker(popular = FakePopular(listOf(sagrada)))
+        advanceUntilIdle()
+        other.selectPopularPlace(sagrada.place)
+        assertFalse(other.uiState.value.showPopularPlaces)
       }
 
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
@@ -1317,5 +1395,33 @@ class PlacePickerViewModelTest {
         assertFalse(state.canConfirm)
         vm.backToSearch()
         assertEquals(original, vm.uiState.value.selectedLocation)
+      }
+
+  @Test
+  fun aPopularPlaceIsSelectedWithoutAskingTheProviderAndCanBeConfirmed() =
+      runTest(dispatcher) {
+        val repo = repository()
+        val picker = picker(repo)
+        val sagrada = Place("Sagrada Família", null, 41.4036, 2.1744, "ES", "Wikipedia")
+
+        picker.selectPopularPlace(sagrada)
+        picker.confirm()
+
+        assertEquals(TripLocation(41.4036, 2.1744, "Sagrada Família", "ES"), picker.consumeResult())
+        assertEquals("Wikipedia", picker.uiState.value.attribution)
+        assertTrue(repo.resolveRequests.isEmpty())
+      }
+
+  @Test
+  fun aPopularPlaceWithoutUsableCoordinatesIsIgnoredAndOnceFinishedToo() =
+      runTest(dispatcher) {
+        val picker = picker()
+
+        picker.selectPopularPlace(Place("Nowhere", null, 123.0, 2.0))
+        assertNull(picker.uiState.value.selectedLocation)
+
+        picker.cancel()
+        picker.selectPopularPlace(Place("Late", null, 41.0, 2.0))
+        assertNull(picker.uiState.value.selectedLocation)
       }
 }

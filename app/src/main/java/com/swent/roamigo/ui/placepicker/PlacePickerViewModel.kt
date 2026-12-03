@@ -21,6 +21,7 @@ import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchException
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.validCountryCodeOrNull
 import com.swent.roamigo.ui.map.MapCoordinate
@@ -52,6 +53,9 @@ class PlacePickerViewModel(
     private val countryCodes: Set<String> = emptySet(),
     initialQuery: String = "",
     private val photoRepository: PlacePhotoRepository? = null,
+    private val popularRepository: PopularPlaceRepository? = null,
+    private val city: String? = null,
+    private val countryCode: String? = null,
 ) : ViewModel() {
   private val session = synchronized(sessions) { sessions.getOrPut(repository) { PickerSession() } }
   private val proximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
@@ -67,6 +71,7 @@ class PlacePickerViewModel(
           PlacePickerUiState(
               query = savedStateHandle["query"] ?: startingQuery,
               queryIsPrefilled = savedStateHandle["prefilled"] ?: startingQuery.isNotBlank(),
+              popularCity = city,
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
@@ -92,9 +97,26 @@ class PlacePickerViewModel(
     saveSelection(selection)
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
+    loadPopularPlaces()
     // The text is only offered, not searched: it is free text the user wrote for another purpose,
     // and searching it would send it to the provider without the user asking.
     if (startingQuery.isNotEmpty()) savedStateHandle["query"] = startingQuery
+  }
+
+  // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
+  // Only asked for when they can be shown: the lookup costs up to 14 requests that share
+  // Wikipedia's rate limit with the photos, so a picker that opens on a chosen place, on the map
+  // or in the middle of a search does not make it.
+  private fun loadPopularPlaces() {
+    val repository = popularRepository ?: return
+    val cityName = city ?: return
+    val state = uiState.value
+    if (state.selectedLocation != null || state.isMapMode || state.finished) return
+    if (savedStateHandle.get<Boolean>("searchActive") == true) return
+    viewModelScope.launch {
+      val found = repository.popularPlaces(cityName, countryCode, proximity)
+      _uiState.update { it.copy(popularPlaces = found) }
+    }
   }
 
   private fun resumeActiveSearch() {
@@ -272,6 +294,15 @@ class PlacePickerViewModel(
     }
   }
 
+  /** Selects a popular place, which already has its coordinates, without asking the provider. */
+  fun selectPopularPlace(place: Place) {
+    val state = uiState.value
+    if (state.finished || state.isMapMode || state.resolvingCandidateId != null) return
+    val location = place.validatedLocation() ?: return
+    supersede()
+    showResolvedPlace(place, null, location)
+  }
+
   private suspend fun resolveCandidate(candidate: PlaceCandidate, request: Long) {
     // Another picker may have completed a retrieve while this one waited for the lock.
     if (candidateRevision != session.revision) {
@@ -295,10 +326,10 @@ class PlacePickerViewModel(
     }
   }
 
-  private fun showResolvedPlace(place: Place, candidate: PlaceCandidate, location: TripLocation) {
+  private fun showResolvedPlace(place: Place, candidate: PlaceCandidate?, location: TripLocation) {
     saveSelection(location)
     savedStateHandle["searchActive"] = false
-    val attribution = place.attribution ?: candidate.attribution ?: uiState.value.attribution
+    val attribution = place.attribution ?: candidate?.attribution ?: uiState.value.attribution
     savedStateHandle["attribution"] = attribution
     _uiState.update {
       it.copy(
@@ -487,6 +518,9 @@ class PlacePickerViewModel(
         countryCodes: Set<String> = emptySet(),
         initialQuery: String = "",
         photoRepository: PlacePhotoRepository? = null,
+        popularRepository: PopularPlaceRepository? = null,
+        city: String? = null,
+        countryCode: String? = null,
     ) = viewModelFactory {
       initializer {
         PlacePickerViewModel(
@@ -497,6 +531,9 @@ class PlacePickerViewModel(
             countryCodes,
             initialQuery,
             photoRepository,
+            popularRepository,
+            city,
+            countryCode,
         )
       }
     }
