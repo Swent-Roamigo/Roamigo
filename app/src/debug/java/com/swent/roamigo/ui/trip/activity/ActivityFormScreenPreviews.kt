@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 private val previewTrip =
@@ -19,6 +21,7 @@ private fun ActivityFormPreview(state: ActivityFormUiState) {
         onNameChange = {},
         onDateChange = {},
         onTimeChange = {},
+        onDurationChange = {},
         onPlaceClick = {},
         onDescriptionChange = {},
         onSave = {},
@@ -52,8 +55,10 @@ private fun ActivityFormEditPreview() {
                   name = "Dinner at Time Out Market",
                   date = LocalDate.of(2026, 10, 13),
                   time = LocalTime.of(19, 30),
+                  duration = Duration.ofMinutes(90),
                   place = TripLocation(38.7071, -9.1456, "Time Out Market, Lisbon"),
               ),
+          end = LocalDateTime.of(2026, 10, 13, 21, 0),
       )
   )
 }

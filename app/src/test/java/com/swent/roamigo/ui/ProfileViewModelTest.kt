@@ -7,6 +7,8 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
@@ -17,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,6 +41,7 @@ import org.junit.runner.RunWith
 class ProfileViewModelTest {
   private val dispatcher = StandardTestDispatcher()
   private val models = mutableListOf<ProfileViewModel>()
+  private val locations = FakeLocationRepository(hasPermission = true)
   private val repository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
   private val unreadVote =
@@ -53,7 +57,7 @@ class ProfileViewModelTest {
   private fun viewModel(
       auth: AuthRepository = repository,
       notifications: NotificationRepository = FakeNotificationRepository(),
-  ): ProfileViewModel = ProfileViewModel(auth, notifications).also { models.add(it) }
+  ): ProfileViewModel = ProfileViewModel(auth, notifications, locations).also { models.add(it) }
 
   @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -114,27 +118,131 @@ class ProfileViewModelTest {
   }
 
   @Test
-  fun signOutClearsSessionAndReportsSuccess() {
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-    assertNull(repository.getCurrentUser())
-  }
+  fun signOutClearsSessionAndReportsSuccess() =
+      runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+        assertNull(repository.getCurrentUser())
+      }
 
   @Test
-  fun failureKeepsSessionAndAllowsRetry() {
-    repository.signOutFailure = IllegalStateException("Technical details")
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertFalse(viewModel.uiState.value.signedOut)
-    assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
-    assertEquals("alex", repository.getCurrentUser()?.uid)
-    repository.signOutFailure = null
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-  }
+  fun failureKeepsSessionAndAllowsRetry() =
+      runTest(dispatcher) {
+        repository.signOutFailure = IllegalStateException("Technical details")
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+        repository.signOutFailure = null
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+        assertEquals(2, locations.stopAllSharingCalls)
+      }
+
+  @Test
+  fun signOutStopsSharingOnEveryTrip() =
+      runTest(dispatcher) {
+        val trips = listOf("lisbon", "kyoto", "oslo")
+        trips.forEach { locations.startSharing(it) }
+        assertTrue(trips.all { locations.isSharing(it).first() })
+
+        viewModel().signOut()
+        runCurrent()
+
+        assertTrue(trips.none { locations.isSharing(it).first() })
+        assertTrue(locations.sharedTripIds.isEmpty())
+        assertEquals(1, locations.stopAllSharingCalls)
+        assertNull(repository.getCurrentUser())
+      }
+
+  @Test
+  fun sharingStopsWhileTheUserIsStillSignedIn() =
+      runTest(dispatcher) {
+        locations.startSharing("lisbon")
+        val removal = CompletableDeferred<Unit>()
+        locations.stopAllSharingGate = removal
+        val viewModel = viewModel()
+
+        viewModel.signOut()
+        runCurrent()
+        assertEquals(1, locations.stopAllSharingCalls)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+        assertTrue(viewModel.uiState.value.signingOut)
+        assertFalse(viewModel.uiState.value.signedOut)
+
+        removal.complete(Unit)
+        runCurrent()
+        assertNull(repository.getCurrentUser())
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+      }
+
+  @Test
+  fun failedLocationRemovalDoesNotBlockSignOut() =
+      runTest(dispatcher) {
+        locations.startSharing("lisbon")
+        locations.stopAllSharingError = LocationSharingException("Removal failed")
+        val viewModel = viewModel()
+
+        viewModel.signOut()
+        runCurrent()
+
+        assertEquals(1, locations.stopAllSharingCalls)
+        assertFalse(locations.isSharing("lisbon").first())
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+        assertNull(repository.getCurrentUser())
+      }
+
+  @Test
+  fun signOutRequestsAreIgnoredWhileSigningOut() =
+      runTest(dispatcher) {
+        val removal = CompletableDeferred<Unit>()
+        locations.stopAllSharingGate = removal
+        val viewModel = viewModel()
+
+        viewModel.signOut()
+        runCurrent()
+        viewModel.signOut()
+        viewModel.signOut()
+        runCurrent()
+        removal.complete(Unit)
+        runCurrent()
+        viewModel.signOut()
+        runCurrent()
+
+        assertEquals(1, locations.stopAllSharingCalls)
+        assertEquals(1, repository.signOutCalls)
+        assertTrue(viewModel.uiState.value.signedOut)
+      }
+
+  @Test
+  fun cancellingTheRemovalDoesNotSignOut() =
+      runTest(dispatcher) {
+        val removal = CompletableDeferred<Unit>()
+        locations.stopAllSharingGate = removal
+        val viewModel = viewModel()
+
+        viewModel.signOut()
+        runCurrent()
+        viewModel.viewModelScope.cancel()
+        removal.complete(Unit)
+        runCurrent()
+
+        assertEquals(0, repository.signOutCalls)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+        assertFalse(viewModel.uiState.value.signedOut)
+      }
 
   @Test
   fun unreadCountClearsAndStaysScopedToTheProfileAfterAnAccountSwitch() =

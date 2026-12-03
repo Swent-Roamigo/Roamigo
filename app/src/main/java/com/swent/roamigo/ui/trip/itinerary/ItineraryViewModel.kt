@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.atZone
+import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -26,9 +28,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Observes a trip's accepted activities and groups them by local day for the Plan tab, and counts
@@ -37,6 +42,10 @@ import kotlinx.coroutines.flow.stateIn
  * The repository listeners only run while the UI is subscribed. Dates use the [clock]'s zone, which
  * is also the zone used for the trip's start and end dates. The activities in [hiddenActivityIds],
  * whose removal is pending or stored, are left out.
+ *
+ * With [placePhotos], each row of the plan gets the photo of its place as it is found. A lookup is
+ * asked once per place and activity name, so scrolling a row back into view does not repeat it, and
+ * an activity whose place is changed is looked up again.
  */
 class ItineraryViewModel(
     private val tripId: String,
@@ -44,10 +53,15 @@ class ItineraryViewModel(
     private val voteRepository: VoteRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
+    private val placePhotos: PlacePhotoRepository? = null,
 ) : ViewModel() {
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
   private val attempts = MutableStateFlow(0)
+
+  // The answers found so far, a missing photo included, and the lookups already started.
+  private val photos = MutableStateFlow<Map<PhotoQuery, PlacePhoto?>>(emptyMap())
+  private val requestedPhotos = mutableSetOf<PhotoQuery>()
 
   // The opening rule picks the day once; live updates then keep it on screen while it still exists,
   // so that adding or removing an activity elsewhere does not move the selection.
@@ -83,6 +97,16 @@ class ItineraryViewModel(
               else -> ItineraryUiState.Loading
             }
           }
+          .onEach { state -> if (state is ItineraryUiState.Ready) state.activities.requestPhotos() }
+          .combine(photos) { state, found ->
+            if (state is ItineraryUiState.Ready) {
+              state.copy(
+                  activities = state.activities.map { it.copy(photo = found[it.photoQuery]) }
+              )
+            } else {
+              state
+            }
+          }
           .stateIn(
               viewModelScope,
               SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -102,9 +126,27 @@ class ItineraryViewModel(
     chosenDay.value = day
   }
 
-  /** Restarts observation after a failure. */
+  /** Restarts observation after a failure, and asks again for the photos that were not found. */
   fun retry() {
+    requestedPhotos.removeAll(photos.value.filterValues { it == null }.keys)
     attempts.value++
+  }
+
+  private fun List<ItineraryActivity>.requestPhotos() {
+    val repository = placePhotos ?: return
+    for (query in map { it.photoQuery }) {
+      if (!requestedPhotos.add(query)) continue
+      viewModelScope.launch {
+        val photo =
+            repository.findPhoto(
+                query.placeName,
+                query.activityName,
+                query.latitude,
+                query.longitude,
+            )
+        photos.update { it + (query to photo) }
+      }
+    }
   }
 
   private fun List<Activity>.toPlanEntries(): List<PlanEntry> = mapNotNull { activity ->
@@ -145,10 +187,8 @@ class ItineraryViewModel(
               ItineraryActivity(
                   id = it.activity.uid,
                   name = it.activity.name,
-                  locationName = it.activity.location.name,
+                  location = it.activity.location,
                   startTime = it.start.toLocalTime(),
-                  latitude = it.activity.location.latitude,
-                  longitude = it.activity.location.longitude,
               )
             }
     // While the votes are unknown, no suggestion is known to be waiting.
@@ -163,6 +203,17 @@ class ItineraryViewModel(
         waitingSuggestions,
     )
   }
+
+  /** What a photo lookup depends on, so that an edited activity is looked up again. */
+  private data class PhotoQuery(
+      val placeName: String,
+      val activityName: String,
+      val latitude: Double,
+      val longitude: Double,
+  )
+
+  private val ItineraryActivity.photoQuery: PhotoQuery
+    get() = PhotoQuery(location.name, name, location.latitude, location.longitude)
 
   private data class PlanEntry(val activity: Activity, val start: ZonedDateTime)
 
@@ -182,6 +233,7 @@ class ItineraryViewModel(
         activityRepository: ActivityRepository,
         voteRepository: VoteRepository,
         hiddenActivityIds: Flow<Set<String>>,
+        placePhotos: PlacePhotoRepository? = null,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         ItineraryViewModel(
@@ -189,6 +241,7 @@ class ItineraryViewModel(
             activityRepository,
             voteRepository,
             hiddenActivityIds = hiddenActivityIds,
+            placePhotos = placePhotos,
         )
       }
     }

@@ -272,6 +272,7 @@ class TripReadyScreenTest {
         onShareLocationClick = actions.onShareLocationClick,
         onOpenItineraryClick = actions.onOpenItineraryClick,
         onShareTripClick = actions.onShareTripClick,
+        currentUserId = "owner",
     )
   }
 

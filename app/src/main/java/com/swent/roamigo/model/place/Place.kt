@@ -50,6 +50,15 @@ data class PlaceSearchArea(
     val cityCountryCode: String? = null,
 )
 
+/** Where the place picker of an activity form searches. */
+sealed interface PlaceSearchAreaState {
+  /** The trip's destinations are still being read. */
+  data object Loading : PlaceSearchAreaState
+
+  /** Read; a null [area] searches everywhere (no destination, or the trip could not be read). */
+  data class Ready(val area: PlaceSearchArea?) : PlaceSearchAreaState
+}
+
 /**
  * The area to search for a place of a trip with these [destinations], or null when it has none.
  *

@@ -49,6 +49,7 @@ data class TripsUiState(
  * @property stopCount the number of accepted activities belonging to the trip.
  * @property memberInitials up to three member initials displayed on the trip card.
  * @property badge the trip's presentation status, or `null` when no badge should be displayed.
+ * @property canInvite whether the current user is the trip organizer.
  */
 data class MainTripUiModel(
     val id: String,
@@ -58,6 +59,7 @@ data class MainTripUiModel(
     val stopCount: Int,
     val memberInitials: List<String>,
     val badge: MainTripBadge?,
+    val canInvite: Boolean = false,
 )
 
 /**

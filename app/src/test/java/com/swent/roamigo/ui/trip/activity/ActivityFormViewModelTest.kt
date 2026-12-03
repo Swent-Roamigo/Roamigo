@@ -4,8 +4,13 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.lifecycle.SavedStateHandle
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlaceProximity
+import com.swent.roamigo.model.place.PlaceSearchArea
+import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -14,13 +19,17 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_DESCRIPTION_LENGTH
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
+import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedActivity
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.storedStart
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -60,14 +69,22 @@ class ActivityFormViewModelTest {
     Dispatchers.resetMain()
   }
 
+  private fun tripsAround(destination: TripLocation) =
+      FakeTripRepository(
+          trips =
+              listOf(navigationTestTrip(TRIP_ID, "Trip").copy(destinations = listOf(destination)))
+      )
+
   private fun createForm(
       repository: ActivityRepository = FakeActivityRepository(),
       defaultDate: LocalDate? = day,
       zone: ZoneId = this.zone,
       savedState: SavedStateHandle = SavedStateHandle(),
+      trips: TripRepository = FakeTripRepository(),
   ) =
       ActivityFormViewModel(
           repository,
+          trips,
           ActivityFormMode.Create(TRIP_ID, defaultDate),
           trip,
           savedState,
@@ -77,9 +94,11 @@ class ActivityFormViewModelTest {
   private fun editForm(
       activity: Activity = storedActivity(),
       repository: ActivityRepository = FakeActivityRepository(listOf(activity)),
+      trips: TripRepository = FakeTripRepository(),
   ) =
       ActivityFormViewModel(
           repository,
+          trips,
           ActivityFormMode.Edit(TRIP_ID, activity),
           trip,
           SavedStateHandle(),
@@ -167,6 +186,47 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun theSearchAreaIsLoadingUntilTheTripIsRead() = runTest {
+    val form = createForm(trips = tripsAround(TripLocation(51.5, -0.12, "London", "GB")))
+    assertEquals(PlaceSearchAreaState.Loading, form.uiState.value.placeSearchArea)
+
+    advanceUntilIdle()
+
+    assertEquals(
+        PlaceSearchAreaState.Ready(
+            PlaceSearchArea(
+                PlaceProximity(51.5, -0.12),
+                setOf("GB"),
+                city = "London",
+                cityCountryCode = "GB",
+            )
+        ),
+        form.uiState.value.placeSearchArea,
+    )
+  }
+
+  @Test
+  fun theSearchAreaIsReadForAnEditedActivityToo() = runTest {
+    val form = editForm(trips = tripsAround(TripLocation(38.7, -9.1, "Lisbon")))
+
+    advanceUntilIdle()
+
+    val ready = form.uiState.value.placeSearchArea as PlaceSearchAreaState.Ready
+    assertEquals(PlaceProximity(38.7, -9.1), ready.area?.proximity)
+  }
+
+  @Test
+  fun aTripThatCannotBeReadOrFoundSearchesEverywhere() = runTest {
+    val unreadable = createForm(trips = FakeTripRepository(failure = IllegalStateException("off")))
+    val missing = createForm(trips = FakeTripRepository())
+
+    advanceUntilIdle()
+
+    assertEquals(PlaceSearchAreaState.Ready(null), unreadable.uiState.value.placeSearchArea)
+    assertEquals(PlaceSearchAreaState.Ready(null), missing.uiState.value.placeSearchArea)
+  }
+
+  @Test
   fun withoutAZoneTheFormUsesTheDeviceZone() = runTest {
     val deviceZone = TimeZone.getDefault()
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
@@ -175,6 +235,7 @@ class ActivityFormViewModelTest {
       val form =
           ActivityFormViewModel(
               repository,
+              FakeTripRepository(),
               ActivityFormMode.Create(TRIP_ID, day),
               trip,
               SavedStateHandle(),
@@ -287,7 +348,7 @@ class ActivityFormViewModelTest {
   }
 
   @Test
-  fun endBeforeStartReportedByTheRepositoryIsShownOnTheTime() = runTest {
+  fun endBeforeStartReportedByTheRepositoryIsShownOnTheDuration() = runTest {
     val repository =
         FakeActivityRepository(
             failure =
@@ -301,7 +362,7 @@ class ActivityFormViewModelTest {
     assertEquals(listOf(ActivityFormError.END_BEFORE_START), form.uiState.value.errors)
     assertEquals(
         ActivityFormError.END_BEFORE_START,
-        form.uiState.value.errorFor(ActivityFormField.TIME),
+        form.uiState.value.errorFor(ActivityFormField.DURATION),
     )
     assertNull(form.uiState.value.failure)
     assertFalse(form.uiState.value.isSaving)
@@ -792,17 +853,186 @@ class ActivityFormViewModelTest {
   @Test
   fun editedActivityKeepsItsLengthWhenItsStartMoves() {
     val activity = storedActivity(end = Instant.parse("2026-10-13T21:30:00Z"))
-    val fields =
-        ActivityFormFields(
-            name = activity.name,
-            date = day.plusDays(1),
-            time = LocalTime.of(22, 0),
-            place = place,
-        )
-    val draft = fields.toDraft(zone, activity)!!
+    val form = editForm(activity)
+    form.updateDate(day.plusDays(1))
+    form.updateTime(LocalTime.of(22, 0))
+
+    val draft = form.uiState.value.fields.toDraft(zone, activity)!!
     assertEquals(Instant.parse("2026-10-14T22:00:00Z"), draft.startTime)
     assertEquals(Instant.parse("2026-10-15T00:00:00Z"), draft.endTime)
     assertTrue(draft.validate(startRequired = true).isEmpty())
+    assertEquals(LocalDateTime.of(2026, 10, 15, 0, 0), form.uiState.value.end)
+  }
+
+  // Duration
+
+  @Test
+  fun newActivityHasNoDurationAndNoEnd() = runTest {
+    val repository = FakeActivityRepository()
+    val form = createForm(repository)
+    form.fillValid()
+
+    assertNull(form.uiState.value.fields.duration)
+    assertNull(form.uiState.value.end)
+    form.save()
+    advanceUntilIdle()
+    assertNull(repository.stored().single().endTime)
+  }
+
+  @Test
+  fun chosenDurationIsStoredAsTheEndOfANewActivity() = runTest {
+    val repository = FakeActivityRepository()
+    val form = createForm(repository)
+    form.fillValid()
+    form.updateDuration(Duration.ofMinutes(90))
+
+    assertEquals(LocalDateTime.of(2026, 10, 13, 13, 30), form.uiState.value.end)
+    assertTrue(form.uiState.value.isDirty)
+    form.save()
+    advanceUntilIdle()
+    val stored = repository.stored().single()
+    assertEquals(Instant.parse("2026-10-13T13:30:00Z").epochSecond, stored.endTime!!.seconds)
+  }
+
+  @Test
+  fun durationWithoutTimeShowsNoEndAndStillRequiresATime() {
+    val form = createForm()
+    form.updateDuration(Duration.ofHours(1))
+    assertNull(form.uiState.value.end)
+    form.save()
+    assertEquals(
+        ActivityFormError.MISSING_TIME,
+        form.uiState.value.errorFor(ActivityFormField.TIME),
+    )
+  }
+
+  @Test
+  fun editModeIsPrefilledWithTheStoredLength() {
+    val form = editForm(storedActivity(end = Instant.parse("2026-10-13T21:00:00Z")))
+    assertEquals(Duration.ofMinutes(90), form.uiState.value.fields.duration)
+    assertEquals(LocalDateTime.of(2026, 10, 13, 21, 0), form.uiState.value.end)
+    assertFalse(form.uiState.value.isDirty)
+  }
+
+  @Test
+  fun storedEndThatDoesNotFollowTheStartIsShownAsNoDuration() {
+    listOf(storedStart, storedStart.minus(Duration.ofMinutes(30))).forEach { end ->
+      val state = editForm(storedActivity(end = end)).uiState.value
+      assertNull(state.fields.duration)
+      assertNull(state.end)
+      assertFalse(state.isDirty)
+    }
+  }
+
+  @Test
+  fun changingTheDurationOfAnEditedActivityMovesOnlyItsEnd() = runTest {
+    val activity = storedActivity(end = Instant.parse("2026-10-13T21:00:00Z"))
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
+    form.updateDuration(Duration.ofHours(3))
+    form.save()
+    advanceUntilIdle()
+
+    val stored = repository.stored().single()
+    assertEquals(activity.startTime, stored.startTime)
+    assertEquals(Instant.parse("2026-10-13T22:30:00Z").epochSecond, stored.endTime!!.seconds)
+  }
+
+  @Test
+  fun clearingTheDurationOfAnEditedActivityRemovesItsEnd() = runTest {
+    val activity = storedActivity(end = Instant.parse("2026-10-13T21:00:00Z"))
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
+    form.updateDuration(null)
+    assertNull(form.uiState.value.end)
+    assertTrue(form.uiState.value.isDirty)
+    form.save()
+    advanceUntilIdle()
+
+    assertNull(repository.stored().single().endTime)
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+  }
+
+  @Test
+  fun endBeforeStartRejectedOnAnEditIsShownAndCanBeFixed() = runTest {
+    val activity = storedActivity(end = Instant.parse("2026-10-13T21:00:00Z"))
+    val repository =
+        FlakyActivityRepository(
+            delegate = FakeActivityRepository(listOf(activity)),
+            updateFailures = 1,
+            updateError = {
+              ActivityChangeException.Validation(listOf(ActivityDraftError.EndBeforeStart))
+            },
+        )
+    val form = editForm(activity, repository)
+    form.save()
+    advanceUntilIdle()
+    assertEquals(listOf(ActivityFormError.END_BEFORE_START), form.uiState.value.errors)
+    assertTrue(form.uiState.value.canSave)
+
+    form.updateDuration(Duration.ofHours(1))
+    form.save()
+    advanceUntilIdle()
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+  }
+
+  @Test
+  fun durationAcrossADaylightSavingChangeKeepsItsRealLength() {
+    val zurich = ZoneId.of("Europe/Zurich")
+    val form = createForm(zone = zurich)
+    form.fillValid()
+    // Clocks go back from 03:00 to 02:00 on 25 October 2026, so two hours from 01:30 end at 02:30.
+    form.updateDate(LocalDate.of(2026, 10, 25))
+    form.updateTime(LocalTime.of(1, 30))
+    form.updateDuration(Duration.ofHours(2))
+
+    val draft = form.uiState.value.fields.toDraft(zurich, null)!!
+    assertEquals(Duration.ofHours(2), Duration.between(draft.startTime, draft.endTime))
+    assertEquals(LocalDateTime.of(2026, 10, 25, 2, 30), form.uiState.value.end)
+  }
+
+  @Test
+  fun alreadySavedActivityShowsItsStoredDurationAndEnd() = runTest {
+    val repository = FlakyActivityRepository(failures = 1, commitBeforeFailing = true)
+    val form = createForm(repository)
+    form.fillValid()
+    form.updateDuration(Duration.ofHours(1))
+    form.save()
+    advanceUntilIdle()
+
+    form.updateDuration(Duration.ofHours(2))
+    form.save()
+    advanceUntilIdle()
+    assertEquals(ActivityFormFailure.ALREADY_SAVED, form.uiState.value.failure)
+    assertEquals(Duration.ofHours(1), form.uiState.value.fields.duration)
+    assertEquals(LocalDateTime.of(2026, 10, 13, 13, 0), form.uiState.value.end)
+  }
+
+  @Test
+  fun endIsOnAnotherDayOnlyWhenTheActivityGoesPastMidnight() {
+    val form = createForm()
+    form.updateTime(LocalTime.of(23, 0))
+    form.updateDuration(Duration.ofMinutes(30))
+    assertFalse(form.uiState.value.endsOnAnotherDay)
+
+    form.updateDuration(Duration.ofHours(2))
+    assertEquals(LocalDateTime.of(2026, 10, 14, 1, 0), form.uiState.value.end)
+    assertTrue(form.uiState.value.endsOnAnotherDay)
+
+    form.updateDuration(null)
+    assertFalse(form.uiState.value.endsOnAnotherDay)
+  }
+
+  @Test
+  fun durationSurvivesProcessDeath() {
+    val savedState = SavedStateHandle()
+    val first = createForm(savedState = savedState)
+    first.updateDuration(Duration.ofMinutes(30))
+    first.updateTime(LocalTime.NOON)
+
+    val restored = createForm(savedState = savedState.afterProcessDeath()).uiState.value
+    assertEquals(Duration.ofMinutes(30), restored.fields.duration)
+    assertEquals(LocalDateTime.of(2026, 10, 13, 12, 30), restored.end)
   }
 
   @Test
@@ -828,6 +1058,7 @@ class ActivityFormViewModelTest {
     val form =
         ActivityFormViewModel(
             FakeActivityRepository(listOf(activity)),
+            FakeTripRepository(),
             ActivityFormMode.Edit(TRIP_ID, activity),
             trip,
             SavedStateHandle(),

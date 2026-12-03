@@ -298,6 +298,35 @@ class PopularPlaceRepositoryTest {
   }
 
   @Test
+  fun anUnreadableSearchAroundKeepsTheCategoryPlacesToo() = runTest {
+    val repository = repository { request ->
+      if (isNearbySearch(request)) 200 to "not json"
+      else 200 to pages(page("Casa Milà", 2, latitude = 41.4))
+    }
+
+    val places = repository.popularPlaces("Barcelona", "ES", barcelona).map { it.place.name }
+
+    assertEquals(listOf("Casa Milà"), places)
+  }
+
+  @Test
+  fun aRefusedSearchAroundKeepsTheCategoryPlacesAndPausesTheLookups() = runTest {
+    val repository = repository { request ->
+      if (isNearbySearch(request)) 429 to ""
+      else 200 to pages(page("Casa Milà", 2, latitude = 41.4))
+    }
+
+    val places = repository.popularPlaces("Barcelona", "ES", barcelona).map { it.place.name }
+    val asked = requests.size
+    // Paused: the same city is not asked for again, and nothing else is either.
+    repository.popularPlaces("Barcelona", "ES", barcelona)
+    repository.popularPlaces("Madrid", "ES", barcelona)
+
+    assertEquals(listOf("Casa Milà"), places)
+    assertEquals(asked, requests.size)
+  }
+
+  @Test
   fun aRefusalPausesTheLookupsForAsLongAsWikipediaAsksAndAnUnreadableDelayGivesTheDefault() =
       runTest {
         var retryAfter: String? = "30"

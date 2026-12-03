@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.trip.itinerary
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -53,6 +55,32 @@ class ItineraryViewModelTest {
   private val repository = ControlledActivityRepository()
   private val votes = InMemoryVoteRepository()
   private lateinit var viewModel: ItineraryViewModel
+  private val photo = PlacePhoto("https://upload.wikimedia.org/a.jpg", "https://en.wikipedia.org/a")
+  private val photos = RecordingPhotos(photo)
+
+  /**
+   * Answers every lookup with [photo] and remembers what was asked, as "place|activity|lat|lon".
+   */
+  private class RecordingPhotos(private val photo: PlacePhoto?) : PlacePhotoRepository {
+    val asked = mutableListOf<String>()
+
+    override suspend fun findPhoto(
+        placeName: String,
+        activityName: String,
+        latitude: Double,
+        longitude: Double,
+    ): PlacePhoto? {
+      asked += "$placeName|$activityName|$latitude|$longitude"
+      return photo
+    }
+
+    override suspend fun findPhotos(
+        query: String,
+        latitude: Double,
+        longitude: Double,
+        placeNames: List<String>,
+    ): List<PlacePhoto?> = placeNames.map { photo }
+  }
 
   @Before
   fun setUp() {
@@ -69,9 +97,10 @@ class ItineraryViewModelTest {
   private fun createViewModel(
       today: LocalDate = DAY_1,
       hidden: Flow<Set<String>> = flowOf(emptySet()),
+      photos: PlacePhotoRepository? = null,
   ) {
     val clock = Clock.fixed(today.atTime(12, 0).atZone(ZONE).toInstant(), ZONE)
-    viewModel = ItineraryViewModel(TRIP_ID, repository, votes, clock, hidden)
+    viewModel = ItineraryViewModel(TRIP_ID, repository, votes, clock, hidden, photos)
     subscribers.launch { viewModel.uiState.collect() }
     store.put("itinerary", viewModel)
   }
@@ -100,17 +129,69 @@ class ItineraryViewModelTest {
       }
 
   @Test
-  fun eachRowKeepsTheCoordinatesOfItsPlaceToLookItsPhotoUp() =
+  fun eachRowGetsThePhotoOfItsPlaceWhenItIsFound() =
       runTest(dispatcher) {
         repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
-        createViewModel()
+        createViewModel(photos = photos)
         viewModel.setTripDates(DAY_1, DAY_2)
         runCurrent()
 
-        val row = ready().activities.single()
+        assertEquals(listOf("Lisbon|early|38.7|-9.1"), photos.asked)
+        assertEquals(photo, ready().activities.single().photo)
+      }
 
-        assertEquals(38.7, row.latitude, 0.0)
-        assertEquals(-9.1, row.longitude, 0.0)
+  @Test
+  fun aPhotoIsAskedForOncePerRowEvenWhenThePlanChangesAround() =
+      runTest(dispatcher) {
+        repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
+        createViewModel(photos = photos)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        repository.activities.value =
+            listOf(activity("early", DAY_1.atTime(9, 30)), activity("late", DAY_1.atTime(18, 0)))
+        runCurrent()
+
+        assertEquals(listOf("Lisbon|early|38.7|-9.1", "Lisbon|late|38.7|-9.1"), photos.asked)
+      }
+
+  @Test
+  fun anActivityWhosePlaceChangesIsLookedUpAgainAndShowsItsNewPhoto() =
+      runTest(dispatcher) {
+        repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
+        createViewModel(photos = photos)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        repository.activities.value =
+            listOf(
+                activity("early", DAY_1.atTime(9, 30))
+                    .copy(location = TripLocation(41.4, 2.15, "Park Güell"))
+            )
+        runCurrent()
+
+        assertEquals("Park Güell|early|41.4|2.15", photos.asked.last())
+        assertEquals(photo, ready().activities.single().photo)
+        assertEquals("Park Güell", ready().activities.single().locationName)
+      }
+
+  @Test
+  fun aRowWithoutAPhotoHasNoneAndIsNotAskedForAgainUntilRetry() =
+      runTest(dispatcher) {
+        val none = RecordingPhotos(null)
+        repository.activities.value = listOf(activity("early", DAY_1.atTime(9, 30)))
+        createViewModel(photos = none)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+        assertEquals(null, ready().activities.single().photo)
+
+        repository.activities.value = repository.activities.value
+        runCurrent()
+        assertEquals(1, none.asked.size)
+
+        viewModel.retry()
+        runCurrent()
+        assertEquals(2, none.asked.size)
       }
 
   @Test
