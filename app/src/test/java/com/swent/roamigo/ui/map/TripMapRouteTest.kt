@@ -2,7 +2,10 @@
 package com.swent.roamigo.ui.map
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -22,6 +26,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationDisabledException
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
@@ -39,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 /** Exercises route permission transitions with a preview map and controlled system responses. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,6 +56,10 @@ class TripMapRouteTest {
   private val locations = FakeLocationRepository()
   private val permissionChecker = TestPermissionChecker()
   private val registry = RecordingActivityResultRegistry()
+  private val startedIntents = mutableListOf<Intent>()
+  // Records the started activities by default; a test can make it fail like a missing screen.
+  private var startActivity: (Intent) -> Unit = { startedIntents += it }
+  private val context = ApplicationProvider.getApplicationContext<Context>()
   private val registryOwner =
       object : ActivityResultRegistryOwner {
         override val activityResultRegistry: ActivityResultRegistry = registry
@@ -111,6 +121,72 @@ class TripMapRouteTest {
     composeRule.runOnIdle { readOnly.value = false }
     assertNoPermissionSheet()
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
+    composeRule.runOnIdle { assertTrue(startedIntents.isEmpty()) }
+  }
+
+  @Test
+  fun turnOnLocationActionOpensTheLocationSettings() {
+    setScreen()
+
+    tapTurnOnLocation()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          listOf(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+          startedIntents.map { it.action },
+      )
+    }
+    composeRule
+        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
+        .assertDoesNotExist()
+  }
+
+  @Test
+  fun missingLocationSettingsScreenShowsAToastInsteadOfCrashing() {
+    startActivity = { throw ActivityNotFoundException() }
+    setScreen()
+
+    tapTurnOnLocation()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          context.getString(R.string.trip_map_location_settings_unavailable),
+          ShadowToast.getTextOfLatestToast(),
+      )
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+  }
+
+  @Test
+  fun missingAppSettingsScreenShowsAToastInsteadOfCrashing() {
+    startActivity = { throw ActivityNotFoundException() }
+    setScreen()
+    requestPermissionThroughRationale()
+    answerPermissionRequest(granted = false, shouldShowRationale = false)
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_location_blocked_open_settings).performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(
+          context.getString(R.string.trip_map_app_settings_unavailable),
+          ShadowToast.getTextOfLatestToast(),
+      )
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+  }
+
+  // Starts sharing with device location off, then taps the action of the error it shows.
+  private fun tapTurnOnLocation() {
+    composeRule.runOnIdle {
+      permissionChecker.granted = true
+      locations.hasPermission = true
+      locations.startSharingError = LocationDisabledException()
+    }
+    requestPermissionThroughRationale()
+    composeRule
+        .onNodeWithText(context.getString(R.string.trip_map_error_location_disabled))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.trip_map_turn_on_location)).performClick()
   }
 
   @Test
@@ -146,6 +222,7 @@ class TripMapRouteTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
     assertNoPermissionSheet()
     composeRule.runOnIdle { assertTrue(locations.startSharingCalls.isEmpty()) }
+    composeRule.runOnIdle { assertTrue(startedIntents.isEmpty()) }
   }
 
   private fun requestPermissionThroughRationale() {
@@ -200,7 +277,7 @@ class TripMapRouteTest {
               tripMapViewModelFactory = tripMapFactory,
               locationViewModelFactory = locationFactory,
               permissionChecker = permissionChecker,
-              startActivity = { error("Permission settings must not be opened") },
+              startActivity = { startActivity(it) },
               readOnly = readOnly.value,
           )
         }
