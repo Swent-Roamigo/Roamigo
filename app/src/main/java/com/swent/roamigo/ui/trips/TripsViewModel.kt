@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.sortedByStartDate
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.ForecastWindow
@@ -499,7 +500,7 @@ internal fun selectOtherTrips(
         .filter { trip ->
           trip.uid != mainTrip?.uid && !trip.isCompletedOn(now.toLocalDate(), now.zone)
         }
-        .sortedBy { trip -> trip.startDate.seconds }
+        .sortedByStartDate()
 
 /**
  * Converts a highlighted trip into the presentation model used by the main trip card.
