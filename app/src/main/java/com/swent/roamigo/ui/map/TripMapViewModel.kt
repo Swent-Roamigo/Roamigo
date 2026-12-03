@@ -51,6 +51,8 @@ class TripMapViewModel(
 ) : ViewModel(), TripActivityObservation {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
+  private val _lastConfirmedAt = MutableStateFlow<java.time.Instant?>(null)
+  val lastConfirmedAt: StateFlow<java.time.Instant?> = _lastConfirmedAt.asStateFlow()
 
   private val _activityState = MutableStateFlow<TripActivityState>(TripActivityState.Loading)
   override val activityState: StateFlow<TripActivityState> = _activityState.asStateFlow()
@@ -81,7 +83,14 @@ class TripMapViewModel(
     publishActivities(TripActivityState.Loading)
     tripLoadJob = viewModelScope.launch {
       try {
-        val trip = tripRepository.getTrips().find { it.uid == tripId }
+        val plan = tripRepository.readTripPlan(tripId)
+        _lastConfirmedAt.value = plan.lastConfirmedAt
+        val trip =
+            when (val result = plan.trip) {
+              is TripReadResult.ServerConfirmed -> result.value
+              is TripReadResult.Cached -> result.value
+              else -> null
+            }
         currentCoroutineContext().ensureActive()
         if (trip == null) {
           _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
