@@ -69,6 +69,8 @@ class ActivityRepositoryFirestoreTest {
   private var transactionFailure: Exception? = null
   private var afterRecoveryRead: (() -> Unit)? = null
   private var commitFailure: (() -> Exception)? = null
+  // Fails the transactions that write nothing, such as the read-back of a new suggestion pair.
+  private var readOnlyFailure: Exception? = null
   private var listener: EventListener<QuerySnapshot>? = null
   // Recorded set calls are staged mutations, even when the mock commit fails.
   private val stagedWrites = mutableListOf<Map<String, Any?>>()
@@ -126,6 +128,11 @@ class ActivityRepositoryFirestoreTest {
             commitFailure = null
             return@doAnswer failedTask<Any?>(failCommit())
           }
+          if (pendingWrites.isEmpty()) {
+            readOnlyFailure?.let { error ->
+              return@doAnswer failedTask<Any?>(error)
+            }
+          }
           commitPendingWrites()
           afterRecoveryRead?.invoke()
           successfulTask(result)
@@ -149,6 +156,29 @@ class ActivityRepositoryFirestoreTest {
     // The device clock is never written: the creation time is the server's, read back.
     assertEquals(FieldValue.serverTimestamp(), stagedWrites.single()["creationTime"])
     assertEquals(serverTime, created.creationTime)
+  }
+
+  @Test
+  fun create_returnsTheWrittenActivityWhenItCannotBeReadBack() = runTest {
+    val offline =
+        failedTask<DocumentSnapshot>(FirebaseFirestoreException("offline", Code.UNAVAILABLE))
+    `when`(document.get(Source.SERVER)).thenReturn(offline)
+
+    val created = repository.createActivity("trip-1", "activity-1", draft)
+
+    // The activity is stored, so the creation is not reported as failed.
+    assertEquals(stored, created.copy(creationTime = serverTime))
+  }
+
+  @Test
+  fun createSuggestion_returnsTheWrittenPairWhenItCannotBeReadBack() = runTest {
+    readOnlyFailure = FirebaseFirestoreException("offline", Code.UNAVAILABLE)
+
+    val (activity, vote) = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+
+    assertEquals(stored, activity.copy(creationTime = serverTime))
+    assertEquals(storedVote, vote.copy(creationTime = serverTime))
+    assertEquals(activity.creationTime, vote.creationTime)
   }
 
   @Test
