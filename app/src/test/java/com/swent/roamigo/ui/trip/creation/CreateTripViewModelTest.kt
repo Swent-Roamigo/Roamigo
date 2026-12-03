@@ -78,6 +78,38 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun restoredSubmissionWithAMissingOrUnknownZoneRetriesSameId() = runTest {
+    for (zone in listOf(null, "Not/AZone")) {
+      val repository = RecordingRepository().apply { gate = CompletableDeferred() }
+      val saved = SavedStateHandle()
+      val first =
+          createTestCreateTripViewModel(
+              repository,
+              destinationRepository = FakeDestinationRepository(),
+              savedStateHandle = saved,
+          )
+      first.toggleDestination(sampleDestination("Lisbon"))
+      first.createTrip()
+      runCurrent()
+      val initialId = repository.requests.single().first
+      repository.gate = null
+      if (zone == null) saved.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ZONE)
+      else saved[CreateTripSavedStateKeys.SUBMISSION_ZONE] = zone
+
+      val restored =
+          createTestCreateTripViewModel(
+              repository,
+              destinationRepository = FakeDestinationRepository(),
+              savedStateHandle = processDeath(saved),
+          )
+      restored.createTrip()
+      advanceUntilIdle()
+
+      assertEquals("zone $zone", initialId, repository.requests.last().first)
+    }
+  }
+
+  @Test
   fun changedRestoredSubmissionUsesNewId() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()
