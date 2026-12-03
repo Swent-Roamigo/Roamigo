@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 class PlacePhotoRepositoryTest {
   private val requests = mutableListOf<Request>()
   private var now = 0L
+  private var retryAfter: String? = null
 
   private fun repository(respond: (Request) -> Pair<Int, String>): WikipediaPlacePhotoRepository {
     val client =
@@ -33,6 +34,7 @@ class PlacePhotoRepositoryTest {
                   .protocol(Protocol.HTTP_1_1)
                   .code(code)
                   .message("test")
+                  .apply { retryAfter?.let { header("Retry-After", it) } }
                   .body(body.toResponseBody("application/json".toMediaType()))
                   .build()
             }
@@ -131,18 +133,50 @@ class PlacePhotoRepositoryTest {
     assertEquals(1, requests.size)
   }
 
-  @Test
-  fun aThrottledAnswerGivesNoPhotoAndPausesTheLookupsForTenMinutes() = runTest {
+  fun aThrottledAnswerGivesNoPhotoAndPausesTheLookupsForAMinuteWhenNoDelayIsGiven() = runTest {
     val repository = repository { 429 to "" }
 
     assertNull(repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744))
-    now = 9 * 60_000L
+    now = 59_000L
     assertNull(repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527))
     assertEquals(1, requests.size)
-    now = 11 * 60_000L
+    now = 61_000L
     repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
 
     assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun aThrottledAnswerPausesTheLookupsForAsLongAsWikipediaAsks() = runTest {
+    retryAfter = "4"
+    val repository = repository { 429 to "" }
+
+    repository.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+    now = 3_000L
+    repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+    assertEquals(1, requests.size)
+    now = 5_000L
+    repository.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+
+    assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun aVeryLongDelayIsCutToFiveMinutesAndAnUnreadableOneIgnored() = runTest {
+    retryAfter = "86400"
+    val long = repository { 429 to "" }
+    long.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+    now = 301_000L
+    long.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+    assertEquals(2, requests.size)
+
+    retryAfter = "Wed, 21 Oct 2026 07:28:00 GMT"
+    val date = repository { 429 to "" }
+    now = 0L
+    date.findPhoto("Sagrada Familia", "Visit", 41.4036, 2.1744)
+    now = 61_000L
+    date.findPhoto("Park Güell", "Park Guell", 41.4145, 2.1527)
+    assertEquals(4, requests.size)
   }
 
   @Test

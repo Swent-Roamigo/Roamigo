@@ -16,6 +16,7 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.PopularPlaceRepository
 
 /**
  * Full-screen search and manual map picker. Supply RoamigoApplication.placeRepository through the
@@ -40,6 +41,9 @@ fun PlacePickerRoute(
     countryCodes: Set<String> = emptySet(),
     initialQuery: String = "",
     placePhotos: PlacePhotoRepository? = null,
+    popularPlaces: PopularPlaceRepository? = null,
+    city: String? = null,
+    countryCode: String? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
 ) {
   val owner = rememberViewModelStoreOwner()
@@ -51,6 +55,9 @@ fun PlacePickerRoute(
           countryCodes,
           initialQuery,
           placePhotos,
+          popularPlaces,
+          city,
+          countryCode,
       ) {
         PlacePickerViewModel.factory(
             placeRepository,
@@ -59,6 +66,9 @@ fun PlacePickerRoute(
             countryCodes,
             initialQuery,
             placePhotos,
+            popularPlaces,
+            city,
+            countryCode,
         )
       }
   val picker: PlacePickerViewModel =
@@ -96,5 +106,6 @@ fun PlacePickerRoute(
           modifier,
           onChooseOnMap = picker::enterMap,
           onSearchEverywhere = picker::searchEverywhere,
+          onPopularPlaceClick = { picker.selectPopularPlace(it.place) },
       )
 }

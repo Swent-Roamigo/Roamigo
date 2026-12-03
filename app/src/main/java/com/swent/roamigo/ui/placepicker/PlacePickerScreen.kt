@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -56,6 +57,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
+import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.ui.theme.Spacing
 import java.text.NumberFormat
 
@@ -71,6 +73,7 @@ fun PlacePickerScreen(
     modifier: Modifier = Modifier,
     onChooseOnMap: () -> Unit = {},
     onSearchEverywhere: () -> Unit = {},
+    onPopularPlaceClick: (PopularPlace) -> Unit = {},
 ) {
   Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
@@ -121,7 +124,17 @@ fun PlacePickerScreen(
           }
         } else
             when (state.searchStatus) {
-              PlaceSearchStatus.INITIAL -> InitialHint(state)
+              PlaceSearchStatus.INITIAL ->
+                  InitialHint(state) {
+                    if (state.showPopularPlaces) {
+                      PopularPlaces(
+                          state.popularCity,
+                          state.popularPlaces,
+                          !state.finished,
+                          onPopularPlaceClick,
+                      )
+                    }
+                  }
               PlaceSearchStatus.LOADING -> {
                 CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
                 Text(stringResource(R.string.place_picker_searching))
@@ -271,7 +284,7 @@ private fun PlacePickerError.messageResource(): Int =
 
 /** What to tell the user before any search: the minimum length, or where to start. */
 @Composable
-private fun InitialHint(state: PlacePickerUiState) {
+private fun InitialHint(state: PlacePickerUiState, suggestions: @Composable () -> Unit = {}) {
   if (state.query.isNotBlank() && state.query.trim().length < MIN_PLACE_QUERY_LENGTH) {
     Text(
         pluralStringResource(
@@ -282,6 +295,7 @@ private fun InitialHint(state: PlacePickerUiState) {
     )
   } else if (state.selectedLocation == null && state.resolutionError == null) {
     Text(stringResource(R.string.place_picker_initial))
+    suggestions()
   }
 }
 
@@ -352,6 +366,58 @@ private fun distanceText(meters: Int): String =
     }
 
 private const val METERS_PER_KILOMETER = 1000
+
+/** The best-known places of the trip's city, shown while the search box is still empty. */
+@Composable
+private fun PopularPlaces(
+    city: String?,
+    places: List<PopularPlace>,
+    enabled: Boolean,
+    onClick: (PopularPlace) -> Unit,
+) {
+  Column(
+      Modifier.fillMaxWidth().testTag(PlacePickerTestTags.POPULAR),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    Text(
+        if (city == null) stringResource(R.string.place_picker_popular)
+        else stringResource(R.string.place_picker_popular_in, city),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+    places.forEach { popular ->
+      OutlinedButton(
+          onClick = { onClick(popular) },
+          enabled = enabled,
+          modifier =
+              Modifier.fillMaxWidth().testTag(PlacePickerTestTags.popular(popular.place.name)),
+      ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+              popular.place.name,
+              style = MaterialTheme.typography.titleSmall,
+              modifier = Modifier.weight(1f),
+          )
+          AsyncImage(
+              model = popular.photo.imageUrl,
+              // Decorative: the button already says the name.
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
+          )
+        }
+      }
+    }
+    Text(
+        stringResource(R.string.place_picker_photo_credit),
+        style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
 
 /** Offered while the search is limited to the trip's countries, in case the place is elsewhere. */
 @Composable
