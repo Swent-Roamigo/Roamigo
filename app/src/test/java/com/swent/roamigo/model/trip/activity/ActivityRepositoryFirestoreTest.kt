@@ -179,8 +179,22 @@ class ActivityRepositoryFirestoreTest {
     assertEquals(stored, activity.copy(creationTime = serverTime))
     assertEquals(storedVote, vote.copy(creationTime = serverTime))
     assertEquals(activity.creationTime, vote.creationTime)
-    // The estimate is a time Firestore could store, so it compares like a stored one.
-    assertEquals(0, activity.creationTime.nanoseconds % 1_000)
+  }
+
+  @Test
+  fun newSuggestionPair_keepsItsCreationTimeToMicroseconds() {
+    val pair =
+        draft.newSuggestionPair(
+            "trip-1",
+            "activity-1",
+            "suggestion-activity-1",
+            "alice",
+            now = Timestamp(1_800_000_000, 123_456_789),
+        )
+
+    // The time is one Firestore could store, so an estimate compares like a stored time.
+    assertEquals(Timestamp(1_800_000_000, 123_456_000), pair.activity.creationTime)
+    assertEquals(pair.activity.creationTime, pair.vote.creationTime)
   }
 
   @Test
