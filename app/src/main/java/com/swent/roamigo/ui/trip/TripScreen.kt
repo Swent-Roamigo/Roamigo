@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,8 +23,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -31,8 +35,11 @@ import com.swent.roamigo.ui.map.MemberDisplayInfo
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.components.EndedTripBanner
 import com.swent.roamigo.ui.trip.components.TripMemberAvatars
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 internal data class TripHeaderUiState(
     val name: String,
@@ -55,6 +62,8 @@ internal fun TripScreen(
     trip: TripHeaderUiState?,
     selectedTab: TripSection,
     isSharing: Boolean,
+    isOnline: Boolean,
+    lastConfirmedAt: Instant?,
     onBack: () -> Unit,
     onTabSelected: (TripSection) -> Unit,
     onPauseSharing: () -> Unit,
@@ -110,6 +119,7 @@ internal fun TripScreen(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
       )
     }
+    TripSyncStatus(isOnline, lastConfirmedAt)
     SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
       TripSection.entries.forEach { section ->
         Tab(
@@ -128,5 +138,55 @@ internal fun TripScreen(
         onFriendsClick = onFriendsClick,
         tripsSelected = true,
     )
+  }
+}
+
+@Composable
+private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
+  val context = LocalContext.current
+  val locale = LocalConfiguration.current.locales[0]
+  val now = Instant.now()
+  val time =
+      lastConfirmedAt?.atZone(ZoneId.systemDefault())?.let { confirmed ->
+        val formatter =
+            if (
+                ChronoUnit.DAYS.between(
+                    confirmed.toLocalDate(),
+                    now.atZone(ZoneId.systemDefault()).toLocalDate(),
+                ) > 0
+            ) {
+              DateTimeFormatter.ofPattern("MMM d, h:mm a", locale)
+            } else {
+              DateTimeFormatter.ofPattern("h:mm a", locale)
+            }
+        formatter.format(confirmed)
+      }
+  FlowRow(
+      modifier =
+          Modifier.fillMaxWidth()
+              .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
+      horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    Text(
+        text =
+            stringResource(if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline),
+        modifier = Modifier.testTag(C.Tag.trip_sync_status),
+        color =
+            if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.labelMedium,
+    )
+    if (time != null) {
+      Text(
+          text = stringResource(R.string.trip_sync_last, time),
+          modifier =
+              Modifier.semantics {
+                    contentDescription =
+                        context.getString(R.string.trip_sync_last_accessibility, time)
+                  }
+                  .testTag(C.Tag.trip_sync_last),
+          style = MaterialTheme.typography.labelMedium,
+      )
+    }
   }
 }

@@ -536,6 +536,10 @@
     <string name="trip_ready_photo_credit">Photo credits</string>
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
+    <string name="trip_sync_synced">Synced</string>
+    <string name="trip_sync_offline">Offline</string>
+    <string name="trip_sync_last">Last: %1$s</string>
+    <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>

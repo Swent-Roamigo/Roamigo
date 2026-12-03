@@ -64,6 +64,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 
 /** Hosts the tabs and shared UI state for a single trip. */
@@ -125,6 +127,13 @@ internal fun TripRoute(
       }
   val tripModel: TripMapViewModel = viewModel(key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
+  val lastConfirmedAt by tripModel.lastConfirmedAt.collectAsStateWithLifecycle()
+  val connectivity =
+      connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
+  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = true)
+  LaunchedEffect(connectivity, tripModel) {
+    connectivity.isOnline.drop(1).filter { it }.collect { tripModel.retryTrip() }
+  }
   val loaded = tripState as? TripMapUiState.Loaded
   val zone = ZoneId.systemDefault()
   val today by rememberLocalDate(zone)
@@ -199,6 +208,8 @@ internal fun TripRoute(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
+      isOnline = isOnline,
+      lastConfirmedAt = lastConfirmedAt,
       onBack = onBack,
       onTabSelected = openTab,
       onPauseSharing = { locationModel?.stopSharing() },

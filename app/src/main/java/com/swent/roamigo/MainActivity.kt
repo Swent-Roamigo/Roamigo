@@ -144,7 +144,7 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
       countryCounts = countryCounts,
       weatherRepository = app.weatherRepository,
       userRepository = userRepository,
-              placePhotoRepository = app.placePhotoRepository,
+      placePhotoRepository = app.placePhotoRepository,
       invitationService = remember { TripInvitationServiceFunctions() },
       accountSignOut = app.accountSignOut,
   )

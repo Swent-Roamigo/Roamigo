@@ -10,6 +10,8 @@ object C {
     const val votes_hint = "votes_hint"
     const val votes_hint_dismiss = "votes_hint_dismiss"
     const val trip_ended_banner = "trip_ended_banner"
+    const val trip_sync_status = "trip_sync_status"
+    const val trip_sync_last = "trip_sync_last"
     const val vote_close_dialog = "vote_close_dialog"
     const val vote_close_confirm = "vote_close_confirm"
     const val vote_question = "vote_question"
