@@ -58,6 +58,8 @@ internal object TripReadyTestTags {
 /**
  * Connects [tripRepository] to [TripReadyScreen] for the selected [tripId].
  *
+ * @param onInviteClick Opens the invitation sheet; the action is only shown when the current user
+ *   is eligible to invite.
  * @param onSuggestClick Opens place suggestions; the card is hidden while it is null.
  * @param onShareTripClick Shares the trip; the button is hidden while it is null.
  */
@@ -93,8 +95,11 @@ fun TripReadyRoute(
 }
 
 /**
- * Renders [state] and forwards retry and trip actions to the caller. A null [onSuggestClick] or
- * [onShareTripClick] hides its action, so the screen never offers one that does nothing.
+ * Renders [state] and forwards retry and trip actions to the caller.
+ *
+ * The invitation card is only shown when [TripReadyState.Ready.canInvite] is true and
+ * [onInviteClick] is provided. A null [onSuggestClick] or [onShareTripClick] hides its
+ * corresponding action.
  */
 @Composable
 internal fun TripReadyScreen(

@@ -164,11 +164,13 @@ class TripReadyScreenTest {
             onInviteClick = invite.value,
             onShareLocationClick = {},
             onOpenItineraryClick = {},
+            onShareTripClick = {},
         )
       }
     }
 
     rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).assertDoesNotExist()
+    rule.onNodeWithTag(TripReadyTestTags.SHARE).performScrollTo().assertIsDisplayed()
 
     rule.runOnIdle {
       state.value = state.value.copy(canInvite = true)
