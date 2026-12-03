@@ -10,11 +10,14 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.LocalCacheSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
@@ -92,6 +95,40 @@ class TripRepositoryFirestoreEmulatorTest {
     assertEquals(1, members.size)
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
+  }
+
+  @Test
+  fun emptyItineraryRequiresServerConfirmationBeforeItCanBeReadOffline() = runBlocking {
+    val traveler = signInUser(PersistentCacheSettings.newBuilder().build())
+    val db = traveler.db
+    val cache = TripQueryCache(context)
+    val trips = TripRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    val activities = ActivityRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    try {
+      val trip = traveler.repository.createTrip(tripId, draft)
+      assertEquals(TripReadResult.ServerConfirmed(trip), trips.readTrip(tripId))
+
+      db.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), trips.readTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, trips.readActivitiesForTrip(tripId))
+
+      db.enableNetwork().await()
+      val confirmed =
+          withTimeout(10_000) {
+            activities.observeActivityReads(tripId).first { it is TripReadResult.ServerConfirmed }
+          }
+      assertEquals(TripReadResult.ServerConfirmed(emptyList<Activity>()), confirmed)
+
+      db.disableNetwork().await()
+      assertEquals(
+          TripReadResult.Cached(emptyList<Activity>()),
+          trips.readActivitiesForTrip(tripId),
+      )
+      assertEquals(TripReadResult.UnavailableOffline, trips.readTrip("$tripId-uncached"))
+    } finally {
+      db.terminate().await()
+      db.clearPersistence().await()
+    }
   }
 
   @Test
@@ -662,12 +699,14 @@ class TripRepositoryFirestoreEmulatorTest {
     val voteRepository = VoteRepositoryFirestore(db)
   }
 
-  private suspend fun signInUser(): User {
+  private suspend fun signInUser(cache: LocalCacheSettings? = null): User {
     val appName = "trip-test-${UUID.randomUUID()}"
     val app = FirebaseEmulators.newApp(context, appName)
     apps += app
     val auth = FirebaseEmulators.auth(app)
-    val db = FirebaseEmulators.firestore(app)
+    val db =
+        if (cache == null) FirebaseEmulators.firestore(app)
+        else FirebaseEmulators.firestore(app, cache)
     val userId = auth.signInAnonymously().await().user!!.uid
     return User(userId, db, TripRepositoryFirestore(db) { auth.currentUser?.uid }, auth)
   }

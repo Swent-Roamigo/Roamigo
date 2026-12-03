@@ -1,30 +1,52 @@
 // AI assistance was used for test development and code review.
 package com.swent.roamigo.model.trip
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.EventListener
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 
 class TripRepositoryFirestoreReadTest {
+  @get:Rule val folder = TemporaryFolder()
+
   private val db = mock(FirebaseFirestore::class.java)
   private val trips = mock(CollectionReference::class.java)
   private val tripReference = mock(DocumentReference::class.java)
@@ -109,6 +131,109 @@ class TripRepositoryFirestoreReadTest {
     tripsForAlice.returns(querySnapshot(true, cached))
     assertEquals(TripReadResult.Cached(listOf(trip)), repository.readTrips())
   }
+
+  @Test
+  fun confirmedEmptySurvivesReopeningAndClearsAfterAServerResultWithTrips() = runBlocking {
+    val file = folder.root.resolve("tripQueries.preferences_pb")
+    val writeJob = SupervisorJob()
+    val cache =
+        TripQueryCache(
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + writeJob)) {
+              file
+            }
+        )
+    try {
+      val firstRepository = TripRepositoryFirestore(db, cache) { userId }
+      tripsForAlice.returns(querySnapshot(fromCache = false))
+      assertEquals(TripReadResult.ServerConfirmed(emptyList<Trip>()), firstRepository.readTrips())
+    } finally {
+      writeJob.cancelAndJoin()
+    }
+
+    val reopenJob = SupervisorJob()
+    val reopened =
+        TripQueryCache(
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + reopenJob)) {
+              file
+            }
+        )
+    try {
+      val reopenedRepository = TripRepositoryFirestore(db, reopened) { userId }
+      tripsForAlice.returns(querySnapshot(fromCache = true))
+      assertEquals(TripReadResult.Cached(emptyList<Trip>()), reopenedRepository.readTrips())
+
+      val tripsForBob = mock(Query::class.java)
+      `when`(trips.whereArrayContains("memberIds", "bob")).thenReturn(tripsForBob)
+      tripsForBob.returns(querySnapshot(fromCache = true))
+      userId = "bob"
+      assertEquals(TripReadResult.UnavailableOffline, reopenedRepository.readTrips())
+
+      userId = "alice"
+      tripsForAlice.returns(querySnapshot(false, document(trip.uid, trip.toFirestoreData())))
+      assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), reopenedRepository.readTrips())
+      tripsForAlice.returns(querySnapshot(fromCache = true))
+      assertEquals(TripReadResult.UnavailableOffline, reopenedRepository.readTrips())
+    } finally {
+      reopenJob.cancelAndJoin()
+    }
+  }
+
+  @Test
+  fun liveActivityReadReportsMetadataOnlyChangesAndSharesTheEmptyResultWithOneShotReads() =
+      runBlocking {
+        val storeJob = SupervisorJob()
+        val cache =
+            TripQueryCache(
+                PreferenceDataStoreFactory.create(
+                    scope = CoroutineScope(Dispatchers.IO + storeJob)
+                ) {
+                  folder.root.resolve("tripQueries.preferences_pb")
+                }
+            )
+        val registered = CompletableDeferred<EventListener<QuerySnapshot>>()
+        val registration = mock(ListenerRegistration::class.java)
+        val cachedTrip = document(trip.uid, trip.toFirestoreData(), fromCache = true)
+        `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(cachedTrip))
+        doAnswer {
+              registered.complete(it.getArgument(1))
+              registration
+            }
+            .`when`(activities)
+            .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
+        val activityRepository = ActivityRepositoryFirestore(db, cache) { userId }
+        val reads = async { activityRepository.observeActivityReads(trip.uid).take(3).toList() }
+        try {
+          val listener = withTimeout(5_000) { registered.await() }
+          val cachedEmpty = querySnapshot(fromCache = true)
+          listener.onEvent(cachedEmpty, null)
+          listener.onEvent(querySnapshot(fromCache = false), null)
+          listener.onEvent(cachedEmpty, null)
+          assertEquals(
+              listOf(
+                  TripReadResult.UnavailableOffline,
+                  TripReadResult.ServerConfirmed(emptyList<Activity>()),
+                  TripReadResult.Cached(emptyList<Activity>()),
+              ),
+              withTimeout(5_000) { reads.await() },
+          )
+          verify(registration).remove()
+
+          val tripRepository = TripRepositoryFirestore(db, cache) { userId }
+          activities.returns(cachedEmpty)
+          members.returns(cachedEmpty)
+          assertEquals(
+              TripReadResult.Cached(emptyList<Activity>()),
+              tripRepository.readActivitiesForTrip(trip.uid),
+          )
+          assertEquals(
+              TripReadResult.UnavailableOffline,
+              tripRepository.readMembersForTrip(trip.uid),
+          )
+        } finally {
+          reads.cancelAndJoin()
+          storeJob.cancelAndJoin()
+        }
+      }
 
   @Test
   fun readsCachedActivitiesSuggestionsAndMembersWhenParentShowsMembership() = runBlocking {

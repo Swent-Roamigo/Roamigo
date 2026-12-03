@@ -3,8 +3,10 @@ package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Defines the activity data operations required by the presentation layer.
@@ -103,6 +105,10 @@ interface ActivityRepository {
    * @param tripId the trip whose activities are observed.
    */
   fun observeActivities(tripId: String): Flow<List<Activity>>
+
+  /** Observes activity and suggestion data together with its server or cache status. */
+  fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeActivities(tripId).map { TripReadResult.ServerConfirmed(it) }
 }
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
