@@ -47,6 +47,8 @@ class TripScreenTest {
             trip = TripHeaderUiState(name, date, date.plusDays(3), memberCount),
             selectedTab = selectedTab,
             isSharing = isSharing,
+            isOnline = true,
+            lastConfirmedAt = null,
             onBack = {},
             onTabSelected = { selectedTab = it },
             onPauseSharing = { pauseClicks++ },
