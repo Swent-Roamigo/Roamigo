@@ -40,6 +40,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navDeepLink
 import com.swent.roamigo.RoamigoApplication
+import com.swent.roamigo.model.authentication.AccountSignOut
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
@@ -137,6 +138,7 @@ fun RoamigoApp(
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
     notificationRepository: NotificationRepository,
+    accountSignOut: AccountSignOut = AccountSignOut.Direct,
 ) {
   ProvidePendingFriendRequests(authRepository, friendRepository) {
     RoamigoNavigation(
@@ -157,6 +159,7 @@ fun RoamigoApp(
         countryCounts = countryCounts,
         invitationService = invitationService,
         notificationRepository = notificationRepository,
+        accountSignOut = accountSignOut,
     )
   }
 }
@@ -180,12 +183,11 @@ private fun RoamigoNavigation(
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
     notificationRepository: NotificationRepository,
+    accountSignOut: AccountSignOut,
 ) {
   val context = LocalContext.current
   val manager = credentialManager ?: remember(context) { CredentialManager.create(context) }
-  // Obtained outside the NavHost, so that it belongs to the activity: it is created once whatever
-  // the start destination and kept across rotation. It restores in the background, so nothing here
-  // waits for it.
+  // Restore independently of the start destination, without delaying navigation.
   viewModel<LocationSharingRestoreViewModel>(
       factory =
           LocationSharingRestoreViewModel.factory(
@@ -193,8 +195,7 @@ private fun RoamigoNavigation(
               authRepository = authRepository,
           )
   )
-  // Belongs to the activity too, so a removal keeps its Undo window after the form and the trip
-  // screen are left.
+  // Keep the Undo window when the user leaves the activity form or the trip screen.
   val activityRemovals: ActivityRemovalViewModel =
       viewModel(factory = ActivityRemovalViewModel.factory(activityRepository))
   val scope = rememberCoroutineScope()
@@ -417,19 +418,21 @@ private fun RoamigoNavigation(
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
               },
-          onSignedOut = {
-            pendingJoinToken = null
-            scope.launch {
+          endSession = {
+            accountSignOut.end {
+              authRepository.signOut().getOrThrow()
               try {
                 manager.clearCredentialState(ClearCredentialStateRequest())
               } catch (e: ClearCredentialException) {
-                // The repository session is already gone, so still return to authentication.
                 Log.w("RoamigoApp", "Could not clear credential state", e)
               }
-              navController.navigate(Route.AUTHENTICATION) {
-                popUpTo(navController.graph.id)
-                launchSingleTop = true
-              }
+            }
+          },
+          onSignedOut = {
+            pendingJoinToken = null
+            navController.navigate(Route.AUTHENTICATION) {
+              popUpTo(navController.graph.id)
+              launchSingleTop = true
             }
           },
           onTripsClick = onTripsClick,

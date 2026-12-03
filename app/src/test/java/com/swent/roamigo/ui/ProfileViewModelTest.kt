@@ -53,7 +53,8 @@ class ProfileViewModelTest {
   private fun viewModel(
       auth: AuthRepository = repository,
       notifications: NotificationRepository = FakeNotificationRepository(),
-  ): ProfileViewModel = ProfileViewModel(auth, notifications).also { models.add(it) }
+      endSession: suspend () -> Result<Unit> = { auth.signOut() },
+  ): ProfileViewModel = ProfileViewModel(auth, notifications, endSession).also { models.add(it) }
 
   @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -114,27 +115,63 @@ class ProfileViewModelTest {
   }
 
   @Test
-  fun signOutClearsSessionAndReportsSuccess() {
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-    assertNull(repository.getCurrentUser())
-  }
+  fun signOutClearsSessionAndReportsSuccess() =
+      runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+        assertNull(repository.getCurrentUser())
+      }
 
   @Test
-  fun failureKeepsSessionAndAllowsRetry() {
-    repository.signOutFailure = IllegalStateException("Technical details")
-    val viewModel = viewModel()
-    viewModel.signOut()
-    assertFalse(viewModel.uiState.value.signedOut)
-    assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
-    assertEquals("alex", repository.getCurrentUser()?.uid)
-    repository.signOutFailure = null
-    viewModel.signOut()
-    assertTrue(viewModel.uiState.value.signedOut)
-    assertNull(viewModel.uiState.value.errorMessageRes)
-  }
+  fun failureKeepsSessionAndAllowsRetry() =
+      runTest(dispatcher) {
+        repository.signOutFailure = IllegalStateException("Technical details")
+        val viewModel = viewModel()
+        viewModel.signOut()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.signedOut)
+        assertEquals(R.string.profile_sign_out_failed, viewModel.uiState.value.errorMessageRes)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+        repository.signOutFailure = null
+        viewModel.signOut()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertNull(viewModel.uiState.value.errorMessageRes)
+      }
+
+  @Test
+  fun signOutWaitsForCleanupAndIgnoresRepeatTaps() =
+      runTest(dispatcher) {
+        val finishCleanup = CompletableDeferred<Unit>()
+        var attempts = 0
+        val viewModel =
+            viewModel(
+                endSession = {
+                  attempts++
+                  finishCleanup.await()
+                  repository.signOut()
+                }
+            )
+
+        viewModel.signOut()
+        runCurrent()
+        viewModel.signOut()
+        runCurrent()
+
+        assertEquals(1, attempts)
+        assertTrue(viewModel.uiState.value.isSigningOut)
+        assertFalse(viewModel.uiState.value.signedOut)
+        assertEquals("alex", repository.getCurrentUser()?.uid)
+
+        finishCleanup.complete(Unit)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSigningOut)
+        assertTrue(viewModel.uiState.value.signedOut)
+        assertNull(repository.getCurrentUser())
+      }
 
   @Test
   fun unreadCountClearsAndStaysScopedToTheProfileAfterAnAccountSwitch() =

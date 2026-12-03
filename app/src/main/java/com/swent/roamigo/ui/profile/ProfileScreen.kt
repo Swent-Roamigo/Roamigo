@@ -79,8 +79,9 @@ fun ProfileRoute(
     onEditNameClick: (() -> Unit)? = null,
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
+    endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
 ) {
-  val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository) }
+  val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository, endSession) }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }
@@ -221,7 +222,7 @@ fun ProfileScreen(
       }
       OutlinedButton(
           onClick = { confirmingLogOut = true },
-          enabled = !state.signedOut,
+          enabled = !state.signedOut && !state.isSigningOut,
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.profile_log_out),
       ) {
         Text(stringResource(R.string.profile_log_out))

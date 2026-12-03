@@ -32,6 +32,7 @@ import kotlinx.coroutines.tasks.await
 class AuthRepositoryFirebase(
     private val auth: FirebaseAuth = Firebase.auth,
     private val helper: GoogleSignInHelper = DefaultGoogleSignInHelper(),
+    private val canSignIn: () -> Boolean = { true },
 ) : AuthRepository {
 
   override suspend fun signInWithGoogle(credential: Credential): Result<AuthenticatedUser> {
@@ -40,7 +41,7 @@ class AuthRepositoryFirebase(
         val idToken = helper.extractIdTokenCredential(credential.data).idToken
         val firebaseCred = helper.toFirebaseCredential(idToken)
 
-        // Sign in with Firebase
+        if (!canSignIn()) return Result.failure(AuthException.Unknown())
         val user =
             auth.signInWithCredential(firebaseCred).await().user
                 ?: return Result.failure(AuthException.Unknown())

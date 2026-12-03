@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /**
  * Everything the profile screen shows; [email] and [friendCount] are not part of [User]. [email] is
@@ -29,6 +30,7 @@ data class ProfileUiState(
     val friendCount: Int,
     val signedOut: Boolean = false,
     @StringRes val errorMessageRes: Int? = null,
+    val isSigningOut: Boolean = false,
 )
 
 /**
@@ -38,6 +40,7 @@ data class ProfileUiState(
 class ProfileViewModel(
     private val authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    private val endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -57,19 +60,18 @@ class ProfileViewModel(
 
   /** Ends the current session; navigation reacts only after successful sign-out. */
   fun signOut() {
-    if (_uiState.value.signedOut) return
-    authRepository
-        .signOut()
-        .fold(
-            onSuccess = {
-              _uiState.value = _uiState.value.copy(signedOut = true, errorMessageRes = null)
-            },
-            onFailure = {
-              Log.w("ProfileViewModel", "Sign-out failed", it)
-              _uiState.value =
-                  _uiState.value.copy(errorMessageRes = R.string.profile_sign_out_failed)
-            },
-        )
+    if (_uiState.value.signedOut || _uiState.value.isSigningOut) return
+    _uiState.value = _uiState.value.copy(isSigningOut = true, errorMessageRes = null)
+    viewModelScope.launch {
+      val result = endSession()
+      result.exceptionOrNull()?.let { Log.w("ProfileViewModel", "Sign-out failed", it) }
+      _uiState.value =
+          _uiState.value.copy(
+              isSigningOut = false,
+              signedOut = result.isSuccess,
+              errorMessageRes = R.string.profile_sign_out_failed.takeIf { result.isFailure },
+          )
+    }
   }
 
   private companion object {

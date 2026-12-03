@@ -17,6 +17,7 @@ import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.FirestoreSession
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -37,6 +38,10 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -128,6 +133,54 @@ class TripRepositoryFirestoreEmulatorTest {
     } finally {
       db.terminate().await()
       db.clearPersistence().await()
+    }
+  }
+
+  @Test
+  fun signOutClearsDownloadedTripAndMetadataBeforeTheNextAccount() = runBlocking {
+    val app = FirebaseEmulators.newApp(context, "trip-switch-${UUID.randomUUID()}")
+    apps += app
+    val auth = FirebaseEmulators.auth(app)
+    val session = FirestoreSession {
+      FirebaseEmulators.firestore(app, PersistentCacheSettings.newBuilder().build())
+    }
+    val cache =
+        TripQueryCache(context) { uid -> !session.isResetting && auth.currentUser?.uid == uid }
+    val firstDb = session.requireDatabase()
+    val firstUid = auth.signInAnonymously().await().user!!.uid
+    val firstTrips = TripRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
+
+    try {
+      val trip = firstTrips.createTrip(tripId, draft)
+      assertNotNull(firstTrips.readTripPlan(tripId).lastConfirmedAt)
+      assertTrue(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
+      firstDb.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), firstTrips.readTrip(tripId))
+
+      session
+          .reset(beforeReset = {}, clearMetadata = cache::clear, signOut = auth::signOut)
+          .getOrThrow()
+      assertNull(auth.currentUser)
+
+      val secondDb = session.requireDatabase()
+      assertNotSame(firstDb, secondDb)
+      val secondUid = auth.signInAnonymously().await().user!!.uid
+      assertNotEquals(firstUid, secondUid)
+      val secondTrips = TripRepositoryFirestore(secondDb, cache) { auth.currentUser?.uid }
+
+      secondDb.disableNetwork().await()
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readTrip(tripId))
+      assertNull(cache.lastConfirmedPlanRefresh(firstUid, tripId))
+      assertFalse(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
+
+      secondDb.enableNetwork().await()
+      val secondTrip = secondTrips.createTrip("$tripId-next", draft)
+      assertEquals(TripReadResult.ServerConfirmed(secondTrip), secondTrips.readTrip(secondTrip.uid))
+    } finally {
+      val db = session.requireDatabase()
+      db.terminate().await()
+      db.clearPersistence().await()
+      cache.clear()
     }
   }
 

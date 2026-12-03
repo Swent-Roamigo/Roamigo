@@ -15,8 +15,14 @@ import java.time.Instant
 import kotlinx.coroutines.flow.first
 
 /** Stores offline query metadata and the last server-confirmed plan refresh. */
-class TripQueryCache(private val store: DataStore<Preferences>) {
-  constructor(context: Context) : this(context.applicationContext.tripQueryDataStore)
+class TripQueryCache(
+    private val store: DataStore<Preferences>,
+    private val canRecord: (String) -> Boolean = { true },
+) {
+  constructor(
+      context: Context,
+      canRecord: (String) -> Boolean = { true },
+  ) : this(context.applicationContext.tripQueryDataStore, canRecord)
 
   internal suspend fun wasConfirmedEmpty(userId: String, query: TripReadQuery): Boolean =
       try {
@@ -28,7 +34,9 @@ class TripQueryCache(private val store: DataStore<Preferences>) {
 
   internal suspend fun recordServerResult(userId: String, query: TripReadQuery, empty: Boolean) {
     try {
-      store.edit { preferences -> preferences.recordEmptyResult(userId, query, empty) }
+      store.edit { preferences ->
+        if (canRecord(userId)) preferences.recordEmptyResult(userId, query, empty)
+      }
     } catch (error: IOException) {
       Log.w(TAG, "Could not save offline trip query metadata", error)
     }
@@ -52,6 +60,7 @@ class TripQueryCache(private val store: DataStore<Preferences>) {
     val confirmedMillis = confirmedAt.toEpochMilli()
     return try {
       val updated = store.edit { preferences ->
+        if (!canRecord(userId)) return@edit
         val previous = preferences[key]
         // Concurrent refreshes may persist in a different order than they completed.
         if (previous == null || confirmedMillis >= previous) {
@@ -64,6 +73,11 @@ class TripQueryCache(private val store: DataStore<Preferences>) {
       Log.w(TAG, "Could not save the last confirmed plan refresh", error)
       lastConfirmedPlanRefresh(userId, tripId)
     }
+  }
+
+  /** Clears downloaded trip metadata, leaving account-scoped upload queues in their own stores. */
+  internal suspend fun clear() {
+    store.edit { it.clear() }
   }
 
   private fun MutablePreferences.recordEmptyResult(
