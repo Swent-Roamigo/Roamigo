@@ -61,24 +61,22 @@ class TripRepositoryFirestore(
         try {
           val tripDocument = trips().document(validDocumentId(tripId))
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
+          val created = draft.toTrip(tripId, ownerId, Timestamp.now())
           val existing =
               db.runTransaction { transaction ->
                     val existing = transaction.get(tripDocument)
                     if (existing.exists()) return@runTransaction existing.toTrip()
-                    val now = Timestamp.now()
-                    transaction.set(
-                        tripDocument,
-                        draft.toTrip(tripId, ownerId, now).toNewFirestoreData(),
-                    )
+                    transaction.set(tripDocument, created.toNewFirestoreData())
                     transaction.set(
                         memberDocument,
-                        TripMember(ownerId, TripMemberRole.OWNER, now).toFirestoreData(),
+                        TripMember(ownerId, TripMemberRole.OWNER, created.createdAt)
+                            .toFirestoreData(),
                     )
                     null
                   }
                   .await()
           // The creation time is only known once the server has stored the trip.
-          existing ?: tripDocument.get(Source.SERVER).await().toTrip()
+          existing ?: readBackOr(created) { tripDocument.get(Source.SERVER).await().toTrip() }
         } catch (error: CancellationException) {
           throw error
         } catch (error: FirebaseFirestoreException) {
@@ -119,6 +117,20 @@ internal fun DocumentSnapshot.requireData(): Map<String, Any?> =
     requireNotNull(data) { "Missing data at $reference" }
 
 private fun DocumentSnapshot.toTrip(): Trip = tripFromFirestore(id, requireData())
+
+/**
+ * Reads back a document that was just created, for the creation time the server set.
+ *
+ * The write has already committed, so a failed read returns [estimate], whose creation time is the
+ * device's, instead of reporting the creation as failed: a user who then created it again under a
+ * new ID would get a duplicate. Later reads and observers receive the stored time.
+ */
+internal suspend fun <T> readBackOr(estimate: T, read: suspend () -> T): T =
+    try {
+      read()
+    } catch (_: FirebaseFirestoreException) {
+      estimate
+    }
 
 // The creation time passed here is replaced by the server's in toNewFirestoreData.
 private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timestamp): Trip =
