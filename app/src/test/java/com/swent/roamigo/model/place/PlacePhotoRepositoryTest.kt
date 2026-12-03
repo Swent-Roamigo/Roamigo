@@ -37,7 +37,7 @@ class PlacePhotoRepositoryTest {
                   .build()
             }
             .build()
-    return WikipediaPlacePhotoRepository(client) { now }
+    return WikipediaPlacePhotoRepository(client, now = { now })
   }
 
   private fun page(title: String, index: Int, photo: Boolean = true) =
@@ -113,6 +113,20 @@ class PlacePhotoRepositoryTest {
     withoutPhoto.findPhoto("La Rambla", "La Rambla", 41.3797, 2.1735)
     withoutPhoto.findPhoto("La Rambla", "La Rambla", 41.3797, 2.1735)
 
+    assertEquals(2, requests.size)
+  }
+
+  @Test
+  fun twoActivitiesAtOnePlaceDoNotShareTheAnswerOfWhicheverWasAskedFirst() = runTest {
+    val repository = repository { 200 to sagrada }
+
+    val lunch = repository.findPhoto("Carrer de Mallorca 401", "Lunch", 41.4036, 2.1744)
+    val visit =
+        repository.findPhoto("Carrer de Mallorca 401", "Sagrada Família visit", 41.4036, 2.1744)
+
+    // The first activity has no match, which says nothing about the second one at the same address.
+    assertNull(lunch)
+    assertEquals("https://upload.wikimedia.org/2.jpg", visit?.imageUrl)
     assertEquals(2, requests.size)
   }
 

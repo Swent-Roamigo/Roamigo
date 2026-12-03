@@ -6,6 +6,7 @@ import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,9 +36,9 @@ interface PlacePhotoRepository {
 }
 
 /**
- * Finds a photo among the English Wikipedia articles within 300 m of the place. An article is only
- * used when [titleMatches] the place or the activity name, so that a long street does not get the
- * photo of a neighbouring square.
+ * Finds a photo among the English Wikipedia articles within a few hundred metres of the place. An
+ * article is only used when [titleMatches] the place or the activity name, so that a long street
+ * does not get the photo of a neighbouring square.
  *
  * Lookups run one at a time and are remembered, a miss included, until the process ends. After
  * Wikipedia throttles or fails with a server error, nothing is asked for ten minutes.
@@ -45,6 +46,7 @@ interface PlacePhotoRepository {
 class WikipediaPlacePhotoRepository(
     private val client: OkHttpClient = defaultClient,
     private val now: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PlacePhotoRepository {
   private val lock = Mutex()
   private val answers = HashMap<String, PlacePhoto?>()
@@ -58,13 +60,13 @@ class WikipediaPlacePhotoRepository(
   ): PlacePhoto? {
     val names = words(placeName, activityName)
     if (names.isEmpty()) return null
-    val key = String.format(Locale.ROOT, "%s|%.4f|%.4f", words(placeName), latitude, longitude)
+    // The activity's name takes part in the match, so two activities at one place can differ.
+    val key = String.format(Locale.ROOT, "%s|%.4f|%.4f", names.sorted(), latitude, longitude)
     return lock.withLock {
       if (key in answers) return@withLock answers[key]
       if (now() < blockedUntil) return@withLock null
       try {
-        withContext(Dispatchers.IO) { lookUp(names, latitude, longitude) }
-            .also { answers[key] = it }
+        withContext(ioDispatcher) { lookUp(names, latitude, longitude) }.also { answers[key] = it }
       } catch (_: Throttled) {
         blockedUntil = now() + PAUSE_MILLIS
         null
@@ -83,11 +85,11 @@ class WikipediaPlacePhotoRepository(
             .addQueryParameter("action", "query")
             .addQueryParameter("generator", "geosearch")
             .addQueryParameter("ggscoord", "$latitude|$longitude")
-            .addQueryParameter("ggsradius", "300")
-            .addQueryParameter("ggslimit", "8")
+            .addQueryParameter("ggsradius", SEARCH_RADIUS_METERS.toString())
+            .addQueryParameter("ggslimit", MAX_ARTICLES.toString())
             .addQueryParameter("prop", "pageimages")
             .addQueryParameter("piprop", "thumbnail|name")
-            .addQueryParameter("pithumbsize", "300")
+            .addQueryParameter("pithumbsize", THUMBNAIL_SIZE_PIXELS.toString())
             .addQueryParameter("format", "json")
             .build()
     val request = Request.Builder().url(url).header("User-Agent", ROAMIGO_USER_AGENT).build()
@@ -131,8 +133,12 @@ class WikipediaPlacePhotoRepository(
   private companion object {
     const val API_URL = "https://en.wikipedia.org/w/api.php"
     const val PAUSE_MILLIS = 10 * 60_000L
+    const val SEARCH_RADIUS_METERS = 300
+    const val MAX_ARTICLES = 8
+    const val THUMBNAIL_SIZE_PIXELS = 300
+    const val REQUEST_TIMEOUT_SECONDS = 12L
     val defaultClient: OkHttpClient =
-        OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
 
