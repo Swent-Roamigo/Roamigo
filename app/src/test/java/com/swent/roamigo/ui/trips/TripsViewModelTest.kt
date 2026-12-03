@@ -1588,6 +1588,55 @@ class TripsViewModelTest {
     assertEquals(listOf(older), selectOtherTrips(trips, newer, now))
   }
 
+  @Test
+  fun canInviteRequiresAnAuthenticatedOwnerWhoIsStillAMember() = runTest {
+    val original =
+        trip(
+            "lisbon",
+            "Lisbon",
+            "2026-10-08T00:00:00Z",
+            "2026-10-10T23:00:00Z",
+            TripStatus.ACTIVE,
+        )
+
+    val cases =
+        listOf(
+            Triple(original, "alex", true),
+            Triple(
+                original.copy(
+                    ownerId = "sarah",
+                    memberIds = listOf("alex", "sarah"),
+                ),
+                "alex",
+                false,
+            ),
+            Triple(original.copy(memberIds = listOf("sarah")), "alex", false),
+            Triple(original, null, false),
+            Triple(original.copy(ownerId = "", memberIds = listOf("")), "", false),
+        )
+
+    for ((candidate, userId, expected) in cases) {
+      val auth =
+          FakeAuthRepository(
+              AuthenticatedUser(userId ?: "alex", "Traveler", null, null),
+              initiallySignedIn = userId != null,
+          )
+
+      val vm =
+          TripsViewModel(
+              tripRepository = FakeTripRepository(trips = listOf(candidate)),
+              userRepository = FakeUserRepository(currentUser = alex),
+              clock = Clock.fixed(Instant.parse("2026-10-08T10:00:00Z"), ZoneOffset.UTC),
+              authRepository = auth,
+          )
+
+      advanceUntilIdle()
+
+      val main = requireNotNull(vm.uiState.value.mainTrip)
+      assertEquals(expected, main.canInvite)
+    }
+  }
+
   private class OtherViewModel : ViewModel()
 
   private fun trip(
