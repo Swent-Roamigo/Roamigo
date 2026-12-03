@@ -192,16 +192,15 @@ private fun NotificationRow(
     onOpen: () -> Unit,
     onMarkAsRead: () -> Unit,
 ) {
-  val (title, icon) = entry.event.presentation()
-  val invitation = entry.event as? NotificationEvent.TripInvitationReceived
+  val presentation = entry.event.presentation(onOpen)
   val openAction =
-      if (invitation == null) {
+      presentation.onOpen?.let { open ->
         Modifier.clickable(
             onClickLabel = stringResource(R.string.notifications_open),
             role = Role.Button,
-            onClick = onOpen,
+            onClick = open,
         )
-      } else Modifier
+      } ?: Modifier
   val readStatus =
       stringResource(
           if (entry.isRead) R.string.notifications_read else R.string.notifications_unread
@@ -232,7 +231,7 @@ private fun NotificationRow(
             contentAlignment = Alignment.Center,
         ) {
           Icon(
-              painter = icon,
+              painter = presentation.icon,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onPrimaryContainer,
           )
@@ -242,17 +241,12 @@ private fun NotificationRow(
             verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
           Text(
-              title,
+              presentation.title,
               style = MaterialTheme.typography.titleMedium,
               fontWeight = if (entry.isRead) FontWeight.Medium else FontWeight.Bold,
           )
-          if (invitation != null) {
-            Text(
-                invitation.inviterName?.let {
-                  stringResource(R.string.notifications_trip_invited_by, it)
-                } ?: stringResource(R.string.notifications_trip_inviter_unknown),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+          presentation.subtitle?.let { subtitle ->
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
           }
           Text(
               timestamp,
@@ -267,7 +261,7 @@ private fun NotificationRow(
             )
           }
         }
-        if (invitation == null) {
+        if (presentation.onOpen != null) {
           Icon(
               painterResource(chevronResource(back = false)),
               contentDescription = null,
@@ -278,7 +272,7 @@ private fun NotificationRow(
       if (!entry.isRead) {
         MarkReadButton(
             notificationId = entry.uid,
-            title = title,
+            title = presentation.title,
             markingRead = markingRead,
             onMarkAsRead = onMarkAsRead,
         )
@@ -287,15 +281,21 @@ private fun NotificationRow(
   }
 }
 
-private data class NotificationPresentation(val title: String, val icon: Painter)
+private data class NotificationPresentation(
+    val title: String,
+    val icon: Painter,
+    val subtitle: String? = null,
+    val onOpen: (() -> Unit)? = null,
+)
 
 @Composable
-private fun NotificationEvent.presentation(): NotificationPresentation =
+private fun NotificationEvent.presentation(onOpen: () -> Unit): NotificationPresentation =
     when (this) {
       is NotificationEvent.TripVoteCreated ->
           NotificationPresentation(
               title = stringResource(R.string.notifications_trip_vote),
               icon = rememberVectorPainter(Icons.Outlined.HowToVote),
+              onOpen = onOpen,
           )
       is NotificationEvent.TripInvitationReceived ->
           NotificationPresentation(
@@ -303,6 +303,9 @@ private fun NotificationEvent.presentation(): NotificationPresentation =
                   tripName?.let { stringResource(R.string.notifications_trip_invitation_to, it) }
                       ?: stringResource(R.string.notifications_trip_invitation),
               icon = rememberVectorPainter(Icons.Outlined.CardTravel),
+              subtitle =
+                  inviterName?.let { stringResource(R.string.notifications_trip_invited_by, it) }
+                      ?: stringResource(R.string.notifications_trip_inviter_unknown),
           )
     }
 
