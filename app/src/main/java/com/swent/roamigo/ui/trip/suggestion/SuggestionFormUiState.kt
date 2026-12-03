@@ -21,7 +21,8 @@ internal typealias SuggestionFields = FormDraftFields
  * @property message the failure message resource, or `null` in states without a failure.
  * @property retryable whether a failure permits editing and resubmission with the same suggestion
  *   ID. After a non-retryable failure, this form instance keeps the draft and blocks editing and
- *   submission. The user can leave according to the discard policy.
+ *   submission. The user can leave according to the discard policy. Retryable failures do not
+ *   persist as completion states.
  */
 internal enum class SuggestionSubmission(
     @get:StringRes val message: Int? = null,
@@ -36,17 +37,20 @@ internal enum class SuggestionSubmission(
   /** Persistence is confirmed and [SuggestionFormUiState.pendingResult] awaits acknowledgement. */
   SAVED,
 
-  /** The route consumed the result. This acknowledged state does not deliver it again. */
+  /** The result was acknowledged. The route may still need to close the form after restoration. */
   FINISHED,
 
-  /** The repository requires a signed-in user. */
-  SIGN_IN(R.string.suggestion_sign_in),
+  /** The repository requires a signed-in user. The draft and ID remain available for retry. */
+  SIGN_IN(R.string.suggestion_sign_in, retryable = true),
 
   /** The user lacks permission to submit to this trip. */
   PERMISSION(R.string.suggestion_permission),
 
   /** The ID conflicts with an existing record or suggestion and vote pair. */
   CONFLICT(R.string.suggestion_conflict),
+
+  /** An invalid request identifier prevents submission from this form. */
+  INVALID_REQUEST(R.string.suggestion_invalid_request),
 
   /** An earlier submission was stored, but the details changed since then were not persisted. */
   ALREADY_SAVED(R.string.suggestion_already_saved),

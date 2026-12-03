@@ -17,6 +17,10 @@ internal class FakeAuthRepository(
   var failure: Exception? = null
   var signOutFailure: Exception? = null
 
+  /** Number of [signOut] requests, including those that fail with [signOutFailure]. */
+  var signOutCalls = 0
+    private set
+
   override suspend fun signInWithGoogle(credential: Credential): Result<AuthenticatedUser> {
     lastCredential = credential
     failure?.let { return Result.failure(it) }
@@ -34,6 +38,7 @@ internal class FakeAuthRepository(
   }
 
   override fun signOut(): Result<Unit> {
+    signOutCalls++
     signOutFailure?.let { return Result.failure(it) }
     setCurrentAccount(null)
     return Result.success(Unit)

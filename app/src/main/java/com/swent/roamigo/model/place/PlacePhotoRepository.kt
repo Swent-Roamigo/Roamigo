@@ -6,6 +6,7 @@ import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,9 +49,9 @@ interface PlacePhotoRepository {
 }
 
 /**
- * Finds a photo among the English Wikipedia articles within 300 m of the place. An article is only
- * used when [titleMatches] the place or the activity name, so that a long street does not get the
- * photo of a neighbouring square.
+ * Finds a photo among the English Wikipedia articles within a few hundred metres of the place. An
+ * article is only used when [titleMatches] the place or the activity name, so that a long street
+ * does not get the photo of a neighbouring square.
  *
  * Lookups run one at a time and are remembered, a miss included, until the process ends. After
  * Wikipedia throttles or fails with a server error, nothing is asked for ten minutes.
@@ -58,6 +59,7 @@ interface PlacePhotoRepository {
 class WikipediaPlacePhotoRepository(
     private val client: OkHttpClient = defaultClient,
     private val now: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PlacePhotoRepository {
   private val lock = Mutex()
   // Every keystroke can ask a new question, so only the latest answers are kept.
@@ -80,8 +82,8 @@ class WikipediaPlacePhotoRepository(
         query(
             "geosearch",
             "ggscoord" to "$latitude|$longitude",
-            "ggsradius" to "300",
-            "ggslimit" to "8",
+            "ggsradius" to SEARCH_RADIUS_METERS.toString(),
+            "ggslimit" to MAX_ARTICLES.toString(),
         )
     return articles(String.format(Locale.ROOT, "%.4f|%.4f", latitude, longitude), near)
         ?.bestFor(names)
@@ -131,7 +133,7 @@ class WikipediaPlacePhotoRepository(
           .addQueryParameter("piprop", "thumbnail|name")
           .addQueryParameter("rdlimit", "max")
           .addQueryParameter("rdnamespace", "0")
-          .addQueryParameter("pithumbsize", "300")
+          .addQueryParameter("pithumbsize", THUMBNAIL_SIZE_PIXELS.toString())
           .addQueryParameter("format", "json")
           .build()
 
@@ -142,7 +144,7 @@ class WikipediaPlacePhotoRepository(
     }
     if (now() < blockedUntil) return@withLock null
     try {
-      withContext(Dispatchers.IO) { lookUp(url) }.also { answers[key] = it }
+      withContext(ioDispatcher) { lookUp(url) }.also { answers[key] = it }
     } catch (_: Throttled) {
       blockedUntil = now() + PAUSE_MILLIS
       null
@@ -228,8 +230,12 @@ class WikipediaPlacePhotoRepository(
     const val MAX_ANSWERS = 50
     val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
     val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")
+    const val SEARCH_RADIUS_METERS = 300
+    const val MAX_ARTICLES = 8
+    const val THUMBNAIL_SIZE_PIXELS = 300
+    const val REQUEST_TIMEOUT_SECONDS = 12L
     val defaultClient: OkHttpClient =
-        OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
 }
 

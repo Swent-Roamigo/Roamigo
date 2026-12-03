@@ -14,6 +14,7 @@ import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
+import com.swent.roamigo.model.place.MapboxPlaceRepository
 import com.swent.roamigo.model.place.Place
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.place.PlaceProximity
@@ -36,8 +37,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_MANUAL_PLACE_NAME_LENGTH = 256
 
-/** A little above the repository's own 12 second limit, which this only backs up. */
-internal const val PLACE_REQUEST_TIMEOUT_MILLIS = 15_000L
+/** A little above the repository's own limit, which this only backs up. */
+internal const val PLACE_REQUEST_TIMEOUT_MILLIS =
+    MapboxPlaceRepository.REQUEST_TIMEOUT_SECONDS * 1_000L + 3_000L
 
 /**
  * Owns one picker draft. No candidate or in-flight operation is restored across provider sessions.
@@ -177,7 +179,7 @@ class PlacePickerViewModel(
 
   /** The trip's countries, until the user asked to look everywhere. */
   private fun searchedCountries(): Set<String> =
-      if (savedStateHandle.get<Boolean>("everywhere") == true) emptySet() else countryCodes
+      if (uiState.value.limitedToCountries) countryCodes else emptySet()
 
   /**
    * Searches again without the country limit, for a place the trip's countries do not have (a stop

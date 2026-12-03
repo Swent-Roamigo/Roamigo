@@ -17,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,8 +50,6 @@ import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
-import com.swent.roamigo.model.place.PlaceSearchArea
-import com.swent.roamigo.model.place.placeSearchAreaOf
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.inviting.InvitationLinks
@@ -89,7 +86,7 @@ import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
-import com.swent.roamigo.ui.trip.inviting.InviteRoute
+import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -338,36 +335,16 @@ private fun RoamigoNavigation(
       val day = remember(entry) { entry.activityFormDay() }
       val places = rememberPlaceRepository(placeRepository)
       SignedIn(authRepository, navController) { userId ->
-        // The place search looks around the trip's destinations. It is read for the signed-in
-        // member only, and the picker waits for it, because the picker reads its area once.
-        val searchArea by
-            produceState<Pair<Boolean, PlaceSearchArea?>>(
-                false to null,
-                tripId,
-                userId,
-                tripRepository,
-            ) {
-              val area =
-                  try {
-                    tripRepository.getTrip(tripId)?.destinations?.let(::placeSearchAreaOf)
-                  } catch (cancelled: CancellationException) {
-                    throw cancelled
-                  } catch (_: Exception) {
-                    null
-                  }
-              value = true to area
-            }
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             mode = ActivityFormMode.Create(tripId, defaultDate = day),
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
-            placeSearchArea = searchArea.second,
-            placeSearchAreaLoading = !searchArea.first,
             placePhotos = placePhotoRepository,
         )
       }
@@ -382,6 +359,7 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             tripId = tripId,
             activityId = activityId,
@@ -444,6 +422,7 @@ private fun RoamigoNavigation(
       ProfileRoute(
           authRepository = authRepository,
           notificationRepository = notificationRepository,
+          locationRepository = locationRepository,
           onNotificationsClick =
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
@@ -571,6 +550,7 @@ private fun RoamigoNavigation(
           onInviteClick = { inviteTripId = id },
           onShareLocationClick = { openTrip(openMap = true) },
           onOpenItineraryClick = { openTrip(openMap = false) },
+          currentUserId = authRepository.getCurrentUser()?.uid.orEmpty(),
       )
     }
 
@@ -668,7 +648,15 @@ private fun RoamigoNavigation(
   // After the NavHost, so that it is asked first (the last handler added is).
   IgnoreSystemBackWhileNavigating(navController)
   inviteTripId?.let { tripId ->
-    InviteRoute(tripId, invitationService, onDismiss = { inviteTripId = null })
+    DirectInvitationSheetRoute(
+        tripId = tripId,
+        service = invitationService,
+        friendRepository = friendRepository,
+        tripRepository = tripRepository,
+        userRepository = userRepository,
+        authRepository = authRepository,
+        onDismiss = { inviteTripId = null },
+    )
   }
   if (joinCodeOpen) {
     JoinWithCodeDialog(

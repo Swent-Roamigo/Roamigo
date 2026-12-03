@@ -35,7 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -109,7 +108,6 @@ fun ItineraryRoute(
     forecast: TripForecastUi? = null,
     placePhotos: PlacePhotoRepository? = null,
 ) {
-  val photoOf = remember(placePhotos) { placePhotos?.let(::photoLookup) }
   val model: ItineraryViewModel =
       viewModel(
           key = "itinerary_$tripId",
@@ -121,6 +119,7 @@ fun ItineraryRoute(
                   activityRepository,
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
+                  placePhotos,
               ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
@@ -148,17 +147,11 @@ fun ItineraryRoute(
       modifier = modifier,
       onOpenActivity = onOpenActivity,
       forecast = forecast,
-      photoOf = photoOf,
       removalMessage = removalMessage,
       onUndoRemoval = activityRemovals?.let { it::undo } ?: {},
       onRemovalMessageShown = activityRemovals?.let { it::consumeFailure } ?: {},
   )
 }
-
-private fun photoLookup(photos: PlacePhotoRepository): suspend (ItineraryActivity) -> PlacePhoto? =
-    {
-      photos.findPhoto(it.locationName, it.name, it.latitude, it.longitude)
-    }
 
 /** Why the trip around the plan could not be loaded. */
 enum class TripLoadError {
@@ -188,7 +181,6 @@ fun ItineraryScreen(
     modifier: Modifier = Modifier,
     onOpenActivity: ((String) -> Unit)? = null,
     forecast: TripForecastUi? = null,
-    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)? = null,
     removalMessage: RemovalMessage? = null,
     onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
     onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
@@ -251,7 +243,6 @@ fun ItineraryScreen(
               onOpenVotes,
               onOpenActivity,
               forecast,
-              photoOf,
           )
     }
     SnackbarHost(
@@ -270,7 +261,6 @@ private fun ItineraryContent(
     onOpenVotes: () -> Unit,
     onOpenActivity: ((String) -> Unit)?,
     forecast: TripForecastUi?,
-    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
 ) {
   val timeFormatter = rememberTimeFormatter()
   val startTimes =
@@ -314,7 +304,6 @@ private fun ItineraryContent(
                 activity,
                 startTimes[index],
                 timeColumnWidth,
-                photoOf,
                 onClick = onOpenActivity?.let { open -> { open(activity.id) } },
             )
           }
@@ -426,7 +415,6 @@ private fun ActivityRow(
     activity: ItineraryActivity,
     startTime: String,
     timeWidth: Dp,
-    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
     onClick: (() -> Unit)?,
 ) {
   val editLabel = stringResource(R.string.activity_edit)
@@ -463,7 +451,7 @@ private fun ActivityRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      PlaceThumbnail(activity, photoOf)
+      PlaceThumbnail(activity.photo, activity.locationName)
     }
   }
 }
@@ -473,15 +461,10 @@ private fun ActivityRow(
  * icon while it loads and when there is none.
  */
 @Composable
-private fun PlaceThumbnail(
-    activity: ItineraryActivity,
-    photoOf: (suspend (ItineraryActivity) -> PlacePhoto?)?,
-) {
-  val photo by
-      produceState<PlacePhoto?>(null, activity.id, photoOf) { value = photoOf?.invoke(activity) }
+private fun PlaceThumbnail(photo: PlacePhoto?, placeName: String) {
   val uriHandler = LocalUriHandler.current
   Box(
-      Modifier.size(56.dp).clip(MaterialTheme.shapes.small),
+      Modifier.size(PLACE_THUMBNAIL_SIZE).clip(MaterialTheme.shapes.small),
       contentAlignment = Alignment.Center,
   ) {
     // Always drawn: the photo covers it once loaded, and it stays when the photo is still loading
@@ -495,8 +478,7 @@ private fun PlaceThumbnail(
     photo?.let { found ->
       AsyncImage(
           model = found.imageUrl,
-          contentDescription =
-              stringResource(R.string.itinerary_photo_credit, activity.locationName),
+          contentDescription = stringResource(R.string.itinerary_photo_credit, placeName),
           contentScale = ContentScale.Crop,
           modifier =
               Modifier.fillMaxSize().clickable(role = Role.Button) {
@@ -532,3 +514,5 @@ private fun EmptyPlan(message: String, onAddActivity: (() -> Unit)?) {
     }
   }
 }
+
+private val PLACE_THUMBNAIL_SIZE = 56.dp
