@@ -104,11 +104,10 @@ class PlacePickerViewModel(
     if (startingQuery.isNotEmpty()) savedStateHandle["query"] = startingQuery
   }
 
-  // Suggested while nothing is typed, so the first thing the user sees is not an empty page. Only
-  // asked for when they can be shown: the lookup costs up to 14 requests that share Wikipedia's
-  // rate
-  // limit with the photos, so a picker that opens on a chosen place, on the map or in the middle of
-  // a search does not make it.
+  // Suggested while nothing is typed, so the first thing the user sees is not an empty page.
+  // Only asked for when they can be shown: the lookup costs up to 14 requests that share
+  // Wikipedia's rate limit with the photos, so a picker that opens on a chosen place, on the map
+  // or in the middle of a search does not make it.
   private fun loadPopularPlaces() {
     val repository = popularRepository ?: return
     val cityName = city ?: return
