@@ -6,6 +6,9 @@ package com.swent.roamigo.ui.trip
 import android.content.Context
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -16,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -52,6 +57,7 @@ import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
+import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -87,10 +93,18 @@ internal fun TripRoute(
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
+    highlightedVoteId: String? = null,
+    onHighlightedVoteVisible: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
-    mutableStateOf(if (openMap) TripSection.Map else TripSection.Detail)
+    mutableStateOf(
+        when {
+          highlightedVoteId != null -> TripSection.Votes
+          openMap -> TripSection.Map
+          else -> TripSection.Detail
+        }
+    )
   }
   val notImplemented = rememberNotImplementedAction()
   var showAdd by rememberSaveable { mutableStateOf(false) }
@@ -196,6 +210,10 @@ internal fun TripRoute(
       onFriendsClick = onFriendsClick,
   ) {
     tabState.SaveableStateProvider(tab.name) {
+      if (highlightedVoteId != null && loaded == null) {
+        TripLandingPlaceholder(tripState as? TripMapUiState.Error, tripModel::retryTrip)
+        return@SaveableStateProvider
+      }
       when (tab) {
         TripSection.Detail ->
             ItineraryRoute(
@@ -242,6 +260,8 @@ internal fun TripRoute(
                 onAuthenticationRequired,
                 onOpenVote,
                 onCreateVote,
+                highlightedVoteId,
+                onHighlightedVoteVisible,
             )
         TripSection.Photos -> {
           val connectivity =
@@ -268,6 +288,17 @@ internal fun TripRoute(
           )
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> Unit) {
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    when {
+      error == null -> Text(stringResource(R.string.trip_map_trip_loading))
+      error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }
 }
@@ -301,6 +332,8 @@ private fun TripVotes(
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
+    highlightedVoteId: String?,
+    onHighlightedVoteVisible: (() -> Unit)?,
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -337,6 +370,8 @@ private fun TripVotes(
       onCreateVote = { if (!readOnly) onCreateVote() },
       readOnly = readOnly,
       hintStore = hintStore,
+      highlightedVoteId = highlightedVoteId,
+      onHighlightedVoteVisible = onHighlightedVoteVisible,
   )
   val voteId = selectedVoteId
   if (voteId != null && userId != null) {
