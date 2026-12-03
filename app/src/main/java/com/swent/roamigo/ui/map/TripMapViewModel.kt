@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.users.User
@@ -42,6 +43,8 @@ class TripMapViewModel(
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
+  private val _lastConfirmedAt = MutableStateFlow<java.time.Instant?>(null)
+  val lastConfirmedAt: StateFlow<java.time.Instant?> = _lastConfirmedAt.asStateFlow()
 
   private var tripLoadJob: Job? = null
   private var activitiesObserveJob: Job? = null
@@ -66,7 +69,14 @@ class TripMapViewModel(
     _uiState.value = TripMapUiState.Loading
     tripLoadJob = viewModelScope.launch {
       try {
-        val trip = tripRepository.getTrips().find { it.uid == tripId }
+        val plan = tripRepository.readTripPlan(tripId)
+        _lastConfirmedAt.value = plan.lastConfirmedAt
+        val trip =
+            when (val result = plan.trip) {
+              is TripReadResult.ServerConfirmed -> result.value
+              is TripReadResult.Cached -> result.value
+              else -> null
+            }
         if (trip == null) {
           _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
           return@launch
