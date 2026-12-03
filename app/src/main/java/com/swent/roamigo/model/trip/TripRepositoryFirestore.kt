@@ -10,6 +10,7 @@ import com.google.firebase.firestore.Query
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
+import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -19,12 +20,14 @@ import kotlinx.coroutines.withContext
  * Firestore implementation of [TripRepository], following `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
- * @param queryCache remembers server-confirmed empty results for offline reads.
+ * @param queryCache remembers server-confirmed empty results and the last plan refresh.
+ * @param clock reports when the device completes a server-confirmed plan refresh.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class TripRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val queryCache: TripQueryCache? = null,
+    private val clock: Clock = Clock.systemUTC(),
     private val currentUserId: () -> String?,
 ) : TripRepository {
 
@@ -52,7 +55,10 @@ class TripRepositoryFirestore(
   }
 
   override suspend fun readTrip(tripId: String): TripReadResult<Trip?> =
-      readForCurrentUser { userId ->
+      readTrip(tripId, currentUserId())
+
+  private suspend fun readTrip(tripId: String, userId: String?): TripReadResult<Trip?> =
+      readForCurrentUser(userId) { accountId ->
         val snapshot =
             db.tripDocument(tripId).getOrUnavailable()
                 ?: return@readForCurrentUser TripReadResult.UnavailableOffline
@@ -64,7 +70,7 @@ class TripRepositoryFirestore(
           }
         }
         val trip = snapshot.toTrip()
-        if (userId in trip.memberIds) {
+        if (accountId in trip.memberIds) {
           snapshot.metadata.withValue(trip)
         } else {
           TripReadResult.PermissionDenied
@@ -72,8 +78,20 @@ class TripRepositoryFirestore(
       }
 
   override suspend fun readActivitiesForTrip(tripId: String): TripReadResult<List<Activity>> =
-      readForCurrentUser { userId ->
-        readQuery(activities(tripId), userId, TripReadQuery.Activities(tripId)) {
+      readActivitiesForTrip(tripId, currentUserId())
+
+  private suspend fun readActivitiesForTrip(
+      tripId: String,
+      userId: String?,
+      recordConfirmation: Boolean = true,
+  ): TripReadResult<List<Activity>> =
+      readForCurrentUser(userId) { accountId ->
+        readQuery(
+            activities(tripId),
+            accountId,
+            TripReadQuery.Activities(tripId),
+            recordConfirmation,
+        ) {
           it.toActivity(tripId)
         }
       }
@@ -83,10 +101,32 @@ class TripRepositoryFirestore(
         readQuery(members(tripId), userId, TripReadQuery.Members(tripId)) { it.toMember() }
       }
 
+  override suspend fun readTripPlan(tripId: String): TripPlanRead {
+    val userId = currentUserId() ?: return TripPlanRead(TripReadResult.SignedOut)
+    val details = readTrip(tripId, userId)
+    if (!details.hasTrip()) return TripPlanRead(details)
+
+    val detailsConfirmed = details is TripReadResult.ServerConfirmed
+    // A confirmed plan saves its itinerary's empty result and timestamp together.
+    val itinerary = readActivitiesForTrip(tripId, userId, recordConfirmation = !detailsConfirmed)
+    if (currentUserId() != userId || itinerary == TripReadResult.SignedOut) {
+      return TripPlanRead(TripReadResult.SignedOut)
+    }
+    val lastConfirmedAt =
+        if (detailsConfirmed && itinerary is TripReadResult.ServerConfirmed) {
+          queryCache?.recordPlanRefresh(userId, tripId, clock.instant(), itinerary.value.isEmpty())
+        } else {
+          queryCache?.lastConfirmedPlanRefresh(userId, tripId)
+        }
+    return if (currentUserId() == userId) TripPlanRead(details, itinerary, lastConfirmedAt)
+    else TripPlanRead(TripReadResult.SignedOut)
+  }
+
   private suspend fun <T> readForCurrentUser(
-      read: suspend (String) -> TripReadResult<T>
+      userId: String? = currentUserId(),
+      read: suspend (String) -> TripReadResult<T>,
   ): TripReadResult<T> {
-    val userId = currentUserId() ?: return TripReadResult.SignedOut
+    if (userId == null || currentUserId() != userId) return TripReadResult.SignedOut
     val result =
         withContext(Dispatchers.Default) {
           try {
@@ -103,9 +143,13 @@ class TripRepositoryFirestore(
       query: Query,
       userId: String,
       readQuery: TripReadQuery,
+      recordConfirmation: Boolean = true,
       decode: (DocumentSnapshot) -> T,
   ): TripReadResult<List<T>> =
-      query.get().await().toTripReadResult(db, userId, readQuery, queryCache, decode)
+      query
+          .get()
+          .await()
+          .toTripReadResult(db, userId, readQuery, queryCache, recordConfirmation, decode)
 
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
     val ownerId = currentUserId() ?: throw TripCreationException.NotAuthenticated()

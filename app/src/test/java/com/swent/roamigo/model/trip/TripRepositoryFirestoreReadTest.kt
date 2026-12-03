@@ -1,7 +1,10 @@
 // AI assistance was used for test development and code review.
 package com.swent.roamigo.model.trip
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
@@ -19,17 +22,27 @@ import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -311,6 +324,150 @@ class TripRepositoryFirestoreReadTest {
     }
     assertEquals(TripReadResult.SignedOut, repository.readTrips())
   }
+
+  @Test
+  fun completePlanRefreshUpdatesTimeEvenWhenThePlanIsUnchanged() = runBlocking {
+    val cache = memoryPlanCache()
+    val firstTime = Instant.parse("2026-12-03T09:00:00Z")
+    val nextTime = firstTime.plusSeconds(60)
+    val first = planRepository(cache, firstTime)
+    val next = planRepository(cache, nextTime)
+    val serverTrip = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    activities.returns(querySnapshot(fromCache = false))
+
+    first.readTrip(trip.uid)
+    first.readActivitiesForTrip(trip.uid)
+    assertNull(cache.lastConfirmedPlanRefresh("alice", trip.uid))
+
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(emptyList<Activity>()),
+            firstTime,
+        ),
+        first.readTripPlan(trip.uid),
+    )
+    assertEquals(nextTime, next.readTripPlan(trip.uid).lastConfirmedAt)
+    assertEquals(nextTime, first.readTripPlan(trip.uid).lastConfirmedAt)
+  }
+
+  @Test
+  fun cachedPendingAndFailedPlanReadsKeepThePreviousConfirmation() = runBlocking {
+    val cache = memoryPlanCache()
+    val firstTime = Instant.parse("2026-12-03T09:00:00Z")
+    val next = planRepository(cache, firstTime.plusSeconds(60))
+    val serverTrip = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    activities.returns(querySnapshot(fromCache = false))
+    planRepository(cache, firstTime).readTripPlan(trip.uid)
+
+    val cachedTrip = document(trip.uid, trip.toFirestoreData(), fromCache = true)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(cachedTrip))
+    assertEquals(firstTime, next.readTripPlan(trip.uid).lastConfirmedAt)
+
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    val pending = querySnapshot(fromCache = false)
+    `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
+    activities.returns(pending)
+    assertEquals(firstTime, next.readTripPlan(trip.uid).lastConfirmedAt)
+
+    val denied =
+        FirebaseFirestoreException(
+            "Itinerary unavailable to this account",
+            Code.PERMISSION_DENIED,
+        )
+    `when`(activities.get()).thenReturn(Tasks.forException(denied))
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.PermissionDenied,
+            firstTime,
+        ),
+        next.readTripPlan(trip.uid),
+    )
+    assertEquals(firstTime, cache.lastConfirmedPlanRefresh("alice", trip.uid))
+  }
+
+  @Test
+  fun planTimeSurvivesReopeningOfflineAndIsScopedToTheAccountAndTrip() = runBlocking {
+    val firstJob = SupervisorJob()
+    val confirmedAt = Instant.parse("2026-12-03T09:00:00Z")
+    val sharedTrip = trip.copy(memberIds = listOf("alice", "bob"))
+    try {
+      val serverTrip = document(trip.uid, sharedTrip.toFirestoreData())
+      `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+      activities.returns(querySnapshot(fromCache = false))
+      planRepository(persistentPlanCache(firstJob), confirmedAt).readTripPlan(trip.uid)
+    } finally {
+      firstJob.cancelAndJoin()
+    }
+
+    val reopenJob = SupervisorJob()
+    try {
+      val reopened = persistentPlanCache(reopenJob)
+      val reader = planRepository(reopened, confirmedAt.plusSeconds(60))
+      val cachedTrip = document(trip.uid, sharedTrip.toFirestoreData(), fromCache = true)
+      `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(cachedTrip))
+      `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(cachedTrip))
+      activities.returns(querySnapshot(fromCache = true))
+      assertEquals(
+          TripPlanRead(
+              TripReadResult.Cached(sharedTrip),
+              TripReadResult.Cached(emptyList<Activity>()),
+              confirmedAt,
+          ),
+          reader.readTripPlan(trip.uid),
+      )
+      assertNull(reopened.lastConfirmedPlanRefresh("alice", "another-trip"))
+
+      userId = "bob"
+      assertNull(reader.readTripPlan(trip.uid).lastConfirmedAt)
+    } finally {
+      reopenJob.cancelAndJoin()
+    }
+  }
+
+  @Test
+  fun accountChangeDuringPlanRefreshCannotRecordAConfirmation() = runBlocking {
+    val cache = memoryPlanCache()
+    val reader = planRepository(cache, Instant.parse("2026-12-03T09:00:00Z"))
+    val serverTrip = document(trip.uid, trip.toFirestoreData())
+    val serverItinerary = querySnapshot(fromCache = false)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    `when`(activities.get()).thenAnswer {
+      userId = "bob"
+      Tasks.forResult(serverItinerary)
+    }
+
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), reader.readTripPlan(trip.uid))
+    assertNull(cache.lastConfirmedPlanRefresh("alice", trip.uid))
+    assertNull(cache.lastConfirmedPlanRefresh("bob", trip.uid))
+  }
+
+  private fun memoryPlanCache(): TripQueryCache =
+      TripQueryCache(
+          object : DataStore<Preferences> {
+            private val preferences = MutableStateFlow(emptyPreferences())
+            private val mutex = Mutex()
+            override val data: Flow<Preferences> = preferences
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences) =
+                mutex.withLock {
+                  transform(preferences.value).also { preferences.value = it }
+                }
+          }
+      )
+
+  private fun persistentPlanCache(job: Job): TripQueryCache =
+      TripQueryCache(
+          PreferenceDataStoreFactory.createWithPath(scope = CoroutineScope(Dispatchers.IO + job)) {
+            folder.root.resolve("planQueries.preferences_pb").toOkioPath()
+          }
+      )
+
+  private fun planRepository(cache: TripQueryCache, time: Instant): TripRepository =
+      TripRepositoryFirestore(db, cache, Clock.fixed(time, ZoneOffset.UTC)) { userId }
 
   private fun document(
       id: String,
