@@ -129,18 +129,7 @@ fun PlacePickerScreen(
         } else
             when (state.searchStatus) {
               PlaceSearchStatus.INITIAL ->
-                  if (
-                      state.query.isNotBlank() && state.query.trim().length < MIN_PLACE_QUERY_LENGTH
-                  ) {
-                    Text(
-                        pluralStringResource(
-                            R.plurals.place_picker_short_query,
-                            MIN_PLACE_QUERY_LENGTH,
-                            MIN_PLACE_QUERY_LENGTH,
-                        )
-                    )
-                  } else if (state.selectedLocation == null && state.resolutionError == null) {
-                    Text(stringResource(R.string.place_picker_initial))
+                  InitialHint(state) {
                     if (
                         (state.query.isBlank() ||
                             (state.searchStatus == PlaceSearchStatus.INITIAL &&
@@ -300,6 +289,23 @@ private fun PlacePickerError.messageResource(): Int =
       PlacePickerError.INVALID_PLACE -> R.string.place_picker_invalid_place
       PlacePickerError.UNAVAILABLE -> R.string.place_picker_unavailable
     }
+
+/** What to tell the user before any search: the minimum length, or where to start. */
+@Composable
+private fun InitialHint(state: PlacePickerUiState, suggestions: @Composable () -> Unit = {}) {
+  if (state.query.isNotBlank() && state.query.trim().length < MIN_PLACE_QUERY_LENGTH) {
+    Text(
+        pluralStringResource(
+            R.plurals.place_picker_short_query,
+            MIN_PLACE_QUERY_LENGTH,
+            MIN_PLACE_QUERY_LENGTH,
+        )
+    )
+  } else if (state.selectedLocation == null && state.resolutionError == null) {
+    Text(stringResource(R.string.place_picker_initial))
+    suggestions()
+  }
+}
 
 /**
  * The search field. The text that came with the picker (the activity's name) is selected the first
