@@ -88,7 +88,8 @@ service cloud.firestore {
           && trip.ownerId == request.auth.uid
           && trip.memberIds == [request.auth.uid]
           && trip.status == 'PLANNED'
-          && trip.createdAt is timestamp;
+          // Set by the server, so that the device clock or a direct write cannot change it.
+          && trip.createdAt == request.time;
     }
 
     // Mirrors ActivityDraft.validate: only a suggestion may omit its start (startRequired false),
@@ -130,7 +131,9 @@ service cloud.firestore {
           && activity.activityType in ['ACCEPTED', 'SUGGESTION']
           && hasValidActivityDetails(activity)
           && activity.createdByUserId == request.auth.uid
-          && activity.creationTime is timestamp;
+          // Set by the server, so that the device clock or a direct write cannot change it. A
+          // suggestion's vote shares this time, which matchesSuggestion checks.
+          && activity.creationTime == request.time;
     }
 
     // Any trip member can edit an accepted activity, whoever created it. Only the user's details

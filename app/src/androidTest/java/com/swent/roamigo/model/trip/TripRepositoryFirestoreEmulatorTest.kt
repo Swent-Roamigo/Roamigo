@@ -86,6 +86,7 @@ class TripRepositoryFirestoreEmulatorTest {
   fun createTrip_isReadBackWithItsSingleOwner() = runBlocking {
     val created = alice.repository.createTrip(tripId, draft)
 
+    // Equal to the stored trip, so the returned creation time is the one the server set.
     assertEquals(listOf(created), alice.repository.getTrips().filter { it.uid == tripId })
     assertEquals(draft.destinations, created.destinations)
     val members = alice.repository.getMembersForTrip(tripId)
@@ -270,8 +271,40 @@ class TripRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun directWriteWithDestinationNameUpToTheLimitIsAllowed() = runBlocking {
+    val lisbon = draft.destinations.first()
+    val atLimit = lisbon.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH))
+    // Every index is checked, so the longest names on the most destinations stay within limits.
+    writeTripDirectly(alice, tripOwnedBy(alice).copy(destinations = List(10) { atLimit }))
+
+    val tooLong = lisbon.copy(name = atLimit.name + "a")
+    assertPermissionDenied {
+      writeTripDirectly(
+          alice,
+          tripOwnedBy(alice).copy(destinations = listOf(lisbon, tooLong)),
+          "$tripId-long",
+      )
+    }
+  }
+
+  @Test
+  fun directWriteWithAClientCreationTimeIsDenied() = runBlocking {
+    val data = tripOwnedBy(alice).toNewFirestoreData()
+
+    listOf(Timestamp.now(), Timestamp(1, 0)).forEach { clientTime ->
+      assertPermissionDenied {
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .set(data + ("createdAt" to clientTime))
+            .await()
+      }
+    }
+  }
+
+  @Test
   fun directWriteWithAnUnknownOrMissingFieldIsDenied() = runBlocking {
-    val data = tripOwnedBy(alice).toFirestoreData()
+    val data = tripOwnedBy(alice).toNewFirestoreData()
 
     listOf(data + ("extra" to true), data - "description").forEach { fields ->
       assertPermissionDenied { alice.db.collection("trips").document(tripId).set(fields).await() }
@@ -288,7 +321,7 @@ class TripRepositoryFirestoreEmulatorTest {
             .batch()
             .set(
                 alice.db.collection("trips").document(tripId),
-                tripOwnedBy(alice).toFirestoreData(),
+                tripOwnedBy(alice).toNewFirestoreData(),
             )
             .set(memberDocument(alice, tripId), fields)
             .commit()
@@ -770,12 +803,12 @@ class TripRepositoryFirestoreEmulatorTest {
 
   // Bypasses the repository and its Kotlin validation, so only the rules decide.
   private suspend fun writeTripDirectly(user: User, trip: Trip, id: String = tripId) {
-    user.db.collection("trips").document(id).set(trip.toFirestoreData()).await()
+    user.db.collection("trips").document(id).set(trip.toNewFirestoreData()).await()
   }
 
   // Writes raw destination entries that a TripLocation cannot represent.
   private suspend fun writeTripDirectly(user: User, destinations: List<Any?>) {
-    val data = tripOwnedBy(user).toFirestoreData() + ("destinations" to destinations)
+    val data = tripOwnedBy(user).toNewFirestoreData() + ("destinations" to destinations)
     user.db.collection("trips").document(tripId).set(data).await()
   }
 

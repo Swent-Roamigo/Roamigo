@@ -56,7 +56,7 @@ trips/{tripId}
     ownerId: string            // auth uid of the creator, authoritative owner
     memberIds: array<string>   // contains ownerId at creation
     status: "PLANNED" | "ACTIVE" | "COMPLETED"
-    createdAt: timestamp
+    createdAt: timestamp       // set by the server when the trip is created
     members/{userId}
         userId: string
         role: "OWNER" | "EDITOR" | "VIEWER"
@@ -69,7 +69,7 @@ trips/{tripId}
         startTime: timestamp | null  // required for "ACCEPTED"; null = suggestion with no proposed time
         endTime: timestamp | null  // only with a startTime, >= startTime
         createdByUserId: string    // auth uid of the creator
-        creationTime: timestamp
+        creationTime: timestamp    // set by the server when the activity is created
         linkedVoteId?: string      // immutable initial vote ID; omitted for accepted activities
         // The ID and trip come from the path. Only trip members can create or observe activities.
         // Accepted activities are created independently. New suggestions and their initial votes

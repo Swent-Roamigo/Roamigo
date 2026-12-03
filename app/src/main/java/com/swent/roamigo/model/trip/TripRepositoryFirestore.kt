@@ -4,8 +4,10 @@ package com.swent.roamigo.model.trip
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
@@ -59,22 +61,24 @@ class TripRepositoryFirestore(
         try {
           val tripDocument = trips().document(validDocumentId(tripId))
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
-          db.runTransaction { transaction ->
-                val existing = transaction.get(tripDocument)
-                if (existing.exists()) {
-                  existing.toTrip()
-                } else {
-                  val now = Timestamp.now()
-                  val created = draft.toTrip(tripId, ownerId, now)
-                  transaction.set(tripDocument, created.toFirestoreData())
-                  transaction.set(
-                      memberDocument,
-                      TripMember(ownerId, TripMemberRole.OWNER, now).toFirestoreData(),
-                  )
-                  created
-                }
-              }
-              .await()
+          val existing =
+              db.runTransaction { transaction ->
+                    val existing = transaction.get(tripDocument)
+                    if (existing.exists()) return@runTransaction existing.toTrip()
+                    val now = Timestamp.now()
+                    transaction.set(
+                        tripDocument,
+                        draft.toTrip(tripId, ownerId, now).toNewFirestoreData(),
+                    )
+                    transaction.set(
+                        memberDocument,
+                        TripMember(ownerId, TripMemberRole.OWNER, now).toFirestoreData(),
+                    )
+                    null
+                  }
+                  .await()
+          // The creation time is only known once the server has stored the trip.
+          existing ?: tripDocument.get(Source.SERVER).await().toTrip()
         } catch (error: CancellationException) {
           throw error
         } catch (error: FirebaseFirestoreException) {
@@ -116,6 +120,7 @@ internal fun DocumentSnapshot.requireData(): Map<String, Any?> =
 
 private fun DocumentSnapshot.toTrip(): Trip = tripFromFirestore(id, requireData())
 
+// The creation time passed here is replaced by the server's in toNewFirestoreData.
 private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timestamp): Trip =
     Trip(
         uid = tripId,
@@ -152,6 +157,13 @@ internal fun Trip.toFirestoreData(): Map<String, Any?> =
         "createdAt" to createdAt,
     )
 
+/**
+ * The data of a trip being created. The server sets `createdAt` when the write commits, which
+ * `firestore.rules` requires, so the device clock cannot change it.
+ */
+internal fun Trip.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("createdAt" to FieldValue.serverTimestamp())
+
 internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
     Trip(
         uid = id,
@@ -181,6 +193,13 @@ internal fun tripMemberFromFirestore(data: Map<String, Any?>): TripMember =
         role = data.requiredEnum<TripMemberRole>("role"),
         joinTime = data.requiredTimestamp("joinTime"),
     )
+
+/**
+ * The data of an activity being created. The server sets `creationTime` when the write commits,
+ * which `firestore.rules` requires, so the device clock cannot change it.
+ */
+internal fun Activity.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp())
 
 internal fun activityFromFirestore(id: String, tripId: String, data: Map<String, Any?>): Activity {
   val activityType = data.requiredEnum<ActivityType>("activityType")

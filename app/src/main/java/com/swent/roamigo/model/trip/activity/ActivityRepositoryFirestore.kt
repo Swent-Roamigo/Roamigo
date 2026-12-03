@@ -15,8 +15,9 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.requireData
 import com.swent.roamigo.model.trip.toFirestoreData
+import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.validDocumentId
-import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
+import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toVote
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -50,7 +51,8 @@ class ActivityRepositoryFirestore(
     val outcome = mapCreationFailures {
       // A transaction makes the existence check and the write atomic, so a retry after an
       // ambiguous failure cannot overwrite the first attempt.
-      db.runTransaction { transaction ->
+      // A null outcome means the activity was written.
+      db.runTransaction<CreationOutcome?> { transaction ->
             val existing = transaction.get(document)
             if (existing.exists()) {
               return@runTransaction CreationOutcome.Stored(
@@ -61,10 +63,12 @@ class ActivityRepositoryFirestore(
             if (errors.isNotEmpty()) return@runTransaction CreationOutcome.InvalidDraft(errors)
 
             val created = draft.toActivity(activityId, tripId, authorId, Timestamp.now(), type)
-            transaction.set(document, created.toFirestoreData())
-            CreationOutcome.Stored(created)
+            transaction.set(document, created.toNewFirestoreData())
+            null
           }
           .await()
+          // The creation time is only known once the server has stored the activity.
+          ?: readStoredActivity(document, tripId)
     }
 
     // Deciding outside the transaction keeps the exception types independent of how Firestore
@@ -73,6 +77,16 @@ class ActivityRepositoryFirestore(
       is CreationOutcome.Stored -> outcome.activity.requireCreationMatch(authorId, type)
       is CreationOutcome.InvalidDraft -> throw ActivityCreationException.Validation(outcome.errors)
     }
+  }
+
+  private suspend fun readStoredActivity(
+      document: DocumentReference,
+      tripId: String,
+  ): CreationOutcome.Stored {
+    val snapshot = document.get(Source.SERVER).await()
+    return CreationOutcome.Stored(
+        activityFromFirestore(snapshot.id, tripId, snapshot.requireData())
+    )
   }
 
   override suspend fun updateActivity(
@@ -178,34 +192,39 @@ class ActivityRepositoryFirestore(
 
     fun readPair(activity: DocumentSnapshot, vote: DocumentSnapshot) =
         readStoredPair(activity, vote, tripId, suggestionId, voteId, authorId)
+    val readStoredPair = Transaction.Function { readPair(it.get(activityRef), it.get(voteRef)) }
 
     val stagedPair = AtomicBoolean()
     val outcome = mapCreationFailures {
-      try {
-        db.runTransaction { transaction ->
-              stagedPair.set(false)
-              val activity = transaction.get(activityRef)
-              val vote = transaction.get(voteRef)
-              if (activity.exists() || vote.exists()) {
-                return@runTransaction readPair(activity, vote)
-              }
-              val pair =
-                  try {
-                    draft.newSuggestionPair(tripId, suggestionId, voteId, authorId)
-                  } catch (error: ActivityCreationException.Validation) {
-                    return@runTransaction PairCreationOutcome(Result.failure(error))
+      // A null outcome means the pair was written.
+      val written =
+          try {
+            db.runTransaction<PairCreationOutcome?> { transaction ->
+                  stagedPair.set(false)
+                  val activity = transaction.get(activityRef)
+                  val vote = transaction.get(voteRef)
+                  if (activity.exists() || vote.exists()) {
+                    return@runTransaction readPair(activity, vote)
                   }
-              transaction.set(activityRef, pair.activity.toFirestoreData())
-              transaction.set(voteRef, pair.vote.toVoteFirestoreData())
-              stagedPair.set(true)
-              PairCreationOutcome(Result.success(pair))
-            }
-            .await()
-      } catch (error: FirebaseFirestoreException) {
-        recoverPairAfterDenial(error, stagedPair.get(), authorId) { transaction ->
-          readPair(transaction.get(activityRef), transaction.get(voteRef))
-        }
-      }
+                  val pair =
+                      try {
+                        draft.newSuggestionPair(tripId, suggestionId, voteId, authorId)
+                      } catch (error: ActivityCreationException.Validation) {
+                        return@runTransaction PairCreationOutcome(Result.failure(error))
+                      }
+                  // Both creation times come from the same commit, so they stay equal.
+                  transaction.set(activityRef, pair.activity.toNewFirestoreData())
+                  transaction.set(voteRef, pair.vote.toNewVoteFirestoreData())
+                  stagedPair.set(true)
+                  null
+                }
+                .await()
+          } catch (error: FirebaseFirestoreException) {
+            recoverPairAfterDenial(error, stagedPair.get(), authorId, readStoredPair)
+          }
+      // The creation times are only known once the server has stored the pair. A read-only
+      // transaction reads both documents from the server.
+      written ?: db.runTransaction(readStoredPair).await()
     }
     return outcome.result.getOrThrow()
   }

@@ -5,6 +5,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
@@ -269,6 +270,14 @@ internal fun Vote.toFirestoreData(): Map<String, Any?> {
           .toTypedArray(),
   )
 }
+
+/**
+ * The data of a suggestion's initial vote being created. The server sets `creationTime` when the
+ * write commits, like for the suggestion written in the same transaction, which `firestore.rules`
+ * requires to share it.
+ */
+internal fun Vote.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp())
 
 private fun Vote.requireValidRound() {
   require(round >= 1 && if (parentVoteId == null) round == 1 else round >= 2) {

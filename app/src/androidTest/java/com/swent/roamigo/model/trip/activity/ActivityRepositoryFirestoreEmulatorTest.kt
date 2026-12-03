@@ -18,13 +18,17 @@ import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripDraft
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.toFirestoreData
+import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
+import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
@@ -396,10 +400,20 @@ class ActivityRepositoryFirestoreEmulatorTest {
                     Timestamp(data.getValue("startTime").let { (it as Timestamp).seconds - 1 }, 0)),
             data + ("endTime" to "later"),
             data + ("creationTime" to 1),
+            // Only the server may set the creation time, whatever the device clock says.
+            data + ("creationTime" to Timestamp.now()),
+            data + ("creationTime" to Timestamp(1, 0)),
             data + ("location" to "EPFL"),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 91.0, "longitude" to 0.0)),
             data + ("location" to mapOf("name" to " ", "latitude" to 0.0, "longitude" to 0.0)),
             data + ("location" to mapOf("name" to "EPFL", "latitude" to 0.0)),
+            data +
+                ("location" to
+                    mapOf(
+                        "name" to "a".repeat(MAX_LOCATION_NAME_LENGTH + 1),
+                        "latitude" to 0.0,
+                        "longitude" to 0.0,
+                    )),
         )
 
     ActivityType.entries.forEach { type ->
@@ -453,10 +467,45 @@ class ActivityRepositoryFirestoreEmulatorTest {
             .set(
                 activityData(alice) +
                     ("name" to "a".repeat(MAX_ACTIVITY_NAME_LENGTH)) +
-                    ("description" to "a".repeat(MAX_ACTIVITY_DESCRIPTION_LENGTH))
+                    ("description" to "a".repeat(MAX_ACTIVITY_DESCRIPTION_LENGTH)) +
+                    ("location" to
+                        mapOf(
+                            "name" to "a".repeat(MAX_LOCATION_NAME_LENGTH),
+                            "latitude" to 0.0,
+                            "longitude" to 0.0,
+                        ))
             )
             .await()
       }
+
+  @Test
+  fun suggestionPairWithAClientCreationTimeIsDenied() = runBlocking {
+    val pair = draft.newSuggestionPair(tripId, "suggestion", "suggestion-suggestion", alice.userId)
+    val activity = activityDocument(alice, "suggestion")
+    val vote =
+        alice.db.collection("trips").document(tripId).collection("votes").document(pair.vote.uid)
+    // The linked vote must share the activity's time, and both must be the server's.
+    val clientTimes =
+        listOf(
+            pair.activity.toFirestoreData() to pair.vote.toVoteFirestoreData(),
+            pair.activity.toNewFirestoreData() to pair.vote.toVoteFirestoreData(),
+            pair.activity.toFirestoreData() to pair.vote.toNewVoteFirestoreData(),
+        )
+
+    clientTimes.forEach { (activityData, voteData) ->
+      assertPermissionDenied {
+        alice.db.batch().set(activity, activityData).set(vote, voteData).commit().await()
+      }
+    }
+    alice.db
+        .batch()
+        .set(activity, pair.activity.toNewFirestoreData())
+        .set(vote, pair.vote.toNewVoteFirestoreData())
+        .commit()
+        .await()
+    val stored = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    assertEquals(stored.activity.creationTime, stored.vote.creationTime)
+  }
 
   @Test
   fun anotherMemberEditsAnActivityAndObserversSeeTheChange() = runBlocking {
@@ -761,7 +810,9 @@ class ActivityRepositoryFirestoreEmulatorTest {
       author: User,
       type: ActivityType = ActivityType.ACCEPTED,
   ): Map<String, Any?> =
-      draft.toActivity("activity", tripId, author.userId, Timestamp.now(), type).toFirestoreData()
+      draft
+          .toActivity("activity", tripId, author.userId, Timestamp.now(), type)
+          .toNewFirestoreData()
 
   private fun addBobToTrip() {
     val members =
