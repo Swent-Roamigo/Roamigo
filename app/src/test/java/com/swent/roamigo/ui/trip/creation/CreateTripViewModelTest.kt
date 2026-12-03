@@ -110,6 +110,31 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun submissionSavedWithoutADraftIsNotReused() = runTest {
+    val repository = RecordingRepository()
+    val saved =
+        SavedStateHandle(
+            mapOf(
+                CreateTripSavedStateKeys.SUBMISSION_ID to "stale-id",
+                CreateTripSavedStateKeys.SUBMISSION_ZONE to ZoneId.systemDefault().id,
+            )
+        )
+    val viewModel =
+        createTestCreateTripViewModel(
+            repository,
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle = saved,
+        )
+
+    assertFalse(saved.contains(CreateTripSavedStateKeys.SUBMISSION_ID))
+    assertFalse(saved.contains(CreateTripSavedStateKeys.SUBMISSION_ZONE))
+    viewModel.toggleDestination(sampleDestination("Lisbon"))
+    viewModel.createTrip()
+    advanceUntilIdle()
+    assertNotEquals("stale-id", repository.requests.single().first)
+  }
+
+  @Test
   fun changedRestoredSubmissionUsesNewId() = runTest {
     val repository = RecordingRepository().apply { gate = CompletableDeferred() }
     val saved = SavedStateHandle()

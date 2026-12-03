@@ -119,11 +119,14 @@ class CreateTripViewModel(
 
   private fun restoreDraft(): CreateTripUiState =
       when (val saved = savedStateHandle.restoreTripDraft(YearMonth.now(zoneId))) {
-        SavedTripDraft.None -> CreateTripUiState()
+        SavedTripDraft.None -> {
+          // A submission saved without its draft cannot be matched to one, so it is dropped.
+          clearSubmission()
+          CreateTripUiState()
+        }
         SavedTripDraft.Unreadable -> {
           savedStateHandle.clearTripDraft()
-          savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ID)
-          savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ZONE)
+          clearSubmission()
           // A trip that was already created still opens, so it is never created twice.
           val createdTripId = savedStateHandle.get<String>(CreateTripSavedStateKeys.CREATED_TRIP_ID)
           CreateTripUiState(
@@ -136,6 +139,11 @@ class CreateTripViewModel(
                 createdTripId = savedStateHandle[CreateTripSavedStateKeys.CREATED_TRIP_ID]
             )
       }
+
+  private fun clearSubmission() {
+    savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ID)
+    savedStateHandle.remove<String>(CreateTripSavedStateKeys.SUBMISSION_ZONE)
+  }
 
   /** Saves the current draft, retaining its ID for an unchanged retry. */
   fun createTrip() {
