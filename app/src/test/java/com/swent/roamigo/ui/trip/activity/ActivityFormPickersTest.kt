@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextReplacement
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
@@ -101,6 +102,48 @@ class ActivityFormPickersTest {
     compose.onNodeWithText("OK").performClick()
     // The dialog opened at 7:30 PM in 12-hour mode, so the typed hour stays in the evening.
     compose.runOnIdle { assertEquals(listOf<Any>(LocalTime.of(20, 30)), picked) }
+  }
+
+  @Test
+  fun durationDialogStartsAtTheGivenLengthAndCannotConfirmZero() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityDurationDialog(Duration.ofMinutes(90), { picked += it }, { dismissed++ }, host)
+      }
+    }
+    compose.onNodeWithContentDescription(HOST).assertExists()
+    compose.onNodeWithText("Choose a duration").assertExists()
+    val (hours, minutes) = compose.onAllNodes(hasSetTextAction()).let { it[0] to it[1] }
+    hours.performTextReplacement("0")
+    minutes.performTextReplacement("0")
+    compose.onNodeWithText("OK").assertIsNotEnabled()
+    hours.performTextReplacement("3")
+    compose.onNodeWithText("OK").assertIsEnabled().performClick()
+    compose.runOnIdle {
+      assertEquals(listOf<Any>(Duration.ofHours(3)), picked)
+      assertEquals(1, dismissed)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w640dp-h360dp-land")
+  fun durationDialogCanBeConfirmedInLandscape() {
+    compose.setContent {
+      RoamigoTheme { ActivityDurationDialog(null, { picked += it }, { dismissed++ }) }
+    }
+    compose.onNodeWithText("OK").assertIsDisplayed().performClick()
+    compose.runOnIdle { assertEquals(listOf<Any>(Duration.ofHours(1)), picked) }
+  }
+
+  @Test
+  fun durationDialogStartsAtItsLongestValueForALongerDuration() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityDurationDialog(Duration.ofHours(30), { picked += it }, { dismissed++ })
+      }
+    }
+    compose.onNodeWithText("OK").performClick()
+    compose.runOnIdle { assertEquals(listOf<Any>(Duration.ofHours(23).plusMinutes(59)), picked) }
   }
 
   private companion object {
