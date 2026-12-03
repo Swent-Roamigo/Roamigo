@@ -328,7 +328,7 @@ private fun RoamigoNavigation(
       val trip = remember(entry) { entry.activityFormTrip() }
       val day = remember(entry) { entry.activityFormDay() }
       val places = rememberPlaceRepository(placeRepository)
-      SignedIn(authRepository, navController) { userId ->
+      SignedIn(authRepository, navController) {
         // Ignores a second ✕ or back during the exit animation, which would also pop the trip.
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
