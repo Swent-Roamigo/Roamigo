@@ -50,6 +50,7 @@ import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -119,6 +120,8 @@ import kotlinx.coroutines.launch
  *   through a single instance.
  * @param weatherRepository Forecasts the weather of a trip; the trip screen shows no forecast
  *   without one, so tests that do not care about it never reach the network.
+ * @param placePhotoRepository Finds a photo for the place of each activity of the plan; `null`
+ *   shows the place icon only, as the tests do.
  * @param placeRepository Searches places for the activity form; the app-wide instance of
  *   [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
@@ -137,6 +140,7 @@ fun RoamigoApp(
     connectivityRepository: ConnectivityRepository? = null,
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository? = null,
+    placePhotoRepository: PlacePhotoRepository? = null,
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
@@ -158,6 +162,7 @@ fun RoamigoApp(
         locationRepository = locationRepository,
         placeRepository = placeRepository,
         weatherRepository = weatherRepository,
+        placePhotoRepository = placePhotoRepository,
         countryCounts = countryCounts,
         invitationService = invitationService,
         notificationRepository = notificationRepository,
@@ -181,6 +186,7 @@ private fun RoamigoNavigation(
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository?,
     weatherRepository: WeatherRepository?,
+    placePhotoRepository: PlacePhotoRepository?,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
     notificationRepository: NotificationRepository,
@@ -515,6 +521,7 @@ private fun RoamigoNavigation(
           connectivityRepository = connectivityRepository,
           locationRepository = locationRepository,
           weatherRepository = weatherRepository,
+          placePhotoRepository = placePhotoRepository,
           onBack =
               dropUnlessResumed {
                 if (fromHistory) navController.popBackStack()
