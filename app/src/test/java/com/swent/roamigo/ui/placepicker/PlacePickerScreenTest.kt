@@ -297,25 +297,8 @@ class PlacePickerScreenTest {
     compose.onAllNodesWithText("away", substring = true).assertCountEquals(2)
   }
 
-  private class FakePhotos(val photoFor: Map<String, PlacePhoto>) : PlacePhotoRepository {
-    val searches = mutableListOf<String>()
-
-    override suspend fun findPhoto(
-        placeName: String,
-        activityName: String,
-        latitude: Double,
-        longitude: Double,
-    ): PlacePhoto? = null
-
-    override suspend fun findPhotos(
-        query: String,
-        latitude: Double,
-        longitude: Double,
-        placeNames: List<String>,
-    ): List<PlacePhoto?> {
-      searches += "$query|$latitude|$longitude"
-      return placeNames.map { photoFor[it] }
-    }
+  private fun campNouPhoto() = FakePlacePhotoRepository { name ->
+    PlacePhoto("https://x/nou.jpg", "https://x/file").takeIf { name == "Camp Nou" }
   }
 
   private fun showResultsWithPhotos(photos: PlacePhotoRepository?, proximity: PlaceProximity?) {
@@ -359,7 +342,7 @@ class PlacePickerScreenTest {
 
   @Test
   fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
 
@@ -371,9 +354,11 @@ class PlacePickerScreenTest {
 
   @Test
   fun aDestinationWithoutValidCoordinatesAsksForNoPhotos() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, PlaceProximity(Double.NaN, 2.17))
+    // The photos arrive after the results, so wait until nothing is still being asked for.
+    compose.waitForIdle()
 
     assertEquals(0, photoCount("nou"))
     assertTrue(photos.searches.isEmpty())
@@ -381,9 +366,10 @@ class PlacePickerScreenTest {
 
   @Test
   fun withoutProximityOrAPhotoSourceResultsShowNoPhotosAndNoCredit() {
-    val photos = FakePhotos(mapOf("Camp Nou" to PlacePhoto("https://x/nou.jpg", "https://x/file")))
+    val photos = campNouPhoto()
 
     showResultsWithPhotos(photos, proximity = null)
+    compose.waitForIdle()
     assertEquals(0, photoCount("nou"))
     compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
     assertTrue(photos.searches.isEmpty())

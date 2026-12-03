@@ -37,6 +37,7 @@ class PlacePickerViewModelTest {
       proximity: PlaceProximity? = null,
       countryCodes: Set<String> = emptySet(),
       initialQuery: String = "",
+      photos: PlacePhotoRepository? = null,
   ): PlacePickerViewModel {
     val store = ViewModelStore().also { stores += it }
     return ViewModelProvider(
@@ -44,11 +45,103 @@ class PlacePickerViewModelTest {
         object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
           override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-              PlacePickerViewModel(repo, handle, initial, proximity, countryCodes, initialQuery)
+              PlacePickerViewModel(
+                  repo,
+                  handle,
+                  initial,
+                  proximity,
+                  countryCodes,
+                  initialQuery,
+                  photos,
+              )
                   as T
         },
     )[PlacePickerViewModel::class.java]
   }
+
+  private val barcelona = PlaceProximity(41.38, 2.17)
+  private val photo = PlacePhoto("https://x/cafe.jpg", "https://x/file")
+
+  @Test
+  fun theResultsComeFirstAndTheirPhotosAreAddedToTheState() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        assertEquals(mapOf("cafe" to photo), vm.uiState.value.photos)
+        assertEquals(listOf("cafe|41.38|2.17"), photos.searches)
+      }
+
+  @Test
+  fun photosAreNotAskedForWithoutAUsableDestinationOrWithoutResults() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val noDestination = picker(repository(), proximity = null, photos = photos)
+        val invalid =
+            picker(repository(), proximity = PlaceProximity(Double.NaN, 2.17), photos = photos)
+        val empty =
+            picker(
+                FakePlaceRepository(search = { _, _ -> emptyList() }),
+                proximity = barcelona,
+                photos = photos,
+            )
+
+        listOf(noDestination, invalid, empty).forEach { it.updateQuery("cafe") }
+        advanceUntilIdle()
+
+        assertTrue(photos.searches.isEmpty())
+        assertTrue(noDestination.uiState.value.photos.isEmpty())
+      }
+
+  @Test
+  fun aSlowPhotoSearchNeverDelaysTheResultsAndIsDroppedWhenTheyChange() =
+      runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val photos =
+            object : PlacePhotoRepository by FakePlacePhotoRepository() {
+              override suspend fun findPhotos(
+                  query: String,
+                  latitude: Double,
+                  longitude: Double,
+                  placeNames: List<String>,
+              ): List<PlacePhoto?> {
+                gate.await()
+                return placeNames.map { photo }
+              }
+            }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        // The results are already shown while the photos are still being found.
+        assertEquals(PlaceSearchStatus.RESULTS, vm.uiState.value.searchStatus)
+        assertTrue(vm.uiState.value.photos.isEmpty())
+
+        vm.updateQuery("cafes")
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // Photos found for the earlier results are not put on the newer ones.
+        assertEquals(setOf("cafe"), vm.uiState.value.photos.keys)
+        assertEquals(listOf(candidate), vm.uiState.value.candidates)
+      }
+
+  @Test
+  fun choosingAResultClearsItsPhotosAndCancelsTheSearchForThem() =
+      runTest(dispatcher) {
+        val photos = FakePlacePhotoRepository { photo }
+        val vm = picker(repository(), proximity = barcelona, photos = photos)
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+
+        vm.selectCandidate(candidate)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.photos.isEmpty())
+      }
 
   private fun repository() = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
 

@@ -106,16 +106,17 @@ class WikipediaPlacePhotoRepository(
                 .takeIf { it.isNotEmpty() }
                 ?.let { if (it.substringAfterLast(' ').length > 1) "($it*)" else "($it)" }
         ) +
-            placeNames.distinct().take(MAX_NAMES).map {
+            placeNames.distinct().take(MAX_PLACE_RESULTS).map {
               "\"${it.replace(QUOTE_OR_BACKSLASH, " ")}\""
             }
     val found =
         if (terms.isEmpty()) null
         else {
-          val search = "${terms.joinToString(" OR ")} nearcoord:30km,$latitude,$longitude"
+          val search =
+              "${terms.joinToString(" OR ")} nearcoord:${SEARCH_NEAR_KM}km,$latitude,$longitude"
           articles(
               search.lowercase(),
-              query("search", "gsrsearch" to search, "gsrlimit" to "30"),
+              query("search", "gsrsearch" to search, "gsrlimit" to MAX_SEARCH_ARTICLES.toString()),
           )
         }
     // A result named after a place in a longer name ("Luggage storage - Casa Batlló") is not that
@@ -188,14 +189,16 @@ class WikipediaPlacePhotoRepository(
   }
 
   /**
-   * The photo of the article with the larger share of its words in [names]; nearest on a tie. An
-   * article is also known by the titles that redirect to it ("Batlló House" for "Casa Batlló").
-   * With [strict], [names] must be mostly made of those words too.
+   * The photo of the article with the larger share of its words in [names]; the first in the
+   * answer's order on a tie. An article is also known by the titles that redirect to it ("Batlló
+   * House" for "Casa Batlló"). With [strict], [names] must be mostly made of those words too.
    */
   private fun List<Article>.bestFor(names: Set<String>, strict: Boolean = false): PlacePhoto? =
       mapNotNull { article ->
         article.titles
-            .filter { !strict || matchedShare(names, words(it)) >= MIN_SHARE }
+            // Swapped on purpose: how much of the alias's words the names cover, so that a result
+            // named after a place in a longer name does not get that place's photo.
+            .filter { !strict || matchedShare(title = names, names = words(it)) >= MIN_SHARE }
             .maxOfOrNull { matchedShare(it, names) }
             ?.takeIf { it >= MIN_SHARE }
             ?.let { article to it }
@@ -230,6 +233,8 @@ class WikipediaPlacePhotoRepository(
     const val MAX_ANSWERS = 50
     val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
     val QUOTE_OR_BACKSLASH = Regex("[\"\\\\]")
+    const val SEARCH_NEAR_KM = 30
+    const val MAX_SEARCH_ARTICLES = 30
     const val SEARCH_RADIUS_METERS = 300
     const val MAX_ARTICLES = 8
     const val THUMBNAIL_SIZE_PIXELS = 300
@@ -242,7 +247,6 @@ class WikipediaPlacePhotoRepository(
 private const val MIN_SHARE = 0.5
 
 /** The most results of one search, which is also the most the place search returns. */
-private const val MAX_NAMES = 10
 
 /** Short words that say nothing about which place is meant. */
 private val ARTICLES = setOf("the", "del", "les", "los", "las", "der", "die", "das")
