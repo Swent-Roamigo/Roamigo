@@ -12,15 +12,15 @@ assert.ok(process.env.VOTE_FUNCTIONS_URL);
 initializeApp({projectId: 'demo-roamigo'});
 const db = getFirestore();
 let owner, guest, other;
-async function account() {
+async function account(profile = {}) {
   const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=emulator`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({returnSecureToken: true}),
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...profile, returnSecureToken: true}),
   });
   assert.equal(response.status, 200, await response.clone().text());
   const data = await response.json();
   return {uid: data.localId, token: data.idToken};
 }
-before(async () => { [owner, guest, other] = await Promise.all(Array.from({length: 3}, account)); });
+before(async () => { [owner, guest, other] = await Promise.all(Array.from({length: 3}, () => account())); });
 async function call(name, data, actor = guest) {
   const response = await fetch(`${process.env.VOTE_FUNCTIONS_URL}/${name}`, {
     method: 'POST', headers: {'Content-Type': 'application/json', ...(actor ? {Authorization: `Bearer ${actor.token}`} : {})},
@@ -29,10 +29,10 @@ async function call(name, data, actor = guest) {
   return response.json();
 }
 // A trip the owner is the only member of, with the owner's own member document.
-async function trip(extra = {}) {
+async function trip(extra = {}, organizer = owner) {
   const ref = db.collection('trips').doc();
-  await ref.set({name: 'Lisbon', ownerId: owner.uid, memberIds: [owner.uid], travelMode: 'GROUP', travelerCount: 3, ...extra});
-  await ref.collection('members').doc(owner.uid).set({userId: owner.uid, role: 'OWNER', joinTime: Timestamp.now()});
+  await ref.set({name: 'Lisbon', ownerId: organizer.uid, memberIds: [organizer.uid], travelMode: 'GROUP', travelerCount: 3, ...extra});
+  await ref.collection('members').doc(organizer.uid).set({userId: organizer.uid, role: 'OWNER', joinTime: Timestamp.now()});
   return ref;
 }
 async function link(ref, actor = owner) {
@@ -76,11 +76,11 @@ async function seedAcceptedFriend(
   return ref;
 }
 
-async function sendDirect(ref, recipient) {
+async function sendDirect(ref, recipient, sender = owner) {
   return succeeded(await call('sendDirectTripInvitation', {
     tripId: ref.id,
     inviteeUserId: recipient.uid,
-  }, owner));
+  }, sender));
 }
 
 async function incomingFor(user, cursor) {
@@ -370,6 +370,33 @@ test('only a new direct invitation generation adds to the invited friend’s inb
     .get('isRead'), false);
   assert.equal((await inbox(owner).get()).size, 0);
   assert.equal((await inbox(outsider).get()).size, 0);
+});
+
+test('direct invitation previews use the Roamigo profile name and omit the auth name', async () => {
+  const authName = 'Private account name';
+  const inviter = await account({
+    email: 'named-inviter@example.test',
+    password: 'emulator-test-password',
+    displayName: authName,
+  });
+  const claims = JSON.parse(Buffer.from(inviter.token.split('.')[1], 'base64url').toString('utf8'));
+  assert.equal(claims.name, authName);
+
+  // The existing friend fixture links the new inviter to the original owner, our recipient here.
+  await seedAcceptedFriend(inviter);
+  const profile = db.doc(`users/${inviter.uid}`);
+  assert.equal((await profile.get()).exists, false);
+  for (const [displayName, expected] of [
+    [null, null],
+    ['  ', null],
+    ['  Olivia  ', 'Olivia'],
+  ]) {
+    if (displayName !== null) await profile.set({displayName});
+    const ref = await trip({}, inviter);
+    const invitation = await sendDirect(ref, owner, inviter);
+    const entry = await directInvitationNotification(owner, invitation).get();
+    assert.equal(entry.get('inviterName'), expected);
+  }
 });
 
 test('recipient-only and owner-only listing preserves trip privacy', async () => {
