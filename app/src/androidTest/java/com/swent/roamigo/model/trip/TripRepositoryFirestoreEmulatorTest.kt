@@ -14,6 +14,7 @@ import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
+import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -760,38 +761,6 @@ class TripRepositoryFirestoreEmulatorTest {
   }
 
   /** Emulator-only fixtures; client rules still forbid membership changes. */
-  private fun updateAsAdmin(documentPath: String, fields: JSONObject) {
-    val update =
-        JSONObject()
-            .put("name", "projects/$PROJECT_ID/databases/(default)/documents/$documentPath")
-            .put("fields", fields)
-    val write =
-        JSONObject()
-            .put("update", update)
-            .put(
-                "updateMask",
-                JSONObject().put("fieldPaths", JSONArray(fields.keys().asSequence().toList())),
-            )
-    val body = JSONObject().put("writes", JSONArray().put(write)).toString()
-    val connection =
-        URL(
-                "http://$HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/(default)/documents:commit"
-            )
-            .openConnection() as HttpURLConnection
-    try {
-      connection.requestMethod = "POST"
-      connection.setRequestProperty("Authorization", "Bearer owner")
-      connection.setRequestProperty("Content-Type", "application/json")
-      connection.doOutput = true
-      connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      check(connection.responseCode == HttpURLConnection.HTTP_OK) {
-        "Seeding Firestore failed with HTTP ${connection.responseCode}"
-      }
-    } finally {
-      connection.disconnect()
-    }
-  }
-
   private fun tripOwnedBy(owner: User) =
       Trip(
           uid = tripId,

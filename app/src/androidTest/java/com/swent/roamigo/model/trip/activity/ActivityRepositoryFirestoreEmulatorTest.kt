@@ -16,6 +16,7 @@ import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
+import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
@@ -840,37 +841,6 @@ class ActivityRepositoryFirestoreEmulatorTest {
             .put("memberIds", JSONObject().put("arrayValue", JSONObject().put("values", members)))
     // Emulator-only fixture; client rules still forbid membership changes.
     updateAsAdmin("trips/$tripId", fields, listOf("memberIds"))
-  }
-
-  /** Writes [fields] at [documentPath] as the backend, so that no client rule applies. */
-  private fun updateAsAdmin(documentPath: String, fields: JSONObject, fieldPaths: List<String>) {
-    val write =
-        JSONObject()
-            .put(
-                "update",
-                JSONObject()
-                    .put("name", "projects/$PROJECT_ID/databases/(default)/documents/$documentPath")
-                    .put("fields", fields),
-            )
-            .put("updateMask", JSONObject().put("fieldPaths", JSONArray(fieldPaths)))
-    val body = JSONObject().put("writes", JSONArray().put(write)).toString()
-    val connection =
-        URL(
-                "http://$HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/(default)/documents:commit"
-            )
-            .openConnection() as HttpURLConnection
-    try {
-      connection.requestMethod = "POST"
-      connection.setRequestProperty("Authorization", "Bearer owner")
-      connection.setRequestProperty("Content-Type", "application/json")
-      connection.doOutput = true
-      connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      check(connection.responseCode == HttpURLConnection.HTTP_OK) {
-        "Seeding Firestore failed with HTTP ${connection.responseCode}"
-      }
-    } finally {
-      connection.disconnect()
-    }
   }
 
   private suspend fun assertPermissionDenied(block: suspend () -> Unit) {
