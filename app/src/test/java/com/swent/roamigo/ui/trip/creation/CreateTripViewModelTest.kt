@@ -586,6 +586,22 @@ class CreateTripViewModelTest {
   }
 
   @Test
+  fun typingASearchAfterAFailedRestoreHidesTheMessage() {
+    val viewModel =
+        createTestCreateTripViewModel(
+            RecordingRepository(),
+            destinationRepository = FakeDestinationRepository(),
+            savedStateHandle =
+                SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT")),
+        )
+    assertTrue(viewModel.uiState.value.draftRestoreFailed)
+
+    viewModel.updateDestinationQuery("L")
+
+    assertFalse(viewModel.uiState.value.draftRestoreFailed)
+  }
+
+  @Test
   fun editingAfterAFailedRestoreHidesTheMessageAndSavesAgain() {
     val saved = SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
     val viewModel =
