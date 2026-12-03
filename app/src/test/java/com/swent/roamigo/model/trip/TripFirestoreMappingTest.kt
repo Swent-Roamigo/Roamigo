@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TripFirestoreMappingTest {
@@ -40,6 +41,44 @@ class TripFirestoreMappingTest {
   @Test
   fun tripSurvivesRoundTrip() {
     assertEquals(trip, tripFromFirestore(trip.uid, trip.toFirestoreData()))
+  }
+
+  @Test
+  fun destinationIdsSurviveARoundTripBesideTheDestinations() {
+    val withIds =
+        trip.copy(
+            destinations =
+                listOf(
+                    destinations[0].copy(destinationId = "geonames:1"),
+                    destinations[1],
+                    destinations[2].copy(destinationId = "geonames:3"),
+                )
+        )
+    val data = withIds.toFirestoreData()
+
+    assertEquals(listOf("geonames:1", "", "geonames:3"), data["destinationIds"])
+    assertEquals(withIds, tripFromFirestore(withIds.uid, data))
+  }
+
+  @Test
+  fun aTripWithoutDestinationIdsStoresNoneAndStillLoads() {
+    assertFalse(trip.toFirestoreData().containsKey("destinationIds"))
+    assertTrue(
+        tripFromFirestore(trip.uid, trip.toFirestoreData()).destinations.all {
+          it.destinationId == null
+        }
+    )
+  }
+
+  @Test
+  fun aMissingEmptyOrOversizedDestinationIdIsIgnoredWhenLoading() {
+    val data =
+        trip.toFirestoreData() +
+            ("destinationIds" to listOf("", "x".repeat(MAX_DESTINATION_ID_LENGTH + 1)))
+
+    val loaded = tripFromFirestore(trip.uid, data)
+
+    assertTrue(loaded.destinations.all { it.destinationId == null })
   }
 
   @Test

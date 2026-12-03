@@ -94,6 +94,19 @@ class CachingDestinationRepository(
     return photo
   }
 
+  override suspend fun findCachedPhoto(destinationId: String): DestinationPhoto? {
+    synchronized(photos) {
+      photos[destinationId]?.let {
+        return it
+      }
+    }
+    return photoStore
+        .read(destinationId)
+        ?.takeIf { clock() - it.savedAtMillis < PHOTO_TTL_MILLIS }
+        ?.also { stored -> synchronized(photos) { photos[destinationId] = stored.photo } }
+        ?.photo
+  }
+
   private companion object {
     val SEARCH_TTL_MILLIS = TimeUnit.MINUTES.toMillis(10)
     // Long enough for Trips home to find its city at startup without the network.
