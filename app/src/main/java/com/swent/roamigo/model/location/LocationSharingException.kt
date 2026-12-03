@@ -6,5 +6,11 @@ package com.swent.roamigo.model.location
  * member, the device is offline or no position is available. Keeps callers independent of the
  * backend.
  */
-class LocationSharingException(message: String, cause: Throwable? = null) :
+open class LocationSharingException(message: String, cause: Throwable? = null) :
     Exception(message, cause)
+
+/**
+ * Thrown when sharing cannot start because location is turned off on the device. Unlike the other
+ * failures, the user can fix it from the system settings, so the UI tells it apart.
+ */
+class LocationDisabledException : LocationSharingException("Location is turned off on the device")

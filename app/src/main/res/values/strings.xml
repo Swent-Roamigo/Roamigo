@@ -176,6 +176,10 @@
     <string name="trip_map_my_location">Your location</string>
     <string name="trip_map_error_permission_required">Allow location access to share your location.</string>
     <string name="trip_map_error_sharing_failed">Unable to update location sharing. Please try again.</string>
+    <string name="trip_map_error_location_disabled">Your device location is off. Turn it on to share your location.</string>
+    <string name="trip_map_turn_on_location">Turn on location</string>
+    <string name="trip_map_location_settings_unavailable">The location settings cannot be opened here. Turn on location in your device settings.</string>
+    <string name="trip_map_app_settings_unavailable">The settings cannot be opened here. Allow location for Roamigo in your device settings.</string>
     <string name="trip_map_error_locations_unavailable">Unable to load trip members\' locations.</string>
     <string name="trip_map_location_rationale_title">Share your location with the group?</string>
     <string name="trip_map_location_rationale_description">Roamigo uses your location only while sharing is on. Only trip members can see it, and you can pause any time.</string>
@@ -443,6 +447,7 @@
     </plurals>
     <string name="votes_decided">Decided</string>
     <string name="votes_live_vote">Live vote</string>
+    <string name="vote_from_notification">Vote from notification</string>
     <string name="votes_unresolved">Unresolved</string>
     <string name="votes_loading">Loading votes…</string>
     <string name="votes_empty_title">No votes yet</string>
