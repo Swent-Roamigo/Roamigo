@@ -17,6 +17,7 @@ import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.resources.C
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,9 +32,14 @@ class InviteRouteActionsTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
   private val service = FakeTripInvitationService()
+  private var sessionActive = true
 
   private fun showSheet() {
-    composeRule.setContent { MaterialTheme { InviteRoute("trip", service, onDismiss = {}) } }
+    composeRule.setContent {
+      MaterialTheme {
+        InviteRoute("trip", service, sessionActive = { sessionActive }, onDismiss = {})
+      }
+    }
     composeRule.waitUntil(5_000) {
       composeRule.onAllNodesWithTag(C.Tag.invite_share).fetchSemanticsNodes().isNotEmpty()
     }
@@ -83,6 +89,22 @@ class InviteRouteActionsTest {
         composeRule.activity.getString(R.string.invite_copied),
         ShadowToast.getTextOfLatestToast(),
     )
+  }
+
+  @Test
+  fun inactiveSessionBlocksPublicLinkActions() {
+    showSheet()
+    sessionActive = false
+
+    composeRule.onNodeWithTag(C.Tag.invite_share).performClick()
+    composeRule.onNodeWithTag(C.Tag.invite_copy).performClick()
+    composeRule.onNodeWithTag(C.Tag.invite_stop).performClick()
+    composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).performClick()
+
+    assertNull(shadowOf(composeRule.activity).nextStartedActivity)
+    assertNull(clipboard().primaryClip)
+    assertTrue(service.revokedFor.isEmpty())
+    assertEquals(listOf("trip"), service.createdFor)
   }
 
   private fun clipboard() =

@@ -6,8 +6,10 @@ import com.swent.roamigo.model.network.HttpStatusException
 import com.swent.roamigo.model.network.getJson
 import com.swent.roamigo.model.validCountryCodeOrNull
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -35,6 +37,7 @@ class MapboxPlaceRepository(
     private val accessToken: String = BuildConfig.MAPBOX_ACCESS_TOKEN,
     private val client: OkHttpClient = defaultClient,
     private val newSessionToken: () -> String = { UUID.randomUUID().toString() },
+    private val language: () -> String = { Locale.getDefault().language },
 ) : PlaceRepository {
   private val sessionLock = Any()
   private var sessionToken: String = newSessionToken()
@@ -42,6 +45,7 @@ class MapboxPlaceRepository(
   override suspend fun searchPlaces(
       query: String,
       proximity: PlaceProximity?,
+      countryCodes: Set<String>,
   ): List<PlaceCandidate> {
     val normalized = query.trim()
     // Checked before the configuration, as documented: such a query never needs the provider.
@@ -51,21 +55,37 @@ class MapboxPlaceRepository(
         baseUrl()
             .addPathSegments("suggest")
             .addQueryParameter("q", normalized)
-            .addQueryParameter("limit", MAX_SUGGESTIONS.toString())
+            .addQueryParameter("limit", MAX_PLACE_RESULTS.toString())
             .apply {
+              supportedLanguage(language())?.let { addQueryParameter("language", it) }
               if (proximity != null) {
                 addQueryParameter("proximity", "${proximity.longitude},${proximity.latitude}")
+              }
+              // Proximity only ranks, so a name that exists elsewhere can still come first.
+              val countries = countryCodes.mapNotNull { it.validCountryCodeOrNull() }
+              if (countries.isNotEmpty()) {
+                addQueryParameter("country", countries.sorted().joinToString(",").lowercase())
               }
             }
             .build()
     val answer = getJson(url)
     val attribution = answer.optString("attribution").takeIf(String::isNotBlank)
     val suggestions = answer.optJSONArray("suggestions") ?: return emptyList()
-    return (0 until suggestions.length())
-        .mapNotNull { index ->
-          suggestions.optJSONObject(index)?.toCandidate()?.copy(attribution = attribution)
+    val found =
+        (0 until suggestions.length()).mapNotNull { index ->
+          val suggestion = suggestions.optJSONObject(index) ?: return@mapNotNull null
+          // Without a proximity Mapbox measures from the device's IP, which says nothing about the
+          // place being searched for, so the distance is only kept when it is from the proximity.
+          val candidate =
+              suggestion
+                  .toCandidate(withDistance = proximity != null)
+                  ?.copy(attribution = attribution)
+          candidate?.let { it to suggestion.isUncategorizedListing(normalized) }
         }
-        .distinctBy { it.id }
+    // Mapbox lists rental apartments and other user listings as places, and ranks them high when
+    // their title contains the query ("Charming duplex, Louvre Museum steps away"). They are not
+    // places to visit, so they come after real places; the provider's order is otherwise kept.
+    return found.distinctBy { it.first.id }.sortedBy { it.second }.map { it.first }
   }
 
   override suspend fun resolvePlace(candidate: PlaceCandidate): Place {
@@ -100,11 +120,31 @@ class MapboxPlaceRepository(
           .addQueryParameter("access_token", accessToken)
           .addQueryParameter("session_token", synchronized(sessionLock) { sessionToken })
 
-  private fun JSONObject.toCandidate(): PlaceCandidate? {
+  private fun JSONObject.toCandidate(withDistance: Boolean): PlaceCandidate? {
     val id = optString("mapbox_id").takeIf(String::isNotBlank) ?: return null
     val name = optString("name").takeIf(String::isNotBlank) ?: return null
-    return PlaceCandidate(id = id, name = name, address = address())
+    // optDouble would also accept numeric strings, which the provider does not promise.
+    val meters = (opt("distance") as? Number)?.toDouble()
+    return PlaceCandidate(
+        id = id,
+        name = name,
+        address = address(),
+        distanceMeters = meters?.takeIf { withDistance && it.isFinite() && it >= 0 }?.roundToInt(),
+    )
   }
+
+  /**
+   * True for a point of interest with no category and the generic marker icon. Landmarks, shops and
+   * stations carry a category and their own icon; user listings (rentals) carry neither. A name
+   * that starts with the query is kept in place, because a listing's title buries the place it
+   * advertises after its own words, while a small landmark the user named exactly has no category
+   * either.
+   */
+  private fun JSONObject.isUncategorizedListing(query: String): Boolean =
+      optString("feature_type") == "poi" &&
+          !optString("name").startsWith(query, ignoreCase = true) &&
+          (optJSONArray("poi_category_ids")?.length() ?: 0) == 0 &&
+          optString("maki").let { it.isBlank() || it == GENERIC_MARKER }
 
   /** The full address, or the locality when the provider has no street address. */
   private fun JSONObject.address(): String? =
@@ -165,14 +205,31 @@ class MapboxPlaceRepository(
 
   companion object {
     private const val SEARCH_BOX_URL = "https://api.mapbox.com/search/searchbox/v1/"
-    private const val MAX_SUGGESTIONS = 8
+    private const val GENERIC_MARKER = "marker"
     private const val HTTP_BAD_REQUEST = 400
     private const val HTTP_UNAUTHORIZED = 401
     private const val HTTP_FORBIDDEN = 403
     private const val HTTP_UNPROCESSABLE = 422
     private const val HTTP_TOO_MANY_REQUESTS = 429
-    private const val REQUEST_TIMEOUT_SECONDS = 12L
+    /** How long a request may take; the place picker backs this up with a slightly longer limit. */
+    internal const val REQUEST_TIMEOUT_SECONDS = 12L
     private val defaultClient =
         OkHttpClient.Builder().callTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
   }
+}
+
+/**
+ * The two-letter ISO 639-1 form of a device language, or null when there is none. Java still
+ * reports a few languages with their old codes, and some have only a three-letter code; sending
+ * either could make the provider refuse every search, so the parameter is left out instead.
+ */
+internal fun supportedLanguage(deviceLanguage: String): String? {
+  val code =
+      when (deviceLanguage.lowercase()) {
+        "in" -> "id"
+        "iw" -> "he"
+        "ji" -> "yi"
+        else -> deviceLanguage.lowercase()
+      }
+  return code.takeIf { it.length == 2 && it.all(Char::isLetter) }
 }

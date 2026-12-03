@@ -62,6 +62,21 @@ class TripDraftTest {
   }
 
   @Test
+  fun destinationNameIsLimitedToMaxLocationNameLength() {
+    val atLimit = lisbon.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH))
+    val tooLong = lisbon.copy(name = "a".repeat(MAX_LOCATION_NAME_LENGTH + 1))
+
+    assertEquals(
+        emptyList<TripDraftError>(),
+        validDraft.copy(destinations = listOf(atLimit)).validate(),
+    )
+    assertEquals(
+        listOf(TripDraftError.DestinationNameTooLong),
+        validDraft.copy(destinations = listOf(atLimit, tooLong, tooLong)).validate(),
+    )
+  }
+
+  @Test
   fun destinationsOnCoordinateBoundsAreValid() {
     val draft =
         validDraft.copy(

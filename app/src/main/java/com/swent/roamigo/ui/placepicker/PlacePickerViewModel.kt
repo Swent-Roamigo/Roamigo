@@ -14,11 +14,14 @@ import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
+import com.swent.roamigo.model.place.MapboxPlaceRepository
 import com.swent.roamigo.model.place.Place
 import com.swent.roamigo.model.place.PlaceCandidate
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchException
+import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.validCountryCodeOrNull
 import com.swent.roamigo.ui.map.MapCoordinate
 import java.util.WeakHashMap
@@ -32,8 +35,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
-private const val MAX_MANUAL_PLACE_NAME_LENGTH = 256
+/** A little above the repository's own limit, which this only backs up. */
+internal const val PLACE_REQUEST_TIMEOUT_MILLIS =
+    MapboxPlaceRepository.REQUEST_TIMEOUT_SECONDS * 1_000L + 3_000L
 
 /**
  * Owns one picker draft. No candidate or in-flight operation is restored across provider sessions.
@@ -43,6 +49,9 @@ class PlacePickerViewModel(
     private val savedStateHandle: SavedStateHandle,
     initialLocation: TripLocation? = null,
     proximity: PlaceProximity? = null,
+    private val countryCodes: Set<String> = emptySet(),
+    initialQuery: String = "",
+    private val photoRepository: PlacePhotoRepository? = null,
 ) : ViewModel() {
   private val session = synchronized(sessions) { sessions.getOrPut(repository) { PickerSession() } }
   private val proximity = proximity?.takeIf { validCoordinates(it.latitude, it.longitude) }
@@ -50,15 +59,21 @@ class PlacePickerViewModel(
   private val restoredDraft = restoreManualDraft()
   private val restored = savedStateHandle.get<Boolean>("initialized") == true
   private val selection = if (restored) restoreSelection() else initialLocation?.validated()
+  // A place already chosen is shown as it is; only a fresh search starts from the given text.
+  private val startingQuery =
+      if (restored || selection != null) "" else initialQuery.trim().take(MAX_PLACE_QUERY_LENGTH)
   private val _uiState =
       MutableStateFlow(
           PlacePickerUiState(
-              query = savedStateHandle["query"] ?: "",
+              query = savedStateHandle["query"] ?: startingQuery,
+              queryIsPrefilled = savedStateHandle["prefilled"] ?: startingQuery.isNotBlank(),
               selectedLocation = selection,
               attribution = savedStateHandle["attribution"],
               finished = savedStateHandle["finished"] ?: false,
               isMapMode = savedStateHandle["mapMode"] ?: false,
               manualDraft = restoredDraft,
+              limitedToCountries =
+                  countryCodes.isNotEmpty() && savedStateHandle.get<Boolean>("everywhere") != true,
               mapInitialCenter =
                   restoredDraft.point
                       ?: selection?.let { MapCoordinate(it.latitude, it.longitude) }
@@ -69,6 +84,7 @@ class PlacePickerViewModel(
   private var operation: Job? = null
   private var generation = 0L
   private var candidateRevision = -1L
+  private var photoJob: Job? = null
   private var pendingResult: TripLocation? =
       if (savedStateHandle.get<Boolean>("resultPending") == true) selection else null
 
@@ -76,6 +92,9 @@ class PlacePickerViewModel(
     saveSelection(selection)
     if (uiState.value.isMapMode) saveManualDraft(restoredDraft)
     resumeActiveSearch()
+    // The text is only offered, not searched: it is free text the user wrote for another purpose,
+    // and searching it would send it to the provider without the user asking.
+    if (startingQuery.isNotEmpty()) savedStateHandle["query"] = startingQuery
   }
 
   private fun resumeActiveSearch() {
@@ -93,7 +112,8 @@ class PlacePickerViewModel(
     val normalized = query.trim()
     val previous = uiState.value.query.trim()
     savedStateHandle["query"] = query
-    _uiState.update { it.copy(query = query) }
+    savedStateHandle["prefilled"] = false
+    _uiState.update { it.copy(query = query, queryIsPrefilled = false) }
     if (normalized == previous) return
     search(debounce = true)
   }
@@ -112,9 +132,11 @@ class PlacePickerViewModel(
     val query = uiState.value.query.trim()
     val request = supersede()
     savedStateHandle["searchActive"] = query.length >= MIN_PLACE_QUERY_LENGTH
+    photoJob?.cancel()
     _uiState.update {
       it.copy(
           candidates = emptyList(),
+          photos = emptyMap(),
           resolvingCandidateId = null,
           searchError = null,
           resolutionError = null,
@@ -136,8 +158,8 @@ class PlacePickerViewModel(
   private suspend fun executeSearch(query: String, request: Long) {
     try {
       session.revision++
-      val results = repository.searchPlaces(query, proximity)
-      if (request == generation) showSearchResults(results)
+      val results = withinTimeout { repository.searchPlaces(query, proximity, searchedCountries()) }
+      if (request == generation) showSearchResults(results, query)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
@@ -150,7 +172,33 @@ class PlacePickerViewModel(
     }
   }
 
-  private fun showSearchResults(results: List<PlaceCandidate>) {
+  /**
+   * Ends a request that never answers with the usual "could not reach place search" error. The
+   * repository has its own timeout, but a name lookup that blocks (no DNS, a captive network) can
+   * outlast it, and the spinner would stay while every later search waited behind this one.
+   */
+  private suspend fun <T : Any> withinTimeout(request: suspend () -> T): T =
+      withTimeoutOrNull(PLACE_REQUEST_TIMEOUT_MILLIS) { request() }
+          ?: throw PlaceSearchException.Unavailable("The place search did not answer in time")
+
+  /** The trip's countries, until the user asked to look everywhere. */
+  private fun searchedCountries(): Set<String> =
+      if (uiState.value.limitedToCountries) countryCodes else emptySet()
+
+  /**
+   * Searches again without the country limit, for a place the trip's countries do not have (a stop
+   * just across a border, or a country the destination list does not mention).
+   */
+  fun searchEverywhere() {
+    val state = uiState.value
+    if (state.finished || state.isMapMode || state.resolvingCandidateId != null) return
+    if (!state.limitedToCountries) return
+    savedStateHandle["everywhere"] = true
+    _uiState.update { it.copy(limitedToCountries = false) }
+    search(debounce = false)
+  }
+
+  private fun showSearchResults(results: List<PlaceCandidate>, query: String) {
     candidateRevision = session.revision
     val candidates =
         results.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
@@ -160,10 +208,35 @@ class PlacePickerViewModel(
     _uiState.update {
       it.copy(
           candidates = candidates,
+          candidatesQuery = query,
           searchStatus =
               if (candidates.isEmpty()) PlaceSearchStatus.EMPTY else PlaceSearchStatus.RESULTS,
           attribution = attribution,
       )
+    }
+    loadPhotos(candidates, query)
+  }
+
+  // The results are shown first and their photos added after, so a slow lookup never delays them.
+  private fun loadPhotos(candidates: List<PlaceCandidate>, query: String) {
+    val photos = photoRepository ?: return
+    val near = proximity ?: return
+    if (candidates.isEmpty()) return
+    photoJob?.cancel()
+    photoJob = viewModelScope.launch {
+      val found =
+          photos.findPhotos(query, near.latitude, near.longitude, candidates.map { it.name })
+      _uiState.update { state ->
+        if (state.candidates != candidates) state
+        else
+            state.copy(
+                photos =
+                    candidates
+                        .zip(found)
+                        .mapNotNull { (candidate, photo) -> photo?.let { candidate.id to it } }
+                        .toMap()
+            )
+      }
     }
   }
 
@@ -181,9 +254,11 @@ class PlacePickerViewModel(
       return
     }
     val request = supersede()
+    photoJob?.cancel()
     _uiState.update {
       it.copy(
           candidates = emptyList(),
+          photos = emptyMap(),
           searchStatus = PlaceSearchStatus.INITIAL,
           resolvingCandidateId = candidate.id,
           resolutionError = null,
@@ -205,7 +280,7 @@ class PlacePickerViewModel(
     }
     session.revision++
     try {
-      val place = repository.resolvePlace(candidate)
+      val place = withinTimeout { repository.resolvePlace(candidate) }
       val location = place.validatedLocation() ?: throw PlaceSearchException.InvalidPlace()
       if (request == generation) showResolvedPlace(place, candidate, location)
     } catch (cancelled: CancellationException) {
@@ -243,7 +318,7 @@ class PlacePickerViewModel(
         state.selectedLocation?.let {
           PlacePickerManualDraft(
               MapCoordinate(it.latitude, it.longitude),
-              it.name.take(MAX_MANUAL_PLACE_NAME_LENGTH),
+              it.name.take(MAX_LOCATION_NAME_LENGTH),
               it.countryCode,
           )
         } ?: PlacePickerManualDraft()
@@ -282,7 +357,7 @@ class PlacePickerViewModel(
   fun updateMapName(name: String) {
     val state = uiState.value
     if (!state.isMapMode || state.finished || state.manualDraft.point == null) return
-    val draft = state.manualDraft.copy(name = name.take(MAX_MANUAL_PLACE_NAME_LENGTH))
+    val draft = state.manualDraft.copy(name = name.take(MAX_LOCATION_NAME_LENGTH))
     saveManualDraft(draft)
     _uiState.update { it.copy(manualDraft = draft) }
   }
@@ -318,7 +393,7 @@ class PlacePickerViewModel(
         else null
     return PlacePickerManualDraft(
         point,
-        savedStateHandle.get<String>("mapName").orEmpty().take(MAX_MANUAL_PLACE_NAME_LENGTH),
+        savedStateHandle.get<String>("mapName").orEmpty().take(MAX_LOCATION_NAME_LENGTH),
         savedStateHandle.get<String>("mapCountry").validCountryCodeOrNull(),
     )
   }
@@ -409,9 +484,20 @@ class PlacePickerViewModel(
         repository: PlaceRepository,
         initialLocation: TripLocation?,
         proximity: PlaceProximity?,
+        countryCodes: Set<String> = emptySet(),
+        initialQuery: String = "",
+        photoRepository: PlacePhotoRepository? = null,
     ) = viewModelFactory {
       initializer {
-        PlacePickerViewModel(repository, createSavedStateHandle(), initialLocation, proximity)
+        PlacePickerViewModel(
+            repository,
+            createSavedStateHandle(),
+            initialLocation,
+            proximity,
+            countryCodes,
+            initialQuery,
+            photoRepository,
+        )
       }
     }
   }
@@ -435,7 +521,9 @@ private fun Place.validatedLocation(): TripLocation? =
             (countryCode != null && countryCode.validCountryCodeOrNull() == null)
     )
         null
-    else copy(name = name.trim()).toTripLocation()
+    // A longer name would be rejected when the trip or activity is saved, so it is shortened, as
+    // a name typed on the map is.
+    else copy(name = name.trim().take(MAX_LOCATION_NAME_LENGTH).trim()).toTripLocation()
 
 private fun TripLocation.validated(): TripLocation? =
     Place(name, null, latitude, longitude, countryCode).validatedLocation()

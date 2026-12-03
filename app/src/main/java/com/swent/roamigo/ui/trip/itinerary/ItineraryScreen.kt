@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -37,8 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -49,9 +54,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
@@ -97,6 +106,7 @@ fun ItineraryRoute(
     tripError: TripLoadError? = null,
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
+    placePhotos: PlacePhotoRepository? = null,
 ) {
   val model: ItineraryViewModel =
       viewModel(
@@ -109,6 +119,7 @@ fun ItineraryRoute(
                   activityRepository,
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
+                  placePhotos,
               ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
@@ -440,6 +451,40 @@ private fun ActivityRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      PlaceThumbnail(activity.photo, activity.locationName)
+    }
+  }
+}
+
+/**
+ * The photo of the activity's place, which opens the page with its author and license, or a place
+ * icon while it loads and when there is none.
+ */
+@Composable
+private fun PlaceThumbnail(photo: PlacePhoto?, placeName: String) {
+  val uriHandler = LocalUriHandler.current
+  Box(
+      Modifier.size(PLACE_THUMBNAIL_SIZE).clip(MaterialTheme.shapes.small),
+      contentAlignment = Alignment.Center,
+  ) {
+    // Always drawn: the photo covers it once loaded, and it stays when the photo is still loading
+    // or cannot be loaded, so the box is never blank.
+    Icon(
+        Icons.Filled.Place,
+        contentDescription = null,
+        modifier = Modifier.testTag(C.Tag.itinerary_place_icon),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    photo?.let { found ->
+      AsyncImage(
+          model = found.imageUrl,
+          contentDescription = stringResource(R.string.itinerary_photo_credit, placeName),
+          contentScale = ContentScale.Crop,
+          modifier =
+              Modifier.fillMaxSize().clickable(role = Role.Button) {
+                uriHandler.openUri(found.sourceUrl)
+              },
+      )
     }
   }
 }
@@ -469,3 +514,5 @@ private fun EmptyPlan(message: String, onAddActivity: (() -> Unit)?) {
     }
   }
 }
+
+private val PLACE_THUMBNAIL_SIZE = 56.dp

@@ -56,11 +56,13 @@ internal fun ActivityDraft.newSuggestionPair(
     suggestionId: String,
     voteId: String,
     authorId: String,
+    now: Timestamp = Timestamp.now(),
 ): SuggestionWithVote {
   val errors = validate(startRequired = false)
   if (errors.isNotEmpty()) throw ActivityCreationException.Validation(errors)
-  // Firestore stores timestamps with microsecond precision.
-  val now = Timestamp.now()
+  // The Firestore repository stores the server's time instead, and returns this one only as an
+  // estimate when it cannot read that back. Firestore keeps microseconds, so the estimate and the
+  // in-memory values stay ones it could store. Both documents share it, as the rules require.
   val createdAt = Timestamp(now.seconds, now.nanoseconds / 1_000 * 1_000)
   val activity =
       copy(

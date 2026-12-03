@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
@@ -141,11 +143,31 @@ class RoamigoAppProfileTest {
     val noBadge = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
     row.assert(noBadge)
 
-    composeRule.runOnIdle {
-      inbox.entries.value = listOf(notification("first"), notification("second"))
-    }
+    val invite =
+        notification("first")
+            .copy(
+                event =
+                    NotificationEvent.TripInvitationReceived(
+                        invitationId = "invitation",
+                        requestId = "request",
+                        inviterUserId = "friend",
+                        tripName = "Lisbon",
+                        inviterName = "Olivia",
+                    )
+            )
+    composeRule.runOnIdle { inbox.entries.value = listOf(invite, notification("second")) }
     row.assert(unreadBadge(2)).performClick()
     composeRule.onNodeWithTag(C.Tag.notifications_screen).assertIsDisplayed()
+    composeRule
+        .onNodeWithText(
+            composeRule.activity.getString(R.string.notifications_trip_invitation_to, "Lisbon")
+        )
+        .assertIsDisplayed()
+    composeRule
+        .onNodeWithText(
+            composeRule.activity.getString(R.string.notifications_trip_invited_by, "Olivia")
+        )
+        .assertIsDisplayed()
     markRead("first")
     backToProfile()
     row.performScrollTo().assert(unreadBadge(1)).performClick()
@@ -240,6 +262,9 @@ class RoamigoAppProfileTest {
   }
 
   private fun markRead(id: String) {
+    composeRule
+        .onNodeWithTag(C.Tag.notifications_list)
+        .performScrollToNode(hasTestTag(C.Tag.notifications_row_prefix + id))
     val mark = composeRule.onNodeWithTag(C.Tag.notifications_mark_read_prefix + id)
     mark.performClick()
     mark.assertDoesNotExist()

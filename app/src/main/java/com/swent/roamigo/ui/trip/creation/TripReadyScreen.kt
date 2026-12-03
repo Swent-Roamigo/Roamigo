@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -57,6 +58,8 @@ internal object TripReadyTestTags {
 /**
  * Connects [tripRepository] to [TripReadyScreen] for the selected [tripId].
  *
+ * @param onInviteClick Opens the invitation sheet; the action is only shown when the current user
+ *   is eligible to invite.
  * @param onSuggestClick Opens place suggestions; the card is hidden while it is null.
  * @param onShareTripClick Shares the trip; the button is hidden while it is null.
  */
@@ -70,9 +73,15 @@ fun TripReadyRoute(
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
     onShareTripClick: (() -> Unit)? = null,
+    currentUserId: String,
 ) {
-  val viewModel = viewModel { TripReadyViewModel(tripRepository, tripId) }
-  val state by viewModel.state.collectAsStateWithLifecycle()
+  val viewModel =
+      viewModel<TripReadyViewModel>(
+          key = "trip_ready_${tripId}_$currentUserId",
+      ) {
+        TripReadyViewModel(tripRepository, tripId, currentUserId)
+      }
+  val state by key(viewModel) { viewModel.state.collectAsStateWithLifecycle() }
   TripReadyScreen(
       state = state,
       photo = photo,
@@ -86,15 +95,18 @@ fun TripReadyRoute(
 }
 
 /**
- * Renders [state] and forwards retry and trip actions to the caller. A null [onSuggestClick] or
- * [onShareTripClick] hides its action, so the screen never offers one that does nothing.
+ * Renders [state] and forwards retry and trip actions to the caller.
+ *
+ * The invitation card is only shown when [TripReadyState.Ready.canInvite] is true and
+ * [onInviteClick] is provided. A null [onSuggestClick] or [onShareTripClick] hides its
+ * corresponding action.
  */
 @Composable
 internal fun TripReadyScreen(
     state: TripReadyState,
     photo: Bundle?,
     onRetry: () -> Unit,
-    onInviteClick: () -> Unit,
+    onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
@@ -139,7 +151,7 @@ internal fun TripReadyScreen(
 private fun TripReadySuccessContent(
     state: TripReadyState.Ready,
     photo: Bundle?,
-    onInviteClick: () -> Unit,
+    onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
     onSuggestClick: (() -> Unit)?,
@@ -176,12 +188,14 @@ private fun TripReadySuccessContent(
           tag = "summary",
           onClick = null,
       )
-      TripReadyCard(
-          title = stringResource(R.string.trip_ready_invite),
-          detail = stringResource(R.string.trip_ready_invite_detail),
-          tag = "invite",
-          onClick = onInviteClick,
-      )
+      if (state.canInvite && onInviteClick != null) {
+        TripReadyCard(
+            title = stringResource(R.string.trip_ready_invite),
+            detail = stringResource(R.string.trip_ready_invite_detail),
+            tag = "invite",
+            onClick = onInviteClick,
+        )
+      }
       if (onSuggestClick != null) {
         TripReadyCard(
             title = stringResource(R.string.trip_ready_suggest),

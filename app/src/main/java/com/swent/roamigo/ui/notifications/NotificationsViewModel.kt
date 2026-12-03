@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -64,6 +65,15 @@ class NotificationsViewModel(
       )
     }
     sessionScope.launch { writeMarkAsRead(notificationId) }
+  }
+
+  /** A restored vote landing can report visibility before this inbox has loaded. */
+  internal fun markAsReadAfterViewing(notificationId: String) {
+    if (!ensureSession()) return
+    sessionScope.launch {
+      uiState.first { it.loadState != NotificationsLoadState.LOADING }
+      markAsRead(notificationId)
+    }
   }
 
   private suspend fun writeMarkAsRead(notificationId: String) {

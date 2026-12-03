@@ -4,11 +4,16 @@ package com.swent.roamigo.ui.profile
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.observeForAccount
+import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.users.User
 import kotlinx.coroutines.flow.Flow
@@ -31,7 +36,10 @@ data class ProfileUiState(
     val signedOut: Boolean = false,
     @StringRes val errorMessageRes: Int? = null,
     val isSigningOut: Boolean = false,
-)
+) {
+  val signingOut: Boolean
+    get() = isSigningOut
+}
 
 /**
  * Exposes the profile and unread notifications for the account that opened it, and handles
@@ -41,6 +49,7 @@ class ProfileViewModel(
     private val authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
     private val endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
+    private val locationRepository: LocationRepository? = null,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -63,6 +72,11 @@ class ProfileViewModel(
     if (_uiState.value.signedOut || _uiState.value.isSigningOut) return
     _uiState.value = _uiState.value.copy(isSigningOut = true, errorMessageRes = null)
     viewModelScope.launch {
+      try {
+        locationRepository?.stopAllSharing()
+      } catch (error: LocationSharingException) {
+        Log.w("ProfileViewModel", "Could not stop location sharing before sign-out", error)
+      }
       val result = endSession()
       result.exceptionOrNull()?.let { Log.w("ProfileViewModel", "Sign-out failed", it) }
       _uiState.value =
@@ -74,9 +88,20 @@ class ProfileViewModel(
     }
   }
 
-  private companion object {
+  companion object {
     const val FALLBACK_NAME = "Traveler"
     const val PLACEHOLDER_FRIEND_COUNT = 4
+
+    fun factory(
+        authRepository: AuthRepository,
+        notificationRepository: NotificationRepository,
+        locationRepository: LocationRepository,
+        endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
+    ): ViewModelProvider.Factory = viewModelFactory {
+      initializer {
+        ProfileViewModel(authRepository, notificationRepository, endSession, locationRepository)
+      }
+    }
   }
 
   private fun AuthenticatedUser?.toProfileState() =

@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.ForecastWindow
@@ -107,7 +108,7 @@ class TripsViewModel(
                 currentUserInitial = firstName.take(1).uppercase(),
                 currentUserPhotoUrl = currentUser.profilePictureUrl?.takeIf { it.isNotBlank() },
             )
-        val (state, location, days) = loadTripsState(now)
+        val (state, location, days) = loadTripsState(now, currentUser.uid)
         hasLoadedTrips = true
         val key = weatherKeyOf(state.mainTrip?.id, location, days, now)
         val photoKey = photoKeyOf(state, location)
@@ -289,7 +290,8 @@ class TripsViewModel(
    * @throws Exception if one of the repository operations fails.
    */
   private suspend fun loadTripsState(
-      now: ZonedDateTime
+      now: ZonedDateTime,
+      currentUserId: String,
   ): Triple<TripsUiState, TripLocation?, ClosedRange<LocalDate>?> {
     val trips = tripRepository.getTrips()
 
@@ -359,6 +361,7 @@ class TripsViewModel(
                     activities = mainActivities,
                     memberInitials = memberInitials,
                     now = now,
+                    currentUserId = currentUserId,
                 ),
             nextActivity =
                 if (mainTrip != null && nextActivity?.startTime != null) {
@@ -512,6 +515,7 @@ private fun Trip.toMainTripUiModel(
     activities: List<Activity>,
     memberInitials: List<String>,
     now: ZonedDateTime,
+    currentUserId: String,
 ): MainTripUiModel {
   val start = startDate.atZone(now.zone)
 
@@ -555,6 +559,7 @@ private fun Trip.toMainTripUiModel(
       stopCount = stopCount,
       memberInitials = memberInitials,
       badge = badge,
+      canInvite = isOrganizer(currentUserId),
   )
 }
 

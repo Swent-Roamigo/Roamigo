@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -56,7 +57,7 @@ fun TripMembersRoute(
 ) {
   val viewModel: TripMembersViewModel =
       viewModel(
-          key = "trip_members_$tripId",
+          key = "trip_members_${tripId}_$currentUserId",
           factory =
               TripMembersViewModel.factory(
                   tripId,
@@ -66,7 +67,7 @@ fun TripMembersRoute(
                   currentUserName,
               ),
       )
-  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val state by key(viewModel) { viewModel.uiState.collectAsStateWithLifecycle() }
   TripMembersScreen(state, currentUserId, onBack, viewModel::retry, onInviteClick)
 }
 
@@ -110,11 +111,13 @@ fun TripMembersScreen(
           )
         }
       }
-      TextButton(
-          onClick = onInviteClick,
-          modifier = Modifier.padding(end = Spacing.small).testTag(C.Tag.trip_members_invite),
-      ) {
-        Text(stringResource(R.string.trip_members_invite))
+      if (state is TripMembersUiState.Loaded && state.canInvite) {
+        TextButton(
+            onClick = onInviteClick,
+            modifier = Modifier.padding(end = Spacing.small).testTag(C.Tag.trip_members_invite),
+        ) {
+          Text(stringResource(R.string.trip_members_invite))
+        }
       }
     }
     LazyColumn(

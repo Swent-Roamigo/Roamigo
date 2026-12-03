@@ -20,6 +20,10 @@ data class Trip(
     val createdAt: Timestamp,
 )
 
+/** Whether the given user is the trip owner and still belongs to the trip. */
+fun Trip.isOrganizer(userId: String?): Boolean =
+    !userId.isNullOrBlank() && ownerId == userId && userId in memberIds
+
 // Placeholder
 enum class TripStatus {
   PLANNED,
@@ -57,3 +61,11 @@ const val MAX_GROUP_TRAVELER_COUNT = 10
  * Security rules have no loops, so they can only validate a bounded number of entries.
  */
 const val MAX_DESTINATIONS = 10
+
+/**
+ * The largest number of characters in the name of a trip destination or an activity location.
+ *
+ * It matches the longest name the place picker lets the user type, and `firestore.rules` repeats it
+ * so that no member can store a larger name in a shared document.
+ */
+const val MAX_LOCATION_NAME_LENGTH = 256

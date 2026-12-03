@@ -51,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -71,6 +72,7 @@ import com.swent.roamigo.ui.theme.Spacing
 fun ProfileRoute(
     authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
     onSignedOut: () -> Unit,
     modifier: Modifier = Modifier,
     onTripsClick: () -> Unit = rememberNotImplementedAction(),
@@ -81,7 +83,17 @@ fun ProfileRoute(
     onNotificationsClick: (() -> Unit)? = null,
     endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
 ) {
-  val viewModel = viewModel { ProfileViewModel(authRepository, notificationRepository, endSession) }
+  val viewModel =
+      viewModel(
+          ProfileViewModel::class,
+          factory =
+              ProfileViewModel.factory(
+                  authRepository,
+                  notificationRepository,
+                  locationRepository,
+                  endSession,
+              ),
+      )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }

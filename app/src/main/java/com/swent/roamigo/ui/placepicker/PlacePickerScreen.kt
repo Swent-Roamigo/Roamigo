@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,7 +28,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -35,12 +46,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.swent.roamigo.R
+import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.ui.theme.Spacing
+import java.text.NumberFormat
 
 /** Renders picker state and forwards actions without owning the caller's draft. */
 @Composable
@@ -53,6 +70,7 @@ fun PlacePickerScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     onChooseOnMap: () -> Unit = {},
+    onSearchEverywhere: () -> Unit = {},
 ) {
   Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
@@ -79,15 +97,12 @@ fun PlacePickerScreen(
               style = MaterialTheme.typography.headlineMedium,
           )
         }
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onRetry() }),
-            label = { Text(stringResource(R.string.place_picker_search)) },
+        PlaceQueryField(
+            initialQuery = state.query,
+            prefilled = state.queryIsPrefilled,
             enabled = !state.finished,
-            modifier = Modifier.fillMaxWidth().testTag(PlacePickerTestTags.QUERY),
+            onQueryChange = onQueryChange,
+            onSearch = onRetry,
         )
         state.selectedLocation?.let {
           Text(
@@ -106,47 +121,65 @@ fun PlacePickerScreen(
           }
         } else
             when (state.searchStatus) {
-              PlaceSearchStatus.INITIAL ->
-                  if (
-                      state.query.isNotBlank() && state.query.trim().length < MIN_PLACE_QUERY_LENGTH
-                  ) {
-                    Text(
-                        pluralStringResource(
-                            R.plurals.place_picker_short_query,
-                            MIN_PLACE_QUERY_LENGTH,
-                            MIN_PLACE_QUERY_LENGTH,
-                        )
-                    )
-                  } else if (state.selectedLocation == null && state.resolutionError == null) {
-                    Text(stringResource(R.string.place_picker_initial))
-                  }
+              PlaceSearchStatus.INITIAL -> InitialHint(state)
               PlaceSearchStatus.LOADING -> {
                 CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
                 Text(stringResource(R.string.place_picker_searching))
               }
-              PlaceSearchStatus.EMPTY ->
-                  Text(
-                      stringResource(R.string.place_picker_empty),
-                      Modifier.testTag(PlacePickerTestTags.EMPTY),
-                  )
+              PlaceSearchStatus.EMPTY -> {
+                Text(
+                    stringResource(R.string.place_picker_empty),
+                    Modifier.testTag(PlacePickerTestTags.EMPTY),
+                )
+                if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
+              }
               PlaceSearchStatus.ERROR -> Unit
-              PlaceSearchStatus.RESULTS ->
-                  state.candidates.forEach { candidate ->
-                    OutlinedButton(
-                        onClick = { onCandidateClick(candidate) },
-                        enabled = !state.finished,
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .testTag(PlacePickerTestTags.candidate(candidate.id)),
+              PlaceSearchStatus.RESULTS -> {
+                state.candidates.forEach { candidate ->
+                  OutlinedButton(
+                      onClick = { onCandidateClick(candidate) },
+                      enabled = !state.finished,
+                      modifier =
+                          Modifier.fillMaxWidth()
+                              .testTag(PlacePickerTestTags.candidate(candidate.id)),
+                  ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                      Column(Modifier.fillMaxWidth()) {
+                      Column(Modifier.weight(1f)) {
                         Text(candidate.name, style = MaterialTheme.typography.titleSmall)
                         candidate.address?.takeIf(String::isNotBlank)?.let {
                           Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
+                        candidate.distanceMeters?.let {
+                          Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+                        }
+                      }
+                      state.photos[candidate.id]?.let {
+                        AsyncImage(
+                            model = it.imageUrl,
+                            // Decorative: the button already says the name.
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier =
+                                Modifier.size(CANDIDATE_PHOTO_SIZE)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
+                        )
                       }
                     }
                   }
+                }
+                if (state.photos.isNotEmpty()) {
+                  Text(
+                      stringResource(R.string.place_picker_photo_credit),
+                      style = MaterialTheme.typography.bodySmall,
+                  )
+                }
+                if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
+              }
             }
         (state.resolutionError ?: state.searchError)?.let { error ->
           Text(
@@ -235,3 +268,104 @@ private fun PlacePickerError.messageResource(): Int =
       PlacePickerError.INVALID_PLACE -> R.string.place_picker_invalid_place
       PlacePickerError.UNAVAILABLE -> R.string.place_picker_unavailable
     }
+
+/** What to tell the user before any search: the minimum length, or where to start. */
+@Composable
+private fun InitialHint(state: PlacePickerUiState) {
+  if (state.query.isNotBlank() && state.query.trim().length < MIN_PLACE_QUERY_LENGTH) {
+    Text(
+        pluralStringResource(
+            R.plurals.place_picker_short_query,
+            MIN_PLACE_QUERY_LENGTH,
+            MIN_PLACE_QUERY_LENGTH,
+        )
+    )
+  } else if (state.selectedLocation == null && state.resolutionError == null) {
+    Text(stringResource(R.string.place_picker_initial))
+  }
+}
+
+/**
+ * The search field. The text that came with the picker (the activity's name) is selected the first
+ * time the user touches the field, so typing replaces it instead of having to delete it first.
+ *
+ * The query only changes through this field, so the text is kept here: syncing it back from the
+ * view model would reset it to an older value while the user is still typing.
+ */
+@Composable
+private fun PlaceQueryField(
+    initialQuery: String,
+    prefilled: Boolean,
+    enabled: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+) {
+  var field by remember { mutableStateOf(TextFieldValue(initialQuery)) }
+  var selectAllPending by rememberSaveable { mutableStateOf(prefilled) }
+  OutlinedTextField(
+      value = field,
+      onValueChange = { new ->
+        if (new.text != field.text) {
+          selectAllPending = false
+          field = new.limitedTo(MAX_PLACE_QUERY_LENGTH)
+          onQueryChange(field.text)
+        } else if (selectAllPending) {
+          // A tap on the field only moves the cursor, after focus was gained. The first one selects
+          // the whole text instead of placing the cursor.
+          selectAllPending = false
+          field = new.copy(selection = TextRange(0, new.text.length))
+        } else {
+          field = new
+        }
+      },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+      label = { Text(stringResource(R.string.place_picker_search)) },
+      enabled = enabled,
+      modifier =
+          Modifier.fillMaxWidth().testTag(PlacePickerTestTags.QUERY).onFocusChanged {
+            if (it.isFocused && selectAllPending) {
+              field = field.copy(selection = TextRange(0, field.text.length))
+            }
+          },
+  )
+}
+
+/** "350 m" below a kilometre, otherwise kilometres with one decimal in the user's number format. */
+@Composable
+private fun distanceText(meters: Int): String =
+    if (meters < METERS_PER_KILOMETER) stringResource(R.string.place_picker_distance_m, meters)
+    else {
+      val locale = LocalConfiguration.current.locales[0]
+      val format =
+          remember(locale) {
+            NumberFormat.getNumberInstance(locale).apply {
+              minimumFractionDigits = 1
+              maximumFractionDigits = 1
+            }
+          }
+      stringResource(
+          R.string.place_picker_distance_km,
+          format.format(meters / METERS_PER_KILOMETER.toDouble()),
+      )
+    }
+
+private const val METERS_PER_KILOMETER = 1000
+
+/** Offered while the search is limited to the trip's countries, in case the place is elsewhere. */
+@Composable
+private fun SearchEverywhereButton(onClick: () -> Unit) {
+  TextButton(
+      onClick = onClick,
+      modifier = Modifier.testTag(PlacePickerTestTags.SEARCH_EVERYWHERE),
+  ) {
+    Text(stringResource(R.string.place_picker_search_everywhere))
+  }
+}
+
+private fun TextFieldValue.limitedTo(length: Int): TextFieldValue =
+    if (text.length <= length) this
+    else copy(text = text.take(length), selection = TextRange(length))
+
+private val CANDIDATE_PHOTO_SIZE = 48.dp

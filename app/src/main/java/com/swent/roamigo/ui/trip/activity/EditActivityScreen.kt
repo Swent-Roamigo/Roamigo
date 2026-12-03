@@ -21,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.ui.theme.Spacing
 
@@ -41,6 +42,7 @@ import com.swent.roamigo.ui.theme.Spacing
 @Composable
 fun EditActivityRoute(
     activityRepository: ActivityRepository,
+    tripRepository: TripRepository,
     placeRepository: PlaceRepository,
     tripId: String,
     activityId: String,
@@ -57,6 +59,7 @@ fun EditActivityRoute(
     is EditActivityUiState.Loaded ->
         ActivityFormRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = placeRepository,
             mode = ActivityFormMode.Edit(tripId, current.activity),
             trip = trip,

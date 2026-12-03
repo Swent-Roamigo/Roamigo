@@ -682,6 +682,35 @@ class DefaultLocationRepositoryTest {
   }
 
   @Test
+  fun startSharing_whenLocationIsDisabled_failsWithLocationDisabledAndDoesNotShare() = runTest {
+    application.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    locationManager.simulateLocation(recentLocation(LocationManager.GPS_PROVIDER))
+    locationManager.setLocationEnabled(false)
+    val repository = createRepository(backgroundScope)
+
+    val error = runCatching { repository.startSharing(TRIP_ID) }.exceptionOrNull()
+
+    assertTrue(error is LocationDisabledException)
+    verifyUpdates(ownLocation, 0)
+    assertFalse(repository.isSharing(TRIP_ID).first())
+  }
+
+  @Test
+  fun startSharing_afterLocationIsTurnedBackOn_shares() = runTest {
+    application.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    locationManager.simulateLocation(recentLocation(LocationManager.GPS_PROVIDER))
+    locationManager.setLocationEnabled(false)
+    val repository = createRepository(backgroundScope)
+    runCatching { repository.startSharing(TRIP_ID) }
+
+    locationManager.setLocationEnabled(true)
+    repository.startSharing(TRIP_ID)
+
+    verifyUpdates(ownLocation, 1)
+    assertTrue(repository.isSharing(TRIP_ID).first())
+  }
+
+  @Test
   fun startSharing_failsWhenTheFirstUpdateIsNotAcknowledgedInTime() = runTest {
     application.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     locationManager.simulateLocation(recentLocation(LocationManager.GPS_PROVIDER))

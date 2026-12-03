@@ -63,7 +63,9 @@ import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.Warning
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -98,6 +100,7 @@ fun ActivityFormScreen(
     onNameChange: (String) -> Unit,
     onDateChange: (LocalDate) -> Unit,
     onTimeChange: (LocalTime?) -> Unit,
+    onDurationChange: (Duration?) -> Unit,
     onPlaceClick: () -> Unit,
     onDescriptionChange: (String) -> Unit,
     onSave: () -> Unit,
@@ -175,6 +178,14 @@ fun ActivityFormScreen(
         onTimeChange,
         enabled,
         state.errorFor(ActivityFormField.TIME)?.message,
+    )
+    ActivityFormDurationField(
+        duration = fields.duration,
+        end = state.end,
+        endsOnAnotherDay = state.endsOnAnotherDay,
+        onDurationChange = onDurationChange,
+        enabled = enabled,
+        error = state.errorFor(ActivityFormField.DURATION)?.message,
     )
     PickerField(
         label = stringResource(R.string.activity_form_place),
@@ -313,6 +324,48 @@ internal fun ActivityFormDateField(
   )
   if (pickingDate) {
     ActivityDateDialog(date ?: initialDate, onDateChange, onDismiss = { pickingDate = false })
+  }
+}
+
+/**
+ * Shows the optional duration chips and, once the start is known, when the activity ends. The day
+ * of [end] is shown too when [endsOnAnotherDay].
+ */
+@Composable
+internal fun ActivityFormDurationField(
+    duration: Duration?,
+    end: LocalDateTime?,
+    endsOnAnotherDay: Boolean,
+    onDurationChange: (Duration?) -> Unit,
+    enabled: Boolean,
+    @StringRes error: Int?,
+    modifier: Modifier = Modifier,
+) {
+  val timeFormat = rememberTimeFormatter()
+  val dayFormat = rememberFormDayFormatter()
+  LabeledField(
+      stringResource(R.string.activity_form_duration),
+      error,
+      announceLabel = true,
+      modifier = modifier,
+  ) {
+    ActivityDurationChips(
+        duration = duration,
+        endText =
+            end?.let {
+              if (endsOnAnotherDay) {
+                stringResource(
+                    R.string.activity_form_duration_ends_on,
+                    it.format(dayFormat),
+                    it.format(timeFormat),
+                )
+              } else {
+                stringResource(R.string.activity_form_duration_ends_at, it.format(timeFormat))
+              }
+            },
+        onDurationChange = onDurationChange,
+        enabled = enabled,
+    )
   }
 }
 
@@ -460,10 +513,11 @@ internal fun PickerField(
 private fun LabeledField(
     label: String,
     @StringRes error: Int?,
+    modifier: Modifier = Modifier,
     announceLabel: Boolean = false,
     field: @Composable () -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
     Text(
         label,
         style = MaterialTheme.typography.labelLarge,

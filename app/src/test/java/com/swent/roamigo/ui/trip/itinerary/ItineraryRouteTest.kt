@@ -12,7 +12,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.FakePlacePhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -21,6 +26,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Date
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -95,6 +101,35 @@ class ItineraryRouteTest {
   }
 
   @Test
+  fun theRoutePassesEachRowsPlaceAndCoordinatesToThePhotoRepository() {
+    val start = LocalDate.of(2030, 7, 10)
+    val dinner =
+        Activity(
+            uid = "dinner",
+            tripId = "trip-id",
+            activityType = ActivityType.ACCEPTED,
+            name = "Dinner",
+            description = null,
+            location = TripLocation(38.7, -9.1, "Time Out Market"),
+            startTime =
+                Timestamp(
+                    Date.from(start.atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant())
+                ),
+            endTime = null,
+            createdByUserId = "member",
+            creationTime = Timestamp.now(),
+        )
+    val photos = FakePlacePhotoRepository()
+
+    showRoute(FakeActivityRepository(listOf(dinner)), placePhotos = photos)
+
+    composeRule.waitUntil(5_000) { photos.lookups.isNotEmpty() }
+    composeRule.runOnIdle {
+      assertEquals(listOf("Time Out Market|Dinner|38.7|-9.1"), photos.lookups)
+    }
+  }
+
+  @Test
   fun aFailedRemovalShowsTheActivityAgainAndIsToldOnce() {
     val start = LocalDate.of(2030, 7, 10)
     val plan = FakeActivityRepository()
@@ -133,6 +168,7 @@ class ItineraryRouteTest {
       activityRepository: FakeActivityRepository = FakeActivityRepository(),
       tripError: TripLoadError? = null,
       onRetryTrip: () -> Unit = {},
+      placePhotos: PlacePhotoRepository? = null,
       activityRemovals: ActivityRemovalViewModel? = null,
   ) {
     val start = LocalDate.of(2030, 7, 10)
@@ -148,6 +184,7 @@ class ItineraryRouteTest {
             onOpenVotes = {},
             tripError = tripError,
             onRetryTrip = onRetryTrip,
+            placePhotos = placePhotos,
             activityRemovals = activityRemovals,
         )
       }

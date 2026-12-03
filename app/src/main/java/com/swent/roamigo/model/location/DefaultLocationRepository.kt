@@ -174,11 +174,15 @@ class DefaultLocationRepository(
    * @throws kotlinx.coroutines.CancellationException if [stopSharing] is called for the trip before
    *   the first update completes.
    * @throws IllegalStateException if location permission is missing or no user is signed in.
+   * @throws LocationDisabledException if location is turned off on the device.
    * @throws LocationSharingException if no position is available, or if the first update is denied
    *   or not acknowledged in time, e.g. while offline.
    */
   override suspend fun startSharing(tripId: String) {
     check(hasLocationPermission()) { "Location permission is required to share the location" }
+    // Checked up front: with location off no provider is usable, and the failure would look like
+    // any other missing fix, leaving the user no hint on how to fix it.
+    if (!LocationManagerCompat.isLocationEnabled(locationManager)) throw LocationDisabledException()
     val userId = requireCurrentUserId()
     val firstUpdate = sharingMutex.withLock {
       val current = sharings.value[tripId]
