@@ -45,6 +45,9 @@ data class TripDraft(
     if (destinations.size > MAX_DESTINATIONS) add(TripDraftError.TooManyDestinations)
     // Each problem is reported once, however many destinations share it.
     if (destinations.any { it.name.isBlank() }) add(TripDraftError.BlankDestinationName)
+    if (destinations.any { it.name.length > MAX_LOCATION_NAME_LENGTH }) {
+      add(TripDraftError.DestinationNameTooLong)
+    }
     if (destinations.any { !it.hasValidCoordinates() }) {
       add(TripDraftError.InvalidDestinationCoordinates)
     }
@@ -69,6 +72,9 @@ sealed interface TripDraftError {
 
   /** A destination name is empty or contains only whitespace. */
   data object BlankDestinationName : TripDraftError
+
+  /** A destination name has more than [MAX_LOCATION_NAME_LENGTH] characters. */
+  data object DestinationNameTooLong : TripDraftError
 
   /** A destination latitude or longitude is outside its valid range, or is not a number. */
   data object InvalidDestinationCoordinates : TripDraftError

@@ -243,7 +243,7 @@ class ActivityFormViewModel(
 
   private fun ActivityFormFields.errors(): List<ActivityFormError> =
       draftAt(place ?: NO_PLACE, zone, editedActivity)
-          .validate(startRequired = true)
+          .validate(startRequired = true, keptLocation = editedActivity?.location)
           .toFormErrors(placeChosen = place != null)
 
   // Read from the draft, so the shown end is the one that would be stored, across DST changes too.
