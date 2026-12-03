@@ -728,6 +728,25 @@
     <string name="activity_form_time_dialog_title">Choose a time</string>
     <string name="activity_form_time_use_keyboard">Type the time</string>
     <string name="activity_form_time_use_clock">Use the clock</string>
+    <string name="activity_form_duration">Duration (optional)</string>
+    <string name="activity_form_duration_minutes">%1$d min</string>
+    <string name="activity_form_duration_hours">%1$d h</string>
+    <string name="activity_form_duration_hours_minutes">%1$d h %2$02d</string>
+    <string name="activity_form_duration_long">%1$s %2$s</string>
+    <plurals name="activity_form_duration_hours_long">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="activity_form_duration_minutes_long">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="activity_form_duration_custom">Custom</string>
+    <string name="activity_form_duration_custom_description">Custom duration</string>
+    <string name="activity_form_duration_dialog_title">Choose a duration</string>
+    <string name="activity_form_duration_remove">Remove</string>
+    <string name="activity_form_duration_ends_at">Ends at %1$s</string>
+    <string name="activity_form_duration_ends_on">Ends on %1$s at %2$s</string>
     <string name="activity_form_dialog_confirm">OK</string>
     <string name="activity_form_dialog_cancel">Cancel</string>
     <string name="activity_form_place">Place</string>
@@ -750,7 +769,7 @@
     <string name="activity_form_error_place_missing">Choose a place for the activity.</string>
     <string name="activity_form_error_place_invalid">This place has no usable location. Choose another place.</string>
     <string name="activity_form_error_time_missing">Choose when this activity starts.</string>
-    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose an earlier time.</string>
+    <string name="activity_form_error_end_before_start">This activity would end before it starts. Choose another duration.</string>
     <string name="activity_form_failure_not_signed_in">Sign in again to save this activity.</string>
     <string name="activity_form_failure_permission">You cannot add or change activities in this trip.</string>
     <string name="activity_form_failure_network">Could not save the activity. Check your connection and try again.</string>

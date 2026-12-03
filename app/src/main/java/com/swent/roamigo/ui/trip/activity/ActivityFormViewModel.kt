@@ -18,6 +18,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.toActivity
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
@@ -72,12 +73,12 @@ class ActivityFormViewModel(
       MutableStateFlow(
           (savedState.restoreFields() ?: initialFields).let { fields ->
             ActivityFormUiState(
-                isEdit = editedActivity != null,
-                trip = trip,
-                fields = fields,
-                isDirty = fields != initialFields,
-                errors = if (saveAttempted) fields.errors() else emptyList(),
-            )
+                    isEdit = editedActivity != null,
+                    trip = trip,
+                    fields = fields,
+                    errors = if (saveAttempted) fields.errors() else emptyList(),
+                )
+                .showing(fields)
           }
       )
   /** The state the form screen renders. */
@@ -89,8 +90,14 @@ class ActivityFormViewModel(
   /** Changes the day of the activity. */
   fun updateDate(date: LocalDate) = edit { it.copy(date = date) }
 
-  /** Changes the start time, or removes it with `null`. */
+  /**
+   * Changes the start time, or removes it with `null`. The duration is kept, so a set end moves
+   * with the start.
+   */
   fun updateTime(time: LocalTime?) = edit { it.copy(time = time) }
+
+  /** Changes how long the activity lasts, or removes its end with `null`. */
+  fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
   /** Sets the place picked in the place picker. */
   fun updatePlace(place: TripLocation) = edit { it.copy(place = place) }
@@ -184,12 +191,11 @@ class ActivityFormViewModel(
     val fields = stored.toFields(zone, _uiState.value.fields.date)
     savedState.storeFields(fields)
     _uiState.update {
-      it.copy(
-          fields = fields,
-          isDirty = fields != initialFields,
-          saveStatus = ActivityFormSaveStatus.IDLE,
-          failure = ActivityFormFailure.ALREADY_SAVED,
-      )
+      it.showing(fields)
+          .copy(
+              saveStatus = ActivityFormSaveStatus.IDLE,
+              failure = ActivityFormFailure.ALREADY_SAVED,
+          )
     }
   }
 
@@ -199,18 +205,23 @@ class ActivityFormViewModel(
     val fields = transform(state.fields)
     savedState.storeFields(fields)
     _uiState.value =
-        state.copy(
-            fields = fields,
-            isDirty = fields != initialFields,
-            errors = if (saveAttempted) fields.errors() else emptyList(),
-            failure = null,
-        )
+        state
+            .showing(fields)
+            .copy(errors = if (saveAttempted) fields.errors() else emptyList(), failure = null)
   }
+
+  // Every value derived from the fields is set here, so none can go stale when the fields change.
+  private fun ActivityFormUiState.showing(fields: ActivityFormFields) =
+      copy(fields = fields, isDirty = fields != initialFields, end = fields.end())
 
   private fun ActivityFormFields.errors(): List<ActivityFormError> =
       draftAt(place ?: NO_PLACE, zone, editedActivity)
           .validate(startRequired = true)
           .toFormErrors(placeChosen = place != null)
+
+  // Read from the draft, so the shown end is the one that would be stored, across DST changes too.
+  private fun ActivityFormFields.end(): LocalDateTime? =
+      draftAt(place ?: NO_PLACE, zone, editedActivity).endTime?.atZone(zone)?.toLocalDateTime()
 
   companion object {
     /** Builds the form's ViewModel; the place picker gets its own repository from the Route. */
@@ -227,23 +238,35 @@ class ActivityFormViewModel(
 
 private const val KEY_ACTIVITY_ID = "activity_form_id"
 private const val KEY_SAVE_ATTEMPTED = "activity_form_save_attempted"
+// The duration is specific to activities, so it is stored next to the draft shared with
+// suggestions.
+private const val KEY_DURATION = "activity_form_duration"
 
-private fun SavedStateHandle.storeFields(fields: ActivityFormFields) =
-    storeDraft(
-        FormDraftFields(fields.name, fields.place, fields.date, fields.time, fields.description)
-    )
+private fun SavedStateHandle.storeFields(fields: ActivityFormFields) {
+  storeDraft(
+      FormDraftFields(fields.name, fields.place, fields.date, fields.time, fields.description)
+  )
+  this[KEY_DURATION] = fields.duration?.toString()
+}
 
 private fun SavedStateHandle.restoreFields(): ActivityFormFields? {
   val draft = restoreDraft() ?: return null
   val date = draft.date ?: return null
-  return ActivityFormFields(draft.name, date, draft.time, draft.place, draft.description)
+  return ActivityFormFields(
+      name = draft.name,
+      date = date,
+      time = draft.time,
+      duration = get<String>(KEY_DURATION)?.let(Duration::parse),
+      place = draft.place,
+      description = draft.description,
+  )
 }
 
 /**
  * Converts the entered values into a draft, or returns `null` without a place.
  *
- * Without a time the draft has no start, which validation reports instead of assuming midnight.
- * When [edited] has an end, the activity keeps its length, so moving the start moves the end too.
+ * Without a time the draft has no start, which validation reports instead of assuming midnight. The
+ * end is the start plus the chosen duration, so moving the start moves the end too.
  */
 internal fun ActivityFormFields.toDraft(zone: ZoneId, edited: Activity?): ActivityDraft? =
     place?.let {
@@ -269,21 +292,27 @@ private fun ActivityFormFields.draftAt(
       } else {
         proposedStart(date, time, zone)
       }
-  val length = edited?.length()
+  // Adding the duration to the instant keeps the real length when the day changes its offset.
   return formDraft(
       name,
       description,
       location,
       start,
-      start?.let { begin -> length?.let { begin + it } },
+      start?.let { begin -> duration?.let { begin + it } },
   )
 }
 
-/** How long this activity lasts, or `null` without both a start and an end. */
+/**
+ * How long this activity lasts, or `null` without both a start and an end. An end that does not
+ * come after the start, which only older or other clients can store, is shown as no duration, since
+ * the chips and the dialog only offer positive lengths.
+ */
 private fun Activity.length(): Duration? {
   val start = startTime ?: return null
   val end = endTime ?: return null
-  return Duration.between(start.toDomainInstant(), end.toDomainInstant())
+  return Duration.between(start.toDomainInstant(), end.toDomainInstant()).takeIf {
+    !it.isNegative && !it.isZero
+  }
 }
 
 // The stored activity matches when it is exactly what the repository would create from [draft].
@@ -297,6 +326,7 @@ private fun Activity.toFields(zone: ZoneId, fallbackDate: LocalDate): ActivityFo
       name = name,
       date = if (start == null) fallbackDate else start.toLocalDate(),
       time = start?.toLocalTime(),
+      duration = length(),
       place = location,
       description = description.orEmpty(),
   )
