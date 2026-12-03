@@ -1,6 +1,7 @@
 // Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.profile
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -129,14 +133,16 @@ fun ProfileScreen(
     onNotificationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
+  val canLeave = !state.signingOut
+  BackHandler(enabled = state.signingOut) {}
   Scaffold(
       modifier = modifier,
       bottomBar = {
         AppBottomBar(
-            onTripsClick = onTripsClick,
-            onMapClick = onMapClick,
+            onTripsClick = if (canLeave) onTripsClick else ({}),
+            onMapClick = if (canLeave) onMapClick else ({}),
             tripsSelected = false,
-            onFriendsClick = onFriendsClick,
+            onFriendsClick = if (canLeave) onFriendsClick else ({}),
         )
       },
   ) { padding ->
@@ -202,15 +208,19 @@ fun ProfileScreen(
             R.drawable.ic_user,
             stringResource(R.string.profile_display_name),
             state.user.displayName,
-            action = onEditNameClick?.let { rowAction(R.string.profile_edit, it) },
+            action =
+                onEditNameClick?.takeIf { canLeave }?.let { rowAction(R.string.profile_edit, it) },
         )
         InfoRow(
             R.drawable.ic_camera,
             stringResource(R.string.profile_picture),
             stringResource(R.string.profile_picture_description),
-            action = onChangePictureClick?.let { rowAction(R.string.profile_change, it) },
+            action =
+                onChangePictureClick
+                    ?.takeIf { canLeave }
+                    ?.let { rowAction(R.string.profile_change, it) },
         )
-        if (onNotificationsClick != null && !state.signedOut) {
+        if (onNotificationsClick != null && !state.signedOut && canLeave) {
           ProfileNotificationsRow(unreadCount, onNotificationsClick)
         }
         InfoRow(
@@ -225,7 +235,7 @@ fun ProfileScreen(
         ) {
           RowAction(
               label = stringResource(R.string.profile_view),
-              onClick = onFriendsClick,
+              onClick = { if (canLeave) onFriendsClick() },
           )
         }
       }
@@ -234,10 +244,19 @@ fun ProfileScreen(
       }
       OutlinedButton(
           onClick = { confirmingLogOut = true },
-          enabled = !state.signedOut && !state.isSigningOut,
+          enabled = !state.signedOut && !state.signingOut,
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.profile_log_out),
       ) {
-        Text(stringResource(R.string.profile_log_out))
+        if (state.signingOut) {
+          CircularProgressIndicator(
+              modifier = Modifier.size(18.dp).testTag(C.Tag.profile_signing_out_progress),
+              strokeWidth = 2.dp,
+          )
+          Spacer(Modifier.width(Spacing.small))
+          Text(stringResource(R.string.profile_signing_out))
+        } else {
+          Text(stringResource(R.string.profile_log_out))
+        }
       }
     }
   }

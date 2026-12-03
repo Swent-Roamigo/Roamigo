@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
@@ -161,22 +162,21 @@ class TripRepositoryFirestore(
         try {
           val tripDocument = db.tripDocument(tripId)
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
-          db.runTransaction { transaction ->
-                val existing = transaction.get(tripDocument)
-                if (existing.exists()) {
-                  existing.toTrip()
-                } else {
-                  val now = Timestamp.now()
-                  val created = draft.toTrip(tripId, ownerId, now)
-                  transaction.set(tripDocument, created.toFirestoreData())
-                  transaction.set(
-                      memberDocument,
-                      TripMember(ownerId, TripMemberRole.OWNER, now).toFirestoreData(),
-                  )
-                  created
-                }
-              }
-              .await()
+          val created = draft.toTrip(tripId, ownerId, Timestamp.now())
+          val existing =
+              db.runTransaction { transaction ->
+                    val existing = transaction.get(tripDocument)
+                    if (existing.exists()) return@runTransaction existing.toTrip()
+                    transaction.set(tripDocument, created.toNewFirestoreData())
+                    transaction.set(
+                        memberDocument,
+                        TripMember(ownerId, TripMemberRole.OWNER, created.createdAt)
+                            .toFirestoreData() + ("joinTime" to FieldValue.serverTimestamp()),
+                    )
+                    null
+                  }
+                  .await()
+          existing ?: readBackOr(created) { tripDocument.get(Source.SERVER).await().toTrip() }
         } catch (error: CancellationException) {
           throw error
         } catch (error: FirebaseFirestoreException) {
@@ -228,6 +228,17 @@ internal fun DocumentSnapshot.requireData(): Map<String, Any?> =
     requireNotNull(data) { "Missing data at $reference" }
 
 private fun DocumentSnapshot.toTrip(): Trip = tripFromFirestore(id, requireData())
+
+/**
+ * A successful write remains successful when reading its server-generated creation time fails.
+ * Returning the estimate prevents callers from retrying the whole creation under a new ID.
+ */
+internal suspend fun <T> readBackOr(estimate: T, read: suspend () -> T): T =
+    try {
+      read()
+    } catch (_: FirebaseFirestoreException) {
+      estimate
+    }
 
 private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timestamp): Trip =
     Trip(
