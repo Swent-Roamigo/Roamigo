@@ -39,33 +39,7 @@ data class TripsUiState(
     val mainTripPhotoAttempt: Int = 0,
     /** The forecast chip on the main trip card, or null when there is none to show. */
     val mainTripWeather: WeatherChipUiModel? = null,
-) {
-  /** How soon the highlighted trip is, for the header, or `null` when there is no such trip. */
-  val countdown: TripsCountdown?
-    get() {
-      val trip = mainTrip ?: return null
-      return when (val badge = trip.badge) {
-        MainTripBadge.InProgress -> TripsCountdown.InProgress(trip.name)
-        MainTripBadge.StartsToday -> TripsCountdown.StartsToday(trip.name)
-        is MainTripBadge.StartsIn -> TripsCountdown.StartsIn(trip.name, badge.days)
-        null -> null
-      }
-    }
-}
-
-/** The countdown to the highlighted trip that the Trips home header shows next to the date. */
-sealed interface TripsCountdown {
-  val tripName: String
-
-  /** The trip has started and is not over. */
-  data class InProgress(override val tripName: String) : TripsCountdown
-
-  /** The trip starts today. */
-  data class StartsToday(override val tripName: String) : TripsCountdown
-
-  /** The trip starts in [days] days. */
-  data class StartsIn(override val tripName: String, val days: Int) : TripsCountdown
-}
+)
 
 /**
  * Represents the trip highlighted on the Trips Home screen.

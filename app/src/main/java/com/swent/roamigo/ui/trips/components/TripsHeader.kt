@@ -30,14 +30,15 @@ import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.markNotImplemented
-import com.swent.roamigo.ui.trips.TripsCountdown
+import com.swent.roamigo.ui.trips.MainTripBadge
 
 /** Displays the Trips Home title and profile shortcut. */
 @Composable
 internal fun TripsHeader(
     greeting: String,
     todayLabel: String,
-    countdown: TripsCountdown?,
+    mainTripName: String?,
+    mainTripBadge: MainTripBadge?,
     userName: String,
     userInitial: String,
     photoUrl: String? = null,
@@ -80,9 +81,9 @@ internal fun TripsHeader(
             modifier = Modifier.testTag(C.Tag.trips_today),
         )
       }
-      countdown?.let {
+      if (mainTripName != null && mainTripBadge != null) {
         Text(
-            text = countdownText(it),
+            text = countdownText(mainTripName, mainTripBadge),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.testTag(C.Tag.trips_countdown),
@@ -125,17 +126,10 @@ internal fun TripsHeader(
 
 /** "Barcelona in 12 days", "Barcelona starts today" or "Barcelona is in progress". */
 @Composable
-private fun countdownText(countdown: TripsCountdown): String =
-    when (countdown) {
-      is TripsCountdown.InProgress ->
-          stringResource(R.string.trips_countdown_in_progress, countdown.tripName)
-      is TripsCountdown.StartsToday ->
-          stringResource(R.string.trips_countdown_today, countdown.tripName)
-      is TripsCountdown.StartsIn ->
-          pluralStringResource(
-              R.plurals.trips_countdown_in_days,
-              countdown.days,
-              countdown.tripName,
-              countdown.days,
-          )
+private fun countdownText(tripName: String, badge: MainTripBadge): String =
+    when (badge) {
+      MainTripBadge.InProgress -> stringResource(R.string.trips_countdown_in_progress, tripName)
+      MainTripBadge.StartsToday -> stringResource(R.string.trips_countdown_today, tripName)
+      is MainTripBadge.StartsIn ->
+          pluralStringResource(R.plurals.trips_countdown_in_days, badge.days, tripName, badge.days)
     }

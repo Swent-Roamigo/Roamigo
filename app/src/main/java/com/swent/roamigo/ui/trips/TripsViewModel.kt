@@ -67,6 +67,9 @@ class TripsViewModel(
   private var refreshJob: Job? = null
   private var hasLoadedTrips = false
 
+  // The day the shown data was computed for: the date, the greeting and the badge depend on it.
+  private var loadedDay: LocalDate? = null
+
   // Only cache successful lookups for the featured trip, scoped to this ViewModel's lifetime.
   private data class PhotoKey(val tripId: String, val location: TripLocation)
 
@@ -77,6 +80,14 @@ class TripsViewModel(
 
   init {
     refresh()
+  }
+
+  /**
+   * Reloads the data when the day has changed since it was loaded, as when the app stays open past
+   * midnight or comes back from the background the next day. Nothing is asked otherwise.
+   */
+  fun refreshIfNewDay() {
+    if (loadedDay != null && loadedDay != LocalDate.now(clock)) refresh()
   }
 
   /**
@@ -100,6 +111,7 @@ class TripsViewModel(
       try {
         val currentUser = loadCurrentUser()
         val now = ZonedDateTime.now(clock)
+        loadedDay = now.toLocalDate()
         val firstName = currentUser.displayName.trim().substringBefore(" ").ifBlank { "Traveler" }
         _uiState.value =
             _uiState.value.copy(
