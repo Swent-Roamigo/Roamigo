@@ -219,7 +219,7 @@ export const sendDirectTripInvitation = onCall(callableOptions, async (request) 
       requestId,
       inviterUserId: senderId,
       tripName: previewName(trip!.name),
-      inviterName: previewName(inviter?.displayName) ?? previewName(request.auth?.token.name),
+      inviterName: previewName(inviter?.displayName),
     }, tx);
 
     return {
