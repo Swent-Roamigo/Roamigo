@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
                   },
               tripRepository = tripRepository,
               activityRepository = activityRepository,
+              suggestionVoteRepository = activityRepository,
               authRepository = authRepository,
               voteRepository = voteRepository,
               destinationRepository = (application as RoamigoApplication).destinationRepository,
