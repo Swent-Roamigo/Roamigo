@@ -3,6 +3,7 @@ package com.swent.roamigo.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
@@ -23,7 +24,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,23 +109,28 @@ class VotesNavigationTest {
       )
   private lateinit var navController: NavHostController
   private val inboxRepository = FakeNotificationRepository()
+  private var navigationLifecycleOwner: LifecycleOwner? = null
 
   private fun showApp(tripRepository: TripRepository, authRepository: AuthRepository = auth) {
     composeRule.setContent {
       navController = rememberNavController()
-      RoamigoTheme {
-        TestRoamigoApp(
-            friendRepository = FakeFriendRepository("member"),
-            userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = repository,
-            destinationRepository = sampleDestinationRepository(),
-            tripRepository = tripRepository,
-            suggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
-            notificationRepository = inboxRepository,
-            authRepository = authRepository,
-            navController = navController,
-            locationRepository = FakeLocationRepository(),
-        )
+      CompositionLocalProvider(
+          LocalLifecycleOwner provides (navigationLifecycleOwner ?: LocalLifecycleOwner.current)
+      ) {
+        RoamigoTheme {
+          TestRoamigoApp(
+              friendRepository = FakeFriendRepository("member"),
+              userRepository = FakeUserRepository(User("member", "Member", null)),
+              voteRepository = repository,
+              destinationRepository = sampleDestinationRepository(),
+              tripRepository = tripRepository,
+              suggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
+              notificationRepository = inboxRepository,
+              authRepository = authRepository,
+              navController = navController,
+              locationRepository = FakeLocationRepository(),
+          )
+        }
       }
     }
   }
@@ -230,6 +240,44 @@ class VotesNavigationTest {
     composeRule.runOnIdle { assertSame(origin, navController.currentBackStackEntry) }
     assertVoteNotificationUnread()
 
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).performClick()
+    assertVoteNotificationRead()
+  }
+
+  @Test
+  fun queuedVoteVisibilityReportDoesNotMarkReadAfterSuggestionReturnSuppressesIt() {
+    val host =
+        object : LifecycleOwner {
+          override val lifecycle = LifecycleRegistry(this)
+        }
+    composeRule.runOnUiThread { host.lifecycle.currentState = Lifecycle.State.RESUMED }
+    navigationLifecycleOwner = host
+    repository.snapshots.value = Result.success(emptyList())
+    openVoteFromInbox(vote.uid)
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
+    val origin = composeRule.runOnIdle { checkNotNull(navController.currentBackStackEntry) }
+
+    composeRule.runOnIdle {
+      host.lifecycle.currentState = Lifecycle.State.STARTED
+      repository.snapshots.value = Result.success(listOf(vote))
+    }
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationUnread()
+
+    // Apply the return marker before the existing observer sees RESUMED, with no new UI frame.
+    composeRule.mainClock.autoAdvance = false
+    try {
+      composeRule.runOnUiThread {
+        origin.savedStateHandle["suggestion_return"] = true
+        host.lifecycle.currentState = Lifecycle.State.RESUMED
+      }
+    } finally {
+      composeRule.mainClock.autoAdvance = true
+    }
+
+    composeRule.runOnIdle { assertVoteNotificationUnread() }
     composeRule.onNodeWithText(label(R.string.trip_details_votes)).performClick()
     assertVoteNotificationRead()
   }

@@ -545,6 +545,88 @@ class SuggestionFormNavigationTest {
   }
 
   @Test
+  fun queuedTripBackCannotRemoveTheSuggestionFormOpenedInTheSameFrame() {
+    showTrip()
+    val back = compose.onNodeWithContentDescription(text(R.string.trip_details_back)).clickAction()
+    compose.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val open = compose.onNodeWithText(text(R.string.trip_add_suggestion)).clickAction()
+
+    compose.runOnIdle {
+      open()
+      back()
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(Route.NEW_SUGGESTION, nav.currentDestination?.route)
+      assertEquals(Route.TRIP_DETAILS, nav.previousBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun queuedFormCloseCannotPopADestinationOpenedOverIt() {
+    showTrip()
+    openSuggestion()
+    val close = compose.onNodeWithTag(ActivityFormTestTags.CLOSE).clickAction()
+    val form = compose.runOnIdle { nav.currentBackStackEntry }
+
+    compose.runOnIdle {
+      nav.navigate(Route.PROFILE)
+      close()
+    }
+
+    compose.runOnIdle {
+      assertEquals(Route.PROFILE, nav.currentDestination?.route)
+      assertSame(form, nav.previousBackStackEntry)
+      nav.popBackStack()
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+  }
+
+  @Test
+  fun clearingPendingTripFeedbackBeforeResumeDoesNotSelectVotesOrShowConfirmation() {
+    showTrip()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    compose.runOnIdle { origin.savedStateHandle["suggestion_created"] = "member" }
+
+    resumeWithPendingFeedback { origin.savedStateHandle["suggestion_created"] = null }
+
+    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    compose.runOnIdle {
+      assertSame(origin, nav.currentBackStackEntry)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  @Test
+  fun signingOutBeforeTripFeedbackResumesSuppressesConfirmation() {
+    showTrip()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    compose.runOnIdle { origin.savedStateHandle["suggestion_created"] = "member" }
+
+    resumeWithPendingFeedback { auth.signOut() }
+
+    compose.runOnIdle {
+      assertEquals(Route.AUTHENTICATION, nav.currentDestination?.route)
+      assertEquals(0, ShadowToast.shownToastCount())
+    }
+  }
+
+  private fun resumeWithPendingFeedback(beforeResume: () -> Unit) {
+    // Let the trip observe the pending result, then change its context before the next frame.
+    compose.waitForIdle()
+    compose.mainClock.autoAdvance = false
+    try {
+      compose.runOnUiThread(beforeResume)
+      compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    } finally {
+      compose.mainClock.autoAdvance = true
+    }
+  }
+
+  @Test
   fun cancellingDiscardKeepsTheDraftAndConfirmingCloses() {
     showTrip()
     val origin = compose.runOnIdle { nav.currentBackStackEntry }
@@ -748,10 +830,10 @@ class SuggestionFormNavigationTest {
   fun restoredSaveRejectsAnOriginWithoutTripArguments() {
     showTrip()
     compose.runOnIdle {
-      nav.navigate(Route.PROFILE)
-      val profile = checkNotNull(nav.currentBackStackEntry)
+      nav.popBackStack(Route.TRIPS, inclusive = false)
+      val trips = checkNotNull(nav.currentBackStackEntry)
       restoreSuggestion(SuggestionSubmission.SAVED) {
-        it.savedStateHandle["suggestion_origin"] = profile.id
+        it.savedStateHandle["suggestion_origin"] = trips.id
       }
     }
 
