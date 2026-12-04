@@ -2,10 +2,14 @@
 package com.swent.roamigo.ui.trip.suggestion
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -28,6 +32,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
+import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -299,23 +304,7 @@ class SuggestionFormUiTest {
   fun openDiscardDialogKeepsTheDraftAndUsesTheUpdatedCloseCallback() {
     val callbacks = mutableListOf<String>()
     val onClose = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
-    val repository = FakeActivityRepository(currentUserId = "member")
-    val places = FakePlaceRepository()
-    compose.setContent {
-      RoamigoTheme {
-        SuggestionFormRoute(
-            repository,
-            places,
-            TRIP_ID,
-            trip,
-            onClose.value,
-            { true },
-            {},
-            session,
-            {},
-        )
-      }
-    }
+    compose.setContent { TestRoute(onClose = onClose.value) }
     node(ActivityFormTestTags.NAME).performTextInput("Market")
     close().performClick()
     text(R.string.discard_changes_keep_editing).performClick()
@@ -334,29 +323,10 @@ class SuggestionFormUiTest {
   fun pendingSaveUsesUpdatedCallbackWhenTheRouteResumes() {
     val gate = CompletableDeferred<Unit>()
     val repository = gatedRepository(gate)
-    val places = FakePlaceRepository()
     val callbacks = mutableListOf<String>()
     val onSaved = mutableStateOf<() -> Unit>({ callbacks.add("initial") })
-    compose.setContent {
-      RoamigoTheme {
-        SuggestionFormRoute(
-            repository,
-            places,
-            TRIP_ID,
-            trip,
-            {},
-            { true },
-            onSaved.value,
-            session,
-            {},
-        )
-      }
-    }
-    val form = compose.runOnIdle {
-      ViewModelProvider(compose.activity)[SuggestionFormViewModel::class.java].also {
-        it.edit { SuggestionFields("Market", place) }
-      }
-    }
+    compose.setContent { TestRoute(repository = repository, onSaved = onSaved.value) }
+    val form = fillRoute()
     node(ActivityFormTestTags.SUBMIT).performClick()
     compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
     gate.complete(Unit)
@@ -377,19 +347,11 @@ class SuggestionFormUiTest {
   fun accountSwitchDismissesThePickerAndInvalidatesTheRoute() {
     var invalidations = 0
     compose.setContent {
-      RoamigoTheme {
-        SuggestionFormRoute(
-            repository = FakeActivityRepository(currentUserId = "member"),
-            placeRepository = FakePlaceRepository(),
-            tripId = TRIP_ID,
-            trip = trip,
-            onClose = { error("Account changes use the invalidation callback") },
-            isCurrent = { true },
-            onSaved = { error("An invalidated form cannot report success") },
-            session = session,
-            onAccountInvalidated = { invalidations++ },
-        )
-      }
+      TestRoute(
+          onClose = { error("Account changes use the invalidation callback") },
+          onSaved = { error("An invalidated form cannot report success") },
+          onAccountInvalidated = { invalidations++ },
+      )
     }
     node(ActivityFormTestTags.NAME).performTextInput("Market")
     node(ActivityFormTestTags.PLACE).performScrollTo().performClick()
@@ -401,6 +363,206 @@ class SuggestionFormUiTest {
     node(ActivityFormTestTags.NAME).assertDoesNotExist()
     compose.runOnIdle { assertEquals(1, invalidations) }
   }
+
+  @Test
+  fun nonCurrentRouteLeavesSuccessfulResultPending() {
+    val gate = CompletableDeferred<Unit>()
+    val repository = gatedRepository(gate)
+    var current = true
+    var deliveries = 0
+    var closes = 0
+    compose.setContent {
+      TestRoute(
+          repository = repository,
+          isCurrent = { current },
+          onSaved = { deliveries++ },
+          onClose = { closes++ },
+      )
+    }
+    val form = fillRoute()
+    val queuedClose = close().clickAction()
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    compose.runOnIdle { current = false }
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { form.uiState.value.pendingResult != null }
+    val result = form.uiState.value.pendingResult
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.runOnIdle { queuedClose() }
+
+    node(ActivityFormTestTags.DISCARD_CONFIRM).assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(result, form.uiState.value.pendingResult)
+      assertEquals(SuggestionSubmission.SAVED, form.uiState.value.submission)
+      assertEquals(0, deliveries)
+      assertEquals(0, closes)
+    }
+  }
+
+  @Test
+  fun backgroundInvalidationWaitsForTheCurrentRouteToResume() {
+    var invalidations = 0
+    compose.setContent { TestRoute(onAccountInvalidated = { invalidations++ }) }
+    val form = fillRoute()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    compose.runOnIdle { auth.setCurrentAccount(null) }
+    compose.waitUntil(5_000) { form.uiState.value.accountInvalidated }
+    compose.runOnIdle { assertEquals(0, invalidations) }
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    node(ActivityFormTestTags.NAME).assertDoesNotExist()
+    compose.runOnIdle { assertEquals(1, invalidations) }
+  }
+
+  @Test
+  fun backgroundInvalidationIsNotDeliveredWhenTheRouteIsNoLongerCurrent() {
+    var current = true
+    var invalidations = 0
+    compose.setContent {
+      TestRoute(isCurrent = { current }, onAccountInvalidated = { invalidations++ })
+    }
+    val form = fillRoute()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+    compose.runOnIdle { auth.setCurrentAccount(null) }
+    compose.waitUntil(5_000) { form.uiState.value.accountInvalidated }
+    compose.runOnIdle {
+      assertEquals(0, invalidations)
+      current = false
+    }
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    node(ActivityFormTestTags.NAME).assertDoesNotExist()
+    compose.runOnIdle { assertEquals(0, invalidations) }
+  }
+
+  @Test
+  fun queuedPickerAndCloseActionsCannotInterruptSubmission() {
+    val gate = CompletableDeferred<Unit>()
+    val repository = gatedRepository(gate)
+    var closes = 0
+    var deliveries = 0
+    compose.setContent {
+      TestRoute(repository = repository, onClose = { closes++ }, onSaved = { deliveries++ })
+    }
+    val form = fillRoute()
+    val queuedPicker = node(ActivityFormTestTags.PLACE).clickAction()
+    val queuedClose = close().clickAction()
+
+    compose.runOnIdle {
+      form.submit()
+      queuedPicker()
+      queuedClose()
+    }
+
+    node(ActivityFormTestTags.NAME).assertIsDisplayed()
+    node(PlacePickerTestTags.QUERY).assertDoesNotExist()
+    node(ActivityFormTestTags.DISCARD_CONFIRM).assertDoesNotExist()
+    compose.runOnIdle {
+      assertTrue(form.uiState.value.saving)
+      assertEquals(0, closes)
+    }
+
+    gate.complete(Unit)
+    text(R.string.suggestion_added).performScrollTo().assertIsDisplayed()
+    compose.runOnIdle { assertEquals(1, deliveries) }
+  }
+
+  @Test
+  fun queuedPickerAndCloseActionsAreRejectedAfterSignOut() {
+    var closes = 0
+    var invalidations = 0
+    compose.setContent {
+      TestRoute(onClose = { closes++ }, onAccountInvalidated = { invalidations++ })
+    }
+    val form = fillRoute()
+    val queuedPicker = node(ActivityFormTestTags.PLACE).clickAction()
+    val queuedClose = close().clickAction()
+
+    compose.runOnIdle {
+      auth.setCurrentAccount(null)
+      queuedPicker()
+      queuedClose()
+      assertTrue(form.uiState.value.accountInvalidated)
+    }
+
+    node(PlacePickerTestTags.QUERY).assertDoesNotExist()
+    node(ActivityFormTestTags.DISCARD_CONFIRM).assertDoesNotExist()
+    node(ActivityFormTestTags.NAME).assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(0, closes)
+      assertEquals(1, invalidations)
+    }
+  }
+
+  @Test
+  fun confirmingAPlaceUpdatesTheDraftAndCancellingAnotherPickKeepsIt() {
+    val candidate = PlaceCandidate("market", "Café Romand", "Lausanne", "Provider")
+    val places = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent { TestRoute(places = places) }
+    val form = fillRoute()
+
+    val picker = node(ActivityFormTestTags.PLACE)
+    val query = node(PlacePickerTestTags.QUERY)
+    picker.performScrollTo().performClick()
+    query.performTextInput("café")
+    val result = PlacePickerTestTags.candidate(candidate.id)
+    compose.waitForTag(result)
+    node(result).performClick()
+    compose.waitForTag(PlacePickerTestTags.SELECTED)
+    node(PlacePickerTestTags.CONFIRM).performClick()
+
+    query.assertDoesNotExist()
+    picker.assertTextContains(candidate.name)
+    val selected = form.uiState.value.fields
+    assertEquals(candidate.name, selected.place?.name)
+    assertEquals("Market", selected.name)
+
+    picker.performScrollTo().performClick()
+    query.assertIsDisplayed()
+    node(PlacePickerTestTags.CANCEL).performClick()
+
+    query.assertDoesNotExist()
+    picker.assertTextContains(candidate.name)
+    compose.runOnIdle { assertEquals(selected, form.uiState.value.fields) }
+  }
+
+  @Composable
+  private fun TestRoute(
+      repository: SuggestionVoteRepository = remember {
+        FakeActivityRepository(currentUserId = "member")
+      },
+      places: FakePlaceRepository = remember { FakePlaceRepository() },
+      onClose: () -> Unit = {},
+      isCurrent: () -> Boolean = { true },
+      onSaved: () -> Unit = {},
+      onAccountInvalidated: () -> Unit = {},
+  ) {
+    RoamigoTheme {
+      SuggestionFormRoute(
+          repository,
+          places,
+          TRIP_ID,
+          trip,
+          onClose,
+          isCurrent,
+          onSaved,
+          session,
+          onAccountInvalidated,
+      )
+    }
+  }
+
+  private fun fillRoute(): SuggestionFormViewModel = compose.runOnIdle {
+    ViewModelProvider(compose.activity)[SuggestionFormViewModel::class.java].also {
+      it.edit { SuggestionFields("Market", place) }
+    }
+  }
+
+  private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
+      checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
 
   @Test
   fun networkFailureShowsRetryAndKeepsTheDraft() {
