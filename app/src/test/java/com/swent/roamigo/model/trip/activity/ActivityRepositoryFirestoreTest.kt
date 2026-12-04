@@ -240,6 +240,70 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
+  fun boundSuggestionRejectsReplacementAndSignedOutAuthorsBeforeStagingWrites() = runTest {
+    userId = "bob"
+    val replaced = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(replaced.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    userId = null
+    val signedOut = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(signedOut.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
+    assertTrue(stagedWrites.isEmpty())
+    verifyNoInteractions(transaction)
+
+    userId = "alice"
+    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    assertEquals("alice", pair.activity.createdByUserId)
+    assertEquals("alice", pair.vote.createdByUserId)
+    assertEquals(serverTime, pair.activity.creationTime)
+    assertEquals(serverTime, pair.vote.creationTime)
+    val retry =
+        repository.createSuggestionWithVote(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "New"),
+            "alice",
+        )
+    assertEquals(pair, retry)
+    assertEquals(2, stagedWrites.size)
+  }
+
+  @Test
+  fun boundSuggestionRechecksTheAuthorWhenTheSdkRunsTheTransaction() = runTest {
+    doAnswer {
+          userId = "bob"
+          successfulTask(it.getArgument<Transaction.Function<Any?>>(0).apply(transaction))
+        }
+        .`when`(db)
+        .runTransaction(any<Transaction.Function<Any?>>())
+
+    val result = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+
+    assertTrue(result.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    assertTrue(stagedWrites.isEmpty())
+    verifyNoInteractions(transaction)
+  }
+
+  @Test
+  fun boundSuggestionDoesNotReturnACommittedPairAfterTheAccountChanges() = runTest {
+    afterRecoveryRead = { userId = "bob" }
+
+    val result = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+
+    assertTrue(result.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    assertEquals("alice", stored?.createdByUserId)
+    assertEquals("alice", storedVote?.createdByUserId)
+    assertEquals(2, stagedWrites.size)
+  }
+
+  @Test
   fun createSuggestion_retriesReturnTheOriginalAndRejectAnotherAuthor() = runTest {
     val first = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
     stored = first.activity
