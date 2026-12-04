@@ -26,9 +26,15 @@ class TripRepositoryFirestore(
 ) : TripRepository {
 
   // A signed-out user belongs to no trip.
-  override suspend fun getTrip(tripId: String): Trip? {
+  override suspend fun getTrip(tripId: String): Trip? = getTrip(tripId, Source.DEFAULT)
+
+  override suspend fun getCurrentTrip(tripId: String): Trip? = getTrip(tripId, Source.SERVER)
+
+  private suspend fun getTrip(tripId: String, source: Source): Trip? {
     val userId = currentUserId() ?: return null
-    val snapshot = trips().document(validDocumentId(tripId)).get().await()
+    val snapshot = trips().document(validDocumentId(tripId)).get(source).await()
+    // Even SERVER snapshots may include uncommitted local changes.
+    if (source == Source.SERVER && snapshot.metadata.hasPendingWrites()) return null
     if (!snapshot.exists()) return null
     return snapshot.toTrip().takeIf { userId in it.memberIds }
   }

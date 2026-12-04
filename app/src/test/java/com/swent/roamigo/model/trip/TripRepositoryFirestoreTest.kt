@@ -10,18 +10,25 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
+import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.ui.navigationTestTrip
+import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyMap
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
 /** Controlled SDK clients; no Firebase app, network connection, or emulator is used. */
@@ -46,7 +53,8 @@ class TripRepositoryFirestoreTest {
           travelerCount = 1,
       )
 
-  private val repository = TripRepositoryFirestore(db) { "alice" }
+  private var userId: String? = "alice"
+  private val repository = TripRepositoryFirestore(db) { userId }
 
   @Before
   fun setUp() {
@@ -98,8 +106,58 @@ class TripRepositoryFirestoreTest {
     assertEquals(setOf(tripDocument, memberDocument), writes.keys)
   }
 
+  @Test
+  fun currentTripUsesTheServerAndChecksMembership() = runTest {
+    val trip = navigationTestTrip("trip-1", "Lisbon", memberIds = listOf("alice"))
+    `when`(tripDocument.get(Source.SERVER)).thenAnswer {
+      Tasks.forResult(snapshot(trip.toFirestoreData()))
+    }
+
+    assertEquals(trip, repository.getCurrentTrip("trip-1"))
+    userId = "nonmember"
+    assertNull(repository.getCurrentTrip("trip-1"))
+    verify(tripDocument, never()).get(Source.DEFAULT)
+  }
+
+  @Test
+  fun currentTripReportsMissingAndSignedOutAsUnavailable() = runTest {
+    userId = null
+    assertNull(repository.getCurrentTrip("trip-1"))
+    verify(tripDocument, never()).get(Source.SERVER)
+
+    userId = "alice"
+    `when`(tripDocument.get(Source.SERVER)).thenAnswer { Tasks.forResult(snapshot(null)) }
+    assertNull(repository.getCurrentTrip("trip-1"))
+  }
+
+  @Test
+  fun failedServerTripReadDoesNotFallBackToCachedData() = runTest {
+    val failure = IOException("Server unreachable")
+    val trip = navigationTestTrip("trip-1", "Lisbon", memberIds = listOf("alice"))
+    `when`(tripDocument.get(Source.SERVER)).thenReturn(Tasks.forException(failure))
+    `when`(tripDocument.get(Source.DEFAULT)).thenAnswer {
+      Tasks.forResult(snapshot(trip.toFirestoreData()))
+    }
+
+    assertSame(failure, runCatching { repository.getCurrentTrip("trip-1") }.exceptionOrNull())
+    verify(tripDocument, never()).get(Source.DEFAULT)
+    assertEquals(trip, repository.getTrip("trip-1"))
+  }
+
+  @Test
+  fun currentTripRejectsPendingLocalChangesEvenWithAServerSnapshot() = runTest {
+    val trip = navigationTestTrip("trip-1", "Lisbon", memberIds = listOf("alice"))
+    val pending = snapshot(trip.toFirestoreData())
+    `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
+    `when`(tripDocument.get(Source.SERVER)).thenReturn(Tasks.forResult(pending))
+
+    assertNull(repository.getCurrentTrip("trip-1"))
+  }
+
   private fun snapshot(data: Map<String, Any?>?): DocumentSnapshot =
       mock(DocumentSnapshot::class.java).also {
+        val metadata = mock(SnapshotMetadata::class.java)
+        `when`(it.metadata).thenReturn(metadata)
         `when`(it.exists()).thenReturn(data != null)
         `when`(it.id).thenReturn("trip-1")
         `when`(it.data).thenReturn(data)

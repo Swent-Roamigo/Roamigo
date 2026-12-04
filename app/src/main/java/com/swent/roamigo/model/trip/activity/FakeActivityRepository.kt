@@ -112,8 +112,25 @@ class FakeActivityRepository(
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+  ): SuggestionWithVote = createSuggestionPair(tripId, suggestionId, draft, expectedAuthorId = null)
+
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String,
+  ): SuggestionWithVote = createSuggestionPair(tripId, suggestionId, draft, expectedAuthorId)
+
+  private suspend fun createSuggestionPair(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String?,
   ): SuggestionWithVote {
     val authorId = author()
+    if (expectedAuthorId != null && authorId != expectedAuthorId) {
+      throw ActivityCreationException.PermissionDenied()
+    }
     validateFirestoreDocumentId(tripId)
     val voteId = initialSuggestionVoteId(suggestionId)
     currentCoroutineContext().ensureActive()
