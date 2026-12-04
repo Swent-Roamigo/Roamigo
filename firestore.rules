@@ -33,14 +33,15 @@ service cloud.firestore {
           || (trip.travelMode == 'GROUP' && trip.travelerCount >= 2 && trip.travelerCount <= 10);
     }
 
-    // Mirrors the coordinate constants in model/TripLocation.kt. Kept compact because every
-    // destination is checked against the 1000-expression limit of a single request.
+    // Mirrors the coordinate constants in model/TripLocation.kt and MAX_LOCATION_NAME_LENGTH in
+    // model/trip/Trip.kt. Kept compact because every destination is checked against the
+    // 1000-expression limit of a single request: a value that is not a map, or a name that is not
+    // a string, already makes keys() or trim() fail, which denies the request.
     function isValidDestination(destination) {
-      return destination is map
-          && destination.keys().hasAll(['name', 'latitude', 'longitude'])
+      return destination.keys().hasAll(['name', 'latitude', 'longitude'])
           && destination.keys().hasOnly(['name', 'latitude', 'longitude', 'countryCode'])
-          && destination.name is string
           && destination.name.trim().size() > 0
+          && destination.name.size() <= 256
           && destination.latitude is number
           && math.abs(destination.latitude) <= 90
           && destination.longitude is number
@@ -87,7 +88,8 @@ service cloud.firestore {
           && trip.ownerId == request.auth.uid
           && trip.memberIds == [request.auth.uid]
           && trip.status == 'PLANNED'
-          && trip.createdAt is timestamp;
+          // Set by the server, so that the device clock or a direct write cannot change it.
+          && trip.createdAt == request.time;
     }
 
     // Mirrors ActivityDraft.validate: only a suggestion may omit its start (startRequired false),
@@ -105,8 +107,10 @@ service cloud.firestore {
       return ['name', 'description', 'location', 'startTime', 'endTime'];
     }
 
-    // The details chosen by the user, checked on creation and on every edit.
-    function hasValidActivityDetails(activity) {
+    // The details chosen by the user, checked on creation and on every edit. A kept location was
+    // checked when it was stored, perhaps before MAX_LOCATION_NAME_LENGTH existed, so an activity
+    // with a longer name stays editable. Mirrors keptLocation in ActivityDraft.validate.
+    function hasValidActivityDetails(activity, locationKept) {
       return activity.name is string
           && activity.name.trim().size() > 0
           // Mirrors MAX_ACTIVITY_NAME_LENGTH and MAX_ACTIVITY_DESCRIPTION_LENGTH in
@@ -114,7 +118,7 @@ service cloud.firestore {
           && activity.name.size() <= 100
           && (activity.description == null
               || (activity.description is string && activity.description.size() <= 2000))
-          && isValidDestination(activity.location)
+          && (locationKept || isValidDestination(activity.location))
           && hasValidSchedule(activity, activity.activityType == 'ACCEPTED');
     }
 
@@ -127,9 +131,11 @@ service cloud.firestore {
       return hasExactly(activity, activity.activityType == 'SUGGESTION'
           ? fields.concat(['linkedVoteId']) : fields)
           && activity.activityType in ['ACCEPTED', 'SUGGESTION']
-          && hasValidActivityDetails(activity)
+          && hasValidActivityDetails(activity, false)
           && activity.createdByUserId == request.auth.uid
-          && activity.creationTime is timestamp;
+          // Set by the server, so that the device clock or a direct write cannot change it. A
+          // suggestion's vote shares this time, which matchesSuggestion checks.
+          && activity.creationTime == request.time;
     }
 
     // Any trip member can edit an accepted activity, whoever created it. Only the user's details
@@ -138,7 +144,7 @@ service cloud.firestore {
       return before.activityType == 'ACCEPTED'
           && hasExactly(after, before.keys())
           && after.diff(before).affectedKeys().hasOnly(activityDetailFields())
-          && hasValidActivityDetails(after);
+          && hasValidActivityDetails(after, after.location == before.location);
     }
 
     function isValidVoteOption(option) {
@@ -483,7 +489,8 @@ service cloud.firestore {
             && hasExactly(request.resource.data, ['userId', 'role', 'joinTime'])
             && request.resource.data.userId == userId
             && request.resource.data.role == 'OWNER'
-            && request.resource.data.joinTime is timestamp
+            // Set by the server, in the same commit as the trip's createdAt.
+            && request.resource.data.joinTime == request.time
             && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerId
                 == request.auth.uid;
         allow read: if isMember(tripId);

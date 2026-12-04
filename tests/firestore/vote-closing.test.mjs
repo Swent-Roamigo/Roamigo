@@ -105,10 +105,12 @@ test('suggestions and their initial YES/NO votes require one atomic creation', a
       name: str('Lausanne'), latitude: { doubleValue: 46.5 }, longitude: { doubleValue: 6.6 },
     } } },
     startTime: NULL, endTime: NULL, createdByUserId: str('creator'),
-    creationTime: timestamp, linkedVoteId: str('suggestion-proposal'),
+    linkedVoteId: str('suggestion-proposal'),
   };
+  // Both creation times are set by the server through a transform in commit below.
+  const { creationTime: clientTime, ...voteFields } = vote;
   const linkedVote = {
-    ...vote, uid: str('suggestion-proposal'), tripId: str(id), suggestionId: str('proposal'),
+    ...voteFields, uid: str('suggestion-proposal'), tripId: str(id), suggestionId: str('proposal'),
     question: activity.name,
     options: { arrayValue: { values: [['YES', 'Yes'], ['NO', 'No']].map(([uid, name]) =>
       ({ mapValue: { fields: { uid: str(uid), name: str(name) } } })) } },
@@ -119,11 +121,13 @@ test('suggestions and their initial YES/NO votes require one atomic creation', a
   await expectWrite(200, `${trip}-other`, members);
 
   const documentName = path => `projects/${project}/databases/(default)/documents/${path}`;
+  const serverCreationTime = { fieldPath: 'creationTime', setToServerValue: 'REQUEST_TIME' };
   async function commit(expected, writes, user, transaction, optimistic = false) {
     const response = await fetch(`${base}:commit`, {
       method: 'POST', headers: { ...auth(user), 'Content-Type': 'application/json' },
       body: JSON.stringify({ transaction, writes: writes.map(([path, fields]) => ({
         update: { name: documentName(path), fields },
+        ...('creationTime' in fields ? {} : { updateTransforms: [serverCreationTime] }),
         ...(optimistic ? { currentDocument: { exists: false } } : {}),
       })) }),
     });
@@ -144,6 +148,10 @@ test('suggestions and their initial YES/NO votes require one atomic creation', a
     [[activityPath, { ...activity, location: str('Lausanne') }], pair[1]],
     [[activityPath, { ...activity, createdByUserId: str('member') }], pair[1]],
     [[activityPath, { ...activity, activityType: str('ACCEPTED'), startTime: timestamp }], pair[1]],
+    // Only the server may set either creation time.
+    [[activityPath, { ...activity, creationTime: clientTime }], [votePath, { ...linkedVote, creationTime: clientTime }]],
+    [[activityPath, { ...activity, creationTime: clientTime }], pair[1]],
+    [pair[0], [votePath, { ...linkedVote, creationTime: clientTime }]],
     [pair[0], [votePath, unlinkedVote]],
     [[votePath, unlinkedVote]],
     [pair[0], [votePath, { ...linkedVote, suggestionId: str('unrelated') }]],
@@ -166,12 +174,14 @@ test('suggestions and their initial YES/NO votes require one atomic creation', a
   }
 
   // A matching legacy/admin fixture isn't sufficient. Both halves must be new.
-  await expectWrite(200, `${trip}/activities/legacy`, { ...activity, linkedVoteId: str('suggestion-legacy') });
+  await expectWrite(200, `${trip}/activities/legacy`, {
+    ...activity, creationTime: clientTime, linkedVoteId: str('suggestion-legacy'),
+  });
   await commit(403, [[`${trip}/votes/suggestion-legacy`, {
     ...linkedVote, uid: str('suggestion-legacy'), suggestionId: str('legacy'),
   }]], 'creator');
   await expectWrite(200, `${trip}/votes/suggestion-existing`, {
-    ...linkedVote, uid: str('suggestion-existing'), suggestionId: str('existing'),
+    ...linkedVote, creationTime: clientTime, uid: str('suggestion-existing'), suggestionId: str('existing'),
   });
   await commit(403, [[`${trip}/activities/existing`, {
     ...activity, linkedVoteId: str('suggestion-existing'),
@@ -217,9 +227,14 @@ test('suggestions and their initial YES/NO votes require one atomic creation', a
   });
   assert.equal(recovery.status, 200);
   const recovered = (await recovery.json()).map(result => result.found);
-  for (const [path, fields] of pair) {
-    assert.deepEqual(recovered.find(record => record.name === documentName(path)).fields, fields);
+  const storedPair = pair.map(([path]) => recovered.find(record => record.name === documentName(path)).fields);
+  for (const [index, [, fields]] of pair.entries()) {
+    const { creationTime, ...stored } = storedPair[index];
+    assert.deepEqual(stored, fields);
   }
+  // The suggestion and its vote share the time of the commit that created them.
+  assert.ok(storedPair[0].creationTime.timestampValue);
+  assert.deepEqual(storedPair[0].creationTime, storedPair[1].creationTime);
   const verify = await fetch(`${base}:commit`, {
     method: 'POST', headers,
     body: JSON.stringify({ writes: recovered.map(record => ({

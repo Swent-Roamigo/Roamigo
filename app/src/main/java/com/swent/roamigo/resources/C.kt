@@ -138,6 +138,7 @@ object C {
     const val weather_stale_notice = "weather_stale_notice"
     const val itinerary_screen = "itinerary_screen"
     const val itinerary_list = "itinerary_list"
+    const val itinerary_place_icon = "itinerary_place_icon"
     const val itinerary_retry = "itinerary_retry"
     const val itinerary_add_activity = "itinerary_add_activity"
     const val itinerary_waiting_suggestions = "itinerary_waiting_suggestions"

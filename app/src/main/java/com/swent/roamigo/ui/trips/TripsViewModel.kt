@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.ForecastWindow
@@ -558,7 +559,7 @@ private fun Trip.toMainTripUiModel(
       stopCount = stopCount,
       memberInitials = memberInitials,
       badge = badge,
-      canInvite = ownerId == currentUserId && currentUserId in memberIds,
+      canInvite = isOrganizer(currentUserId),
   )
 }
 
