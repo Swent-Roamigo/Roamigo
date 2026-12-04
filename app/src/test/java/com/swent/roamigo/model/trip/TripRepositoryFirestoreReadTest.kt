@@ -21,7 +21,9 @@ import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
+import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -32,8 +34,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -249,6 +254,114 @@ class TripRepositoryFirestoreReadTest {
       }
 
   @Test
+  fun signedOutActivityObserverDoesNotRegisterAListener() = runBlocking {
+    userId = null
+    val repository = ActivityRepositoryFirestore(db) { userId }
+
+    assertEquals(
+        listOf(TripReadResult.SignedOut),
+        repository.observeActivityReads(trip.uid).toList(),
+    )
+    verifyNoInteractions(activities)
+  }
+
+  @Test
+  fun defaultActivityObserverWrapsTheExistingItinerary() = runBlocking {
+    val repository: ActivityRepository = FakeActivityRepository()
+
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        repository.observeActivityReads(trip.uid).first(),
+    )
+  }
+
+  @Test
+  fun liveActivityReadStopsWhenAnOldAccountReceivesASnapshot() = runBlocking {
+    assertEquals(
+        TripReadResult.SignedOut,
+        activityReadAfter { listener ->
+          userId = "bob"
+          listener.onEvent(querySnapshot(fromCache = false), null)
+        }
+            .getOrThrow(),
+    )
+  }
+
+  @Test
+  fun liveActivityReadDiscardsDataWhenAccountChangesDuringCacheLookup() = runBlocking {
+    `when`(tripReference.get(Source.CACHE)).thenAnswer {
+      userId = "bob"
+      Tasks.forResult(document(trip.uid, trip.toFirestoreData(), fromCache = true))
+    }
+
+    assertEquals(
+        TripReadResult.SignedOut,
+        activityReadAfter { listener ->
+          listener.onEvent(querySnapshot(fromCache = true), null)
+        }
+            .getOrThrow(),
+    )
+  }
+
+  @Test
+  fun liveActivityReadClassifiesPermissionDenialForTheCurrentAccount() = runBlocking {
+    val denied = FirebaseFirestoreException("Trip access removed", Code.PERMISSION_DENIED)
+
+    assertEquals(
+        TripReadResult.PermissionDenied,
+        activityReadAfter { listener ->
+          listener.onEvent(null, denied)
+        }
+            .getOrThrow(),
+    )
+  }
+
+  @Test
+  fun liveActivityReadDiscardsErrorsFromAnOldAccount() = runBlocking {
+    val denied = FirebaseFirestoreException("Trip access removed", Code.PERMISSION_DENIED)
+
+    assertEquals(
+        TripReadResult.SignedOut,
+        activityReadAfter { listener ->
+          userId = "bob"
+          listener.onEvent(null, denied)
+        }
+            .getOrThrow(),
+    )
+  }
+
+  @Test
+  fun liveActivityReadPropagatesUnexpectedFailures() = runBlocking {
+    val unavailable = FirebaseFirestoreException("Listener unavailable", Code.UNAVAILABLE)
+    assertSame(unavailable, activityReadAfter { it.onEvent(null, unavailable) }.exceptionOrNull())
+
+    val malformed = querySnapshot(false, document("bad", emptyMap()))
+    val failure = activityReadAfter { it.onEvent(malformed, null) }.exceptionOrNull()
+    assertEquals("Missing or invalid activityType", failure?.message)
+  }
+
+  private suspend fun activityReadAfter(
+      deliver: (EventListener<QuerySnapshot>) -> Unit
+  ): Result<TripReadResult<List<Activity>>> = coroutineScope {
+    val registered = CompletableDeferred<EventListener<QuerySnapshot>>()
+    val registration = mock(ListenerRegistration::class.java)
+    doAnswer {
+          registered.complete(it.getArgument(1))
+          registration
+        }
+        .`when`(activities)
+        .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
+    val repository = ActivityRepositoryFirestore(db) { userId }
+    val read = async { runCatching { repository.observeActivityReads(trip.uid).single() } }
+    try {
+      deliver(withTimeout(5_000) { registered.await() })
+      withTimeout(5_000) { read.await() }.also { verify(registration).remove() }
+    } finally {
+      read.cancelAndJoin()
+    }
+  }
+
+  @Test
   fun readsCachedActivitiesSuggestionsAndMembersWhenParentShowsMembership() = runBlocking {
     val activity =
         Activity(
@@ -290,6 +403,15 @@ class TripRepositoryFirestoreReadTest {
     `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forException(noParent))
     assertEquals(TripReadResult.UnavailableOffline, repository.readMembersForTrip(trip.uid))
 
+    val missing = document(trip.uid, null, fromCache = true)
+    `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(missing))
+    assertEquals(TripReadResult.UnavailableOffline, repository.readMembersForTrip(trip.uid))
+
+    val invalid =
+        document(trip.uid, trip.toFirestoreData() + ("memberIds" to "alice"), fromCache = true)
+    `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(invalid))
+    assertEquals(TripReadResult.PermissionDenied, repository.readMembersForTrip(trip.uid))
+
     val privateTrip = trip.copy(ownerId = "bob", memberIds = listOf("bob"))
     val cachedParent = document(trip.uid, privateTrip.toFirestoreData(), fromCache = true)
     `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(cachedParent))
@@ -312,7 +434,62 @@ class TripRepositoryFirestoreReadTest {
     assertEquals(TripReadResult.SignedOut, repository.readTrip(trip.uid))
     assertEquals(TripReadResult.SignedOut, repository.readMembersForTrip(trip.uid))
     assertEquals(TripReadResult.SignedOut, repository.readActivitiesForTrip(trip.uid))
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), repository.readTripPlan(trip.uid))
     verifyNoInteractions(db)
+  }
+
+  @Test
+  fun planDoesNotReadItineraryForMissingOrInaccessibleTrip() = runBlocking {
+    val missing = document(trip.uid, null)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(missing))
+    assertEquals(
+        TripPlanRead(TripReadResult.ServerConfirmed(null)),
+        repository.readTripPlan(trip.uid),
+    )
+
+    val uncached = document(trip.uid, null, fromCache = true)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(uncached))
+    assertEquals(TripPlanRead(TripReadResult.UnavailableOffline), repository.readTripPlan(trip.uid))
+
+    val privateTrip = trip.copy(ownerId = "bob", memberIds = listOf("bob"))
+    val privateSnapshot = document(trip.uid, privateTrip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(privateSnapshot))
+    assertEquals(TripPlanRead(TripReadResult.PermissionDenied), repository.readTripPlan(trip.uid))
+    verifyNoInteractions(activities)
+  }
+
+  @Test
+  fun planWorksWithoutMetadataStorage() = runBlocking {
+    val server = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(server))
+    activities.returns(querySnapshot(fromCache = false))
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        ),
+        repository.readTripPlan(trip.uid),
+    )
+
+    val cached = document(trip.uid, trip.toFirestoreData(), fromCache = true)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(cached))
+    `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(cached))
+    activities.returns(querySnapshot(fromCache = true))
+    assertEquals(
+        TripPlanRead(TripReadResult.Cached(trip), TripReadResult.UnavailableOffline),
+        repository.readTripPlan(trip.uid),
+    )
+  }
+
+  @Test
+  fun unexpectedQueryErrorIsNotReportedAsAnOfflineMiss() = runBlocking {
+    val failure = FirebaseFirestoreException("Invalid query", Code.FAILED_PRECONDITION)
+    `when`(activities.get()).thenReturn(Tasks.forException(failure))
+
+    assertSame(
+        failure,
+        runCatching { repository.readActivitiesForTrip(trip.uid) }.exceptionOrNull(),
+    )
   }
 
   @Test
@@ -429,6 +606,22 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
+  fun planResultIsDiscardedWhenAccountChangesDuringMetadataWrite() = runBlocking {
+    val time = Instant.parse("2026-12-03T09:00:00Z")
+    val cache = memoryPlanCache {
+      userId = "bob"
+      false
+    }
+    val reader = planRepository(cache, time)
+    val server = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(server))
+    activities.returns(querySnapshot(fromCache = false))
+
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), reader.readTripPlan(trip.uid))
+    assertNull(cache.lastConfirmedPlanRefresh("alice", trip.uid))
+  }
+
+  @Test
   fun accountChangeDuringPlanRefreshCannotRecordAConfirmation() = runBlocking {
     val cache = memoryPlanCache()
     val reader = planRepository(cache, Instant.parse("2026-12-03T09:00:00Z"))
@@ -445,7 +638,7 @@ class TripRepositoryFirestoreReadTest {
     assertNull(cache.lastConfirmedPlanRefresh("bob", trip.uid))
   }
 
-  private fun memoryPlanCache(): TripQueryCache =
+  private fun memoryPlanCache(canRecord: (String) -> Boolean = { true }): TripQueryCache =
       TripQueryCache(
           object : DataStore<Preferences> {
             private val preferences = MutableStateFlow(emptyPreferences())
@@ -456,7 +649,8 @@ class TripRepositoryFirestoreReadTest {
                 mutex.withLock {
                   transform(preferences.value).also { preferences.value = it }
                 }
-          }
+          },
+          canRecord,
       )
 
   private fun persistentPlanCache(job: Job): TripQueryCache =

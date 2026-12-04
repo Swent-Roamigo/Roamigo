@@ -4,6 +4,7 @@ package com.swent.roamigo.model.authentication
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -13,6 +14,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 
 class FirestoreSessionTest {
@@ -51,6 +53,32 @@ class FirestoreSessionTest {
     assertTrue(signedOut)
     assertFalse(session.isResetting)
     assertSame(replacement, session.requireDatabase())
+  }
+
+  @Test
+  fun failedPreparationLeavesTheCurrentClientUsable() = runTest {
+    val failure = IllegalStateException("Could not stop uploads")
+
+    val result =
+        session.reset(
+            beforeReset = { throw failure },
+            clearMetadata = { error("Preparation failed") },
+            signOut = { error("Preparation failed") },
+        )
+
+    assertSame(failure, result.exceptionOrNull())
+    assertSame(original, session.requireDatabase())
+    assertFalse(session.isResetting)
+    verifyNoInteractions(original)
+  }
+
+  @Test
+  fun directSignOutPropagatesCancellation() = runTest {
+    val cancellation = CancellationException("Sign-out cancelled")
+
+    val thrown = runCatching { AccountSignOut.Direct.end { throw cancellation } }.exceptionOrNull()
+
+    assertSame(cancellation, thrown)
   }
 
   @Test
