@@ -17,6 +17,7 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
@@ -431,8 +432,7 @@ private fun previewPhoto(
       id = id,
       uploadedBy = previewTrip.ownerId,
       takenAtMillis = PREVIEW_NOW_MILLIS - minutesAgo * 60_000L,
-      latitude = coordinate.latitude,
-      longitude = coordinate.longitude,
+      position = PhotoCoordinates(coordinate.latitude, coordinate.longitude),
       image = image,
   )
 }

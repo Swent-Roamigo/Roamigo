@@ -49,7 +49,7 @@ class TripMapRenderedPhotosTest {
 
   @Test
   fun photoMarkersCoexistWithActivityAndMemberMarkers() {
-    showTrip(listOf(group(HERE, photo("a", 2), photo("b", 1))))
+    showTrip(listOf(group(HERE, lisbonPhoto("a", 2), lisbonPhoto("b", 1))))
     // Beside the activity rather than on it, so that the pin does not cover the member marker.
     memberLocations.value =
         listOf(
@@ -84,7 +84,7 @@ class TripMapRenderedPhotosTest {
 
   @Test
   fun tappingAMarkerBrowsesItsGroupAndClosingKeepsTheCamera() {
-    showTrip(listOf(group(HERE, photo("newest", 2), photo("older", 1))))
+    showTrip(listOf(group(HERE, lisbonPhoto("newest", 2), lisbonPhoto("older", 1))))
     waitForTag(photoMarkerTag(HERE))
     val camera = cameraState()
 
@@ -108,7 +108,7 @@ class TripMapRenderedPhotosTest {
 
   @Test
   fun nearbyGroupsCanBeTappedIndividuallyAfterZooming() {
-    showTrip(listOf(group(HERE, photo("here", 1)), group(NEARBY, photo("nearby", 1))))
+    showTrip(listOf(group(HERE, lisbonPhoto("here", 1)), group(NEARBY, lisbonPhoto("nearby", 1))))
     // At the trip's zoom the groups are drawn on top of each other.
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
       exists(photoMarkerTag(HERE)) && exists(photoMarkerTag(NEARBY))
@@ -132,10 +132,10 @@ class TripMapRenderedPhotosTest {
 
   @Test
   fun markersFollowGalleryUpdatesAndAnEmptyGallery() {
-    showTrip(listOf(group(HERE, photo("one", 1))))
+    showTrip(listOf(group(HERE, lisbonPhoto("one", 1))))
     waitForTag(photoMarkerTag(HERE))
 
-    composeRule.runOnIdle { tripState.value = loaded(listOf(group(NEARBY, photo("two", 2)))) }
+    composeRule.runOnIdle { tripState.value = loaded(listOf(group(NEARBY, lisbonPhoto("two", 2)))) }
     waitForTag(photoMarkerTag(NEARBY))
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) { !exists(photoMarkerTag(HERE)) }
 
@@ -244,9 +244,6 @@ class TripMapRenderedPhotosTest {
 
   private fun group(coordinate: MapCoordinate, vararg photos: TripPhoto) =
       PhotoMarkerUiState(coordinate, photos.toList())
-
-  private fun photo(id: String, takenAtMillis: Long) =
-      TripPhoto(id, "alex", takenAtMillis, LISBON_LATITUDE, LISBON_LONGITUDE, byteArrayOf(1, 2, 3))
 
   private companion object {
     const val ACTIVITY_ID = "activity_museum"
