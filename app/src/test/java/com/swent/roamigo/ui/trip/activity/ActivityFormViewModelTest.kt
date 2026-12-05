@@ -198,6 +198,8 @@ class ActivityFormViewModelTest {
             PlaceSearchArea(
                 PlaceProximity(51.5, -0.12),
                 setOf("GB"),
+                city = "London",
+                cityCountryCode = "GB",
             )
         ),
         form.uiState.value.placeSearchArea,
