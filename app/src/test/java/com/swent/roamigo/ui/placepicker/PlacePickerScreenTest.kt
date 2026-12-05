@@ -823,7 +823,11 @@ class PlacePickerScreenTest {
     compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
   }
 
-  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+  /** Answers once [gate] opens, so a test can look at the picker while the lookup is slow. */
+  private class FakePopular(
+      val places: List<PopularPlace>,
+      val gate: CompletableDeferred<Unit>? = null,
+  ) : PopularPlaceRepository {
     val asked = mutableListOf<String>()
 
     override suspend fun popularPlaces(
@@ -832,6 +836,7 @@ class PlacePickerScreenTest {
         near: PlaceProximity?,
     ): List<PopularPlace> {
       asked += "$city|$countryCode"
+      gate?.await()
       return places
     }
   }
@@ -900,6 +905,36 @@ class PlacePickerScreenTest {
     awaitTag(PlacePickerTestTags.candidate("nou"))
 
     compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun aPlaceholderStaysUnderTheHeadingWhileThePopularPlacesLoad() {
+    val gate = CompletableDeferred<Unit>()
+    showPopular(FakePopular(listOf(sagradaFamilia), gate))
+
+    awaitTag(PlacePickerTestTags.POPULAR_LOADING)
+    compose.onNodeWithText("Popular in Barcelona").assertExists()
+    compose.onNodeWithText("Looking for the best-known places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+
+    gate.complete(Unit)
+    awaitTag(PlacePickerTestTags.POPULAR)
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR_LOADING).assertDoesNotExist()
+  }
+
+  @Test
+  fun theLookupFindingNothingTakesThePlaceholderAwayAndLeavesThePlainPrompt() {
+    val gate = CompletableDeferred<Unit>()
+    showPopular(FakePopular(emptyList(), gate))
+    awaitTag(PlacePickerTestTags.POPULAR_LOADING)
+
+    gate.complete(Unit)
+    compose.waitUntil(5_000) {
+      compose.onAllNodesWithTag(PlacePickerTestTags.POPULAR_LOADING).fetchSemanticsNodes().isEmpty()
+    }
+
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    compose.onNodeWithText("Search for a place and select a result.").assertExists()
   }
 
   @Test
