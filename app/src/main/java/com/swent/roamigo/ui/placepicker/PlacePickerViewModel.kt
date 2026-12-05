@@ -113,9 +113,16 @@ class PlacePickerViewModel(
     val state = uiState.value
     if (state.selectedLocation != null || state.isMapMode || state.finished) return
     if (savedStateHandle.get<Boolean>("searchActive") == true) return
+    // Before the launch, so that the first frame already shows the placeholder.
+    _uiState.update { it.copy(popularPlacesLoading = true) }
     viewModelScope.launch {
-      val found = repository.popularPlaces(cityName, countryCode, proximity)
-      _uiState.update { it.copy(popularPlaces = found) }
+      try {
+        val found = repository.popularPlaces(cityName, countryCode, proximity)
+        _uiState.update { it.copy(popularPlaces = found) }
+      } finally {
+        // Also when the lookup is cancelled, so that the placeholder never stays.
+        _uiState.update { it.copy(popularPlacesLoading = false) }
+      }
     }
   }
 

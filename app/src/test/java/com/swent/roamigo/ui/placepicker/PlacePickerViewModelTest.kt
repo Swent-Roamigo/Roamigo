@@ -164,7 +164,11 @@ class PlacePickerViewModelTest {
           PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
       )
 
-  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+  /** Answers once [gate] opens, so a test can look at the picker while the lookup is slow. */
+  private class FakePopular(
+      val places: List<PopularPlace>,
+      val gate: CompletableDeferred<Unit>? = null,
+  ) : PopularPlaceRepository {
     val asked = mutableListOf<String>()
 
     override suspend fun popularPlaces(
@@ -173,6 +177,7 @@ class PlacePickerViewModelTest {
         near: PlaceProximity?,
     ): List<PopularPlace> {
       asked += "$city|$countryCode"
+      gate?.await()
       return places
     }
   }
@@ -189,6 +194,46 @@ class PlacePickerViewModelTest {
         assertEquals("Barcelona", vm.uiState.value.popularCity)
         assertEquals(listOf(sagrada), vm.uiState.value.popularPlaces)
         assertTrue(vm.uiState.value.showPopularPlaces)
+      }
+
+  @Test
+  fun aPlaceholderStandsInForThePopularPlacesWhileTheyAreLookedUp() =
+      runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = picker(popular = FakePopular(listOf(sagrada), gate))
+        runCurrent()
+
+        assertTrue(vm.uiState.value.showPopularPlacesLoading)
+        assertFalse(vm.uiState.value.showPopularPlaces)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showPopularPlacesLoading)
+        assertTrue(vm.uiState.value.showPopularPlaces)
+      }
+
+  @Test
+  fun thePlaceholderGivesWayToASearchAndIsNotShownWhenNothingIsAskedFor() =
+      runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = picker(repository(), popular = FakePopular(listOf(sagrada), gate))
+        runCurrent()
+        assertTrue(vm.uiState.value.showPopularPlacesLoading)
+
+        vm.updateQuery("cafe")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showPopularPlacesLoading)
+
+        val notAsked = picker(popular = FakePopular(listOf(sagrada), gate), city = null)
+        val chosen =
+            picker(
+                popular = FakePopular(listOf(sagrada), gate),
+                initial = TripLocation(41.4, 2.17, "Park Güell"),
+            )
+        runCurrent()
+        assertFalse(notAsked.uiState.value.popularPlacesLoading)
+        assertFalse(chosen.uiState.value.popularPlacesLoading)
       }
 
   @Test
