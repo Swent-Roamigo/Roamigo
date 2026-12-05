@@ -7,6 +7,7 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlaceProximity
 import com.swent.roamigo.model.place.PlaceSearchArea
 import com.swent.roamigo.model.place.PlaceSearchAreaState
+import com.swent.roamigo.model.place.londonProximity
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -196,7 +197,7 @@ class ActivityFormViewModelTest {
     assertEquals(
         PlaceSearchAreaState.Ready(
             PlaceSearchArea(
-                PlaceProximity(51.5, -0.12),
+                londonProximity,
                 setOf("GB"),
                 city = "London",
                 cityCountryCode = "GB",
