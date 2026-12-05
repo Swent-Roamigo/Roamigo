@@ -1,3 +1,4 @@
+import { sprintNumber, sprintsOn, teamDate } from "./done-sprint.mjs";
 import { graphqlClient, owner, projectNumber, repo } from "./github-api.mjs";
 
 const issueNumber = Number(process.env.ISSUE_NUMBER);
@@ -10,7 +11,7 @@ if (!Number.isInteger(issueNumber) || !eventClosedAt || !token) {
 
 const api = graphqlClient(token);
 
-const configuration = await api(`
+const boardAndIssue = await api(`
   query($owner: String!, $projectNumber: Int!, $repo: String!, $issueNumber: Int!) {
     organization(login: $owner) {
       projectV2(number: $projectNumber) {
@@ -50,8 +51,8 @@ const configuration = await api(`
   }
 `, { owner, projectNumber, repo, issueNumber });
 
-const project = configuration.organization?.projectV2;
-const issue = configuration.organization?.repository?.issue;
+const project = boardAndIssue.organization?.projectV2;
+const issue = boardAndIssue.organization?.repository?.issue;
 if (!project || !issue) throw new Error("Could not find organization project 1 or the issue.");
 if (issue.state !== "CLOSED" || new Date(issue.closedAt).getTime() !== new Date(eventClosedAt).getTime()) {
   console.log("Issue is no longer in the state represented by this close event; skipping.");
@@ -73,30 +74,16 @@ const allIterations = [
   ...sprintField.configuration.completedIterations,
   ...sprintField.configuration.iterations,
 ];
-const iterationsByDate = allIterations.filter((iteration) => {
-  const titleMatch = iteration.title.match(/^(?:Sprint\s*)?S?(\d+)$/i);
-  if (!titleMatch) return false;
-  const day = new Date(`${iteration.startDate}T00:00:00Z`);
-  day.setUTCDate(day.getUTCDate() + iteration.duration);
-  const endExclusive = day.toISOString().slice(0, 10);
-  const dateParts = new Intl.DateTimeFormat("en", {
-    timeZone: "Europe/Zurich",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(eventClosedAt));
-  const datePart = (type) => dateParts.find((part) => part.type === type).value;
-  const closedDate = `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
-  return iteration.startDate <= closedDate && closedDate < endExclusive;
-});
+const iterationsByDate = sprintsOn(allIterations, teamDate(eventClosedAt));
 
 if (iterationsByDate.length !== 1) {
   throw new Error(`Expected one sprint for closure date ${eventClosedAt}, found ${iterationsByDate.length}.`);
 }
 const sprint = iterationsByDate[0];
-const sprintNumber = sprint.title.match(/^(?:Sprint\s*)?S?(\d+)$/i)[1];
-const doneOption = statusField.options.find((option) => option.name === `Done in S${sprintNumber}`);
-if (!doneOption) throw new Error(`Status option "Done in S${sprintNumber}" does not exist.`);
+const doneSprintNumber = sprintNumber(sprint.title);
+const doneStatus = `Done in S${doneSprintNumber}`;
+const doneOption = statusField.options.find((option) => option.name === doneStatus);
+if (!doneOption) throw new Error(`Status option "${doneStatus}" does not exist.`);
 
 await api(`
   mutation(
@@ -128,4 +115,4 @@ await api(`
   statusFieldId: statusField.id,
   statusValue: { singleSelectOptionId: doneOption.id },
 });
-console.log(`Updated issue #${issueNumber}: Sprint ${sprintNumber}, Done in S${sprintNumber}.`);
+console.log(`Updated issue #${issueNumber}: Sprint ${doneSprintNumber}, ${doneStatus}.`);
