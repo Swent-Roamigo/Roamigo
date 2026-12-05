@@ -12,6 +12,7 @@ import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
+import com.swent.roamigo.model.trip.activity.testActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import java.time.Clock
@@ -541,19 +542,7 @@ class ItineraryViewModelTest {
       id: String,
       start: LocalDateTime,
       type: ActivityType = ActivityType.ACCEPTED,
-  ) =
-      Activity(
-          uid = id,
-          tripId = TRIP_ID,
-          activityType = type,
-          name = id,
-          description = null,
-          location = TripLocation(38.7, -9.1, "Lisbon"),
-          startTime = timestamp(start.atZone(ZONE).toInstant()),
-          endTime = null,
-          createdByUserId = "alex",
-          creationTime = Timestamp(0, 0),
-      )
+  ) = testActivity(id, tripId = TRIP_ID, startTime = start.atZone(ZONE).toInstant(), type = type)
 
   /** A suggestion and its initial vote, built exactly as suggestion creation stores them. */
   private fun suggestionPair(id: String) =
