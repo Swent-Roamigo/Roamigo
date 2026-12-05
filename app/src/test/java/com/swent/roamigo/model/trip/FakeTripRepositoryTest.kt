@@ -60,6 +60,41 @@ class FakeTripRepositoryTest {
       )
 
   @Test
+  fun offlineReadContractUsesConfiguredTripAndRelatedData() = runBlocking {
+    val repository =
+        FakeTripRepository(
+            trips = listOf(trip),
+            activitiesByTripId = mapOf(trip.uid to listOf(activity)),
+            membersByTripId = mapOf(trip.uid to listOf(member)),
+        )
+
+    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), repository.readTrips())
+    assertEquals(
+        TripReadResult.ServerConfirmed(listOf(member)),
+        repository.readMembersForTrip(trip.uid),
+    )
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(listOf(activity)),
+        ),
+        repository.readTripPlan(trip.uid),
+    )
+    assertEquals(
+        TripPlanRead(TripReadResult.ServerConfirmed(null)),
+        repository.readTripPlan("unknown-trip"),
+    )
+  }
+
+  @Test
+  fun signedOutFakeDoesNotExposeConfiguredTrips() = runBlocking {
+    val repository = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+
+    assertEquals(TripReadResult.SignedOut, repository.readTrips())
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), repository.readTripPlan(trip.uid))
+  }
+
+  @Test
   fun getTripsReturnsConfiguredTrips() = runBlocking {
     val repository = FakeTripRepository(trips = listOf(trip))
 

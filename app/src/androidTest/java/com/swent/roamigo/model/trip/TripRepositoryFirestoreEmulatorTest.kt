@@ -10,12 +10,16 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.LocalCacheSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.FirestoreSession
+import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
@@ -35,6 +39,10 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -95,6 +103,88 @@ class TripRepositoryFirestoreEmulatorTest {
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
     assertEquals(created.createdAt, members.single().joinTime)
+  }
+
+  @Test
+  fun emptyItineraryRequiresServerConfirmationBeforeItCanBeReadOffline() = runBlocking {
+    val traveler = signInUser(PersistentCacheSettings.newBuilder().build())
+    val db = traveler.db
+    val cache = TripQueryCache(context)
+    val trips = TripRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    val activities = ActivityRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    try {
+      val trip = traveler.repository.createTrip(tripId, draft)
+      assertEquals(TripReadResult.ServerConfirmed(trip), trips.readTrip(tripId))
+
+      db.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), trips.readTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, trips.readActivitiesForTrip(tripId))
+
+      db.enableNetwork().await()
+      val confirmed =
+          withTimeout(10_000) {
+            activities.observeActivityReads(tripId).first { it is TripReadResult.ServerConfirmed }
+          }
+      assertEquals(TripReadResult.ServerConfirmed(emptyList<Activity>()), confirmed)
+
+      db.disableNetwork().await()
+      assertEquals(
+          TripReadResult.Cached(emptyList<Activity>()),
+          trips.readActivitiesForTrip(tripId),
+      )
+      assertEquals(TripReadResult.UnavailableOffline, trips.readTrip("$tripId-uncached"))
+    } finally {
+      db.terminate().await()
+      db.clearPersistence().await()
+    }
+  }
+
+  @Test
+  fun signOutClearsDownloadedTripAndMetadataBeforeTheNextAccount() = runBlocking {
+    val app = FirebaseEmulators.newApp(context, "trip-switch-${UUID.randomUUID()}")
+    apps += app
+    val auth = FirebaseEmulators.auth(app)
+    val session = FirestoreSession {
+      FirebaseEmulators.firestore(app, PersistentCacheSettings.newBuilder().build())
+    }
+    val cache =
+        TripQueryCache(context) { uid -> !session.isResetting && auth.currentUser?.uid == uid }
+    val firstDb = session.requireDatabase()
+    val firstUid = auth.signInAnonymously().await().user!!.uid
+    val firstTrips = TripRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
+
+    try {
+      val trip = firstTrips.createTrip(tripId, draft)
+      assertNotNull(firstTrips.readTripPlan(tripId).lastConfirmedAt)
+      assertTrue(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
+      firstDb.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), firstTrips.readTrip(tripId))
+
+      session
+          .reset(beforeReset = {}, clearMetadata = cache::clear, signOut = auth::signOut)
+          .getOrThrow()
+      assertNull(auth.currentUser)
+
+      val secondDb = session.requireDatabase()
+      assertNotSame(firstDb, secondDb)
+      val secondUid = auth.signInAnonymously().await().user!!.uid
+      assertNotEquals(firstUid, secondUid)
+      val secondTrips = TripRepositoryFirestore(secondDb, cache) { auth.currentUser?.uid }
+
+      secondDb.disableNetwork().await()
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readTrip(tripId))
+      assertNull(cache.lastConfirmedPlanRefresh(firstUid, tripId))
+      assertFalse(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
+
+      secondDb.enableNetwork().await()
+      val secondTrip = secondTrips.createTrip("$tripId-next", draft)
+      assertEquals(TripReadResult.ServerConfirmed(secondTrip), secondTrips.readTrip(secondTrip.uid))
+    } finally {
+      val db = session.requireDatabase()
+      db.terminate().await()
+      db.clearPersistence().await()
+      cache.clear()
+    }
   }
 
   @Test
@@ -704,12 +794,14 @@ class TripRepositoryFirestoreEmulatorTest {
     val voteRepository = VoteRepositoryFirestore(db)
   }
 
-  private suspend fun signInUser(): User {
+  private suspend fun signInUser(cache: LocalCacheSettings? = null): User {
     val appName = "trip-test-${UUID.randomUUID()}"
     val app = FirebaseEmulators.newApp(context, appName)
     apps += app
     val auth = FirebaseEmulators.auth(app)
-    val db = FirebaseEmulators.firestore(app)
+    val db =
+        if (cache == null) FirebaseEmulators.firestore(app)
+        else FirebaseEmulators.firestore(app, cache)
     val userId = auth.signInAnonymously().await().user!!.uid
     return User(userId, db, TripRepositoryFirestore(db) { auth.currentUser?.uid }, auth)
   }

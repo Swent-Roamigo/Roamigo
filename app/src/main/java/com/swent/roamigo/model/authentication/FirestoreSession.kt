@@ -1,0 +1,65 @@
+// AI assistance was used for implementation support and code review.
+package com.swent.roamigo.model.authentication
+
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+/** Owns the shared Firestore instance and replaces it after clearing an account's disk cache. */
+internal class FirestoreSession(
+    private val open: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
+) {
+  data class Binding(val database: FirebaseFirestore, val resetError: Throwable? = null)
+
+  private val current = MutableStateFlow(Binding(open()))
+  val binding = current.asStateFlow()
+  private val resetMutex = Mutex()
+
+  @Volatile
+  var isResetting = false
+    private set
+
+  fun requireDatabase(): FirebaseFirestore {
+    val database = binding.value.database
+    check(!isResetting) { "The Firestore session is closing" }
+    return database
+  }
+
+  suspend fun reset(
+      beforeReset: suspend () -> Unit,
+      clearMetadata: suspend () -> Unit,
+      signOut: suspend () -> Unit,
+  ): Result<Unit> = resetMutex.withLock {
+    // Once cache cleanup starts it must finish even if the originating screen leaves composition.
+    withContext(NonCancellable) {
+      isResetting = true
+      var replaceDatabase = false
+      var resetError: Throwable? = null
+      try {
+        val result =
+            AccountSignOut.Direct.end {
+              beforeReset()
+              val database = current.value.database
+              replaceDatabase = true
+              database.terminate().await()
+              database.clearPersistence().await()
+              clearMetadata()
+              signOut()
+            }
+        resetError = result.exceptionOrNull()
+        result
+      } finally {
+        try {
+          if (replaceDatabase) current.value = Binding(open(), resetError)
+        } finally {
+          isResetting = false
+        }
+      }
+    }
+  }
+}
