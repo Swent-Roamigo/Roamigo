@@ -27,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.theme.TextSecondaryAa
+import com.swent.roamigo.ui.theme.InkMuted
 import com.swent.roamigo.ui.trips.WeatherChipUiModel
 import com.swent.roamigo.ui.weather.formattedAs
 import com.swent.roamigo.ui.weather.iconRes
@@ -72,7 +72,7 @@ internal fun WeatherChip(weather: WeatherChipUiModel, modifier: Modifier = Modif
           shortDay,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
-          color = TextSecondaryAa,
+          color = InkMuted,
       )
       Text(
           stringResource(R.string.weather_degrees, weather.highCelsius),
