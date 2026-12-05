@@ -19,8 +19,10 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -42,6 +44,9 @@ internal fun TestRoamigoApp(
     authRepository: AuthRepository,
     tripRepository: TripRepository = remember { FakeTripRepository() },
     activityRepository: ActivityRepository = remember { FakeActivityRepository() },
+    suggestionVoteRepository: SuggestionVoteRepository =
+        activityRepository as? SuggestionVoteRepository
+            ?: MissingSuggestionRepository,
     userRepository: UserRepository = remember { FakeUserRepository(User("alex", "Alex", null)) },
     navController: NavHostController = rememberNavController(),
     credentialManager: CredentialManager? = null,
@@ -58,6 +63,7 @@ internal fun TestRoamigoApp(
       friendRepository = friendRepository,
       tripRepository = tripRepository,
       activityRepository = activityRepository,
+      suggestionVoteRepository = suggestionVoteRepository,
       userRepository = userRepository,
       navController = navController,
       authRepository = authRepository,
@@ -71,4 +77,19 @@ internal fun TestRoamigoApp(
       invitationService = invitationService,
       notificationRepository = notificationRepository,
   )
+}
+
+private object MissingSuggestionRepository : SuggestionVoteRepository {
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+  ): Nothing = error("Provide a suggestion repository")
+
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String,
+  ): Nothing = error("Provide a suggestion repository")
 }
