@@ -182,8 +182,25 @@ class ActivityRepositoryFirestore(
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+  ): SuggestionWithVote = createSuggestionPair(tripId, suggestionId, draft, expectedAuthorId = null)
+
+  override suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String,
+  ): SuggestionWithVote = createSuggestionPair(tripId, suggestionId, draft, expectedAuthorId)
+
+  private suspend fun createSuggestionPair(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String?,
   ): SuggestionWithVote {
     val authorId = currentUserId() ?: throw ActivityCreationException.NotAuthenticated()
+    if (expectedAuthorId != null && authorId != expectedAuthorId) {
+      throw ActivityCreationException.PermissionDenied()
+    }
     validateFirestoreDocumentId(tripId)
     val voteId = initialSuggestionVoteId(suggestionId)
     val trip = db.collection("trips").document(tripId)
@@ -202,6 +219,12 @@ class ActivityRepositoryFirestore(
           try {
             db.runTransaction<PairCreationOutcome?> { transaction ->
                   stagedPair.set(null)
+                  // The SDK may rerun the transaction after the caller's session changes.
+                  if (expectedAuthorId != null && currentUserId() != authorId) {
+                    return@runTransaction PairCreationOutcome(
+                        Result.failure(ActivityCreationException.PermissionDenied())
+                    )
+                  }
                   val activity = transaction.get(activityRef)
                   val vote = transaction.get(voteRef)
                   if (activity.exists() || vote.exists()) {
@@ -229,6 +252,9 @@ class ActivityRepositoryFirestore(
           ?: readBackOr(PairCreationOutcome(Result.success(checkNotNull(stagedPair.get())))) {
             db.runTransaction(readStoredPair).await()
           }
+    }
+    if (expectedAuthorId != null && currentUserId() != authorId) {
+      throw ActivityCreationException.PermissionDenied()
     }
     return outcome.result.getOrThrow()
   }

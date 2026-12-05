@@ -16,7 +16,7 @@ import java.time.temporal.ChronoUnit
  */
 data class SuggestionWithVote(val activity: Activity, val vote: Vote)
 
-fun interface SuggestionVoteRepository {
+interface SuggestionVoteRepository {
   /**
    * Creates both documents atomically for the signed-in trip member. Generate [suggestionId] once
    * per submission. A retry by the same author returns the stored pair regardless of [draft]. Begin
@@ -30,6 +30,17 @@ fun interface SuggestionVoteRepository {
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+  ): SuggestionWithVote
+
+  /**
+   * Creates the pair only if the current author matches [expectedAuthorId]. Implementations must
+   * reject a missing or mismatched account before dispatching the write.
+   */
+  suspend fun createSuggestionWithVote(
+      tripId: String,
+      suggestionId: String,
+      draft: ActivityDraft,
+      expectedAuthorId: String,
   ): SuggestionWithVote
 }
 
