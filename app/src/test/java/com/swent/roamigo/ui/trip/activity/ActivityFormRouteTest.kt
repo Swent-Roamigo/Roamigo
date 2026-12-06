@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.activity
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -388,9 +389,24 @@ class ActivityFormRouteTest {
     confirm.assertDoesNotExist()
     compose.runOnIdle { queuedConfirm() }
     compose.runOnIdle { assertEquals(0, deletions) }
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertIsDisplayed()
+    compose.onNodeWithTag(PlacePickerTestTags.CANCEL).performClick()
+
     compose.runOnIdle { deletion.value = { deletions++ } }
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
     compose.runOnIdle { assertEquals(0, deletions) }
+
+    openDeleteConfirmation()
+    compose.runOnIdle {
+      queuedConfirm()
+      assertEquals(0, deletions)
+      assertEquals(0, closed)
+    }
+    confirm.assertIsDisplayed()
+    confirm.performClick()
+    confirm.assertDoesNotExist()
+    compose.runOnIdle { assertEquals(1, deletions) }
   }
 
   @Test
@@ -599,7 +615,7 @@ class ActivityFormRouteTest {
   @Test
   fun discardConfirmationRechecksTheUpdatedClosePolicy() {
     val closeAllowed = mutableStateOf<() -> Boolean>({ true })
-    showDiscardableForm(canClose = { closeAllowed.value })
+    showSharedForm(canClose = { closeAllowed.value })
 
     compose.onNodeWithText("Close form").performClick()
     val confirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
@@ -616,7 +632,7 @@ class ActivityFormRouteTest {
   @Test
   fun confirmingDiscardUsesTheUpdatedCloseCallback() {
     val close = mutableStateOf<() -> Unit>({ error("Stale close callback") })
-    showDiscardableForm(onClose = { close.value })
+    showSharedForm(onClose = { close.value })
 
     compose.onNodeWithText("Close form").performClick()
     val confirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
@@ -630,24 +646,93 @@ class ActivityFormRouteTest {
     compose.runOnIdle { assertEquals(1, closed) }
   }
 
-  private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
-      checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+  @Test
+  fun obsoleteDiscardActionsCannotAffectAReopenedConfirmation() {
+    showSharedForm()
+    val close = compose.onNodeWithText("Close form")
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
+    val keepEditing = compose.onNodeWithText("Keep editing")
 
-  private fun SemanticsNodeInteraction.queuedClickAction(): () -> Unit {
-    val action = clickAction()
-    // Compose's semantics wrapper reads the node's current callback and requires attachment.
-    // Snapshot the button callback itself to model work queued before recomposition or dismissal.
-    val clickableNode =
-        action.javaClass.declaredFields
-            .single { Modifier.Node::class.java.isAssignableFrom(it.type) }
-            .apply { isAccessible = true }
-            .get(action)
-    return ReflectionHelpers.getField(clickableNode, "onClick")
+    close.performClick()
+    val obsoleteConfirm = confirm.queuedClickAction()
+    val obsoleteDismiss = keepEditing.queuedClickAction()
+    keepEditing.performClick()
+    confirm.assertDoesNotExist()
+
+    close.performClick()
+    compose.runOnIdle {
+      obsoleteConfirm()
+      obsoleteDismiss()
+      assertEquals(0, closed)
+    }
+    confirm.assertIsDisplayed()
+    confirm.performClick()
+    confirm.assertDoesNotExist()
+    compose.runOnIdle { assertEquals(1, closed) }
   }
 
-  private fun showDiscardableForm(
+  @Test
+  fun obsoletePickerCancellationCannotCloseAReopenedPicker() {
+    // Exercise the callback supplied to picker content directly. PlacePickerRoute separately
+    // ignores repeated cancellations, so its button would mask a missing shared overlay check.
+    showSharedForm(picker = { cancel -> Button(onClick = cancel) { Text("Cancel picker") } })
+    val open = compose.onNodeWithText("Open picker")
+    val cancel = compose.onNodeWithText("Cancel picker")
+
+    open.performClick()
+    val obsoleteCancel = cancel.queuedClickAction()
+    cancel.performClick()
+    open.assertIsDisplayed()
+
+    open.performClick()
+    compose.runOnIdle { obsoleteCancel() }
+    cancel.assertIsDisplayed()
+    open.assertDoesNotExist()
+    cancel.performClick()
+    open.assertIsDisplayed()
+    cancel.assertDoesNotExist()
+    compose.runOnIdle { assertEquals(0, closed) }
+  }
+
+  private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
+      checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action) {
+        "Expected the Compose semantics OnClick action to contain a handler"
+      }
+
+  /**
+   * Captures the button handler for this opening. Compose's semantics action requires an attached
+   * node and reads its current handler, so invoking it later would model a different event. The
+   * wrapper and its onClick field are Compose implementation details.
+   */
+  private fun SemanticsNodeInteraction.queuedClickAction(): () -> Unit {
+    val action = clickAction()
+    val nodeField =
+        checkNotNull(
+            action.javaClass.declaredFields.singleOrNull {
+              Modifier.Node::class.java.isAssignableFrom(it.type)
+            }
+        ) {
+          "Expected a Compose clickable node in the semantics action: ${action.javaClass.name}"
+        }
+    return try {
+      val node = nodeField.apply { isAccessible = true }.get(action)
+      val handler = ReflectionHelpers.getField<Any?>(node, "onClick")
+      check(handler is Function0<*>) {
+        "Expected a Compose onClick handler on ${node.javaClass.name}"
+      }
+      val click: () -> Unit = { handler() }
+      click
+    } catch (failure: Exception) {
+      throw AssertionError("Could not capture the Compose clickable onClick handler", failure)
+    }
+  }
+
+  private fun showSharedForm(
       canClose: () -> (() -> Boolean) = { { true } },
       onClose: () -> (() -> Unit) = { { closed++ } },
+      picker: @Composable (closePicker: () -> Unit) -> Unit = {
+        error("The test only opens discard confirmation")
+      },
   ) {
     compose.setContent {
       RoamigoTheme {
@@ -657,9 +742,12 @@ class ActivityFormRouteTest {
             needsDiscard = { true },
             onClose = onClose(),
             discardMessage = R.string.activity_form_discard_message,
-            picker = { error("The test only opens discard confirmation") },
-        ) { _, close ->
-          Button(onClick = close) { Text("Close form") }
+            picker = picker,
+        ) { openPicker, close ->
+          Column {
+            Button(onClick = openPicker) { Text("Open picker") }
+            Button(onClick = close) { Text("Close form") }
+          }
         }
       }
     }
