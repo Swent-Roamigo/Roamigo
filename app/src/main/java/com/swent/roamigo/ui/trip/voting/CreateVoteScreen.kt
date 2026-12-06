@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,18 +21,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,6 +49,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.theme.Spacing
 
 /** Connects [voteRepository] to [CreateVoteScreen] for the current trip and member. */
@@ -71,8 +76,29 @@ fun CreateVoteRoute(
         )
       }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  BackHandler(enabled = state.isSubmitting || revoteSource != null) {
-    if (!state.isSubmitting) onBack()
+  var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
+  // A revote starts from the old vote's options, so only a new vote has something typed to lose.
+  val hasTypedDraft =
+      !state.isRevote &&
+          state.createdVoteId == null &&
+          (state.question.isNotBlank() || state.options.any { it.isNotBlank() })
+  val close = { if (hasTypedDraft) confirmingDiscard = true else onBack() }
+  BackHandler(enabled = state.isSubmitting || revoteSource != null || hasTypedDraft) {
+    if (!state.isSubmitting) close()
+  }
+  if (confirmingDiscard) {
+    DestructiveConfirmationDialog(
+        title = stringResource(R.string.vote_discard_title),
+        message = stringResource(R.string.vote_discard_message),
+        confirmLabel = stringResource(R.string.discard_changes_confirm),
+        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
+        onConfirm = {
+          confirmingDiscard = false
+          onBack()
+        },
+        onDismiss = { confirmingDiscard = false },
+        confirmTestTag = C.Tag.vote_discard_confirm,
+    )
   }
   val currentOnVoteCreated by rememberUpdatedState(onVoteCreated)
   LaunchedEffect(state.pendingVoteCreatedId) {
@@ -85,7 +111,7 @@ fun CreateVoteRoute(
       onOptionChange = viewModel::updateOption,
       onRemoveOption = viewModel::removeOption,
       onSubmit = viewModel::submitVote,
-      onBack = onBack,
+      onBack = close,
       eligibility = eligibility,
       onRetryEligibility = onRetryEligibility,
   )
@@ -113,10 +139,15 @@ fun CreateVoteScreen(
           .padding(horizontal = Spacing.screenPadding, vertical = Spacing.medium),
       verticalArrangement = Arrangement.spacedBy(Spacing.large),
   ) {
-    Text(
-        stringResource(if (state.isRevote) R.string.vote_revote else R.string.vote_new),
-        style = MaterialTheme.typography.headlineLarge,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      IconButton(onClick = onBack, enabled = !state.isSubmitting) {
+        Icon(Icons.Default.Close, stringResource(R.string.vote_form_close))
+      }
+      Text(
+          stringResource(if (state.isRevote) R.string.vote_revote else R.string.vote_new),
+          style = MaterialTheme.typography.headlineSmall,
+      )
+    }
     Column(
         Modifier.weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.large),
@@ -147,7 +178,7 @@ fun CreateVoteScreen(
             },
         )
       }
-      FilledTonalButton(onClick = onAddOption, enabled = state.canAddOption) {
+      TextButton(onClick = onAddOption, enabled = state.canAddOption) {
         Text(stringResource(R.string.vote_add_option))
       }
     }
@@ -173,13 +204,6 @@ fun CreateVoteScreen(
         Spacer(Modifier.width(Spacing.small))
       }
       Text(stringResource(if (state.isSubmitting) R.string.vote_creating else R.string.vote_start))
-    }
-    OutlinedButton(
-        onClick = onBack,
-        enabled = !state.isSubmitting,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-    ) {
-      Text(stringResource(R.string.vote_cancel))
     }
   }
 }

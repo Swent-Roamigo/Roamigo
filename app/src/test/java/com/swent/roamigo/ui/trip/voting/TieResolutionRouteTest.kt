@@ -306,14 +306,14 @@ class TieResolutionRouteTest {
     composeRule.onNodeWithText("Revote").performClick()
     composeRule.onNodeWithText("Start vote").performClick()
     composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
-    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithContentDescription("Close").performClick()
     composeRule.onNodeWithText("Revote").assertIsDisplayed().performClick()
     composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertDoesNotExist()
     composeRule.runOnIdle { fail = false }
     composeRule.onNodeWithText("Start vote").performClick()
-    composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
     composeRule.runOnUiThread { backDispatcher.onBackPressed() }
-    composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
     composeRule.onNodeWithTag(C.Tag.vote_submit).assertIsNotEnabled()
     composeRule.runOnIdle { gate.complete(Unit) }
     composeRule.runOnIdle {
