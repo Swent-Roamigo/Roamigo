@@ -179,11 +179,11 @@ class ProfileRouteTest {
 
     composeRule.onNodeWithTag("compact_profile").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsDisplayed()
-    composeRule.onNodeWithText("View").performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_back).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
-    composeRule.runOnIdle { assertEquals(listOf("friends", "trips", "friends", "map"), actions) }
+    composeRule.runOnIdle { assertEquals(listOf("trips", "trips", "friends", "map"), actions) }
   }
 
   @Test

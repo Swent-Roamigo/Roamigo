@@ -407,23 +407,17 @@
     <string name="profile_title">Profile</string>
     <string name="profile_description">The account you signed in with</string>
     <string name="profile_display_name">Display name</string>
-    <string name="profile_edit">Edit</string>
     <string name="profile_picture">Profile picture</string>
     <string name="profile_picture_description">Shown to your trip members</string>
-    <string name="profile_change">Change</string>
-    <string name="profile_friends">Friends</string>
-    <string name="profile_view">View</string>
+    <string name="profile_location_sharing">Location sharing</string>
+    <string name="profile_location_sharing_description">Off by default · you turn it on per trip</string>
     <string name="create_trip_discard_title">Discard this trip?</string>
     <string name="create_trip_discard_message">The destinations you chose will not be saved.</string>
     <string name="discard_changes_confirm">Discard</string>
     <string name="discard_changes_keep_editing">Keep editing</string>
     <string name="profile_log_out">Log out</string>
     <string name="profile_signing_out">Signing out…</string>
-    <string name="profile_email">%1$s · Signed in with Google</string>
-    <plurals name="profile_friend_count">
-        <item quantity="one">%1$d friend · heatmaps visible to friends only</item>
-        <item quantity="other">%1$d friends · heatmaps visible to friends only</item>
-    </plurals>
+    <string name="profile_email">%1$s · Google account</string>
     <!-- In-app notifications -->
     <string name="notifications_title">Notifications</string>
     <string name="notifications_profile_description">Trip votes</string>

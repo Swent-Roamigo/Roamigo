@@ -452,25 +452,6 @@ class RoamigoAppTest {
   }
 
   @Test
-  fun profileViewFriendsOpensFriendsAndBackReturnsToTrips() {
-    waitForTrips()
-
-    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
-    waitForTag(C.Tag.profile_title)
-
-    composeRule.onNodeWithText("View").performClick()
-
-    waitForTag(C.Tag.friends_screen)
-    composeRule.onNodeWithTag(C.Tag.friends_screen).assertIsDisplayed()
-    composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).assertIsSelected()
-
-    pressBack()
-
-    waitForTrips()
-    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
-  }
-
-  @Test
   fun friendsTabOnProfileOpensFriendsAndBackReturnsToTrips() {
     waitForTrips()
 

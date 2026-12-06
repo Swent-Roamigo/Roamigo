@@ -2,7 +2,7 @@
 package com.swent.roamigo.ui.profile
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -59,7 +61,6 @@ import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
-import com.swent.roamigo.ui.components.InfoRow
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.theme.Ink
 import com.swent.roamigo.ui.theme.Spacing
@@ -71,8 +72,9 @@ import com.swent.roamigo.ui.theme.Sun
  * @param notificationRepository Supplies the Profile account's unread notification count.
  * @param locationRepository The app-wide instance, whose sharings are stopped before signing out
  *   because a signed-out user can no longer remove their published positions.
- * @param onEditNameClick Edits the display name; its button is hidden while it is null.
- * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
+ * @param onEditNameClick Opens the display name setting; the card is not tappable while it is null.
+ * @param onChangePictureClick Opens the profile picture setting; the card is not tappable while it
+ *   is null.
  *
  * Navigation away from Profile is blocked while signing out (see [ProfileScreen]), because leaving
  * clears the ViewModel and would cancel the sign-out after sharing had already been stopped.
@@ -160,15 +162,29 @@ fun ProfileScreen(
           modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(Spacing.medium),
       ) {
-        Text(
-            stringResource(R.string.profile_title),
-            modifier = Modifier.testTag(C.Tag.profile_title),
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            stringResource(R.string.profile_description),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(
+              onClick = onTripsClick,
+              enabled = canLeave,
+              modifier = Modifier.testTag(C.Tag.profile_back),
+          ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.trip_details_back),
+            )
+          }
+          Column {
+            Text(
+                stringResource(R.string.profile_title),
+                modifier = Modifier.testTag(C.Tag.profile_title),
+                style = MaterialTheme.typography.headlineMedium,
+            )
+            Text(
+                stringResource(R.string.profile_description),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -208,39 +224,26 @@ fun ProfileScreen(
             )
           }
         }
-        InfoRow(
+        ProfileCardRow(
             R.drawable.ic_user,
             stringResource(R.string.profile_display_name),
             state.user.displayName,
-            action =
-                onEditNameClick?.takeIf { canLeave }?.let { rowAction(R.string.profile_edit, it) },
+            onClick = onEditNameClick?.takeIf { canLeave },
         )
-        InfoRow(
+        ProfileCardRow(
             R.drawable.ic_camera,
             stringResource(R.string.profile_picture),
             stringResource(R.string.profile_picture_description),
-            action =
-                onChangePictureClick
-                    ?.takeIf { canLeave }
-                    ?.let { rowAction(R.string.profile_change, it) },
+            onClick = onChangePictureClick?.takeIf { canLeave },
+        )
+        ProfileCardRow(
+            R.drawable.ic_map_marker,
+            stringResource(R.string.profile_location_sharing),
+            stringResource(R.string.profile_location_sharing_description),
+            Modifier.testTag(C.Tag.profile_location_sharing_row),
         )
         if (onNotificationsClick != null && !state.signedOut && canLeave) {
           ProfileNotificationsRow(unreadCount, onNotificationsClick)
-        }
-        InfoRow(
-            R.drawable.ic_users,
-            stringResource(R.string.profile_friends),
-            pluralStringResource(
-                R.plurals.profile_friend_count,
-                state.friendCount,
-                state.friendCount,
-            ),
-            Modifier.testTag(C.Tag.profile_friends_row),
-        ) {
-          RowAction(
-              label = stringResource(R.string.profile_view),
-              onClick = { if (canLeave) onFriendsClick() },
-          )
         }
       }
       state.errorMessageRes?.let {
@@ -293,24 +296,44 @@ fun ProfileScreen(
   }
 }
 
-/** Wraps [RowAction] as the trailing content of an [InfoRow]. */
-private fun rowAction(@StringRes label: Int, onClick: () -> Unit): @Composable () -> Unit = {
-  RowAction(stringResource(label), onClick)
-}
-
 @Composable
 private fun ProfileNotificationsRow(unreadCount: Int, onClick: () -> Unit) {
   val unreadDescription =
       pluralStringResource(R.plurals.notifications_unread_count, unreadCount, unreadCount)
-  Surface(
+  ProfileCardRow(
+      R.drawable.ic_bell,
+      stringResource(R.string.notifications_title),
+      stringResource(R.string.notifications_profile_description),
+      Modifier.testTag(C.Tag.profile_notifications_row).semantics {
+        if (unreadCount > 0) stateDescription = unreadDescription
+      },
       onClick = onClick,
-      modifier =
-          Modifier.fillMaxWidth().testTag(C.Tag.profile_notifications_row).semantics {
-            if (unreadCount > 0) stateDescription = unreadDescription
-          },
-      shape = MaterialTheme.shapes.medium,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      chevronTag = C.Tag.profile_notifications_chevron,
   ) {
+    if (unreadCount > 0) {
+      Badge(Modifier.clearAndSetSemantics {}) {
+        Text(stringResource(R.string.notifications_badge_number, unreadCount))
+      }
+    }
+  }
+}
+
+/**
+ * One account setting on an outlined card. With an [onClick] the whole card opens its setting and
+ * ends in a chevron; without one it only shows the value, so the screen never offers a tap that
+ * does nothing.
+ */
+@Composable
+private fun ProfileCardRow(
+    @DrawableRes icon: Int,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    chevronTag: String? = null,
+    trailing: @Composable () -> Unit = {},
+) {
+  val content: @Composable () -> Unit = {
     Row(
         modifier =
             Modifier.heightIn(min = 64.dp)
@@ -319,46 +342,42 @@ private fun ProfileNotificationsRow(unreadCount: Int, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
       Icon(
-          painterResource(R.drawable.ic_bell),
+          painterResource(icon),
           contentDescription = null,
           modifier = Modifier.size(20.dp),
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
         Text(
-            stringResource(R.string.notifications_title),
-            style = MaterialTheme.typography.titleSmall,
-        )
-        Text(
-            stringResource(R.string.notifications_profile_description),
+            subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      if (unreadCount > 0) {
-        Badge(Modifier.clearAndSetSemantics {}) {
-          Text(stringResource(R.string.notifications_badge_number, unreadCount))
-        }
+      trailing()
+      if (onClick != null) {
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier =
+                Modifier.size(18.dp).let { if (chevronTag != null) it.testTag(chevronTag) else it },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
-      Icon(
-          Icons.AutoMirrored.Filled.KeyboardArrowRight,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp).testTag(C.Tag.profile_notifications_chevron),
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
     }
   }
-}
-
-@Composable
-private fun RowAction(
-    label: String,
-    onClick: () -> Unit,
-) {
-  TextButton(
-      onClick = onClick,
-      modifier = Modifier.testTag(C.Tag.profile_action),
-  ) {
-    Text(label)
+  val shape = MaterialTheme.shapes.medium
+  val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+  if (onClick != null) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        border = border,
+        content = content,
+    )
+  } else {
+    Surface(modifier = modifier.fillMaxWidth(), shape = shape, border = border, content = content)
   }
 }

@@ -1,7 +1,6 @@
 // Implemented with assistance from Claude (Anthropic).
 package com.swent.roamigo.ui
 
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.height
@@ -9,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -22,9 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.swent.roamigo.R
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.profile.ProfileScreen
@@ -39,7 +37,7 @@ import org.junit.runner.RunWith
 class ProfileScreenTest {
   @get:Rule val composeRule = createComposeRule()
 
-  private val state = ProfileUiState(User("u1", "Sam", null), "sam@epfl.ch", 2)
+  private val state = ProfileUiState(User("u1", "Sam", null), "sam@epfl.ch")
 
   private fun show(
       modifier: Modifier = Modifier,
@@ -73,8 +71,47 @@ class ProfileScreenTest {
         .assertTextContains(requireNotNull(state.email), substring = true)
     // The row only carries the tag; its text lives in child nodes.
     composeRule
-        .onNodeWithTag(C.Tag.profile_friends_row)
-        .assert(hasAnyDescendant(hasText(state.friendCount.toString(), substring = true)))
+        .onNodeWithTag(C.Tag.profile_location_sharing_row)
+        .assert(hasAnyDescendant(hasText("Off by default · you turn it on per trip")))
+  }
+
+  @Test
+  fun hasNoFriendsRowBecauseFriendsIsATab() {
+    show()
+
+    composeRule.onNodeWithText("View").assertDoesNotExist()
+    composeRule
+        .onNodeWithText("heatmaps visible to friends only", substring = true)
+        .assertDoesNotExist()
+  }
+
+  @Test
+  fun emailLineSaysItIsAGoogleAccount() {
+    show()
+
+    composeRule.onNodeWithTag(C.Tag.profile_email).assertTextEquals("sam@epfl.ch · Google account")
+  }
+
+  @Test
+  fun backArrowGoesToTripsHome() {
+    var trips = 0
+    show(onTripsClick = { trips++ })
+
+    composeRule.onNodeWithTag(C.Tag.profile_back).performClick()
+
+    assertEquals(1, trips)
+  }
+
+  @Test
+  fun backArrowIsDisabledWhileSigningOut() {
+    var trips = 0
+    composeRule.setContent {
+      RoamigoTheme { ProfileScreen(state.copy(signingOut = true), onTripsClick = { trips++ }) }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.profile_back).assertIsNotEnabled().performClick()
+
+    assertEquals(0, trips)
   }
 
   @Test
@@ -116,28 +153,9 @@ class ProfileScreenTest {
   }
 
   @Test
-  fun showsSingularFriendCount() {
-    assertFriendCount(1, "1 friend")
-  }
-
-  @Test
-  fun showsPluralFriendCount() {
-    assertFriendCount(2, "2 friends")
-  }
-
-  private fun assertFriendCount(count: Int, expected: String) {
-    composeRule.setContent { RoamigoTheme { ProfileScreen(state.copy(friendCount = count)) } }
-
-    composeRule
-        .onNodeWithTag(C.Tag.profile_friends_row)
-        .assert(hasAnyDescendant(hasText("$expected \u00b7 heatmaps visible to friends only")))
-  }
-
-  @Test
   fun showsActionsAndFooter() {
     show()
     composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsDisplayed()
-    composeRule.onAllNodesWithTag(C.Tag.profile_action).assertCountEquals(1)
     listOf(
             C.Tag.trips_navigation_trips,
             C.Tag.trips_navigation_map,
@@ -147,17 +165,24 @@ class ProfileScreenTest {
   }
 
   @Test
-  fun showsEditAndChangeOnlyWhenTheirActionsAreProvided() {
+  fun nameAndPictureOpenTheirSettingOnlyWhenTheirActionsAreProvided() {
     var edits = 0
     var changes = 0
     show(onEditNameClick = { edits++ }, onChangePictureClick = { changes++ })
-    val context = ApplicationProvider.getApplicationContext<Context>()
 
-    composeRule.onAllNodesWithTag(C.Tag.profile_action).assertCountEquals(3)
-    composeRule.onNodeWithText(context.getString(R.string.profile_edit)).performClick()
-    composeRule.onNodeWithText(context.getString(R.string.profile_change)).performClick()
+    composeRule.onNodeWithText("Display name").performClick()
+    composeRule.onNodeWithText("Profile picture").performClick()
+
     assertEquals(1, edits)
     assertEquals(1, changes)
+  }
+
+  @Test
+  fun nameAndPictureAreShownWithoutATapTargetWhenThereIsNoAction() {
+    show()
+
+    composeRule.onNodeWithText("Display name").assertIsDisplayed().assertHasNoClickAction()
+    composeRule.onNodeWithText("Profile picture").assertIsDisplayed().assertHasNoClickAction()
   }
 
   @Test
@@ -183,23 +208,22 @@ class ProfileScreenTest {
   fun contentScrollsAndLogOutStaysReachableOnSmallScreens() {
     show(Modifier.height(300.dp))
 
-    composeRule.onNodeWithTag(C.Tag.profile_friends_row).performScrollTo().assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.profile_location_sharing_row)
+        .performScrollTo()
+        .assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsDisplayed()
   }
 
   @Test
-  fun friendsActionsInvokeCallback() {
+  fun friendsTabInvokesCallback() {
     var friendsClicks = 0
 
     show(onFriendsClick = { friendsClicks++ })
 
-    // Friends button inside Profile.
-    composeRule.onNodeWithText("View").performClick()
-    assertEquals(1, friendsClicks)
-
     // Friends tab in the bottom navigation.
     composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()
-    assertEquals(2, friendsClicks)
+    assertEquals(1, friendsClicks)
   }
 
   @Test
@@ -257,8 +281,7 @@ class ProfileScreenTest {
     composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertIsDisplayed()
     composeRule.onNodeWithText("Log out").assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.profile_notifications_row).assertDoesNotExist()
-    composeRule.onAllNodesWithTag(C.Tag.profile_action).assertCountEquals(1)
-    composeRule.onNodeWithText("View").performClick()
+    composeRule.onNodeWithText("Display name").assertHasNoClickAction()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_map).performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).performClick()

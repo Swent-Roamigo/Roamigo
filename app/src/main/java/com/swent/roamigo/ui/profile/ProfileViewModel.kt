@@ -27,14 +27,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Everything the profile screen shows; [email] and [friendCount] are not part of [User]. [email] is
- * null when the account has none. [signingOut] is true while a sign-out is in progress, which can
- * take several seconds while offline.
+ * Everything the profile screen shows; [email] is not part of [User]. [email] is null when the
+ * account has none. [signingOut] is true while a sign-out is in progress, which can take several
+ * seconds while offline.
  */
 data class ProfileUiState(
     val user: User,
     val email: String?,
-    val friendCount: Int,
     val signedOut: Boolean = false,
     val signingOut: Boolean = false,
     @StringRes val errorMessageRes: Int? = null,
@@ -110,7 +109,6 @@ class ProfileViewModel(
 
   companion object {
     private const val FALLBACK_NAME = "Traveler"
-    private const val PLACEHOLDER_FRIEND_COUNT = 4
 
     /** Builds the Profile ViewModel from the repositories its Route receives. */
     fun factory(
@@ -131,6 +129,5 @@ class ProfileViewModel(
                   profilePictureUrl = this?.photoUrl,
               ),
           email = this?.email,
-          friendCount = PLACEHOLDER_FRIEND_COUNT,
       )
 }
