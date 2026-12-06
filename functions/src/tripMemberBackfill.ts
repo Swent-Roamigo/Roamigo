@@ -89,7 +89,8 @@ export async function backfillTripMembers(
   const skippedConcurrentChange: TripMemberKey[] = [];
   if (apply && added.length + removed.length > 0) {
     // A member may join or leave between the scan and the write. Re-reading just before writing,
-    // as the trigger does, keeps this run from undoing that change; the trigger handles it anyway.
+    // as the trigger does, skips those changes. A change between this re-read and the write can
+    // still be overwritten, as with two racing trigger runs; running the backfill again fixes it.
     const planned = [...added, ...removed];
     const refs: DocumentReference[] = planned.map((key) => firestore.doc(memberPath(key)));
     const current = await firestore.getAll(...refs);

@@ -60,8 +60,9 @@ above the data, for example `https://<instance>.<region>.firebasedatabase.app` o
 ## Deploy
 
 Deploy the trigger **before** running the backfill. A member who joins while the backfill runs is
-then synced by the trigger, and the backfill re-reads each member document before writing, so it
-does not undo that join.
+then synced by the trigger. The backfill re-reads each member document just before writing and
+skips those that changed since its scan. A join or removal in the short gap between that re-read
+and the write can still be overwritten, which is why step 3 below runs the backfill again.
 
 ```sh
 firebase deploy --only functions:syncTripMember,functions:purgeStaleLocations,database --project roamigo-c6cb2
@@ -99,7 +100,8 @@ login`. Run it from the repository root. It builds the functions first.
      --project roamigo-c6cb2 --database-url <database URL> --apply
    ```
 
-3. Run step 2 again. It must report `Added: 0` and `Removed (with location): 0`.
+3. Run step 2 again. It must report `Added: 0` and `Removed (with location): 0`. Anything else
+   corrects a membership change made during the previous run: repeat step 2 until it reports zero.
 
 The command exits with 1 and prints its usage when an argument is missing or invalid, and exits
 with 1 when the backfill fails.
