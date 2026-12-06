@@ -189,6 +189,7 @@ internal fun TripRoute(
         onActivity = { openActivityForm(null) },
         onSuggestion = notImplemented,
         onVote = onCreateVote,
+        tripName = header?.name,
     )
   }
   val openTab = { section: TripSection ->
