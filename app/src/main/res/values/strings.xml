@@ -226,7 +226,7 @@
 
     <!-- Trip History -->
     <string name="trip_history_title">History</string>
-    <string name="trip_history_completed">Completed</string>
+    <string name="trip_history_explored">%1$s explored</string>
     <string name="trip_history_empty">No completed trips yet</string>
     <string name="trip_history_unknown_destination">Destination unavailable</string>
     <string name="trip_history_back">Back</string>

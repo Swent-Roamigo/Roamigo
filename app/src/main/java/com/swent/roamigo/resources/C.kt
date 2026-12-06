@@ -127,6 +127,7 @@ object C {
     const val trip_history_loading = "trip_history_loading"
     const val trip_history_error = "trip_history_error"
     const val trip_history_back = "trip_history_back"
+    const val trip_history_explored = "trip_history_explored"
     const val trip_history_world_map = "trip_history_world_map"
     const val trips_history_button = "trips_history_button"
     const val trips_join_button = "trips_join_button"

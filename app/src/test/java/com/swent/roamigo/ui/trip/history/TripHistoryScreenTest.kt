@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.history
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -83,7 +84,90 @@ class TripHistoryScreenTest {
     composeRule.onNodeWithText("Summer in Italy").assertIsDisplayed()
     composeRule.onNodeWithText("Rome · Florence").assertIsDisplayed()
     composeRule.onNodeWithText("5 Jun 2016 – 12 Jun 2016 · 3 travelers").assertIsDisplayed()
-    composeRule.onAllNodesWithText("Completed").assertCountEquals(2)
+    // Every trip here is completed, so a badge on each row would carry no information.
+    composeRule.onAllNodesWithText("Completed").assertCountEquals(0)
+  }
+
+  @Test
+  fun groupsTripsUnderTheYearTheyEndedIn() {
+    val newer =
+        rome.copy(
+            id = "newer",
+            name = "Berlin",
+            startDate = LocalDate.of(2026, 11, 3),
+            endDate = LocalDate.of(2026, 11, 5),
+        )
+    val older =
+        rome.copy(
+            id = "older",
+            name = "Madrid",
+            startDate = LocalDate.of(2024, 4, 1),
+            endDate = LocalDate.of(2024, 4, 4),
+        )
+    val sameYear =
+        rome.copy(
+            id = "same",
+            name = "Seville",
+            startDate = LocalDate.of(2026, 2, 1),
+            endDate = LocalDate.of(2026, 2, 3),
+        )
+
+    show(TripHistoryUiState.Success(listOf(newer, sameYear, older)))
+
+    composeRule.onAllNodesWithText("2026").assertCountEquals(1)
+    composeRule.onNodeWithText("2024").assertIsDisplayed()
+  }
+
+  @Test
+  fun yearOfATripSpanningNewYearIsTheYearItEnds() {
+    val overNewYear =
+        rome.copy(
+            id = "ny",
+            name = "Alps",
+            startDate = LocalDate.of(2025, 12, 28),
+            endDate = LocalDate.of(2026, 1, 3),
+        )
+
+    show(TripHistoryUiState.Success(listOf(overNewYear)))
+
+    composeRule.onNodeWithText("2026").assertIsDisplayed()
+    composeRule.onAllNodesWithText("2025").assertCountEquals(0)
+  }
+
+  @Test
+  fun hidesADestinationThatRepeatsTheTripName() {
+    val odesa = rome.copy(id = "odesa", name = "Odesa", destinations = listOf("Odesa"))
+
+    show(TripHistoryUiState.Success(listOf(odesa)))
+
+    composeRule.onAllNodesWithText("Odesa").assertCountEquals(1)
+  }
+
+  @Test
+  fun stillShowsTheFallbackWhenATripHasNoDestination() {
+    show(TripHistoryUiState.Success(listOf(rome.copy(destinations = emptyList()))))
+
+    composeRule.onNodeWithText("Destination unavailable").assertIsDisplayed()
+  }
+
+  @Test
+  fun summarisesHowManyCountriesWereExplored() {
+    show(
+        TripHistoryUiState.Success(listOf(rome)),
+        heatmapUiState = TravelHeatmapUiState.Success(mapOf("IT" to 2, "FR" to 1, "ES" to 1)),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.trip_history_explored).assertTextEquals("3 countries explored")
+  }
+
+  @Test
+  fun leavesOutTheExploredSummaryUntilACountryIsKnown() {
+    show(
+        TripHistoryUiState.Success(listOf(rome)),
+        heatmapUiState = TravelHeatmapUiState.Success(emptyMap()),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.trip_history_explored).assertDoesNotExist()
   }
 
   @Test
