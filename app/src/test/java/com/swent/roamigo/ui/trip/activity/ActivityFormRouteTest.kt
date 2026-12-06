@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,6 +71,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w390dp-h844dp")
@@ -90,8 +92,9 @@ class ActivityFormRouteTest {
       repository: ActivityRepository = activities,
       lifecycleOwner: LifecycleOwner? = null,
       onDelete: () -> (() -> Unit)? = { null },
+      restoration: StateRestorationTester? = null,
   ) {
-    compose.setContent {
+    val content: @Composable () -> Unit = {
       CompositionLocalProvider(
           LocalLifecycleOwner provides (lifecycleOwner ?: LocalLifecycleOwner.current)
       ) {
@@ -111,6 +114,7 @@ class ActivityFormRouteTest {
         }
       }
     }
+    if (restoration == null) compose.setContent(content) else restoration.setContent(content)
   }
 
   /** A form filled through the injected factory, so the test starts from a valid draft. */
@@ -128,19 +132,40 @@ class ActivityFormRouteTest {
             updatePlace(place)
           }
 
-  private fun filledCreateFormWithSaveGate(gate: CompletableDeferred<Unit>): ActivityFormViewModel {
+  private fun formWithSaveGate(
+      gate: CompletableDeferred<Unit>,
+      mode: ActivityFormMode = ActivityFormMode.Create(TRIP_ID, day),
+  ): ActivityFormViewModel {
+    val stored =
+        if (mode is ActivityFormMode.Edit) FakeActivityRepository(listOf(mode.activity))
+        else activities
     val gated =
-        object : ActivityRepository by activities {
+        object : ActivityRepository by stored {
           override suspend fun createActivity(
               tripId: String,
               activityId: String,
               draft: ActivityDraft,
           ): Activity {
             gate.await()
-            return activities.createActivity(tripId, activityId, draft)
+            return stored.createActivity(tripId, activityId, draft)
+          }
+
+          override suspend fun updateActivity(
+              tripId: String,
+              activityId: String,
+              draft: ActivityDraft,
+          ): Activity {
+            gate.await()
+            return stored.updateActivity(tripId, activityId, draft)
           }
         }
-    return filledCreateForm(gated)
+    return if (mode is ActivityFormMode.Edit) {
+      ActivityFormViewModel(gated, tripRepository, mode, trip, SavedStateHandle()).apply {
+        updateName("Updated activity")
+      }
+    } else {
+      filledCreateForm(gated)
+    }
   }
 
   private fun ActivityFormViewModel.factory() = viewModelFactory { initializer { this@factory } }
@@ -355,19 +380,206 @@ class ActivityFormRouteTest {
     show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletion.value })
 
     compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertIsDisplayed()
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM)
+    confirm.assertIsDisplayed()
+    val queuedConfirm = confirm.queuedClickAction()
     compose.runOnIdle { deletion.value = null }
 
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
+    confirm.assertDoesNotExist()
+    compose.runOnIdle { queuedConfirm() }
+    compose.runOnIdle { assertEquals(0, deletions) }
     compose.runOnIdle { deletion.value = { deletions++ } }
     compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
     compose.runOnIdle { assertEquals(0, deletions) }
   }
 
   @Test
+  fun queuedDeleteCannotOpenConfirmationAfterTheActionIsWithdrawn() {
+    var deletions = 0
+    val deletion = mutableStateOf<(() -> Unit)?>({ deletions++ })
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletion.value })
+    val queuedDelete = compose.onNodeWithTag(ActivityFormTestTags.DELETE).queuedClickAction()
+
+    compose.runOnIdle { deletion.value = null }
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DELETE)
+        .assert(SemanticsMatcher.expectValue(NotImplemented, true))
+    compose.runOnIdle {
+      queuedDelete()
+      // Restore the action before recomposition can dismiss a wrongly opened confirmation.
+      deletion.value = { deletions++ }
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
+    compose.runOnIdle { assertEquals(0, deletions) }
+  }
+
+  @Test
+  fun queuedDeletionConfirmationUsesTheLatestActionOnlyOnce() {
+    var originalDeletions = 0
+    var updatedDeletions = 0
+    val deletion = mutableStateOf<() -> Unit>({ originalDeletions++ })
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { deletion.value })
+    openDeleteConfirmation()
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM)
+    val queuedConfirm = confirm.queuedClickAction()
+
+    compose.runOnIdle { deletion.value = { updatedDeletions++ } }
+    confirm.assertIsDisplayed()
+    compose.runOnIdle {
+      queuedConfirm()
+      queuedConfirm()
+      assertEquals(0, originalDeletions)
+      assertEquals(1, updatedDeletions)
+    }
+    confirm.assertDoesNotExist()
+  }
+
+  @Test
+  fun queuedDeleteCannotOpenConfirmationDuringAnActivitySave() {
+    verifyQueuedDeletionActionDuringSave(confirmAlreadyOpen = false)
+  }
+
+  @Test
+  fun queuedDeletionConfirmationCannotDeleteDuringAnActivitySave() {
+    verifyQueuedDeletionActionDuringSave(confirmAlreadyOpen = true)
+  }
+
+  private fun verifyQueuedDeletionActionDuringSave(confirmAlreadyOpen: Boolean) {
+    val gate = CompletableDeferred<Unit>()
+    val mode = ActivityFormMode.Edit(TRIP_ID, storedActivity())
+    val form = formWithSaveGate(gate, mode)
+    var deletions = 0
+    show(mode, viewModelFactory = form.factory(), onDelete = { { deletions++ } })
+    if (confirmAlreadyOpen) openDeleteConfirmation()
+    val tag =
+        if (confirmAlreadyOpen) ActivityFormTestTags.DELETE_CONFIRM else ActivityFormTestTags.DELETE
+    val queuedAction = compose.onNodeWithTag(tag).queuedClickAction()
+
+    // Both actions run before Compose can reflect the ViewModel's SAVING state.
+    compose.runOnIdle {
+      form.save()
+      assertTrue(form.uiState.value.isSaving)
+      queuedAction()
+    }
+
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM).assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(0, deletions)
+      assertTrue(saved.isEmpty())
+    }
+    gate.complete(Unit)
+    compose.waitUntil { saved.isNotEmpty() }
+    compose.runOnIdle {
+      assertEquals(listOf(mode.activity.uid), saved)
+      assertEquals(0, deletions)
+      assertEquals(0, closed)
+    }
+  }
+
+  @Test
+  fun queuedDeleteAndDiscardActionsKeepTheFirstConfirmation() {
+    var deletions = 0
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { { deletions++ } })
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Updated ")
+    val delete = compose.onNodeWithTag(ActivityFormTestTags.DELETE).queuedClickAction()
+    val close = compose.onNodeWithTag(ActivityFormTestTags.CLOSE).queuedClickAction()
+    val deleteConfirm = compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM)
+    val discardConfirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
+
+    compose.runOnIdle {
+      delete()
+      close()
+    }
+    deleteConfirm.assertIsDisplayed()
+    discardConfirm.assertDoesNotExist()
+    val staleDeleteConfirm = deleteConfirm.queuedClickAction()
+    val keep = compose.onNodeWithText("Keep")
+    val staleDeleteDismiss = keep.queuedClickAction()
+    keep.performClick()
+    deleteConfirm.assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+
+    compose.runOnIdle {
+      close()
+      delete()
+      staleDeleteConfirm()
+      staleDeleteDismiss()
+    }
+    discardConfirm.assertIsDisplayed()
+    deleteConfirm.assertDoesNotExist()
+    val staleDiscardConfirm = discardConfirm.queuedClickAction()
+    val keepEditing = compose.onNodeWithText("Keep editing")
+    val staleDiscardDismiss = keepEditing.queuedClickAction()
+    keepEditing.performClick()
+    discardConfirm.assertDoesNotExist()
+
+    openDeleteConfirmation()
+    compose.runOnIdle {
+      staleDiscardConfirm()
+      staleDiscardDismiss()
+      staleDeleteConfirm()
+      staleDeleteDismiss()
+    }
+    deleteConfirm.assertIsDisplayed()
+    compose.onNodeWithText("Keep").performClick()
+
+    deleteConfirm.assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).assertTextContains("Updated", substring = true)
+    compose.runOnIdle {
+      assertEquals(0, deletions)
+      assertEquals(0, closed)
+    }
+  }
+
+  @Test
+  fun queuedPickerAndDeleteActionsKeepTheFirstOverlay() {
+    var deletions = 0
+    show(ActivityFormMode.Edit(TRIP_ID, storedActivity()), onDelete = { { deletions++ } })
+    val delete = compose.onNodeWithTag(ActivityFormTestTags.DELETE).queuedClickAction()
+    val openPicker = compose.onNodeWithTag(ActivityFormTestTags.PLACE).queuedClickAction()
+    val query = compose.onNodeWithTag(PlacePickerTestTags.QUERY)
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM)
+
+    compose.runOnIdle {
+      openPicker()
+      delete()
+    }
+    query.assertIsDisplayed()
+    confirm.assertDoesNotExist()
+    val cancel = compose.onNodeWithTag(PlacePickerTestTags.CANCEL)
+    val stalePickerCancel = cancel.queuedClickAction()
+    cancel.performClick()
+    query.assertDoesNotExist()
+    confirm.assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+
+    compose.runOnIdle {
+      delete()
+      openPicker()
+      stalePickerCancel()
+    }
+    confirm.assertIsDisplayed()
+    query.assertDoesNotExist()
+    compose.onNodeWithText("Keep").performClick()
+
+    confirm.assertDoesNotExist()
+    query.assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.runOnIdle {
+      assertEquals(0, deletions)
+      assertEquals(0, closed)
+    }
+  }
+
+  private fun openDeleteConfirmation() {
+    compose.onNodeWithTag(ActivityFormTestTags.DELETE).performScrollTo().performClick()
+  }
+
+  @Test
   fun queuedPickerCallbackCannotOpenDuringAnActivitySave() {
     val gate = CompletableDeferred<Unit>()
-    val form = filledCreateFormWithSaveGate(gate)
+    val form = formWithSaveGate(gate)
     show(viewModelFactory = form.factory())
     val openPicker = compose.onNodeWithTag(ActivityFormTestTags.PLACE).clickAction()
 
@@ -421,6 +633,18 @@ class ActivityFormRouteTest {
   private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
       checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
 
+  private fun SemanticsNodeInteraction.queuedClickAction(): () -> Unit {
+    val action = clickAction()
+    // Compose's semantics wrapper reads the node's current callback and requires attachment.
+    // Snapshot the button callback itself to model work queued before recomposition or dismissal.
+    val clickableNode =
+        action.javaClass.declaredFields
+            .single { Modifier.Node::class.java.isAssignableFrom(it.type) }
+            .apply { isAccessible = true }
+            .get(action)
+    return ReflectionHelpers.getField(clickableNode, "onClick")
+  }
+
   private fun showDiscardableForm(
       canClose: () -> (() -> Boolean) = { { true } },
       onClose: () -> (() -> Unit) = { { closed++ } },
@@ -444,19 +668,7 @@ class ActivityFormRouteTest {
   @Test
   fun restoredPickerCanCancelBackToTheDraft() {
     val restoration = StateRestorationTester(compose)
-    restoration.setContent {
-      RoamigoTheme {
-        ActivityFormRoute(
-            activityRepository = activities,
-            tripRepository = tripRepository,
-            placeRepository = places,
-            mode = ActivityFormMode.Create(TRIP_ID, day),
-            trip = trip,
-            onClose = { closed++ },
-            onActivitySaved = { saved += it },
-        )
-      }
-    }
+    show(restoration = restoration)
     compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Dinner")
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
     val query = compose.onNodeWithTag(PlacePickerTestTags.QUERY)
@@ -471,9 +683,52 @@ class ActivityFormRouteTest {
   }
 
   @Test
+  fun restoredDiscardConfirmationCanKeepEditingTheDraft() {
+    val restoration = StateRestorationTester(compose)
+    show(restoration = restoration)
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).performTextInput("Dinner")
+    compose.onNodeWithTag(ActivityFormTestTags.CLOSE).performClick()
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DISCARD_CONFIRM)
+    confirm.assertIsDisplayed()
+
+    restoration.emulateSavedInstanceStateRestore()
+
+    confirm.assertIsDisplayed()
+    compose.onNodeWithText("Keep editing").performClick()
+    confirm.assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).assertTextContains("Dinner")
+    compose.runOnIdle { assertEquals(0, closed) }
+  }
+
+  @Test
+  fun restoredDeletionConfirmationCanDeleteTheActivityOnce() {
+    val restoration = StateRestorationTester(compose)
+    var deletions = 0
+    show(
+        ActivityFormMode.Edit(TRIP_ID, storedActivity()),
+        onDelete = { { deletions++ } },
+        restoration = restoration,
+    )
+    openDeleteConfirmation()
+    val confirm = compose.onNodeWithTag(ActivityFormTestTags.DELETE_CONFIRM)
+    confirm.assertIsDisplayed()
+
+    restoration.emulateSavedInstanceStateRestore()
+
+    confirm.assertIsDisplayed()
+    compose.runOnIdle { assertEquals(0, deletions) }
+    confirm.performClick()
+    confirm.assertDoesNotExist()
+    compose.runOnIdle {
+      assertEquals(1, deletions)
+      assertEquals(0, closed)
+    }
+  }
+
+  @Test
   fun leavingIsIgnoredWhileSavingAndAllowedWithoutAskingOnceSaved() {
     val gate = CompletableDeferred<Unit>()
-    val form = filledCreateFormWithSaveGate(gate)
+    val form = formWithSaveGate(gate)
     show(viewModelFactory = form.factory())
 
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()

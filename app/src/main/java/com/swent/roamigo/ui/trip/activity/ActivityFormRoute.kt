@@ -77,7 +77,10 @@ fun ActivityFormRoute(
       }
   val form: ActivityFormViewModel = viewModel(factory = viewModelFactory ?: factory)
   val state by form.uiState.collectAsStateWithLifecycle()
-  var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+  val overlayState = rememberSaveable { mutableStateOf<FormOverlay?>(null) }
+  var overlay by overlayState
+  val activeOverlay = overlay
+  val latestOnDelete by rememberUpdatedState(onDelete)
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -92,8 +95,9 @@ fun ActivityFormRoute(
       }
     }
   }
+  val confirmingDelete = activeOverlay?.kind == FormOverlay.Kind.CallerConfirmation
   if (confirmingDelete && onDelete == null) {
-    SideEffect { confirmingDelete = false }
+    SideEffect { if (overlay === activeOverlay) overlay = null }
   }
   FormRouteContent(
       canOpenPicker = { form.uiState.value.canSave },
@@ -102,6 +106,7 @@ fun ActivityFormRoute(
       needsDiscard = { form.uiState.value.let { it.isDirty && it.canSave } },
       onClose = onClose,
       discardMessage = R.string.activity_form_discard_message,
+      overlayState = overlayState,
       picker = { closePicker ->
         val searchArea = state.placeSearchArea
         if (searchArea is PlaceSearchAreaState.Loading) {
@@ -146,7 +151,15 @@ fun ActivityFormRoute(
         onDescriptionChange = form::updateDescription,
         onSave = form::save,
         onClose = close,
-        onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
+        onDelete =
+            if (onDelete == null) notImplemented
+            else {
+              {
+                if (overlay == null && form.uiState.value.canSave && latestOnDelete != null) {
+                  overlay = FormOverlay(FormOverlay.Kind.CallerConfirmation)
+                }
+              }
+            },
         modifier = modifier,
     )
     if (confirmingDelete && onDelete != null) {
@@ -156,10 +169,12 @@ fun ActivityFormRoute(
           confirmLabel = stringResource(R.string.activity_form_delete_confirm),
           dismissLabel = stringResource(R.string.activity_form_delete_keep),
           onConfirm = {
-            confirmingDelete = false
-            onDelete()
+            if (overlay === activeOverlay) {
+              overlay = null
+              if (form.uiState.value.canSave) latestOnDelete?.invoke()
+            }
           },
-          onDismiss = { confirmingDelete = false },
+          onDismiss = { if (overlay === activeOverlay) overlay = null },
           confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
       )
     }
