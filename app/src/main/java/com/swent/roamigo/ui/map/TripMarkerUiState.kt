@@ -131,11 +131,12 @@ fun List<Activity>.toTripMarkerUiStates(): List<TripMarkerUiState> = map { activ
 }
 
 /**
- * A map pin with its place name on a small pill above it, so a marker can be read without opening
- * it. The pill sits above the pin because the annotation is anchored at the pin's tip.
+ * A map pin with its [label] (a place name, or a trip and when it is) on a small pill above it, so
+ * a marker can be read without opening it. The pill sits above the pin because the annotation is
+ * anchored at the pin's tip.
  */
 @Composable
-fun TripMarkerIcon(locationName: String, kind: TripMarkerKind) {
+fun TripMarkerIcon(label: String, kind: TripMarkerKind) {
   val iconRes =
       when (kind) {
         TripMarkerKind.DESTINATION -> R.drawable.ic_map_marker
@@ -145,7 +146,7 @@ fun TripMarkerIcon(locationName: String, kind: TripMarkerKind) {
   Column(
       // One name for the whole marker. It is not a merging node itself, so it still reaches the
       // clickable that wraps the pin, and the label below is hidden so it is not read twice.
-      modifier = Modifier.semantics { contentDescription = locationName },
+      modifier = Modifier.semantics { contentDescription = label },
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
   ) {
@@ -155,7 +156,7 @@ fun TripMarkerIcon(locationName: String, kind: TripMarkerKind) {
         shadowElevation = Spacing.extraSmall,
     ) {
       Text(
-          text = locationName,
+          text = label,
           modifier =
               Modifier.clearAndSetSemantics {}
                   .widthIn(max = MARKER_LABEL_MAX_WIDTH)

@@ -32,7 +32,8 @@ class TripOverviewMapViewModel(
       val result = runCatching { tripRepository.getTrips() }
       result.fold(
           onSuccess = { trips ->
-            val markers = trips.flatMap { it.toTripMarkerUiStates() }
+            // One pin per trip, at its first destination: the trip's own Map tab shows the rest.
+            val markers = trips.mapNotNull { it.toTripMarkerUiStates().firstOrNull() }
             _uiState.value = TripOverviewMapUiState(markers = markers, isLoading = false)
           },
           onFailure = { error ->

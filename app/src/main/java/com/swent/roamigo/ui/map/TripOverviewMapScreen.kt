@@ -55,7 +55,9 @@ import com.swent.roamigo.ui.components.AppBottomBar
 import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.rememberLocalDate
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** Connects [tripRepository] to [TripOverviewMapScreen] through its ViewModel. */
@@ -93,6 +95,8 @@ fun TripOverviewMapScreen(
     onMapClick: () -> Unit = {},
     onFriendsClick: () -> Unit = rememberNotImplementedAction(),
 ) {
+  // One date for the pins and the rows, refreshed at midnight, so they never disagree.
+  val today by rememberLocalDate(ZoneId.systemDefault())
   Scaffold(
       modifier = modifier,
       bottomBar = {
@@ -141,6 +145,7 @@ fun TripOverviewMapScreen(
                 uiState,
                 onMarkerClick,
                 onRetry,
+                today,
                 Modifier.weight(1f)
                     .fillMaxHeight()
                     .padding(start = Spacing.screenPadding, bottom = Spacing.medium),
@@ -148,6 +153,7 @@ fun TripOverviewMapScreen(
             TripRows(
                 uiState.markers,
                 onMarkerClick,
+                today = today,
                 modifier =
                     Modifier.width(LANDSCAPE_ROWS_WIDTH)
                         .fillMaxHeight()
@@ -159,9 +165,10 @@ fun TripOverviewMapScreen(
               uiState,
               onMarkerClick,
               onRetry,
+              today,
               Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.screenPadding),
           )
-          TripRows(uiState.markers, onMarkerClick)
+          TripRows(uiState.markers, onMarkerClick, today = today)
         }
       }
     }
@@ -174,6 +181,7 @@ private fun OverviewMapCard(
     uiState: TripOverviewMapUiState,
     onMarkerClick: (String) -> Unit,
     onRetry: () -> Unit,
+    today: LocalDate,
     modifier: Modifier = Modifier,
 ) {
   Box(modifier = modifier.clip(RoundedCornerShape(MAP_CARD_RADIUS))) {
@@ -201,7 +209,10 @@ private fun OverviewMapCard(
                     .markNotImplemented(onMarkerClick)
                     .clickable { onMarkerClick(marker.tripId) },
         ) {
-          TripMarkerIcon(locationName = marker.locationName, kind = marker.kind)
+          TripMarkerIcon(
+              label = pinLabel(marker, today),
+              kind = marker.kind,
+          )
         }
       }
     }
@@ -322,15 +333,30 @@ private fun tripRowSubtitle(
   val end = first.endDate
   if (start == null || end == null) return tripMarkers.joinToString(" → ") { it.locationName }
   val formatter = DateTimeFormatter.ofPattern("EEE d MMM", LocalConfiguration.current.locales[0])
-  val status =
-      when (val schedule = tripScheduleOf(start, end, today)) {
-        TripSchedule.Past -> stringResource(R.string.trip_schedule_past)
-        TripSchedule.InProgress -> stringResource(R.string.trip_schedule_in_progress)
-        is TripSchedule.StartsIn ->
-            pluralStringResource(R.plurals.trip_schedule_starts_in, schedule.days, schedule.days)
-        TripSchedule.Planning -> stringResource(R.string.trip_schedule_planning)
-      }
-  return "${formatter.format(start)} – ${formatter.format(end)} · $status"
+  return "${formatter.format(start)} – ${formatter.format(end)} · ${scheduleStatus(start, end, today)}"
+}
+
+/** Where a trip stands today: past, in progress, starting in N days, or still being planned. */
+@Composable
+private fun scheduleStatus(start: LocalDate, end: LocalDate, today: LocalDate): String =
+    when (val schedule = tripScheduleOf(start, end, today)) {
+      TripSchedule.Past -> stringResource(R.string.trip_schedule_past)
+      TripSchedule.InProgress -> stringResource(R.string.trip_schedule_in_progress)
+      is TripSchedule.StartsIn ->
+          pluralStringResource(R.plurals.trip_schedule_starts_in, schedule.days, schedule.days)
+      TripSchedule.Planning -> stringResource(R.string.trip_schedule_planning)
+    }
+
+/**
+ * The words on a trip's pin: its name and where it stands ("Lisbon trip · in 3 days"), or just the
+ * place when the marker carries no dates.
+ */
+@Composable
+internal fun pinLabel(marker: TripMarkerUiState, today: LocalDate): String {
+  val start = marker.startDate
+  val end = marker.endDate
+  if (start == null || end == null) return marker.locationName
+  return "${marker.title} · ${scheduleStatus(start, end, today)}"
 }
 
 private val TRIP_ROWS_MAX_HEIGHT = 168.dp
