@@ -220,7 +220,8 @@ private fun RoamigoNavigation(
   // on the same activity. The navigation graph only follows it when it is told about it.
   val hostActivity = LocalActivity.current as? ComponentActivity
   // An invitation opened while signed out, or received while signing out, is kept and followed
-  // once the user has signed in.
+  // once the user has signed in. If that sign-out fails, the user stays signed in and the link
+  // waits for their next sign-in, because only Profile learns of the failure.
   var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   DisposableEffect(
       navController,

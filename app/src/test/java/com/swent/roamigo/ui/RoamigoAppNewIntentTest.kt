@@ -54,10 +54,12 @@ class RoamigoAppNewIntentTest {
   private fun start(
       auth: FakeAuthRepository = signedInAuth(),
       locations: FakeLocationRepository = FakeLocationRepository(),
+      pendingClear: CompletableDeferred<Unit>? = null,
   ) {
     // Without it, clearing credentials after sign-out does not finish under Robolectric, so the
     // app never reaches Authentication.
     val credentialManager = FakeCredentialManager(composeRule.activity)
+    credentialManager.pendingClear = pendingClear
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
@@ -157,6 +159,22 @@ class RoamigoAppNewIntentTest {
     assertEquals(emptyList<String>(), service.previewed)
   }
 
+  private fun signInAgainAndExpectTheInvitation(auth: FakeAuthRepository) {
+    assertEquals(emptyList<String>(), service.previewed)
+    // What a successful sign-in does: the account exists, then permissions lead on.
+    runBlocking { auth.signInWithGoogle(CustomCredential("test", Bundle())) }
+    composeRule.runOnUiThread {
+      navController.navigate(Route.PERMISSIONS) {
+        popUpTo(Route.AUTHENTICATION) { inclusive = true }
+      }
+    }
+    waitForTag(C.Tag.permissions_continue)
+    composeRule.onNodeWithTag(C.Tag.permissions_continue).performClick()
+
+    composeRule.waitUntil(5_000) { route() == Route.JOIN }
+    composeRule.waitUntil(5_000) { service.previewed == listOf(token) }
+  }
+
   @Test
   fun aLinkReceivedWhileSigningOutIsKeptUntilTheUserSignsInAgain() {
     val auth = signedInAuth()
@@ -179,20 +197,29 @@ class RoamigoAppNewIntentTest {
     removal.complete(Unit)
     composeRule.waitUntil(5_000) { route() == Route.AUTHENTICATION }
     assertNull(auth.getCurrentUser())
+    signInAgainAndExpectTheInvitation(auth)
+  }
+
+  @Test
+  fun aLinkReceivedAfterSignOutButBeforeLeavingProfileIsKeptUntilTheUserSignsInAgain() {
+    val auth = signedInAuth()
+    val clearing = CompletableDeferred<Unit>()
+    start(auth, pendingClear = clearing)
+    openProfile()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    // Signed out, but Profile is still waiting for the credentials to clear before navigating.
+    composeRule.waitUntil(5_000) { auth.getCurrentUser() == null }
+
+    deliverNewIntent("roamigo://invite/$token")
+    composeRule.waitForIdle()
+
+    assertEquals(Route.PROFILE, route())
     assertEquals(emptyList<String>(), service.previewed)
 
-    // What a successful sign-in does: the account exists, then permissions lead on.
-    runBlocking { auth.signInWithGoogle(CustomCredential("test", Bundle())) }
-    composeRule.runOnUiThread {
-      navController.navigate(Route.PERMISSIONS) {
-        popUpTo(Route.AUTHENTICATION) { inclusive = true }
-      }
-    }
-    waitForTag(C.Tag.permissions_continue)
-    composeRule.onNodeWithTag(C.Tag.permissions_continue).performClick()
-
-    composeRule.waitUntil(5_000) { route() == Route.JOIN }
-    composeRule.waitUntil(5_000) { service.previewed == listOf(token) }
+    clearing.complete(Unit)
+    composeRule.waitUntil(5_000) { route() == Route.AUTHENTICATION }
+    signInAgainAndExpectTheInvitation(auth)
   }
 
   @Test
