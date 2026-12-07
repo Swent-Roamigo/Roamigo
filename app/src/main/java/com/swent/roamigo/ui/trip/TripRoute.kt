@@ -300,7 +300,7 @@ private fun resolveLocationRepository(
 
 /** Today's date in [clock]'s time zone, updated when the day changes. */
 @Composable
-internal fun rememberLocalDate(clock: Clock = Clock.systemDefaultZone()) =
+internal fun rememberLocalDate(clock: Clock) =
     produceState(initialValue = LocalDate.now(clock), key1 = clock) {
       while (true) {
         val nextDate = LocalDate.now(clock).plusDays(1).atStartOfDay(clock.zone).toInstant()
