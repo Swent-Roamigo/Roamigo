@@ -5,7 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.location.LocationRepository
-import kotlinx.coroutines.CancellationException
+import com.swent.roamigo.model.location.LocationSharingException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,9 +42,7 @@ class EndedTripSharingViewModel(
     stopJob = viewModelScope.launch {
       try {
         locationRepository.stopSharing(tripId)
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
+      } catch (e: LocationSharingException) {
         Log.w(TAG, "Could not stop sharing for an ended trip", e)
         _stopFailed.value = true
       }

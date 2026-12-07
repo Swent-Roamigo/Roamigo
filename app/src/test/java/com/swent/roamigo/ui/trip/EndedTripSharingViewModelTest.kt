@@ -2,7 +2,9 @@
 package com.swent.roamigo.ui.trip
 
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.location.LocationSharingException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -38,6 +40,27 @@ class EndedTripSharingViewModelTest {
 
     assertEquals(listOf("trip-id"), locations.stopSharingCalls)
     assertFalse(viewModel.stopFailed.value)
+  }
+
+  @Test
+  fun doesNotStartASecondStopWhileOneIsRunning() {
+    val stopping = CompletableDeferred<Unit>()
+    val calls = mutableListOf<String>()
+    val slowLocations =
+        object : LocationRepository by locations {
+          override suspend fun stopSharing(tripId: String) {
+            calls += tripId
+            stopping.await()
+          }
+        }
+    val slowViewModel = EndedTripSharingViewModel("trip-id", slowLocations)
+
+    slowViewModel.stopSharing()
+    slowViewModel.stopSharing()
+    stopping.complete(Unit)
+
+    assertEquals(listOf("trip-id"), calls)
+    assertFalse(slowViewModel.stopFailed.value)
   }
 
   @Test
