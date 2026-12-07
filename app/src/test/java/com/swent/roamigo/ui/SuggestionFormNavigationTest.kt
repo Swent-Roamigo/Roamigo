@@ -51,6 +51,7 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.navigation.activityFormTrip
+import com.swent.roamigo.ui.navigation.tripIdOrNull
 import com.swent.roamigo.ui.placepicker.PlacePickerTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
@@ -93,6 +94,7 @@ class SuggestionFormNavigationTest {
 
   private lateinit var nav: NavHostController
   private lateinit var auth: FakeAuthRepository
+  private lateinit var suggestions: SuggestionVoteRepository
 
   private fun showTrip(
       ended: Boolean = false,
@@ -117,7 +119,7 @@ class SuggestionFormNavigationTest {
             initiallySignedIn = true,
         )
     val places = FakePlaceRepository(search = { _, _ -> listOf(place) })
-    val suggestions =
+    suggestions =
         object : SuggestionVoteRepository by activities {
           override suspend fun createSuggestionWithVote(
               tripId: String,
@@ -498,7 +500,7 @@ class SuggestionFormNavigationTest {
       val origin = checkNotNull(nav.currentBackStackEntry)
       navigateToSuggestion().savedStateHandle.apply {
         this[SUGGESTION_AUTHOR_KEY] = "member"
-        this["suggestion_origin"] = origin.id
+        this[SUGGESTION_ORIGIN_KEY] = origin.id
       }
     }
     fillSuggestion()
@@ -588,9 +590,9 @@ class SuggestionFormNavigationTest {
     showTrip()
     val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
-    compose.runOnIdle { origin.savedStateHandle["suggestion_created"] = "member" }
+    compose.runOnIdle { origin.savedStateHandle[SUGGESTION_CREATED_KEY] = "member" }
 
-    resumeWithPendingFeedback { origin.savedStateHandle["suggestion_created"] = null }
+    resumeWithPendingFeedback { origin.savedStateHandle[SUGGESTION_CREATED_KEY] = null }
 
     compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
     compose.runOnIdle {
@@ -604,7 +606,7 @@ class SuggestionFormNavigationTest {
     showTrip()
     val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
-    compose.runOnIdle { origin.savedStateHandle["suggestion_created"] = "member" }
+    compose.runOnIdle { origin.savedStateHandle[SUGGESTION_CREATED_KEY] = "member" }
 
     resumeWithPendingFeedback { auth.signOut() }
 
@@ -743,9 +745,16 @@ class SuggestionFormNavigationTest {
   fun aConfirmedSaveWithAStaleOriginLeavesForTripsWithoutNotifyingAnotherTrip() {
     val gate = CompletableDeferred<Unit>()
     showTrip(gate = gate)
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     submitMarketSuggestion()
     compose.runOnIdle {
-      checkNotNull(nav.currentBackStackEntry).savedStateHandle["suggestion_origin"] = "stale"
+      val form = checkNotNull(nav.currentBackStackEntry)
+      assertSame(origin, nav.previousBackStackEntry)
+      assertEquals(Route.TRIP_DETAILS, origin.destination.route)
+      assertEquals(tripId, origin.tripIdOrNull())
+      assertEquals(origin.id, form.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY))
+      form.savedStateHandle[SUGGESTION_ORIGIN_KEY] = "stale"
+      assertEquals("stale", form.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY))
     }
     gate.complete(Unit)
 
@@ -763,7 +772,7 @@ class SuggestionFormNavigationTest {
     val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     compose.runOnIdle {
       restoreSuggestion(SuggestionSubmission.FINISHED) {
-        it.savedStateHandle["suggestion_origin"] = origin.id
+        it.savedStateHandle[SUGGESTION_ORIGIN_KEY] = origin.id
       }
     }
     compose.onNodeWithText("Persisted suggestion").assertIsDisplayed()
@@ -808,13 +817,49 @@ class SuggestionFormNavigationTest {
   }
 
   @Test
+  fun restoredSaveReturnsToTheExactOriginAndConfirmsOnceWithoutResubmitting() {
+    showTrip()
+    compose.onNodeWithText(text(R.string.trip_details_tab)).assertIsSelected()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
+    val form = compose.runOnIdle {
+      restoreSuggestion(SuggestionSubmission.SAVED) { entry ->
+        setRestoredOrigin(entry, origin)
+        assertEquals("member", entry.savedStateHandle.get<String>(SUGGESTION_AUTHOR_KEY))
+      }
+    }
+
+    compose.runOnIdle { assertSame(origin, nav.currentBackStackEntry) }
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
+    assertConfirmationShownOnce()
+    compose.runOnIdle {
+      assertEquals(SuggestionSubmission.FINISHED, form.uiState.value.submission)
+      assertNull(origin.savedStateHandle.get<String>(SUGGESTION_CREATED_KEY))
+      assertEquals(0, submissions)
+      nav.navigate(Route.PROFILE)
+    }
+    compose.runOnIdle {
+      assertEquals(Route.PROFILE, nav.currentDestination?.route)
+      nav.popBackStack()
+    }
+    compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
+    assertConfirmationShownOnce()
+    compose.runOnIdle {
+      assertSame(origin, nav.currentBackStackEntry)
+      assertEquals(0, submissions)
+    }
+  }
+
+  @Test
   fun restoredSaveRejectsAnOriginEntryForADifferentTrip() {
     showTrip()
     compose.runOnIdle {
       nav.navigate(Route.tripDetails("another-trip"))
       val otherTrip = checkNotNull(nav.currentBackStackEntry)
       restoreSuggestion(SuggestionSubmission.SAVED) {
-        it.savedStateHandle["suggestion_origin"] = otherTrip.id
+        assertEquals(Route.TRIP_DETAILS, otherTrip.destination.route)
+        assertEquals("another-trip", otherTrip.tripIdOrNull())
+        assertEquals(tripId, it.tripIdOrNull())
+        setRestoredOrigin(it, otherTrip)
       }
     }
 
@@ -829,17 +874,21 @@ class SuggestionFormNavigationTest {
   @Test
   fun restoredSaveRejectsAnOriginWithoutTripArguments() {
     showTrip()
-    compose.runOnIdle {
+    val root = compose.runOnIdle {
       nav.popBackStack(Route.TRIPS, inclusive = false)
-      val trips = checkNotNull(nav.currentBackStackEntry)
+      val candidate = checkNotNull(nav.currentBackStackEntry)
       restoreSuggestion(SuggestionSubmission.SAVED) {
-        it.savedStateHandle["suggestion_origin"] = trips.id
+        assertEquals(Route.TRIPS, candidate.destination.route)
+        assertNull(candidate.tripIdOrNull())
+        setRestoredOrigin(it, candidate)
       }
+      candidate
     }
 
     compose.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
     compose.runOnIdle {
       assertEquals(Route.TRIPS, nav.currentDestination?.route)
+      assertNull(root.savedStateHandle.get<String>(SUGGESTION_CREATED_KEY))
       assertEquals(0, submissions)
       assertEquals(0, ShadowToast.shownToastCount())
     }
@@ -852,7 +901,9 @@ class SuggestionFormNavigationTest {
       nav.navigate(Route.newVote(tripId))
       val voteEntry = checkNotNull(nav.currentBackStackEntry)
       restoreSuggestion(SuggestionSubmission.SAVED) {
-        it.savedStateHandle["suggestion_origin"] = voteEntry.id
+        assertEquals(Route.NEW_VOTE, voteEntry.destination.route)
+        assertEquals(it.tripIdOrNull(), voteEntry.tripIdOrNull())
+        setRestoredOrigin(it, voteEntry)
       }
     }
 
@@ -866,8 +917,12 @@ class SuggestionFormNavigationTest {
   @Test
   fun originalAccountCanSubmitWithoutAnOriginAndReturnsToTripsWithoutConfirmation() {
     showTrip()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     compose.runOnIdle {
-      navigateToSuggestion(replaceStack = true).savedStateHandle[SUGGESTION_AUTHOR_KEY] = "member"
+      val entry = navigateToSuggestion()
+      entry.savedStateHandle[SUGGESTION_AUTHOR_KEY] = "member"
+      assertSame(origin, nav.previousBackStackEntry)
+      assertNull(entry.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY))
     }
     fillSuggestion()
 
@@ -884,8 +939,10 @@ class SuggestionFormNavigationTest {
   @Test
   fun restoredSaveWithoutAPreviousEntryReturnsToTripsWithoutConfirmation() {
     showTrip()
+    val origin = compose.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
     val form = compose.runOnIdle {
       restoreSuggestion(SuggestionSubmission.SAVED, replaceStack = true) {
+        it.savedStateHandle[SUGGESTION_ORIGIN_KEY] = origin.id
         assertNull(nav.previousBackStackEntry)
       }
     }
@@ -952,6 +1009,12 @@ class SuggestionFormNavigationTest {
   private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
       checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
 
+  private fun setRestoredOrigin(form: NavBackStackEntry, origin: NavBackStackEntry) {
+    assertSame(origin, nav.previousBackStackEntry)
+    form.savedStateHandle[SUGGESTION_ORIGIN_KEY] = origin.id
+    assertEquals(origin.id, form.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY))
+  }
+
   private fun restoreSuggestion(
       completion: SuggestionSubmission,
       replaceStack: Boolean = false,
@@ -972,7 +1035,7 @@ class SuggestionFormNavigationTest {
             )
         val session =
             SuggestionFormSession(auth, trips, entry.savedStateHandle.get(SUGGESTION_AUTHOR_KEY))
-        SuggestionFormViewModel(activities, tripId, entry.activityFormTrip(), handle, session)
+        SuggestionFormViewModel(suggestions, tripId, entry.activityFormTrip(), handle, session)
       }
     }
     return ViewModelProvider(entry, factory)[SuggestionFormViewModel::class.java]

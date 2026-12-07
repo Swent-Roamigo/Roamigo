@@ -270,7 +270,7 @@ class VotesNavigationTest {
     composeRule.mainClock.autoAdvance = false
     try {
       composeRule.runOnUiThread {
-        origin.savedStateHandle["suggestion_return"] = true
+        origin.savedStateHandle[SUGGESTION_RETURN_KEY] = true
         host.lifecycle.currentState = Lifecycle.State.RESUMED
       }
     } finally {

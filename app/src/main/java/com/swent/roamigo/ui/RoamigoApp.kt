@@ -82,6 +82,7 @@ import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.navigation.opensMap
 import com.swent.roamigo.ui.navigation.token
 import com.swent.roamigo.ui.navigation.tripId
+import com.swent.roamigo.ui.navigation.tripIdOrNull
 import com.swent.roamigo.ui.navigation.voteId
 import com.swent.roamigo.ui.notifications.NotificationsRoute
 import com.swent.roamigo.ui.notifications.inboxViewModel
@@ -875,7 +876,7 @@ private fun consumeSuggestionResult(
   val author = entry.savedStateHandle.get<String>(SUGGESTION_CREATED_KEY) ?: return false
   entry.savedStateHandle[SUGGESTION_CREATED_KEY] = null
   if (authRepository.getCurrentUser()?.uid != author) return false
-  // Keep trip feedback independent of the Plan tab's Undo snackbar.
+  // Selecting Votes takes the Plan tab's Undo snackbar host out of composition.
   Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
   return true
 }
@@ -883,7 +884,7 @@ private fun consumeSuggestionResult(
 private fun suggestionOrigin(entry: NavBackStackEntry, navController: NavController) =
     navController.previousBackStackEntry?.takeIf {
       it.id == entry.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY) &&
-          it.arguments?.getString("tripId") == entry.tripId() &&
+          it.tripIdOrNull() == entry.tripId() &&
           (it.destination.route == Route.TRIP_DETAILS ||
               it.destination.route == Route.TRIP_DETAILS_FOR_VOTE)
     }
@@ -955,10 +956,20 @@ private suspend fun publishProfileSafely(userRepository: UserRepository) {
   }
 }
 
+/** The account that opened the form, stored on the suggestion form entry. */
 internal const val SUGGESTION_AUTHOR_KEY = "suggestion_author"
-private const val SUGGESTION_RETURN_KEY = "suggestion_return"
-private const val SUGGESTION_ORIGIN_KEY = "suggestion_origin"
-private const val SUGGESTION_CREATED_KEY = "suggestion_created"
+
+/** The originating trip entry ID, stored on the suggestion form entry. */
+internal const val SUGGESTION_ORIGIN_KEY = "suggestion_origin"
+
+/** The author of the saved suggestion, stored on the trip entry until confirmation is consumed. */
+internal const val SUGGESTION_CREATED_KEY = "suggestion_created"
+
+/**
+ * Stored on the notification trip entry so the automatic return to Votes leaves its highlighted
+ * notification unread until the user explicitly selects Votes.
+ */
+internal const val SUGGESTION_RETURN_KEY = "suggestion_return"
 
 /** The saved-state key that asks Trips home to reload, after a trip was created or joined. */
 private const val TRIP_CREATED_KEY = "trip_created"

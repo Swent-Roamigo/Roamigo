@@ -186,18 +186,9 @@ internal fun TripRoute(
   val editActivity: ((String) -> Unit)? =
       if (readOnly || onEditActivity == null) null
       else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
-  val add =
-      tripAddAction(
-          writableTrip = formTrip.takeUnless { readOnly },
-          tab = tab,
-          onActivity = { openActivityForm(null) },
-          onVote = onCreateVote,
-          onSuggestion =
-              onCreateSuggestion
-                  ?.takeIf { userId in loaded?.trip?.memberIds.orEmpty() }
-                  ?.let { create -> { trip -> create(trip, userId) } },
-          isSameAccount = { authRepository.getCurrentUser()?.uid == userId },
-      )
+  val writableTrip = formTrip.takeUnless { readOnly }
+  var showAdd by rememberSaveable { mutableStateOf(false) }
+  val canOpenAdd = writableTrip != null && (tab == TripSection.Detail || tab == TripSection.Votes)
   val openTab = { section: TripSection ->
     if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
   }
@@ -214,7 +205,7 @@ internal fun TripRoute(
       },
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
-      onAddClick = add,
+      onAddClick = if (canOpenAdd) ({ showAdd = true }) else null,
       showEndedBanner = readOnly && loaded?.trip != null,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
@@ -301,38 +292,24 @@ internal fun TripRoute(
       }
     }
   }
-}
-
-@Composable
-private fun tripAddAction(
-    writableTrip: ActivityFormTrip?,
-    tab: TripSection,
-    onActivity: () -> Unit,
-    onVote: () -> Unit,
-    onSuggestion: ((ActivityFormTrip) -> Unit)?,
-    isSameAccount: () -> Boolean,
-): (() -> Unit)? {
-  var showAdd by rememberSaveable { mutableStateOf(false) }
   if (writableTrip == null) {
     if (showAdd) SideEffect { showAdd = false }
-    return null
-  }
-  if (showAdd) {
+  } else if (showAdd) {
+    val suggest =
+        if (onCreateSuggestion != null && loaded != null && userId in loaded.trip.memberIds) {
+          {
+            if (authRepository.getCurrentUser()?.uid == userId)
+                onCreateSuggestion(writableTrip, userId)
+          }
+        } else null
     AddToTripSheet(
         onDismiss = { showAdd = false },
-        onActivity = onActivity,
-        onSuggestion = suggestionAction(writableTrip, onSuggestion, isSameAccount),
-        onVote = onVote,
+        onActivity = { openActivityForm(null) },
+        onSuggestion = suggest,
+        onVote = onCreateVote,
     )
   }
-  return if (tab == TripSection.Detail || tab == TripSection.Votes) ({ showAdd = true }) else null
 }
-
-private fun suggestionAction(
-    trip: ActivityFormTrip,
-    suggest: ((ActivityFormTrip) -> Unit)?,
-    isSameAccount: () -> Boolean,
-): (() -> Unit)? = suggest?.let { { if (isSameAccount()) it(trip) } }
 
 @Composable
 private fun ShowSuggestionResult(

@@ -78,7 +78,10 @@ object Route {
 // Argument names are written in the route patterns above, so they are read back in one place.
 
 /** The trip this destination was opened for. */
-internal fun NavBackStackEntry.tripId(): String = requireNotNull(arguments?.getString("tripId"))
+internal fun NavBackStackEntry.tripId(): String = requireNotNull(tripIdOrNull())
+
+/** The trip argument for this entry, if the destination supplied one. */
+internal fun NavBackStackEntry.tripIdOrNull(): String? = arguments?.getString("tripId")
 
 /** The invitation token this destination was opened for. */
 internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getString("token"))
