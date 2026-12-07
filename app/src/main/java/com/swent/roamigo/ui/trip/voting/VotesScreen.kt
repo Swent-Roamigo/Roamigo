@@ -48,7 +48,6 @@ import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
-import java.time.ZoneId
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
@@ -98,7 +97,7 @@ fun VotesRoute(
   if (highlightedVoteId != null && onHighlightedVoteVisible != null) {
     ReportHighlightedVoteVisibility(listState, highlightedVoteId, onHighlightedVoteVisible)
   }
-  val today by rememberLocalDate(ZoneId.systemDefault())
+  val today by rememberLocalDate()
   LaunchedEffect(today) { resolution.refreshEligibility() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     resolution.refreshEligibility()

@@ -56,13 +56,17 @@ import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.delay
 
-/** Hosts the tabs and shared UI state for a single trip. */
+/**
+ * Hosts the tabs and shared UI state for a single trip.
+ *
+ * @param clock tells today's date, which decides when the trip has ended and becomes read-only.
+ */
 @Composable
 internal fun TripRoute(
     tripId: String,
@@ -91,6 +95,7 @@ internal fun TripRoute(
     onFriendsClick: () -> Unit,
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
+    clock: Clock = Clock.systemDefaultZone(),
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
@@ -122,8 +127,8 @@ internal fun TripRoute(
   val tripModel: TripMapViewModel = viewModel(key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
   val loaded = tripState as? TripMapUiState.Loaded
-  val zone = ZoneId.systemDefault()
-  val today by rememberLocalDate(zone)
+  val zone = clock.zone
+  val today by rememberLocalDate(clock)
   // Keep trip actions read-only until the trip has loaded and its end date is known.
   val readOnly = fromHistory || loaded?.trip?.isCompletedOn(today, zone) != false
   var hasOpenedMap by rememberSaveable { mutableStateOf(false) }
@@ -292,14 +297,16 @@ private fun resolveLocationRepository(
 ): LocationRepository =
     injected ?: (context.applicationContext as RoamigoApplication).locationRepository
 
+/** Today's date in [clock]'s time zone, updated when the day changes. */
 @Composable
-internal fun rememberLocalDate(zone: ZoneId) =
-    produceState(initialValue = LocalDate.now(zone), key1 = zone) {
+internal fun rememberLocalDate(clock: Clock = Clock.systemDefaultZone()) =
+    produceState(initialValue = LocalDate.now(clock), key1 = clock) {
       while (true) {
-        val nextDate = LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant()
-        val remainingMillis = Duration.between(Instant.now(), nextDate).toMillis().coerceAtLeast(1)
+        val nextDate = LocalDate.now(clock).plusDays(1).atStartOfDay(clock.zone).toInstant()
+        val remainingMillis =
+            Duration.between(Instant.now(clock), nextDate).toMillis().coerceAtLeast(1)
         delay(remainingMillis)
-        value = LocalDate.now(zone)
+        value = LocalDate.now(clock)
       }
     }
 

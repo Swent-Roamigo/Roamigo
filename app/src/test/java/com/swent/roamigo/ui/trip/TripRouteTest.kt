@@ -66,6 +66,8 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.voting.interactionVote
 import java.io.File
 import java.io.IOException
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -569,6 +571,59 @@ class TripRouteTest {
   }
 
   @Test
+  fun aTripThatEndsWhileItsMapIsOpenStopsSharingAndListeningToMembers() {
+    val zone = ZoneId.systemDefault()
+    val lastDay = LocalDate.now(zone)
+    val clock = MutableClock(lastDay.atTime(23, 59).atZone(zone).toInstant(), zone)
+    val trip = trip(endDate = lastDay)
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing(trip.uid) }
+    composeRule.setContent {
+      RoamigoTheme {
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          TripRoute(
+              tripId = trip.uid,
+              fromHistory = false,
+              openMap = true,
+              authRepository = signedInAuth(),
+              tripRepository = FakeTripRepository(trips = listOf(trip)),
+              activityRepository = FakeActivityRepository(),
+              userRepository = FakeUserRepository(User("member", "Member", null)),
+              voteRepository = InMemoryVoteRepository(),
+              photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+              connectivityRepository = FakeConnectivityRepository(),
+              locationRepository = locations,
+              onBack = {},
+              onAuthenticationRequired = {},
+              onOpenVote = { _, _ -> },
+              onCreateVote = {},
+              onCreateActivity = { _, _ -> },
+              onMembersClick = {},
+              onTripsClick = {},
+              onMapClick = {},
+              onFriendsClick = {},
+              clock = clock,
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_ended_banner).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, locations.memberLocations.subscriptionCount.value) }
+
+    clock.instant = lastDay.plusDays(1).atStartOfDay(zone).toInstant()
+    composeRule.mainClock.advanceTimeBy(Duration.ofMinutes(2).toMillis())
+
+    composeRule.onNodeWithTag(C.Tag.trip_ended_banner).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(listOf(trip.uid), locations.stopSharingCalls)
+      assertTrue(locations.sharedTripIds.isEmpty())
+      // Only the map's ViewModel stops observing the members, who must no longer be seen.
+      assertEquals(0, locations.memberLocations.subscriptionCount.value)
+    }
+  }
+
+  @Test
   fun votesHintIsShownOnceAndStaysDismissedOnALaterVisit() {
     val hintPreferences =
         composeRule.activity.getSharedPreferences("roamigo_hints", Context.MODE_PRIVATE)
@@ -954,4 +1009,13 @@ class TripRouteTest {
       composeRule.onNode(
           hasText("Add an activity") and hasAnyAncestor(hasTestTag(C.Tag.trip_add_sheet))
       )
+}
+
+/** A clock whose time a test moves forward, e.g. past midnight. */
+private class MutableClock(var instant: Instant, private val zone: ZoneId) : Clock() {
+  override fun getZone(): ZoneId = zone
+
+  override fun withZone(zone: ZoneId): Clock = MutableClock(instant, zone)
+
+  override fun instant(): Instant = instant
 }
