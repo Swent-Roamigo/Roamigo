@@ -223,13 +223,7 @@ private fun RoamigoNavigation(
   // once the user has signed in. If that sign-out fails, the user stays signed in and the link
   // waits for their next sign-in, because only Profile learns of the failure.
   var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
-  DisposableEffect(
-      navController,
-      hostActivity,
-      authRepository,
-      notificationRepository,
-      locationRepository,
-  ) {
+  DisposableEffect(navController, hostActivity) {
     val listener =
         Consumer<Intent> { intent ->
           // A link from another app comes with FLAG_ACTIVITY_NEW_TASK, and handleDeepLink then
@@ -808,7 +802,8 @@ private fun isSigningOutFromProfile(
     notificationRepository: NotificationRepository,
     locationRepository: LocationRepository,
 ): Boolean {
-  val entry = navController.currentBackStackEntry ?: return false
+  // NavHost sets the graph first, and a pop that empties the back stack navigates right after.
+  val entry = navController.currentBackStackEntry!!
   if (entry.destination.route != Route.PROFILE) return false
   val factory = ProfileViewModel.factory(authRepository, notificationRepository, locationRepository)
   val state = ViewModelProvider.create(entry, factory)[ProfileViewModel::class].uiState.value
