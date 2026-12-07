@@ -8,7 +8,7 @@ Roamigo has four layers of tests. Each protects something the others cannot, and
 | Unit and Compose UI tests | `app/src/test` | JVM, with Robolectric for Compose | ViewModel logic, repositories against fakes, screens rendering a state and emitting callbacks |
 | Instrumented and emulator tests | `app/src/androidTest` | Android emulator, next to the Firebase emulators | Repositories against real Firestore, Auth, Realtime Database and Functions emulators, Mapbox rendering, end-to-end flows |
 | Backend tests | `tests/firestore/*.test.mjs` | Node, against the Firebase emulators | Security rules and the Cloud Functions |
-| Script tests | `.github/scripts/*.test.mjs`, `.github/scripts/*.test.sh` | Node, bash | The workflows' helper scripts (priority label, sprint sync, milestone wiki) |
+| Script tests | `.github/scripts/*.test.mjs`, `.github/scripts/*.test.sh`, `.claude/hooks/test_guard.py` | Node, bash, Python | The workflows' helper scripts (priority label, sprint sync, milestone wiki) and the agent guard hook |
 
 Shared fakes and sample data live in `app/src/testShared` and are used by both `test` and `androidTest`. Fakes record the calls they receive and can be told to fail (for example `FakeTripInvitationService`), so a test can cover failures and slow responses without a network.
 
@@ -29,6 +29,7 @@ This runs ktfmt, lint, the JVM unit tests and the coverage inputs. CI adds `asse
 | Run one test class | `./gradlew :app:testDebugUnitTest --tests '*TripMembersViewModelTest'` |
 | Run the instrumented tests | start an Android emulator, then `./gradlew connectedCheck` inside `firebase emulators:exec` (see below) |
 | Backend tests with the emulators | `npm --prefix functions run test:emulator` (invitation suite), or the `firebase emulators:exec` command below for the whole `tests/firestore` folder |
+| Agent guard tests | `python3 -m unittest discover -s .claude/hooks` |
 | Workflow script tests | `node --test .github/scripts/*.test.mjs` and `bash .github/scripts/update-milestone-apk-wiki.test.sh` (needs GNU `date`, so Linux) |
 
 ### Firebase emulators

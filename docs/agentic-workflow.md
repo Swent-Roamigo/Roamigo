@@ -88,6 +88,39 @@ An agent may prepare a review, but the person who approves owns it.
 
 At least one teammate approves and the required checks pass. Closed issues move to their completion sprint automatically (`sync-done-sprint.yml`).
 
+## The tooling behind the pipeline
+
+The steps above are not only advice. The repository carries the tooling, so any Claude Code session that opens it follows the same pipeline.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Entry point | `CLAUDE.md` | Loads `AGENTS.md` and tells the agent which skill to use for which task. |
+| `implement-task` | `.claude/skills/implement-task` | Steps 1 to 4: read, settle open decisions, implement the smallest change with tests, verify. |
+| `self-review` | `.claude/skills/self-review` | Step 5: runs the `code-reviewer` agent on the diff, verifies each finding, re-tests fixes, checks coverage of new code. |
+| `open-pr` | `.claude/skills/open-pr` | Step 6: template, issue link, no priority labels, no session links, draft until green. |
+| `review-teammate-pr` | `.claude/skills/review-teammate-pr` | Step 7: gate first, checklist, comment prefixes, stale-review check. |
+| `add-callable` | `.claude/skills/add-callable` | The recipe for a Cloud Function: function, rules, Android service, emulator tests for the allowed *and* refused case, deploy note. |
+| `code-reviewer` | `.claude/agents/code-reviewer.md` | A read-only reviewer with fresh context. Returns findings with a concrete failing scenario, ranked by severity. |
+| `pr-gate.sh` | `.github/scripts/pr-gate.sh` | `pr-gate.sh <pr>` exits 0 only when every check, Sonar included, has finished and passed on the **current** head. |
+| `guard.py` | `.claude/hooks/guard.py`, wired in `.claude/settings.json` | Runs before every shell command and refuses the rules that must never be broken (below). |
+
+### What the guard refuses
+
+| Command | Why |
+|---|---|
+| `git push` to `main`, or `--force` | All changes go through reviewed pull requests; use `--force-with-lease` on your own branch. |
+| `git add` of `google-services.json`, `local.properties`, `firebase.local.json`, `.env`, service accounts | Secrets and local setup never enter the repository. |
+| `gh pr edit/create` with `P0`, `P1` or `P2` labels | The `PR priority` check sets them from the issue. |
+| Any command containing a coding-session link | Private links stay out of commits, pull requests and comments. |
+| `gh pr review --approve` while a check is pending or failing on the current head | The review gate, enforced by running `pr-gate.sh`. A green pull request goes through. |
+| `gh pr close`, `merge`, `reopen` | Only a person decides this, and only when asked. |
+
+The guard has its own tests: `python3 -m unittest discover -s .claude/hooks`.
+
+### Using it
+
+Open the repository in Claude Code and describe the task ("implement #123"). The agent reads `CLAUDE.md`, picks `implement-task`, hands over to `self-review`, and uses `open-pr` when you ask for a pull request. To review a teammate's pull request say "review #456": the agent runs the gate first and stops if CI is not green. Other agent tools can read the same rules from `AGENTS.md`, `docs/review-checklist.md` and the skills' Markdown.
+
 ## Rules that apply to every step
 
 - **Scope.** Do not introduce unrelated features. Do not refactor beyond the task.

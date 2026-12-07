@@ -89,7 +89,7 @@ Sharing a location is optional and per trip. The app refreshes a shared position
 - **Firebase Authentication**: Google Sign-In.
 - **Mapbox**: maps and place search (`MapboxPlaceRepository`). Needs an access token, see [Getting started](../README.md#getting-started).
 - **Wikipedia**: place photos and popular places.
-- **Weather**: forecast shown on the trip screen (`model/weather`).
+- **Open-Meteo**: the forecast shown on the Plan tab (`OpenMeteoWeatherRepository`), cached on the phone by `CachingWeatherRepository`.
 
 ## Cloud Functions
 
@@ -99,6 +99,7 @@ Source in `functions/src`, region `europe-west1`, Node 24. Deploy with `firebase
 |---|---|---|
 | `createTripInvitation`, `previewTripInvitation`, `acceptTripInvitation`, `revokeTripInvitations` | callable | Invitation links: create, preview, join, revoke. Joining is the only way a user becomes a member through a link. |
 | `sendDirectTripInvitation`, `listIncomingDirectTripInvitations`, `listSentDirectTripInvitations`, `acceptDirectTripInvitation`, `declineDirectTripInvitation`, `revokeDirectTripInvitation` | callable | Invitations sent to a friend. |
+| `reclaimEmailLookup` | callable | Lets a user with a verified email take over the lookup entry that friend search uses to find them by email. |
 | `createRevote`, `resolveVoteByOwner` | callable | Trusted resolution of tied votes. See [functions/README.md](../functions/README.md). |
 | `syncTripMember` | Firestore trigger | When `trips/{id}/members/{uid}` changes, updates the `tripMembers` mirror in the Realtime Database. |
 | `purgeStaleLocations` | scheduled, every 15 minutes | Removes shared positions older than one hour, left by clients that could not remove them. |

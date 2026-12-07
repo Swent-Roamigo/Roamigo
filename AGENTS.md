@@ -110,6 +110,10 @@ Cloud Function, a command or a team rule updates [docs/architecture.md](docs/arc
 - [docs/agentic-workflow.md](docs/agentic-workflow.md): how work moves from issue to merge, for
   people and agents.
 - [docs/review-checklist.md](docs/review-checklist.md): the checklist for self-review and review.
+- `CLAUDE.md`, `.claude/skills`, `.claude/agents` and `.claude/hooks` hold the agent tooling:
+  skills for implementing, self-review, opening a pull request, reviewing a teammate's pull request
+  and adding a Cloud Function, a read-only `code-reviewer` agent, and a guard hook that refuses the
+  rules above that must never be broken. Change them in the same pull request as the practice.
 - A nested `AGENTS.md` applies to its directory in addition to this file (trip data in
   `app/src/main/java/com/swent/roamigo/model/trip`, trip creation in
   `app/src/main/java/com/swent/roamigo/ui/trip/creation`). Add one when a rule holds for a single
