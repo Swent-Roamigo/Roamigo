@@ -171,8 +171,7 @@ class PhotoGalleryFirestoreTest {
 
     listener!!.onEvent(snapshot(document("a")), null)
 
-    assertNull(received.single().single().latitude)
-    assertNull(received.single().single().longitude)
+    assertNull(received.single().single().position)
     job.cancel()
   }
 
@@ -228,8 +227,7 @@ class PhotoGalleryFirestoreTest {
     listener!!.onEvent(snapshot(document("a", latitude = 46.5)), null)
 
     assertEquals(listOf("a"), received.single().map { it.id })
-    assertNull(received.single().single().latitude)
-    assertNull(received.single().single().longitude)
+    assertNull(received.single().single().position)
     job.cancel()
   }
 
@@ -252,12 +250,9 @@ class PhotoGalleryFirestoreTest {
 
     val photos = received.single()
     assertEquals(listOf("a", "b", "c"), photos.map { it.id })
-    assertNull(photos[0].latitude)
-    assertNull(photos[0].longitude)
-    assertNull(photos[1].latitude)
-    assertNull(photos[1].longitude)
-    assertEquals(46.5, photos[2].latitude)
-    assertEquals(6.6, photos[2].longitude)
+    assertNull(photos[0].position)
+    assertNull(photos[1].position)
+    assertEquals(PhotoCoordinates(46.5, 6.6), photos[2].position)
     job.cancel()
   }
 

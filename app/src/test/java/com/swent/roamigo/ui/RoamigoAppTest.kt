@@ -62,6 +62,7 @@ class RoamigoAppTest {
   private val friends = FakeFriendRepository("alex", friendStore)
   private val authRepository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
+  private val locations = FakeLocationRepository()
 
   @Before
   fun setUp() {
@@ -77,7 +78,7 @@ class RoamigoAppTest {
             authRepository = authRepository,
             tripRepository = repository,
             credentialManager = credentialManager,
-            locationRepository = FakeLocationRepository(),
+            locationRepository = locations,
         )
       }
     }
@@ -109,6 +110,28 @@ class RoamigoAppTest {
     assertNull(authRepository.getCurrentUser())
     pressBack()
     assertTrue(composeRule.activity.isFinishing)
+  }
+
+  @Test
+  fun signOutWhileSharingStopsEverySharingBeforeOpeningAuthentication() {
+    locations.hasPermission = true
+    runBlocking {
+      locations.startSharing("lisbon")
+      locations.startSharing("kyoto")
+    }
+    waitForTrips()
+    waitForTag(C.Tag.trips_profile_avatar)
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    waitForTag(AuthenticationScreenTestTags.heading)
+    composeRule.onNodeWithTag(AuthenticationScreenTestTags.heading).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertNull(authRepository.getCurrentUser())
+      assertTrue(locations.sharedTripIds.isEmpty())
+      assertEquals(1, locations.stopAllSharingCalls)
+      assertEquals(1, authRepository.signOutCalls)
+    }
   }
 
   @Test

@@ -4,8 +4,10 @@ package com.swent.roamigo.model.trip
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
@@ -24,9 +26,28 @@ class TripRepositoryFirestore(
 ) : TripRepository {
 
   // A signed-out user belongs to no trip.
-  override suspend fun getTrip(tripId: String): Trip? {
+  override suspend fun getTrip(tripId: String): Trip? = getTrip(tripId, Source.DEFAULT)
+
+  override suspend fun getCurrentTrip(tripId: String): Trip? = getTrip(tripId, Source.SERVER)
+
+  private suspend fun getTrip(tripId: String, source: Source): Trip? {
     val userId = currentUserId() ?: return null
-    val snapshot = trips().document(validDocumentId(tripId)).get().await()
+    val snapshot =
+        try {
+          trips().document(validDocumentId(tripId)).get(source).await()
+        } catch (error: FirebaseFirestoreException) {
+          if (
+              source == Source.SERVER &&
+                  error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+          ) {
+            return null
+          }
+          throw error
+        }
+    // Even SERVER snapshots may include uncommitted local changes.
+    check(source != Source.SERVER || !snapshot.metadata.hasPendingWrites()) {
+      "Pending trip changes prevent server verification"
+    }
     if (!snapshot.exists()) return null
     return snapshot.toTrip().takeIf { userId in it.memberIds }
   }
@@ -59,22 +80,23 @@ class TripRepositoryFirestore(
         try {
           val tripDocument = trips().document(validDocumentId(tripId))
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
-          db.runTransaction { transaction ->
-                val existing = transaction.get(tripDocument)
-                if (existing.exists()) {
-                  existing.toTrip()
-                } else {
-                  val now = Timestamp.now()
-                  val created = draft.toTrip(tripId, ownerId, now)
-                  transaction.set(tripDocument, created.toFirestoreData())
-                  transaction.set(
-                      memberDocument,
-                      TripMember(ownerId, TripMemberRole.OWNER, now).toFirestoreData(),
-                  )
-                  created
-                }
-              }
-              .await()
+          val created = draft.toTrip(tripId, ownerId, Timestamp.now())
+          val existing =
+              db.runTransaction { transaction ->
+                    val existing = transaction.get(tripDocument)
+                    if (existing.exists()) return@runTransaction existing.toTrip()
+                    transaction.set(tripDocument, created.toNewFirestoreData())
+                    // The owner joins in the same commit, so both times are the server's.
+                    transaction.set(
+                        memberDocument,
+                        TripMember(ownerId, TripMemberRole.OWNER, created.createdAt)
+                            .toFirestoreData() + ("joinTime" to FieldValue.serverTimestamp()),
+                    )
+                    null
+                  }
+                  .await()
+          // The creation time is only known once the server has stored the trip.
+          existing ?: readBackOr(created) { tripDocument.get(Source.SERVER).await().toTrip() }
         } catch (error: CancellationException) {
           throw error
         } catch (error: FirebaseFirestoreException) {
@@ -116,6 +138,21 @@ internal fun DocumentSnapshot.requireData(): Map<String, Any?> =
 
 private fun DocumentSnapshot.toTrip(): Trip = tripFromFirestore(id, requireData())
 
+/**
+ * Reads back a document that was just created, for the creation time the server set.
+ *
+ * The write has already committed, so a failed read returns [estimate], whose creation time is the
+ * device's, instead of reporting the creation as failed: a user who then created it again under a
+ * new ID would get a duplicate. Later reads and observers receive the stored time.
+ */
+internal suspend fun <T> readBackOr(estimate: T, read: suspend () -> T): T =
+    try {
+      read()
+    } catch (_: FirebaseFirestoreException) {
+      estimate
+    }
+
+// The creation time passed here is replaced by the server's in toNewFirestoreData.
 private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timestamp): Trip =
     Trip(
         uid = tripId,
@@ -152,6 +189,13 @@ internal fun Trip.toFirestoreData(): Map<String, Any?> =
         "createdAt" to createdAt,
     )
 
+/**
+ * The data of a trip being created. The server sets `createdAt` when the write commits, which
+ * `firestore.rules` requires, so the device clock cannot change it.
+ */
+internal fun Trip.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("createdAt" to FieldValue.serverTimestamp())
+
 internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
     Trip(
         uid = id,
@@ -181,6 +225,13 @@ internal fun tripMemberFromFirestore(data: Map<String, Any?>): TripMember =
         role = data.requiredEnum<TripMemberRole>("role"),
         joinTime = data.requiredTimestamp("joinTime"),
     )
+
+/**
+ * The data of an activity being created. The server sets `creationTime` when the write commits,
+ * which `firestore.rules` requires, so the device clock cannot change it.
+ */
+internal fun Activity.toNewFirestoreData(): Map<String, Any?> =
+    toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp())
 
 internal fun activityFromFirestore(id: String, tripId: String, data: Map<String, Any?>): Activity {
   val activityType = data.requiredEnum<ActivityType>("activityType")

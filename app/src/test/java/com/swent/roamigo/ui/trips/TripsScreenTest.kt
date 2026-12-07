@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -381,6 +382,46 @@ class TripsScreenTest {
       composeTestRule.runOnIdle { badge.value = state }
       composeTestRule.onNodeWithText(text).assertIsDisplayed()
     }
+  }
+
+  @Test
+  fun theHeaderShowsTodayAndHowSoonTheMainTripIs() {
+    val badge = mutableStateOf<MainTripBadge?>(MainTripBadge.StartsIn(12))
+    composeTestRule.setContent {
+      MaterialTheme {
+        TripsScreen(
+            TripsUiState(
+                isLoading = false,
+                todayLabel = "Thursday, 8 October",
+                mainTrip =
+                    MainTripUiModel("main", "Barcelona", "20 Oct", 3, 0, emptyList(), badge.value),
+            )
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag(C.Tag.trips_today).assertTextEquals("Thursday, 8 October")
+
+    val expectations =
+        listOf(
+            MainTripBadge.StartsIn(12) to "Barcelona in 12 days",
+            MainTripBadge.StartsIn(1) to "Barcelona in 1 day",
+            MainTripBadge.StartsToday to "Barcelona starts today",
+            MainTripBadge.InProgress to "Barcelona is in progress",
+        )
+    for ((state, text) in expectations) {
+      composeTestRule.runOnIdle { badge.value = state }
+      composeTestRule.onNodeWithTag(C.Tag.trips_countdown).assertTextEquals(text)
+    }
+    composeTestRule.runOnIdle { badge.value = null }
+    composeTestRule.onNodeWithTag(C.Tag.trips_countdown).assertDoesNotExist()
+  }
+
+  @Test
+  fun withoutADateOrATripTheHeaderShowsNeitherDateNorCountdown() {
+    composeTestRule.setContent { MaterialTheme { TripsScreen(TripsUiState(isLoading = false)) } }
+
+    composeTestRule.onNodeWithTag(C.Tag.trips_today).assertDoesNotExist()
+    composeTestRule.onNodeWithTag(C.Tag.trips_countdown).assertDoesNotExist()
   }
 
   @Test

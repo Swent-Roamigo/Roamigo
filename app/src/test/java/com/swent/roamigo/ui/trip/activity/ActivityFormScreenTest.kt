@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -15,8 +16,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,11 +34,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import com.swent.roamigo.R
 import com.swent.roamigo.ui.components.NotImplemented
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,6 +93,7 @@ class ActivityFormScreenTest {
             },
             onDateChange = { events += it },
             onTimeChange = { events += (it ?: "no time") },
+            onDurationChange = { events += (it ?: "no duration") },
             onPlaceClick = { events += "place" },
             onDescriptionChange = {
               events += "description:$it"
@@ -121,6 +132,23 @@ class ActivityFormScreenTest {
   }
 
   @Test
+  fun activityFieldsKeepTheirVerticalOrderInBothModes() {
+    listOf(createState, editState).forEach { state ->
+      show(state)
+      val fields =
+          listOf(
+              ActivityFormTestTags.NAME,
+              ActivityFormTestTags.DATE,
+              ActivityFormTestTags.TIME,
+              ActivityFormTestTags.PLACE,
+              ActivityFormTestTags.DESCRIPTION,
+          ) + if (state.isEdit) listOf(ActivityFormTestTags.DELETE) else emptyList()
+      val positions = fields.map { compose.onNodeWithTag(it).fetchSemanticsNode().positionInRoot.y }
+      assertTrue(positions.zipWithNext().all { (above, below) -> above < below })
+    }
+  }
+
+  @Test
   fun editModeShowsPrefilledValuesSaveChangesAndDelete() {
     show(editState)
     compose.onNodeWithText("Edit activity").assertIsDisplayed()
@@ -130,7 +158,11 @@ class ActivityFormScreenTest {
     compose.onNodeWithText("Time Out Market").assertExists()
     compose.onNodeWithText("Bring cash").assertExists()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).assertTextContains("Save changes")
-    compose.onNodeWithTag(ActivityFormTestTags.DELETE).assertIsDisplayed().performClick()
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DELETE)
+        .performScrollTo()
+        .assertIsDisplayed()
+        .performClick()
     assertEquals(listOf<Any>("delete"), events)
   }
 
@@ -144,6 +176,9 @@ class ActivityFormScreenTest {
   @Test
   fun pickersAnnounceTheirLabelAndValue() {
     show(editState)
+    compose
+        .onNodeWithContentDescription(compose.activity.getString(R.string.suggestion_clear_date))
+        .assertDoesNotExist()
     mapOf(
             ActivityFormTestTags.DATE to ("Date" to "Tue, Oct 13"),
             ActivityFormTestTags.PLACE to ("Place" to "Time Out Market"),
@@ -210,7 +245,7 @@ class ActivityFormScreenTest {
     )
     listOf(
             "Enter a name for the activity.",
-            "This activity would end before it starts. Choose an earlier time.",
+            "This activity would end before it starts. Choose another duration.",
             "Choose a place for the activity.",
             "This description is too long. Shorten it.",
         )
@@ -321,6 +356,172 @@ class ActivityFormScreenTest {
     assertEquals(listOf<Any>("place"), events)
   }
 
+  // Duration
+
+  @Test
+  fun newActivityHasNoDurationSelectedAndNoEnd() {
+    show(createState)
+    compose.onNodeWithText("Duration (optional)").performScrollTo().assertIsDisplayed()
+    listOf("30 min", "1 h", "2 h", "Custom").forEach {
+      compose.onNodeWithText(it).assertExists().assertIsNotSelected()
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_END).assertDoesNotExist()
+  }
+
+  @Test
+  fun tappingAChipChoosesItsDurationAndTappingItAgainRemovesTheEnd() {
+    show(createState)
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofHours(1)))
+        .performScrollTo()
+        .performClick()
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofHours(1)),
+            end = LocalDateTime.of(2026, 10, 13, 20, 30),
+        )
+    )
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofHours(1)))
+        .assertIsSelected()
+        .performClick()
+    assertEquals(listOf<Any>(Duration.ofHours(1), "no duration"), events)
+  }
+
+  @Test
+  fun customChipOpensTheDurationDialogAndReturnsTheTypedLength() {
+    show(createState)
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertExists()
+    val inDialog = hasAnyAncestor(hasTestTag(ActivityFormTestTags.DURATION_DIALOG))
+    // The second field of the dialog holds the minutes; the form's own text fields are left out.
+    compose.onAllNodes(hasSetTextAction() and inDialog)[1].performTextReplacement("45")
+    compose.onNodeWithText("OK").performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertDoesNotExist()
+    // The dialog opens at one hour, so typing the minutes gives 1 h 45.
+    assertEquals(listOf<Any>(Duration.ofMinutes(105)), events)
+  }
+
+  @Test
+  fun cancellingTheDurationDialogChangesNothing() {
+    show(createState)
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithText("Cancel").performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertDoesNotExist()
+    assertEquals(emptyList<Any>(), events)
+  }
+
+  @Test
+  fun selectedCustomChipReopensTheDialogOnItsLength() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofMinutes(45))))
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM)
+        .performScrollTo()
+        .assertIsSelected()
+        .performClick()
+    val inDialog = hasAnyAncestor(hasTestTag(ActivityFormTestTags.DURATION_DIALOG))
+    compose.onAllNodes(hasSetTextAction() and inDialog)[1].performTextReplacement("50")
+    compose.onNodeWithText("OK").performClick()
+    // The dialog starts on 0 h 45, so changing the minutes keeps the hours.
+    assertEquals(listOf<Any>(Duration.ofMinutes(50)), events)
+  }
+
+  @Test
+  fun selectedCustomLengthCanBeRemovedFromTheDialog() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofMinutes(45))))
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithText("Remove").performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertDoesNotExist()
+    assertEquals(listOf<Any>("no duration"), events)
+  }
+
+  @Test
+  fun customDialogOpenedWithoutACustomLengthOffersNoRemove() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofHours(1))))
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM).performScrollTo().performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_DIALOG).assertExists()
+    compose.onNodeWithText("Remove").assertDoesNotExist()
+  }
+
+  @Test
+  fun chosenDurationShowsWhenTheActivityEnds() {
+    Settings.System.putString(compose.activity.contentResolver, Settings.System.TIME_12_24, "24")
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofMinutes(90)),
+            end = LocalDateTime.of(2026, 10, 13, 21, 0),
+        )
+    )
+    compose.onNodeWithTag(ActivityFormTestTags.DURATION_END).assertTextEquals("Ends at 21:00")
+    show(
+        editState.copy(
+            fields = editState.fields.copy(duration = Duration.ofHours(4)),
+            end = LocalDateTime.of(2026, 10, 14, 0, 30),
+        )
+    )
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DURATION_END)
+        .assertTextEquals("Ends on Wed, Oct 14 at 00:30")
+  }
+
+  @Test
+  fun storedLengthThatIsNotAPresetGetsItsOwnSelectedChip() {
+    show(editState.copy(fields = editState.fields.copy(duration = Duration.ofMinutes(45))))
+    compose
+        .onNodeWithTag(ActivityFormTestTags.DURATION_CUSTOM)
+        .assertIsSelected()
+        .assertTextContains("45 min")
+    compose.onNodeWithText("Custom").assertDoesNotExist()
+  }
+
+  @Test
+  fun chipsAreReadInWholeWords() {
+    show(createState)
+    listOf("30 minutes", "1 hour", "2 hours", "Custom duration").forEach {
+      compose.onNodeWithContentDescription(it).assertExists()
+    }
+    show(createState.copy(fields = createState.fields.copy(duration = Duration.ofMinutes(90))))
+    compose.onNodeWithContentDescription("1 hour 30 minutes").assertExists()
+  }
+
+  @Test
+  fun endErrorIsShownUnderTheDuration() {
+    show(createState.copy(errors = listOf(ActivityFormError.END_BEFORE_START)))
+    compose
+        .onNodeWithText("This activity would end before it starts. Choose another duration.")
+        .performScrollTo()
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun durationFieldAppliesTheCallerModifier() {
+    compose.setContent {
+      RoamigoTheme {
+        ActivityFormDurationField(
+            duration = null,
+            end = null,
+            endsOnAnotherDay = false,
+            onDurationChange = {},
+            enabled = true,
+            error = null,
+            modifier = Modifier.testTag(DURATION_HOST),
+        )
+      }
+    }
+    compose.onNodeWithTag(DURATION_HOST).assertIsDisplayed()
+  }
+
+  @Test
+  fun disabledFormIgnoresDurationTaps() {
+    show(createState.copy(saveStatus = ActivityFormSaveStatus.SAVING))
+    compose
+        .onNodeWithTag(ActivityFormTestTags.durationChip(Duration.ofHours(1)))
+        .performScrollTo()
+        .assertIsNotEnabled()
+        .performClick()
+    assertEquals(emptyList<Any>(), events)
+  }
+
   // Small screens and landscape
 
   @Test
@@ -353,6 +554,7 @@ class ActivityFormScreenTest {
             ActivityFormTestTags.FAILURE,
             ActivityFormTestTags.DELETE,
             ActivityFormTestTags.DESCRIPTION,
+            ActivityFormTestTags.DURATION_CUSTOM,
             ActivityFormTestTags.NAME,
             ActivityFormTestTags.CLOSE,
         )
@@ -392,6 +594,9 @@ class ActivityFormScreenTest {
           )
 
   private companion object {
+    /** Tag the duration field test puts on the field through its modifier. */
+    const val DURATION_HOST = "duration host"
+
     /** Height left on a 360dp-high phone in landscape once the keyboard is open. */
     val HEIGHT_ABOVE_KEYBOARD = 160.dp
 

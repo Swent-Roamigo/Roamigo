@@ -41,6 +41,7 @@ interface LocationRepository {
    *
    * @param tripId identifier of the trip to share the location with.
    * @throws IllegalStateException if location permission is missing or no user is signed in.
+   * @throws LocationDisabledException if location is turned off on the device.
    * @throws LocationSharingException if the first position could not be published.
    */
   suspend fun startSharing(tripId: String)

@@ -70,6 +70,8 @@ fun CreateTripRoute(
         confirmTestTag = C.Tag.create_trip_discard_confirm,
     )
   }
+  // A discarded draft has no destinations, so start again from the first step.
+  LaunchedEffect(state.draftRestoreFailed) { if (state.draftRestoreFailed) datesStep = false }
   LaunchedEffect(state.createdTripId) {
     if (state.createdTripId != null) {
       val first = state.selectedDestinations.firstOrNull()

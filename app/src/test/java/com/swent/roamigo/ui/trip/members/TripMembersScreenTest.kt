@@ -61,7 +61,8 @@ class TripMembersScreenTest {
                 TripMemberUiModel("alex", "Alex", isOrganiser = true),
                 TripMemberUiModel("sam", "Sam", isOrganiser = false),
                 TripMemberUiModel("ghost", "", isOrganiser = false),
-            )
+            ),
+            canInvite = true,
         )
     )
 
@@ -102,7 +103,7 @@ class TripMembersScreenTest {
     show(TripMembersUiState.Error)
 
     composeRule.onNodeWithText("Unable to load members. Please try again.").assertIsDisplayed()
-    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertDoesNotExist()
     composeRule.onNodeWithText("Retry").performClick()
     composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick()
 
@@ -113,8 +114,47 @@ class TripMembersScreenTest {
   }
 
   @Test
-  fun inviteIsOfferedWhileMembersLoadAndIsForwardedToTheCaller() {
+  fun inviteIsHiddenUntilOwnershipIsKnown() {
     show(TripMembersUiState.Loading)
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertDoesNotExist()
+  }
+
+  @Test
+  fun nonOwnerCannotInvite() {
+    show(
+        TripMembersUiState.Loaded(
+            listOf(
+                TripMemberUiModel("sam", "Sam", true),
+                TripMemberUiModel("alex", "Alex", false),
+            )
+        )
+    )
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertDoesNotExist()
+  }
+
+  @Test
+  fun displayedOrganizerRoleDoesNotOverrideInvitationPermission() {
+    show(
+        TripMembersUiState.Loaded(
+            listOf(TripMemberUiModel("alex", "Alex", true)),
+            canInvite = false,
+        )
+    )
+
+    composeRule.onNodeWithText("Organiser").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertDoesNotExist()
+  }
+
+  @Test
+  fun ownerCanInvite() {
+    show(
+        TripMembersUiState.Loaded(
+            listOf(TripMemberUiModel("alex", "Alex", true)),
+            canInvite = true,
+        )
+    )
 
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertTextEquals("Invite").performClick()
 
@@ -134,8 +174,15 @@ class TripMembersScreenTest {
   }
 
   private fun assertInviteVisibleAndLastMemberReachable() {
-    val members = List(30) { TripMemberUiModel("m$it", "Member $it", isOrganiser = it == 0) }
-    show(TripMembersUiState.Loaded(members))
+    val members =
+        List(30) {
+          TripMemberUiModel(
+              if (it == 0) "alex" else "m$it",
+              "Member $it",
+              isOrganiser = it == 0,
+          )
+        }
+    show(TripMembersUiState.Loaded(members, canInvite = true))
 
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
     composeRule

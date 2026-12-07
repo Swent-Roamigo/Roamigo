@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.toLocalDate
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.isOrganizer
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -25,11 +26,15 @@ sealed interface TripReadyState {
       val startDate: LocalDate,
       val endDate: LocalDate,
       val days: Long,
+      val canInvite: Boolean = false,
   ) : TripReadyState
 }
 
-class TripReadyViewModel(private val repository: TripRepository, private val tripId: String) :
-    ViewModel() {
+class TripReadyViewModel(
+    private val repository: TripRepository,
+    private val tripId: String,
+    private val currentUserId: String? = null,
+) : ViewModel() {
   private val mutableState = MutableStateFlow<TripReadyState>(TripReadyState.Loading)
   val state = mutableState.asStateFlow()
 
@@ -59,7 +64,15 @@ class TripReadyViewModel(private val repository: TripRepository, private val tri
                     end.isBefore(start)
             ) {
               TripReadyState.Error
-            } else TripReadyState.Ready(trip, start, end, ChronoUnit.DAYS.between(start, end) + 1)
+            } else {
+              TripReadyState.Ready(
+                  trip = trip,
+                  startDate = start,
+                  endDate = end,
+                  days = ChronoUnit.DAYS.between(start, end) + 1,
+                  canInvite = trip.isOrganizer(currentUserId),
+              )
+            }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
