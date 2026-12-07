@@ -631,6 +631,7 @@ private fun RoamigoNavigation(
           },
           activityRemovals = activityRemovals,
           onMembersClick = { navController.navigate(Route.members(tripId)) },
+          onInviteClick = { inviteTripId = tripId },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,

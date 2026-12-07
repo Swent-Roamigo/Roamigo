@@ -593,6 +593,8 @@
     <string name="trip_add_suggestion_hint">The group can vote on it</string>
     <string name="trip_add_vote">Start a vote</string>
     <string name="trip_add_vote_hint">Ask the group to decide between options</string>
+    <string name="trip_add_invite">Invite people</string>
+    <string name="trip_add_invite_hint">Share a link or invite friends</string>
     <string name="trip_members_title">Members</string>
     <string name="trip_members_invite">Invite</string>
     <string name="trip_members_refresh">Refresh</string>

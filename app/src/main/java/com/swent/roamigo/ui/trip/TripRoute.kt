@@ -46,6 +46,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
@@ -110,6 +111,7 @@ internal fun TripRoute(
     onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     activityRemovals: ActivityRemovalViewModel? = null,
     onMembersClick: () -> Unit,
+    onInviteClick: (() -> Unit)? = null,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
@@ -344,6 +346,7 @@ internal fun TripRoute(
     CompositionLocalProvider(LocalViewModelStoreOwner provides tripDataOwner, content = renderTabs)
   }
   val canSuggest = loaded != null && currentUserId in loaded.trip.memberIds
+  val canInvite = loaded != null && loaded.trip.isOrganizer(currentUserId)
   val dismissAdd = { showAdd = false }
   TripAddSheet(showAdd, writableTrip, dismissAdd) { trip ->
     val suggest = onCreateSuggestion?.takeIf { canSuggest }
@@ -359,6 +362,7 @@ internal fun TripRoute(
             },
         onVote = createVote,
         tripName = trip.name,
+        onInvite = onInviteClick?.takeIf { canInvite },
     )
   }
 }

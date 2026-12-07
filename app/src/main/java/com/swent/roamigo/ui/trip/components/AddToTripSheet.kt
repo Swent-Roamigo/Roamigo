@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -44,6 +45,7 @@ fun AddToTripSheet(
     onSuggestion: (() -> Unit)?,
     onVote: () -> Unit,
     tripName: String? = null,
+    onInvite: (() -> Unit)? = null,
 ) {
   ModalBottomSheet(
       onDismissRequest = onDismiss,
@@ -60,6 +62,16 @@ fun AddToTripSheet(
           fontWeight = FontWeight.Bold,
           modifier = Modifier.padding(horizontal = Spacing.screenPadding),
       )
+      if (onInvite != null) {
+        AddOption(
+            Icons.Outlined.PersonAdd,
+            R.string.trip_add_invite,
+            R.string.trip_add_invite_hint,
+        ) {
+          onDismiss()
+          onInvite()
+        }
+      }
       AddOption(
           Icons.Outlined.CalendarToday,
           R.string.trip_add_activity,
