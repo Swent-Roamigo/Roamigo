@@ -16,11 +16,15 @@ import java.time.temporal.ChronoUnit
  */
 data class SuggestionWithVote(val activity: Activity, val vote: Vote)
 
-interface SuggestionVoteRepository {
+fun interface SuggestionVoteRepository {
   /**
    * Creates both documents atomically for the signed-in trip member. Generate [suggestionId] once
    * per submission. A retry by the same author returns the stored pair regardless of [draft]. Begin
    * at the returned vote and follow [Vote.nextRoundVoteId] for the current round.
+   *
+   * The signed-in author must match [expectedAuthorId]. Implementations reject a missing or
+   * mismatched account before dispatching the write and verify the account across asynchronous
+   * transaction and result boundaries.
    *
    * @throws IllegalArgumentException for invalid Firestore IDs, including a suggestion ID too long
    *   to fit the reserved vote prefix.
@@ -30,19 +34,11 @@ interface SuggestionVoteRepository {
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
-  ): SuggestionWithVote
-
-  /**
-   * Creates the pair only if the current author matches [expectedAuthorId]. Implementations must
-   * reject a missing or mismatched account before dispatching the write.
-   */
-  suspend fun createSuggestionWithVote(
-      tripId: String,
-      suggestionId: String,
-      draft: ActivityDraft,
       expectedAuthorId: String,
   ): SuggestionWithVote
 }
+
+internal fun String.matchesSuggestionAuthor(currentUserId: String?): Boolean = this == currentUserId
 
 internal const val SUGGESTION_VOTE_PREFIX = "suggestion-"
 private val suggestionOptions = listOf(VoteOption("YES", "Yes"), VoteOption("NO", "No"))

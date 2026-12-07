@@ -32,9 +32,22 @@ class TripRepositoryFirestore(
 
   private suspend fun getTrip(tripId: String, source: Source): Trip? {
     val userId = currentUserId() ?: return null
-    val snapshot = trips().document(validDocumentId(tripId)).get(source).await()
+    val snapshot =
+        try {
+          trips().document(validDocumentId(tripId)).get(source).await()
+        } catch (error: FirebaseFirestoreException) {
+          if (
+              source == Source.SERVER &&
+                  error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+          ) {
+            return null
+          }
+          throw error
+        }
     // Even SERVER snapshots may include uncommitted local changes.
-    if (source == Source.SERVER && snapshot.metadata.hasPendingWrites()) return null
+    check(source != Source.SERVER || !snapshot.metadata.hasPendingWrites()) {
+      "Pending trip changes prevent server verification"
+    }
     if (!snapshot.exists()) return null
     return snapshot.toTrip().takeIf { userId in it.memberIds }
   }

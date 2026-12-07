@@ -57,11 +57,17 @@ class FakeActivityRepositoryTest {
                 "trip-1",
                 "unscheduled",
                 draft.copy(startTime = null),
+                "user-1",
             )
-        val startOnly = repository.createSuggestionWithVote("trip-1", "start-only", draft)
+        val startOnly = repository.createSuggestionWithVote("trip-1", "start-only", draft, "user-1")
         val end = draft.startTime!!.plusSeconds(3600)
         val scheduled =
-            repository.createSuggestionWithVote("trip-1", "scheduled", draft.copy(endTime = end))
+            repository.createSuggestionWithVote(
+                "trip-1",
+                "scheduled",
+                draft.copy(endTime = end),
+                "user-1",
+            )
 
         assertEquals(ActivityType.SUGGESTION, unscheduled.activity.activityType)
         assertEquals("user-1", unscheduled.activity.createdByUserId)
@@ -89,6 +95,7 @@ class FakeActivityRepositoryTest {
                     "trip-1",
                     "repeat",
                     draft.copy(name = "Place $index"),
+                    "fake-user",
                 )
               }
             }
@@ -101,12 +108,17 @@ class FakeActivityRepositoryTest {
   @Test
   fun invalidSuggestionDraftIsIgnoredOnlyWhenRetryingAnExistingSuggestion() = runBlocking {
     val repository = FakeActivityRepository()
-    val original = repository.createSuggestionWithVote("trip-1", "id", draft)
+    val original = repository.createSuggestionWithVote("trip-1", "id", draft, "fake-user")
     val invalid = draft.copy(name = " ")
 
-    assertEquals(original, repository.createSuggestionWithVote("trip-1", "id", invalid))
+    assertEquals(
+        original,
+        repository.createSuggestionWithVote("trip-1", "id", invalid, "fake-user"),
+    )
 
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "new", invalid) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "new", invalid, "fake-user")
+    }
     val validation = error.exceptionOrNull() as ActivityCreationException.Validation
     assertEquals(listOf(ActivityDraftError.BlankName), validation.errors)
     assertEquals(listOf(original.activity), repository.observeActivities("trip-1").first())
@@ -116,7 +128,7 @@ class FakeActivityRepositoryTest {
   fun anotherAuthorCannotReuseASuggestionId() = runBlocking {
     val original =
         FakeActivityRepository(currentUserId = "alice")
-            .createSuggestionWithVote("trip-1", "id", draft)
+            .createSuggestionWithVote("trip-1", "id", draft, "alice")
     val repository =
         FakeActivityRepository(
             listOf(original.activity),
@@ -125,7 +137,7 @@ class FakeActivityRepositoryTest {
         )
 
     val error = runCatching {
-      repository.createSuggestionWithVote("trip-1", "id", draft.copy(name = " "))
+      repository.createSuggestionWithVote("trip-1", "id", draft.copy(name = " "), "bob")
     }
 
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
@@ -136,7 +148,7 @@ class FakeActivityRepositoryTest {
   fun createActivityCannotReuseAnExistingSuggestionId() = runBlocking {
     val suggestion =
         FakeActivityRepository()
-            .createSuggestionWithVote("trip-1", "id", draft.copy(startTime = null))
+            .createSuggestionWithVote("trip-1", "id", draft.copy(startTime = null), "fake-user")
     val repository = FakeActivityRepository(listOf(suggestion.activity))
 
     val error = runCatching { repository.createActivity("trip-1", "id", draft.copy(name = " ")) }
@@ -151,7 +163,7 @@ class FakeActivityRepositoryTest {
     val itinerary = repository.createActivity("trip-1", "id", draft)
 
     val error = runCatching {
-      repository.createSuggestionWithVote("trip-1", "id", draft.copy(name = " "))
+      repository.createSuggestionWithVote("trip-1", "id", draft.copy(name = " "), "fake-user")
     }
 
     assertTrue(error.exceptionOrNull() is ActivityCreationException.TypeConflict)
@@ -162,7 +174,9 @@ class FakeActivityRepositoryTest {
   fun suggestionCreationRejectsIdsThatCannotProduceAValidVoteId() = runBlocking {
     val repository = FakeActivityRepository()
     for (id in listOf(" ", ".", "..", "a/b", "__reserved__", "é".repeat(746))) {
-      val error = runCatching { repository.createSuggestionWithVote("trip-1", id, draft) }
+      val error = runCatching {
+        repository.createSuggestionWithVote("trip-1", id, draft, "fake-user")
+      }
       assertTrue(error.exceptionOrNull() is IllegalArgumentException)
     }
     assertEquals(1500, initialSuggestionVoteId("a".repeat(1489)).toByteArray().size)
@@ -173,7 +187,9 @@ class FakeActivityRepositoryTest {
   fun suggestionCreationChecksAuthenticationBeforeValidatingIds() = runBlocking {
     val repository = FakeActivityRepository(currentUserId = null)
     for (id in listOf("activity-1", "a/b")) {
-      val error = runCatching { repository.createSuggestionWithVote("trip-1", id, draft) }
+      val error = runCatching {
+        repository.createSuggestionWithVote("trip-1", id, draft, "fake-user")
+      }
       assertTrue(error.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
     }
     assertTrue(repository.observeActivities("trip-1").first().isEmpty())
@@ -183,24 +199,32 @@ class FakeActivityRepositoryTest {
   fun suggestionCreationKeepsUnscheduledRetriesIsolatedByTrip() = runBlocking {
     val repository = FakeActivityRepository()
     val unscheduled = draft.copy(startTime = null)
-    val first = repository.createSuggestionWithVote("trip-1", "shared-id", unscheduled)
+    val first = repository.createSuggestionWithVote("trip-1", "shared-id", unscheduled, "fake-user")
     val second =
         repository.createSuggestionWithVote(
             "trip-2",
             "shared-id",
             unscheduled.copy(name = "Other trip"),
+            "fake-user",
         )
 
     assertEquals(first.vote.uid, second.vote.uid)
-    assertEquals(first, repository.createSuggestionWithVote("trip-1", "shared-id", draft))
-    assertEquals(second, repository.createSuggestionWithVote("trip-2", "shared-id", draft))
+    assertEquals(
+        first,
+        repository.createSuggestionWithVote("trip-1", "shared-id", draft, "fake-user"),
+    )
+    assertEquals(
+        second,
+        repository.createSuggestionWithVote("trip-2", "shared-id", draft, "fake-user"),
+    )
     assertEquals(listOf(first.activity), repository.observeActivities("trip-1").first())
     assertEquals(listOf(second.activity), repository.observeActivities("trip-2").first())
   }
 
   @Test
   fun suggestionCreationDoesNotRepairIncompleteStoredPairs() = runBlocking {
-    val original = FakeActivityRepository().createSuggestionWithVote("trip-1", "id", draft)
+    val original =
+        FakeActivityRepository().createSuggestionWithVote("trip-1", "id", draft, "fake-user")
     val fixtures =
         listOf(
             listOf(original.activity) to emptyList<Vote>(),
@@ -210,7 +234,7 @@ class FakeActivityRepositoryTest {
     for ((activities, votes) in fixtures) {
       val repository = FakeActivityRepository(activities, votes = votes)
       val failure = runCatching {
-        repository.createSuggestionWithVote("trip-1", "id", draft)
+        repository.createSuggestionWithVote("trip-1", "id", draft, "fake-user")
       }
           .exceptionOrNull()
 
@@ -236,7 +260,9 @@ class FakeActivityRepositoryTest {
     val cancellation = CancellationException("cancelled")
     val repository = FakeActivityRepository(failure = cancellation)
 
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "id", draft) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "id", draft, "fake-user")
+    }
 
     assertSame(cancellation, error.exceptionOrNull())
   }
@@ -434,7 +460,7 @@ class FakeActivityRepositoryTest {
   @Test
   fun suggestionsCannotBeEditedOrRemovedAsAcceptedActivities() = runBlocking {
     val repository = FakeActivityRepository()
-    val (suggestion) = repository.createSuggestionWithVote("trip-1", "s", draft)
+    val (suggestion) = repository.createSuggestionWithVote("trip-1", "s", draft, "fake-user")
 
     listOf<suspend () -> Unit>(
             { repository.updateActivity("trip-1", "s", draft.copy(name = "Other")) },
@@ -455,7 +481,7 @@ class FakeActivityRepositoryTest {
       runBlocking<Unit> {
         val repository = FakeActivityRepository()
         val accepted = repository.createActivity("trip-1", "a", draft)
-        repository.createSuggestionWithVote("trip-1", "s", draft)
+        repository.createSuggestionWithVote("trip-1", "s", draft, "fake-user")
 
         assertEquals(accepted, repository.getAcceptedActivity("trip-1", "a"))
         assertNull(repository.getAcceptedActivity("trip-1", "s"))

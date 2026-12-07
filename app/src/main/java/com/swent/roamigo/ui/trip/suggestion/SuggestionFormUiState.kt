@@ -61,6 +61,9 @@ internal enum class SuggestionSubmission(
   /** The trip is currently unavailable for suggestion creation. */
   TRIP_UNWRITABLE(R.string.suggestion_trip_unwritable, true),
 
+  /** The current trip could not be verified. */
+  TRIP_CHECK_FAILED(R.string.suggestion_trip_check_failed, true),
+
   /** A network failure left the submission unconfirmed. */
   NETWORK(R.string.suggestion_network, true),
 
@@ -92,6 +95,7 @@ internal data class SuggestionFormUiState(
     val errors: List<ActivityFormError> = emptyList(),
     val pendingResult: SuggestionFormResult? = null,
 ) {
+  /** Whether this form is permanently invalidated for this session. */
   val accountInvalidated
     get() = submission == SuggestionSubmission.ACCOUNT_INVALIDATED
 

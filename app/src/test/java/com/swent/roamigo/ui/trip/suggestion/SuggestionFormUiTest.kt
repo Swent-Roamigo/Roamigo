@@ -34,6 +34,8 @@ import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -48,6 +50,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.activity.waitForTag
+import java.io.IOException
 import java.time.LocalTime
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -65,8 +68,10 @@ class SuggestionFormUiTest {
   private fun openForm(
       repository: SuggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
       fields: SuggestionFields = SuggestionFields(),
+      formSession: SuggestionFormSession = session,
   ) {
-    val viewModel = SuggestionFormViewModel(repository, TRIP_ID, trip, SavedStateHandle(), session)
+    val viewModel =
+        SuggestionFormViewModel(repository, TRIP_ID, trip, SavedStateHandle(), formSession)
     viewModel.edit { fields }
     compose.setContent {
       val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -563,6 +568,34 @@ class SuggestionFormUiTest {
 
   private fun SemanticsNodeInteraction.clickAction(): () -> Boolean =
       checkNotNull(fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+  @Test
+  fun tripVerificationFailureShowsRetryAndKeepsTheDraft() {
+    val fields = SuggestionFields("Market", place)
+    openForm(
+        repository =
+            SuggestionVoteRepository { _, _, _, _ ->
+              throw AssertionError("Trip verification must precede creation")
+            },
+        fields = fields,
+        formSession =
+            SuggestionFormSession(
+                session.auth,
+                object : TripRepository by session.trips {
+                  override suspend fun getCurrentTrip(tripId: String): Trip? {
+                    throw IOException("offline")
+                  }
+                },
+                session.userId,
+            ),
+    )
+
+    node(ActivityFormTestTags.SUBMIT).performClick()
+    node(ActivityFormTestTags.FAILURE).performScrollTo().assertIsDisplayed()
+    text(R.string.suggestion_trip_check_failed).assertIsDisplayed()
+    text(R.string.suggestion_retry).assertIsDisplayed()
+    compose.onNodeWithText("Market").performScrollTo().assertIsDisplayed()
+  }
 
   @Test
   fun networkFailureShowsRetryAndKeepsTheDraft() {
