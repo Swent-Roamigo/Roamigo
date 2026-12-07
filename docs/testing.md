@@ -1,0 +1,78 @@
+<!-- AI assistance was used for implementation support. -->
+# Testing
+
+Roamigo has four layers of tests. Each protects something the others cannot, and CI runs all of them. The rules every change must follow are in [AGENTS.md](../AGENTS.md#testing); this page explains where tests live and how to run them.
+
+| Layer | Where | Runs on | What it proves |
+|---|---|---|---|
+| Unit and Compose UI tests | `app/src/test` | JVM, with Robolectric for Compose | ViewModel logic, repositories against fakes, screens rendering a state and emitting callbacks |
+| Instrumented and emulator tests | `app/src/androidTest` | Android emulator, next to the Firebase emulators | Repositories against real Firestore, Auth, Realtime Database and Functions emulators, Mapbox rendering, end-to-end flows |
+| Backend tests | `tests/firestore/*.test.mjs` | Node, against the Firebase emulators | Security rules and the Cloud Functions |
+| Script tests | `.github/scripts/*.test.mjs`, `.github/scripts/*.test.sh` | Node, bash | The workflows' helper scripts (priority label, sprint sync, milestone wiki) |
+
+Shared fakes and sample data live in `app/src/testShared` and are used by both `test` and `androidTest`. Fakes record the calls they receive and can be told to fail (for example `FakeTripInvitationService`), so a test can cover failures and slow responses without a network.
+
+## Commands
+
+Run everything CI runs for a pull request:
+
+```
+./gradlew check
+```
+
+This runs ktfmt, lint, the JVM unit tests and the coverage inputs. CI adds `assembleDebug` and the connected tests.
+
+| Goal | Command |
+|---|---|
+| Format the code | `./gradlew ktfmtFormat` |
+| Check formatting only | `./gradlew ktfmtCheck` |
+| Run one test class | `./gradlew :app:testDebugUnitTest --tests '*TripMembersViewModelTest'` |
+| Run the instrumented tests | start an Android emulator, then `./gradlew connectedCheck` inside `firebase emulators:exec` (see below) |
+| Backend tests with the emulators | `npm --prefix functions run test:emulator` (invitation suite), or the `firebase emulators:exec` command below for the whole `tests/firestore` folder |
+| Workflow script tests | `node --test .github/scripts/*.test.mjs` and `bash .github/scripts/update-milestone-apk-wiki.test.sh` (needs GNU `date`, so Linux) |
+
+### Firebase emulators
+
+Instrumented tests and backend tests use `demo-roamigo`, a project that never touches the real Firebase project. `firebase.json` defines the ports (Auth 9099, Firestore 8080, Realtime Database 9000, Functions 5001, UI 4000).
+
+```
+npm --prefix functions run build
+firebase emulators:exec --only auth,database,firestore,functions --project demo-roamigo \
+  'node --test tests/firestore/*.test.mjs'
+```
+
+If another program already holds a port (Docker commonly holds 9000), do not stop it. Copy `firebase.json` to `firebase.local.json`, change the port there and pass `--config firebase.local.json`. Keep that copy out of git.
+
+CI runs the connected tests in three shards; shard 0 also runs the backend tests. A shard that fails is retried once, and its first-attempt logs are uploaded. See [ci-performance.md](ci-performance.md) for how to read a run.
+
+## What a good test looks like
+
+- **Observable behaviour, not implementation.** Assert what the user sees or what the repository returns, not which private function ran.
+- **Failure and recovery, not only the happy path.** A removal that fails keeps the member and says so; a retry succeeds; a second tap while one request runs sends one request.
+- **Boundaries and time.** Day, month and year edges and time zones for dates (inject a `Clock`); empty, one and many for lists.
+- **Concurrency and ambiguity.** For writes, a duplicate submission and a response lost after the server applied the request.
+- **Authorization at the backend.** A rule or callable that refuses a non-member or non-organiser gets a test with a user who is refused, not only one who is allowed.
+- **Controlled dependencies.** Inject fakes or emulators. Never make a live, billable network call in a test by default.
+
+Compose tests find nodes by the tags in `C.kt` (`C.Tag.*`), and also check accessible labels and content descriptions, because a tag does not replace one. Reuse an existing tag before adding one.
+
+## End-to-end tests
+
+End-to-end tests drive the real app through a whole user journey against the emulators:
+
+- `TripCreationEndToEndTest`: one user signs in, creates a trip, checks the profile and signs out.
+- `VotingEndToEndTest`: a created vote persists, and changing a ballot updates the counts without duplicates.
+
+Add a journey here when a feature spans several screens and the backend, and a failure in the middle would leave the user stuck.
+
+## Coverage and the quality gate
+
+JaCoCo measures coverage from the JVM and the connected tests; the `report` job merges them and SonarCloud analyses the result. **A pull request must keep at least 95% coverage on new code** and pass the quality gate. Sonar reports the uncovered new lines for each file on the pull request page, which is the quickest way to see what a missing test should cover.
+
+Backend code in `functions/` is covered by the emulator tests above and is not part of Sonar's number, so a change there needs its own tests.
+
+## Before asking for review
+
+1. `./gradlew check` passes locally.
+2. Backend or rules changes: the emulator tests pass, and you say which emulator ports you used.
+3. The pull request lists the commands you actually ran and anything you could not run (for example a deploy or a real device).

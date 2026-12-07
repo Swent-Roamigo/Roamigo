@@ -18,6 +18,72 @@ Users can access cached itineraries, planned activities, and saved points of int
 ### Split-app model
 Roamigo uses Firebase Authentication for Google Sign-In. Cloud Firestore stores trips, itineraries, points of interest, group membership, votes, trip history, and shared trip photos as compressed JPEG bytes. Firestore listeners provide live voting updates. Firebase Realtime Database handles live member locations. Mapbox provides the interactive map used to display activities, points of interest, member locations and geolocated photos. See the [Architecture section in AGENTS.md](AGENTS.md#architecture) for photo storage details.
 
+## Architecture
+Roamigo is an Android app (Kotlin, Jetpack Compose) that follows MVVM. Compose screens render a UI state, ViewModels hold the presentation logic, and repositories hide Firestore, the Realtime Database, Mapbox and the other data sources behind interfaces. Membership, invitations and vote resolution are written only by Cloud Functions, so a modified client cannot add itself to a trip.
+
+```mermaid
+flowchart LR
+  UI["ui: Route, Screen, ViewModel"] --> Model["model: repositories"]
+  Model --> FS[("Firestore")]
+  Model --> RTDB[("Realtime Database")]
+  Model --> CF["Cloud Functions"]
+  Model --> Ext["Auth, Mapbox, Wikipedia, weather"]
+  CF --> FS
+```
+
+The full picture, with the data layout, every Cloud Function and the security boundaries, is in [docs/architecture.md](docs/architecture.md).
+
+## Repository layout
+| Path | What is in it |
+|---|---|
+| `app/src/main/java/com/swent/roamigo/ui` | One folder per feature: Compose screens, routes, ViewModels, plus `components` and `theme` |
+| `app/src/main/java/com/swent/roamigo/model` | Repository interfaces and implementations, domain types, one folder per domain |
+| `app/src/test`, `app/src/testShared`, `app/src/androidTest` | JVM and Compose tests, fakes shared by both, emulator and end-to-end tests |
+| `functions` | Cloud Functions (TypeScript, region `europe-west1`) |
+| `firestore.rules`, `database.rules.json` | Security rules, the authorization layer for trip data |
+| `tests` | Backend tests for the rules and the functions, run against the Firebase emulators |
+| `.github` | Workflows, scripts and the pull request template |
+| `docs` | Architecture, testing, workflow and review documentation |
+
+## Getting started
+You need Android Studio with an Android SDK, Node 24 and the [Firebase CLI](https://firebase.google.com/docs/cli) (only for the backend and the emulators).
+
+1. Clone the repository and open it in Android Studio.
+2. Download `google-services.json` for the Roamigo Firebase project into `app/`. It is listed in `.gitignore` and must never be committed.
+3. Add a Mapbox public access token as `MAPBOX_ACCESS_TOKEN`, either in `local.properties` (also ignored by git) or as an environment variable.
+4. Run `./gradlew assembleDebug`, or run the `app` configuration on an emulator or device.
+
+## Build, test and check
+| Goal | Command |
+|---|---|
+| Everything CI checks for a pull request (formatting, lint, unit tests) | `./gradlew check` |
+| Format the code | `./gradlew ktfmtFormat` |
+| Instrumented and end-to-end tests | see [docs/testing.md](docs/testing.md#firebase-emulators) |
+| Backend tests | `npm --prefix functions run test:emulator` and `node --test tests/firestore/*.test.mjs` inside `firebase emulators:exec` |
+| Deploy the Cloud Functions | `firebase deploy --only functions` |
+
+Test layers, the Firebase emulator setup and the 95% coverage rule for new code are described in [docs/testing.md](docs/testing.md).
+
+## Contributing
+Develop each task on its own branch, from an issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1), and open a pull request against `main` using the template in `.github/pull_request_template.md`. A pull request must pass CI and the Sonar quality gate, include its tests, and be approved by at least one teammate before it is merged.
+
+- The rules for code, tests, branches and pull requests are in [AGENTS.md](AGENTS.md).
+- [docs/agentic-workflow.md](docs/agentic-workflow.md) describes how the team works with AI agents, from issue to merge, and [docs/review-checklist.md](docs/review-checklist.md) is the checklist for reviewing a pull request.
+- Priority labels come from the linked issue, see [Pull request priority](#pull-request-priority) below.
+
+## Documentation map
+| Document | Read it to |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Learn the conventions every contributor and agent follows |
+| [docs/architecture.md](docs/architecture.md) | Understand the layers, data and Cloud Functions |
+| [docs/testing.md](docs/testing.md) | Run and write tests, and use the Firebase emulators |
+| [docs/agentic-workflow.md](docs/agentic-workflow.md) | Follow the issue-to-merge pipeline, as a person or an agent |
+| [docs/review-checklist.md](docs/review-checklist.md) | Review a pull request |
+| [docs/trip-invitations.md](docs/trip-invitations.md) | Understand the invitation flows |
+| [docs/ci-performance.md](docs/ci-performance.md) | Understand how CI is organised and how long it takes |
+| [functions/README.md](functions/README.md) | Understand trusted vote resolution and the trip end policy |
+| [Wiki](https://github.com/Swent-Roamigo/Roamigo/wiki) | Find team processes and conventions |
+
 ## Design Mockups
 The application's UI/UX mockups are available on [Figma](https://www.figma.com/design/MBdvemRiwWcgU1ELe5FVE6/Roamigo-%25E2%2580%2593-UX-Mockup--Copy-?node-id=0-1&p=f&t=ogY45RA5UUrANx5v-0).
 
