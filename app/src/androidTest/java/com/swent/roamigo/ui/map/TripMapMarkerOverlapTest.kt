@@ -97,7 +97,10 @@ class TripMapMarkerOverlapTest {
       tripState.value =
           loaded.copy(
               photoMarkers =
-                  listOf(group(HERE, photo("here", 1), photo("here_new", 2)), nearGroup())
+                  listOf(
+                      group(HERE, lisbonPhoto("here", 1), lisbonPhoto("here_new", 2)),
+                      nearGroup(),
+                  )
           )
     }
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
@@ -158,7 +161,9 @@ class TripMapMarkerOverlapTest {
     val underDirections = coordinateAt(Offset(directions.center.x, directions.top))
     composeRule.runOnIdle {
       tripState.value =
-          loaded.copy(photoMarkers = loaded.photoMarkers + group(underDirections, photo("late", 3)))
+          loaded.copy(
+              photoMarkers = loaded.photoMarkers + group(underDirections, lisbonPhoto("late", 3))
+          )
     }
     waitForTag(photoMarkerTag(underDirections))
     val overlap = directions.intersect(bounds(photoMarkerTag(underDirections)))
@@ -269,7 +274,7 @@ class TripMapMarkerOverlapTest {
                       pin(SUGGESTION_ID, "Cafe", NEAR, TripMarkerKind.SUGGESTION),
                   ),
               activitiesLoadState = ActivitiesLoadState.LOADED,
-              photoMarkers = listOf(group(HERE, photo("here", 1)), nearGroup()),
+              photoMarkers = listOf(group(HERE, lisbonPhoto("here", 1)), nearGroup()),
               photosLoadState = PhotosLoadState.LOADED,
           )
       memberLocations.value = listOf(here(MEMBER_ID))
@@ -402,13 +407,10 @@ class TripMapMarkerOverlapTest {
   private fun here(userId: String) =
       MemberLocation(userId, HERE.latitude, HERE.longitude, LOCATION_TEST_NOW_MILLIS)
 
-  private fun nearGroup() = group(NEAR, photo("near", 1))
+  private fun nearGroup() = group(NEAR, lisbonPhoto("near", 1))
 
   private fun group(coordinate: MapCoordinate, vararg photos: TripPhoto) =
       PhotoMarkerUiState(coordinate, photos.toList())
-
-  private fun photo(id: String, takenAtMillis: Long) =
-      TripPhoto(id, "alex", takenAtMillis, LISBON_LATITUDE, LISBON_LONGITUDE, byteArrayOf(1, 2, 3))
 
   private companion object {
     const val ACTIVITY_ID = "activity_museum"
