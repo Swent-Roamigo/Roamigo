@@ -87,3 +87,10 @@ The whole feature (flow, data, deploy steps, testing with two emulators) is desc
 [`docs/trip-invitations.md`](../docs/trip-invitations.md).
 
 The Android side is `TripInvitationService` (calls these functions) with the invite sheet and the join screen. Run `npm --prefix functions run test:emulator` to exercise the functions on the Auth, Firestore and Functions emulators (`tests/firestore/trip-invitations-backend.test.mjs`, which CI also runs). Push notifications are not covered.
+
+# Location sharing
+
+`syncTripMember` and `purgeStaleLocations` keep the Realtime Database copy of trip membership and
+the shared positions up to date. Why they exist, how to deploy them, and how to run the one-off
+`backfill:trip-members` script for members who joined before the trigger was deployed are described
+in [`docs/location-sharing-backend.md`](../docs/location-sharing-backend.md).
