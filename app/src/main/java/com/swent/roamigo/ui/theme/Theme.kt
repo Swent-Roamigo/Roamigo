@@ -8,43 +8,46 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val LightColorScheme =
+internal val LightColorScheme =
     lightColorScheme(
-        primary = Slate,
+        primary = Lagoon,
         onPrimary = Paper,
-        primaryContainer = SlateMist,
-        onPrimaryContainer = Slate,
-        // Figma calls ochre an accent, rather than defining a secondary brand color.
-        secondary = Ochre,
+        primaryContainer = LagoonMist,
+        onPrimaryContainer = LagoonPressed,
+        secondary = Sun,
         onSecondary = Ink,
-        secondaryContainer = PaperSubtle,
-        onSecondaryContainer = Ink,
-        tertiary = Slate,
-        onTertiary = Paper,
-        tertiaryContainer = SlateMist,
-        onTertiaryContainer = Slate,
-        background = Paper,
+        secondaryContainer = SunSoft,
+        onSecondaryContainer = SunText,
+        tertiary = Coral,
+        onTertiary = Ink,
+        tertiaryContainer = CoralSoft,
+        onTertiaryContainer = CoralText,
+        error = Danger,
+        onError = Paper,
+        errorContainer = DangerSoft,
+        onErrorContainer = CoralText,
+        background = Canvas,
         onBackground = Ink,
         surface = Paper,
         onSurface = Ink,
         surfaceVariant = PaperSubtle,
         onSurfaceVariant = InkMuted,
-        surfaceTint = Slate,
-        surfaceDim = Canvas,
+        surfaceTint = Lagoon,
+        surfaceDim = CanvasDeep,
         surfaceBright = Paper,
         surfaceContainerLowest = Paper,
         surfaceContainerLow = Paper,
         surfaceContainer = PaperSubtle,
-        surfaceContainerHigh = Canvas,
-        surfaceContainerHighest = Canvas,
+        surfaceContainerHigh = CanvasDeep,
+        surfaceContainerHighest = CanvasDeep,
         outline = InkMuted,
         outlineVariant = Border,
-        inverseSurface = Slate,
+        inverseSurface = Ink,
         inverseOnSurface = Paper,
-        inversePrimary = Paper,
+        inversePrimary = LagoonLight,
     )
 
-// Use only the Figma-defined light palette until a dark design is provided.
+// Use only the light palette until a dark design is provided.
 @Composable
 fun RoamigoTheme(content: @Composable () -> Unit) {
   val colorScheme = LightColorScheme

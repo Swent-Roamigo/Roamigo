@@ -2,20 +2,27 @@ package com.swent.roamigo.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Roamigo Figma Identity palette (2012:16).
-val Slate = Color(0xFF404B53)
-val Ink = Color(0xFF2C353B)
-val InkMuted = Color(0xFF737B80)
-val Paper = Color(0xFFFDFDFA)
-val PaperSubtle = Color(0xFFF3F3EE)
-val Canvas = Color(0xFFE9EAE3)
-val SlateMist = Color(0xFFECEEEC)
-val Ochre = Color(0xFFE2A04A)
-val Border = Color(0xFFE1E2DB)
-
-// Small secondary text that stays above 4.5:1 on cards and tiles (InkMuted is 3.7 to 4.2:1 there).
-// Same value as the proposed/text-secondary-aa variable in Figma.
-val TextSecondaryAa = Color(0xFF646C72)
+// Roamigo brighter palette (proposal #341, "Brighter palette" page of the Figma file): a lagoon
+// teal brand, sun and coral accents, and warm cream surfaces. Text pairs meet WCAG AA (4.5:1).
+val Lagoon = Color(0xFF0B7A82)
+val LagoonPressed = Color(0xFF0B6B72)
+val LagoonMist = Color(0xFFE4F4F3)
+val LagoonLight = Color(0xFF7ECFD3)
+val Sun = Color(0xFFFFB020)
+val SunSoft = Color(0xFFFFF1D6)
+val SunText = Color(0xFF7A4B00)
+val Coral = Color(0xFFF2603E)
+val CoralSoft = Color(0xFFFFE9E1)
+val CoralText = Color(0xFF9E3216)
+val Ink = Color(0xFF1B2A30)
+val InkMuted = Color(0xFF4F6168)
+val Paper = Color(0xFFFFFFFF)
+val PaperSubtle = Color(0xFFF7F0E4)
+val Canvas = Color(0xFFFFF8EE)
+val CanvasDeep = Color(0xFFEFE6D6)
+val Border = Color(0xFFE8DFD0)
+val Danger = Color(0xFFC0392B)
+val DangerSoft = Color(0xFFFBE4E0)
 
 // Authentication feedback banners from Figma (2394:80 and 2398:85).
 val AuthErrorSurface = Color(0xFFFBEAE8)
@@ -26,10 +33,11 @@ val AuthNoticeSurface = Color(0xFFF0F1EE)
 val AuthNoticeBorder = Color(0xFFDDE0E0)
 
 // Material has no success role; keep this semantic token separate from its accent roles.
-val Success = Color(0xFF4F8A6A)
+val Success = Color(0xFF1F7A4D)
+val SuccessSurface = Color(0xFFDFF3E8)
 
 // Something is waiting on the user or the connection, but nothing is wrong yet.
-val Warning = Color(0xFFB87819)
+val Warning = Color(0xFF8F5A00)
 val WarningSurface = Color(0xFFFDF3E1)
 val WarningBorder = Color(0xFFF0DCB0)
 

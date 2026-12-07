@@ -53,10 +53,10 @@ import com.swent.roamigo.model.weather.ForecastWindow
 import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
+import com.swent.roamigo.ui.theme.InkMuted
+import com.swent.roamigo.ui.theme.LagoonMist
 import com.swent.roamigo.ui.theme.PaperSubtle
-import com.swent.roamigo.ui.theme.SlateMist
 import com.swent.roamigo.ui.theme.Spacing
-import com.swent.roamigo.ui.theme.TextSecondaryAa
 import com.swent.roamigo.ui.theme.Warning
 import com.swent.roamigo.ui.theme.WarningBorder
 import com.swent.roamigo.ui.theme.WarningSurface
@@ -186,7 +186,7 @@ private fun ReadyBody(state: ForecastUiState.Ready, now: Instant) {
           age,
       ),
       style = MaterialTheme.typography.labelSmall,
-      color = TextSecondaryAa,
+      color = InkMuted,
   )
 }
 
@@ -222,7 +222,7 @@ private fun DayTile(day: DailyForecast, modifier: Modifier) {
       // One item per day, so a screen reader reads the whole day in one go.
       modifier.testTag(C.Tag.weather_day_prefix + day.date).semantics(mergeDescendants = true) {},
       shape = MaterialTheme.shapes.small,
-      color = if (day.isWet) SlateMist else PaperSubtle,
+      color = if (day.isWet) LagoonMist else PaperSubtle,
   ) {
     Column(
         Modifier.padding(top = 10.dp, bottom = 8.dp),
@@ -233,12 +233,12 @@ private fun DayTile(day: DailyForecast, modifier: Modifier) {
           weekday,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
-          color = TextSecondaryAa,
+          color = InkMuted,
       )
       Text(
           day.date.formattedAs("dMMM", locale),
           style = MaterialTheme.typography.labelSmall,
-          color = TextSecondaryAa,
+          color = InkMuted,
       )
       Icon(
           painterResource(day.condition.iconRes()),
@@ -266,7 +266,7 @@ private fun DayTile(day: DailyForecast, modifier: Modifier) {
           stringResource(R.string.weather_degrees, day.lowCelsius),
           Modifier.clearAndSetSemantics {},
           style = MaterialTheme.typography.bodySmall,
-          color = TextSecondaryAa,
+          color = InkMuted,
       )
       day.rainChancePercent?.let { chance ->
         Row(
@@ -276,13 +276,13 @@ private fun DayTile(day: DailyForecast, modifier: Modifier) {
           Icon(
               painterResource(R.drawable.ic_weather_drop),
               contentDescription = stringResource(R.string.weather_rain_chance_description),
-              tint = if (day.isWet) MaterialTheme.colorScheme.primary else TextSecondaryAa,
+              tint = if (day.isWet) MaterialTheme.colorScheme.primary else InkMuted,
           )
           Text(
               stringResource(R.string.weather_rain_chance, chance),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.SemiBold,
-              color = if (day.isWet) MaterialTheme.colorScheme.primary else TextSecondaryAa,
+              color = if (day.isWet) MaterialTheme.colorScheme.primary else InkMuted,
           )
         }
       }
@@ -309,7 +309,7 @@ private fun LoadingBody() {
     Text(
         stringResource(R.string.weather_loading),
         style = MaterialTheme.typography.labelSmall,
-        color = TextSecondaryAa,
+        color = InkMuted,
     )
   }
 }
@@ -379,7 +379,7 @@ private fun Message(
     Text(
         body,
         style = MaterialTheme.typography.bodySmall,
-        color = TextSecondaryAa,
+        color = InkMuted,
         lineHeight = 16.sp,
     )
     action()

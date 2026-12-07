@@ -22,6 +22,10 @@ fun interface SuggestionVoteRepository {
    * per submission. A retry by the same author returns the stored pair regardless of [draft]. Begin
    * at the returned vote and follow [Vote.nextRoundVoteId] for the current round.
    *
+   * The signed-in author must match [expectedAuthorId]. Implementations reject a missing or
+   * mismatched account before dispatching the write and verify the account across asynchronous
+   * transaction and result boundaries.
+   *
    * @throws IllegalArgumentException for invalid Firestore IDs, including a suggestion ID too long
    *   to fit the reserved vote prefix.
    * @throws ActivityCreationException for validation, permission, persistence or pair conflicts.
@@ -30,8 +34,11 @@ fun interface SuggestionVoteRepository {
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+      expectedAuthorId: String,
   ): SuggestionWithVote
 }
+
+internal fun String.matchesSuggestionAuthor(currentUserId: String?): Boolean = this == currentUserId
 
 internal const val SUGGESTION_VOTE_PREFIX = "suggestion-"
 private val suggestionOptions = listOf(VoteOption("YES", "Yes"), VoteOption("NO", "No"))
