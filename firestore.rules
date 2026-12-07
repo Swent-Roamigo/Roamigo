@@ -271,8 +271,8 @@ service cloud.firestore {
     }
 
     // A trip photo is stored as a small JPEG in the document, because Cloud Storage needs a paid
-    // plan. Mirrors BitmapPhotoCompressor.MAX_BYTES (model/photo), with room to spare under the
-    // 1 MiB limit of a document.
+    // plan. BitmapPhotoCompressor.MAX_BYTES caps client output at 700,000 bytes. The server accepts
+    // up to 800,000 image bytes, leaving room for metadata within the 1 MiB document limit.
     function isValidNewPhoto(photo) {
       return photo.keys().hasAll(['uploadedBy', 'takenAt', 'image'])
           && photo.keys().hasOnly(['uploadedBy', 'takenAt', 'image', 'latitude', 'longitude'])

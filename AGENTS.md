@@ -30,8 +30,15 @@ Roamigo follows MVVM.
 Firebase Authentication handles Google Sign-In.
 Cloud Firestore stores persistent trip data.
 Firebase Realtime Database handles frequently changing data such as live locations.
-Firebase Storage stores shared photos.
 Mapbox provides map and location visualization.
+
+Shared trip photos are stored as compressed JPEG bytes in Cloud Firestore documents at
+`trips/{tripId}/photos/{photoId}`. This avoids the paid Firebase plan requirement for Cloud
+Storage. The client compresses images to at most 700,000 bytes, and Firestore rules accept image
+payloads up to 800,000 bytes. Both limits leave room for metadata within Firestore's 1 MiB
+document limit. Firestore security rules restrict server reads and uploads to trip members.
+A future migration to Cloud Storage would require `storage.rules` that preserve member-only
+access.
 
 ### Compose routes and screens
 
