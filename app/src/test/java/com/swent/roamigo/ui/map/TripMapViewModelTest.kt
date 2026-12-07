@@ -211,6 +211,26 @@ class TripMapViewModelTest {
   }
 
   @Test
+  fun suggestionWithInvalidCoordinates_isLeftOutOfMarkersAndViewport() = runTest {
+    val invalid =
+        activity("invalid", ActivityType.SUGGESTION)
+            .copy(location = TripLocation(latitude = Double.NaN, longitude = 0.0, name = "?"))
+    val suggestion = activity("suggestion", ActivityType.SUGGESTION).copy(location = LONDON)
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(invalid, suggestion)),
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(listOf(suggestion.toTripMarkerUiState()), state.activityMarkers)
+    assertEquals(TripMapViewport.Centered(LONDON.latitude, LONDON.longitude), state.viewport)
+    assertEquals(ActivitiesLoadState.LOADED, state.activitiesLoadState)
+  }
+
+  @Test
   fun tripWithoutDestinations_centersOnItsSuggestion() = runTest {
     val suggestion = activity("suggestion", ActivityType.SUGGESTION).copy(location = LONDON)
     val viewModel =

@@ -8,6 +8,8 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -128,6 +130,50 @@ class TripMarkerUiStateTest {
         )
 
     assertEquals(suggestion.toTripMarkerUiState().id, accepted.toTripMarkerUiState().id)
+  }
+
+  @Test
+  fun toTripMarkerUiState_givesTheStartInTheRequestedZone() {
+    // 1 January 2026 at 12:00 UTC.
+    val suggestion =
+        activity()
+            .copy(activityType = ActivityType.SUGGESTION, startTime = Timestamp(1_767_268_800, 0))
+
+    val marker = suggestion.toTripMarkerUiState(zone = ZoneId.of("Europe/Lisbon"))
+
+    assertEquals(LocalDateTime.of(2026, 1, 1, 12, 0), marker.start)
+    assertEquals(
+        LocalDateTime.of(2026, 1, 1, 13, 0),
+        suggestion.toTripMarkerUiState(zone = ZoneId.of("Europe/Zurich")).start,
+    )
+  }
+
+  @Test
+  fun toTripMarkerUiState_hasNoStartForASuggestionWithoutProposedTime() {
+    val suggestion =
+        activity().copy(activityType = ActivityType.SUGGESTION, startTime = null, endTime = null)
+
+    assertNull(suggestion.toTripMarkerUiState().start)
+  }
+
+  @Test
+  fun toTripMarkerUiStates_leavesOutActivitiesThatCannotBePlaced() {
+    val valid = activity()
+    val invalid =
+        listOf(Double.NaN to 0.0, 0.0 to Double.NaN, 91.0 to 0.0, 0.0 to -181.0).mapIndexed {
+            index,
+            (latitude, longitude) ->
+          activity()
+              .copy(
+                  uid = "invalid_$index",
+                  activityType = ActivityType.SUGGESTION,
+                  location = TripLocation(latitude, longitude, "Nowhere"),
+              )
+        }
+
+    val markers = (invalid + valid).toTripMarkerUiStates()
+
+    assertEquals(listOf(valid.toTripMarkerUiState()), markers)
   }
 
   private fun activity(): Activity =
