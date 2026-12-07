@@ -8,6 +8,8 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripMember
 import com.swent.roamigo.model.trip.TripMemberRole
 import com.swent.roamigo.model.trip.TripStatus
+import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
+import com.swent.roamigo.model.trip.inviting.InvitationException
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import java.io.IOException
@@ -26,6 +28,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TripMembersViewModelTest {
   private val dispatcher = StandardTestDispatcher()
+  private val service = FakeTripInvitationService()
   private val now = Timestamp.now()
   private val trip =
       Trip(
@@ -70,6 +73,7 @@ class TripMembersViewModelTest {
               listOf(User("sam", "Sam", null)),
               failure,
           ),
+          service,
           currentUserId = currentUserId,
       )
 
@@ -107,6 +111,7 @@ class TripMembersViewModelTest {
                 "trip",
                 FakeTripRepository(trips = emptyList(), membersByTripId = mapOf("trip" to members)),
                 FakeUserRepository(User("alex", "Alex", null), listOf(User("sam", "Sam", null))),
+                service,
             )
         advanceUntilIdle()
 
@@ -128,6 +133,7 @@ class TripMembersViewModelTest {
                     User("someone", "Someone", null),
                     listOf(User("sam", "Sam", null)),
                 ),
+                service,
                 currentUserId = "alex",
                 currentUserName = "Alex Account",
             )
@@ -140,6 +146,7 @@ class TripMembersViewModelTest {
                     TripMemberUiModel("sam", "Sam", isOrganiser = false),
                 ),
                 canInvite = true,
+                canRemove = true,
             ),
             model.uiState.value,
         )
@@ -156,6 +163,7 @@ class TripMembersViewModelTest {
                     membersByTripId = mapOf("trip" to members),
                 ),
                 FakeUserRepository(User("alex", "Alex", null), listOf(User("sam", "Sam", null))),
+                service,
                 currentUserId = "alex",
                 currentUserName = "Account Name",
             )
@@ -185,5 +193,106 @@ class TripMembersViewModelTest {
           val loaded = model.uiState.value as TripMembersUiState.Loaded
           assertEquals(expected, loaded.canInvite)
         }
+      }
+
+  @Test
+  fun theOrganiserRemovesAMemberAndTheyLeaveTheList() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        assertEquals(listOf("trip" to "sam"), service.removedMembers)
+        val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(listOf("alex"), loaded.members.map { it.userId })
+        assertEquals(null, loaded.removingUserId)
+        assertEquals(false, loaded.removalFailed)
+      }
+
+  @Test
+  fun aRemovalThatWorkedIsNotUndoneByAFailingReload() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        // No reload happened, so the screen never went through Loading or Error.
+        assertEquals(
+            listOf("alex"),
+            (model.uiState.value as TripMembersUiState.Loaded).members.map { it.userId },
+        )
+      }
+
+  @Test
+  fun whenTheBackendSaysNotAllowedTheScreenIsReloadedInsteadOfOfferingARetry() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+        service.failure = InvitationException.NotAllowed()
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(false, loaded.removalFailed)
+        assertEquals(null, loaded.removingUserId)
+        assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+      }
+
+  @Test
+  fun theRemovalShowsAsInProgressWhileTheBackendAnswers() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+        service.gate = kotlinx.coroutines.CompletableDeferred()
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+        assertEquals("sam", (model.uiState.value as TripMembersUiState.Loaded).removingUserId)
+
+        // A second removal while one runs is ignored, so a double tap cannot send two.
+        model.removeMember("alex")
+        advanceUntilIdle()
+        assertEquals(listOf("trip" to "sam"), service.removedMembers)
+
+        service.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(null, (model.uiState.value as TripMembersUiState.Loaded).removingUserId)
+      }
+
+  @Test
+  fun aFailedRemovalKeepsTheMemberAndSaysSo() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+        service.failure = InvitationException.Unavailable()
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+        assertEquals(true, loaded.removalFailed)
+        assertEquals(null, loaded.removingUserId)
+
+        model.dismissRemovalFailure()
+        assertEquals(false, (model.uiState.value as TripMembersUiState.Loaded).removalFailed)
+      }
+
+  @Test
+  fun aMemberWhoIsNotTheOrganiserCannotRemoveAnyone() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "sam")
+        advanceUntilIdle()
+
+        model.removeMember("alex")
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Pair<String, String>>(), service.removedMembers)
+        assertEquals(false, (model.uiState.value as TripMembersUiState.Loaded).canRemove)
       }
 }

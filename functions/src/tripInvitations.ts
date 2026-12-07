@@ -214,3 +214,49 @@ export const revokeTripInvitations = onCall(callableOptions, async (request) => 
   });
   return {revoked};
 });
+
+// Only the organiser takes someone off a trip. The member document and memberIds change together,
+// and the member trigger then clears the person's shared location. Their votes and photos stay,
+// because they are part of what the group decided and shared. Pending invite links are revoked in
+// the same transaction, or the person could simply rejoin with the link they joined by.
+export const removeTripMember = onCall(callableOptions, async (request) => {
+  const userId = userIdOf(request);
+  const tripId = documentId(request.data?.tripId);
+  const memberId = documentId(request.data?.memberId);
+  const db = getFirestore();
+  const tripRef = db.doc(`trips/${tripId}`);
+  const removed = await db.runTransaction(async (transaction) => {
+    const trip = (await transaction.get(tripRef)).data();
+    requireOwner(trip, userId);
+    if (memberId === trip!.ownerId) {
+      throw new HttpsError("failed-precondition", "The organiser cannot be removed");
+    }
+    const memberIds: string[] = trip!.memberIds;
+    const isListed = memberIds.includes(memberId);
+    const pending = await transaction.get(db.collection("tripInvitations")
+      .where("tripId", "==", tripId)
+      .where("status", "==", "PENDING"));
+
+    if (isListed) {
+      // firestore.rules ties travelMode to travelerCount (see addTripMember): one traveller is a
+      // SOLO trip, and a group never has fewer travellers than members. The planned count is the
+      // organiser's own number, so it is only raised when the members need it.
+      const remaining = memberIds.length - 1;
+      const planned = typeof trip!.travelerCount === "number" ? trip!.travelerCount : remaining;
+      transaction.update(tripRef, {
+        memberIds: FieldValue.arrayRemove(memberId),
+        travelMode: remaining === 1 ? "SOLO" : "GROUP",
+        travelerCount: remaining === 1 ? 1 : Math.min(MAX_MEMBERS, Math.max(remaining, planned)),
+      });
+    }
+    // Deleted even when the ID is not listed: a leftover member document (see addTripMember) would
+    // keep the person in the live-location membership.
+    transaction.delete(tripRef.collection("members").doc(memberId));
+    if (isListed) {
+      pending.docs.forEach((doc) => transaction.update(doc.ref, {status: "REVOKED"}));
+    }
+    // A retry after a lost answer finds the person already gone, which is the outcome asked for.
+    return isListed;
+  });
+  return {removed};
+});

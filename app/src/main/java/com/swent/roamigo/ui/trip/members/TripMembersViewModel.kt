@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.inviting.InvitationException
+import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
@@ -14,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** One person on the trip. A blank [name] means the profile could not be resolved. */
@@ -28,6 +31,11 @@ sealed interface TripMembersUiState {
   data class Loaded(
       val members: List<TripMemberUiModel>,
       val canInvite: Boolean = false,
+      /** Whether the signed-in user is the organiser, who alone can remove other members. */
+      val canRemove: Boolean = false,
+      /** The member whose removal is in progress, so their row and the others stay disabled. */
+      val removingUserId: String? = null,
+      val removalFailed: Boolean = false,
   ) : TripMembersUiState
 }
 
@@ -41,6 +49,7 @@ class TripMembersViewModel(
     private val tripId: String,
     private val tripRepository: TripRepository,
     private val userRepository: UserRepository,
+    private val invitationService: TripInvitationService,
     private val currentUserId: String? = null,
     private val currentUserName: String? = null,
 ) : ViewModel() {
@@ -76,12 +85,55 @@ class TripMembersViewModel(
             TripMembersUiState.Loaded(
                 members = ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) },
                 canInvite = trip.isOrganizer(currentUserId),
+                canRemove = trip.isOrganizer(currentUserId),
             )
           } catch (exception: CancellationException) {
             throw exception
           } catch (exception: Exception) {
             TripMembersUiState.Error
           }
+    }
+  }
+
+  /**
+   * Takes [userId] off the trip and drops them from the list. One removal runs at a time, and a
+   * failure keeps the member on the list with [removalFailed] set. When the backend says the user
+   * may not remove people any more, the screen is reloaded instead, so it stops offering Remove.
+   */
+  fun removeMember(userId: String) {
+    val current = _uiState.value as? TripMembersUiState.Loaded ?: return
+    if (!current.canRemove || current.removingUserId != null) return
+    _uiState.value = current.copy(removingUserId = userId, removalFailed = false)
+    viewModelScope.launch {
+      try {
+        invitationService.removeMember(tripId, userId)
+      } catch (exception: CancellationException) {
+        throw exception
+      } catch (exception: Exception) {
+        if (exception is InvitationException.NotAllowed) {
+          load()
+        } else {
+          _uiState.update {
+            (it as? TripMembersUiState.Loaded)?.copy(removingUserId = null, removalFailed = true)
+                ?: it
+          }
+        }
+        return@launch
+      }
+      // The list is not reloaded: a failing read must not turn a removal that worked into an error.
+      _uiState.update {
+        (it as? TripMembersUiState.Loaded)?.copy(
+            members = it.members.filterNot { member -> member.userId == userId },
+            removingUserId = null,
+        ) ?: it
+      }
+    }
+  }
+
+  /** Hides the failure message once the user has seen it. */
+  fun dismissRemovalFailure() {
+    (_uiState.value as? TripMembersUiState.Loaded)?.let {
+      _uiState.value = it.copy(removalFailed = false)
     }
   }
 
@@ -100,6 +152,7 @@ class TripMembersViewModel(
         tripId: String,
         tripRepository: TripRepository,
         userRepository: UserRepository,
+        invitationService: TripInvitationService,
         currentUserId: String? = null,
         currentUserName: String? = null,
     ): ViewModelProvider.Factory =
@@ -111,6 +164,7 @@ class TripMembersViewModel(
                 tripId,
                 tripRepository,
                 userRepository,
+                invitationService,
                 currentUserId,
                 currentUserName,
             )

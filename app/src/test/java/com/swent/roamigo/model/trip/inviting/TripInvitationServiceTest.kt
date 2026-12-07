@@ -118,6 +118,27 @@ class TripInvitationServiceTest {
   }
 
   @Test
+  fun removeMemberCallsTheFunctionWithTheTripAndThePerson() = runTest {
+    answer = mapOf("removed" to true)
+
+    service.removeMember("trip-1", "sam")
+
+    assertEquals(
+        listOf("removeTripMember" to mapOf("tripId" to "trip-1", "memberId" to "sam")),
+        calls,
+    )
+  }
+
+  @Test
+  fun removingTheOrganiserIsAConflict() = runTest {
+    failure = InvitationException.Conflict()
+
+    assertTrue(
+        failureOf { service.removeMember("trip-1", "owner") } is InvitationException.Conflict
+    )
+  }
+
+  @Test
   fun anAnswerThatIsNotAMapIsUnavailable() = runTest {
     answer = "oops"
 
