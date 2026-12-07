@@ -1057,6 +1057,8 @@ class TripRouteTest {
       },
       locationRepository: FakeLocationRepository = FakeLocationRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+      ownerId: String = "member",
+      onInviteClick: (() -> Unit)? = null,
   ) {
     val trip =
         trip(
@@ -1064,6 +1066,7 @@ class TripRouteTest {
                 if (ended) LocalDate.now(ZoneId.systemDefault()).minusDays(1)
                 else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
             destinations = destinations,
+            ownerId = ownerId,
         )
     val delegate = tripRepositoryFor(trip)
     val trips =
@@ -1124,6 +1127,7 @@ class TripRouteTest {
                 onCreateSuggestion = suggestionAction(),
                 onEditActivity = onEditActivity,
                 onMembersClick = onMembersClick,
+                onInviteClick = onInviteClick,
                 onTripsClick = {},
                 onMapClick = {},
                 onFriendsClick = {},
@@ -1556,6 +1560,27 @@ class TripRouteTest {
   }
 
   @Test
+  fun addSheetLetsTheOrganizerInvitePeople() {
+    var inviteClicks = 0
+    showRoute(fromHistory = false, onInviteClick = { inviteClicks++ })
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText("Invite people").performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, inviteClicks) }
+  }
+
+  @Test
+  fun addSheetHidesInviteFromMembersWhoAreNotTheOrganizer() {
+    showRoute(fromHistory = false, ownerId = "organizer", onInviteClick = {})
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    addActivityInSheet().assertIsDisplayed()
+    composeRule.onNodeWithText("Invite people").assertDoesNotExist()
+  }
+
+  @Test
   fun addingAnActivityOpensTheFormForTheLoadedTrip() {
     val opened = mutableListOf<Pair<ActivityFormTrip, LocalDate?>>()
     showRoute(fromHistory = false, onCreateActivity = { trip, day -> opened += trip to day })
@@ -1728,6 +1753,7 @@ class TripRouteTest {
   private fun trip(
       endDate: LocalDate = LocalDate.now(ZoneId.systemDefault()).plusDays(1),
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+      ownerId: String = "member",
   ): Trip {
     val zone = ZoneId.systemDefault()
     val start = LocalDate.now(zone).minusDays(1).atStartOfDay(zone).toInstant()
@@ -1742,8 +1768,8 @@ class TripRouteTest {
         flexibleDates = false,
         travelMode = TravelMode.GROUP,
         travelerCount = 2,
-        ownerId = "member",
-        memberIds = listOf("member"),
+        ownerId = ownerId,
+        memberIds = listOf("member", ownerId).distinct(),
         status = TripStatus.ACTIVE,
         createdAt = Timestamp(Instant.EPOCH.epochSecond, 0),
     )

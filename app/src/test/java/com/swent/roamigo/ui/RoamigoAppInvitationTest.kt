@@ -8,10 +8,12 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
@@ -269,5 +271,26 @@ class RoamigoAppInvitationTest {
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).performClick()
 
     assertSheetOpenedForTheTrip()
+  }
+
+  @Test
+  fun inviteInTheTripAddSheetOpensTheInviteSheetAndClosingItReturnsToTheTrip() {
+    start()
+    composeRule.runOnUiThread { navController.navigate(Route.tripDetails(trip.uid)) }
+    waitForTag(C.Tag.trip_add_button)
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText("Invite people").performClick()
+
+    assertSheetOpenedForTheTrip()
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+
+    Espresso.pressBack()
+
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithTag(C.Tag.invite_sheet).fetchSemanticsNodes().isEmpty()
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).assertIsDisplayed()
+    assertEquals(Route.TRIP_DETAILS, navController.currentDestination?.route)
   }
 }
