@@ -1,6 +1,6 @@
 // AI assistance was used for implementation support.
 import type {Database} from "firebase-admin/database";
-import type {DocumentReference, Firestore} from "firebase-admin/firestore";
+import type {Firestore} from "firebase-admin/firestore";
 import {memberEntryUpdates, type TripMemberKey} from "./tripMemberEntries.js";
 
 export type {TripMemberKey} from "./tripMemberEntries.js";
@@ -9,23 +9,20 @@ export type {TripMemberKey} from "./tripMemberEntries.js";
 // tripMembers entry, so the location rules deny them. Not exported as a Cloud Function: it is run
 // once by hand with Admin credentials, and running it again changes nothing.
 
-export interface TripMemberBackfillReport {
-  applied: boolean;
-  counts: {
-    members: number;
-    added: number;
-    removed: number;
-    unchanged: number;
-    skippedConcurrentChange: number;
-  };
+export interface TripMemberBackfillPlan {
   members: TripMemberKey[];
-  added: TripMemberKey[];
-  removed: TripMemberKey[];
+  toAdd: TripMemberKey[];
+  toRemove: TripMemberKey[];
   unchanged: TripMemberKey[];
-  // Planned changes dropped because the member document appeared or disappeared before the write.
-  skippedConcurrentChange: TripMemberKey[];
   invalidTripIds: string[];
   invalidUserIds: TripMemberKey[];
+}
+
+export interface TripMemberBackfillResult {
+  added: TripMemberKey[];
+  removed: TripMemberKey[];
+  // Planned changes dropped because the member document appeared or disappeared before the write.
+  skippedConcurrentChange: TripMemberKey[];
 }
 
 // Realtime Database keys may not be empty, contain . $ # [ ] / or control characters, or exceed
@@ -39,18 +36,16 @@ function isValidRtdbKey(key: string): boolean {
 const memberPath = ({tripId, userId}: TripMemberKey) => `trips/${tripId}/members/${userId}`;
 
 /**
- * Brings /tripMembers in line with the trips/{tripId}/members/{userId} documents, as
- * syncTripMember would have if it had seen every write: adds `true` for each member without an
- * entry, and removes entries without a member document together with their location.
- *
- * With `apply: false` nothing is written and the report shows the planned changes. With
- * `apply: true` the report lists the changes that were written.
+ * Compares the trips/{tripId}/members/{userId} documents with /tripMembers and returns the
+ * changes that would bring /tripMembers in line, as syncTripMember would have if it had seen every
+ * write: `toAdd` lists members without an entry, `toRemove` lists entries without a member
+ * document. Members whose trip or user ID is not a valid Realtime Database key are listed apart.
+ * Never writes.
  */
-export async function backfillTripMembers(
+export async function planBackfill(
   firestore: Firestore,
   rtdb: Database,
-  {apply}: {apply: boolean},
-): Promise<TripMemberBackfillReport> {
+): Promise<TripMemberBackfillPlan> {
   const members: TripMemberKey[] = [];
   const invalidTripIds = new Set<string>();
   const invalidUserIds: TripMemberKey[] = [];
@@ -73,54 +68,57 @@ export async function backfillTripMembers(
   }
 
   const entries = await rtdb.ref("tripMembers").get();
-  const added = members.filter(({tripId, userId}) => !entries.child(tripId).child(userId).exists());
-  const unchanged = members.filter(({tripId, userId}) => entries.child(tripId).child(userId).exists());
-  let removed: TripMemberKey[] = [];
+  const hasEntry = ({tripId, userId}: TripMemberKey) => entries.child(tripId).child(userId).exists();
+  const toRemove: TripMemberKey[] = [];
   entries.forEach((trip) => {
     trip.forEach((entry) => {
       const key = {tripId: trip.key as string, userId: entry.key as string};
-      if (!memberIds.has(memberPath(key))) removed.push(key);
+      if (!memberIds.has(memberPath(key))) toRemove.push(key);
     });
   });
 
-  let addedNow = added;
-  const skippedConcurrentChange: TripMemberKey[] = [];
-  if (apply && added.length + removed.length > 0) {
-    // A member may join or leave between the scan and the write. Re-reading just before writing,
-    // as the trigger does, skips those changes. A change between this re-read and the write can
-    // still be overwritten, as with two racing trigger runs; running the backfill again fixes it.
-    const planned = [...added, ...removed];
-    const refs: DocumentReference[] = planned.map((key) => firestore.doc(memberPath(key)));
-    const current = await firestore.getAll(...refs);
-    const stillValid = (key: TripMemberKey, index: number, shouldExist: boolean) => {
-      if (current[index].exists === shouldExist) return true;
-      skippedConcurrentChange.push(key);
-      return false;
-    };
-    addedNow = added.filter((key, i) => stillValid(key, i, true));
-    removed = removed.filter((key, i) => stillValid(key, added.length + i, false));
-
-    const updates: Record<string, true | null> = {};
-    for (const key of addedNow) Object.assign(updates, memberEntryUpdates(key, true));
-    for (const key of removed) Object.assign(updates, memberEntryUpdates(key, false));
-    if (Object.keys(updates).length > 0) await rtdb.ref().update(updates);
-  }
-
   return {
-    applied: apply,
-    counts: {
-      members: members.length,
-      added: addedNow.length,
-      removed: removed.length,
-      unchanged: unchanged.length,
-      skippedConcurrentChange: skippedConcurrentChange.length,
-    },
     members,
-    added: addedNow,
-    removed,
-    unchanged,
-    skippedConcurrentChange,
+    toAdd: members.filter((key) => !hasEntry(key)),
+    toRemove,
+    unchanged: members.filter(hasEntry),
     invalidTripIds: [...invalidTripIds],
     invalidUserIds,
+  };
+}
+
+/**
+ * Writes the changes of a plan from {@link planBackfill} in one Realtime Database update: adds
+ * `true` for each member of `plan.toAdd`, and removes each entry of `plan.toRemove` together with
+ * its location. Changes whose member document appeared or disappeared since the scan are skipped
+ * and listed in `skippedConcurrentChange`.
+ */
+export async function applyBackfill(
+  firestore: Firestore,
+  rtdb: Database,
+  plan: TripMemberBackfillPlan,
+): Promise<TripMemberBackfillResult> {
+  const planned = [
+    ...plan.toAdd.map((key) => ({key, exists: true})),
+    ...plan.toRemove.map((key) => ({key, exists: false})),
+  ];
+  if (planned.length === 0) return {added: [], removed: [], skippedConcurrentChange: []};
+
+  // A member may join or leave between the scan and the write. Re-reading just before writing,
+  // as the trigger does, skips those changes. A change between this re-read and the write can
+  // still be overwritten, as with two racing trigger runs; running the backfill again fixes it.
+  const current = await firestore.getAll(...planned.map(({key}) => firestore.doc(memberPath(key))));
+  const writes = planned.filter(({exists}, i) => current[i].exists === exists);
+  const skipped = planned.filter(({exists}, i) => current[i].exists !== exists);
+
+  const updates = Object.assign(
+    {}, ...writes.map(({key, exists}) => memberEntryUpdates(key, exists)),
+  );
+  if (writes.length > 0) await rtdb.ref().update(updates);
+
+  return {
+    added: writes.filter(({exists}) => exists).map(({key}) => key),
+    removed: writes.filter(({exists}) => !exists).map(({key}) => key),
+    skippedConcurrentChange: skipped.map(({key}) => key),
   };
 }
