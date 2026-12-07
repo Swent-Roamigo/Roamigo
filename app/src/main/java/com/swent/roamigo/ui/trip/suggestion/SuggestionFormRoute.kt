@@ -17,7 +17,12 @@ import com.swent.roamigo.ui.placepicker.PlacePickerRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.FormRouteContent
 
-/** Hosts the suggestion draft and delivers the confirmed repository result to its destination. */
+/**
+ * Hosts the suggestion draft and delivers the confirmed repository result to its destination.
+ *
+ * [onAccountInvalidated] must navigate away without exposing the obsolete trip or draft. The
+ * callback is delivered only while this destination is current and resumed.
+ */
 @Composable
 internal fun SuggestionFormRoute(
     repository: SuggestionVoteRepository,
@@ -41,7 +46,7 @@ internal fun SuggestionFormRoute(
     // A system Back while the invalidated form is leaving must not restore the old trip entry.
     BackHandler {}
     LaunchedEffect(lifecycle) {
-      form.hasOriginatingAccount()
+      form.ensureOriginatingAccount()
       lifecycle.withResumed { if (currentIsCurrent()) currentOnAccountInvalidated() }
     }
     return
@@ -56,8 +61,8 @@ internal fun SuggestionFormRoute(
     }
   }
   FormRouteContent(
-      canOpenPicker = { form.hasOriginatingAccount() && form.uiState.value.canSubmit },
-      canClose = { form.hasOriginatingAccount() && form.uiState.value.canClose },
+      canOpenPicker = { form.ensureOriginatingAccount() && form.uiState.value.canSubmit },
+      canClose = { form.ensureOriginatingAccount() && form.uiState.value.canClose },
       needsDiscard = { form.uiState.value.needsDiscard },
       onClose = onClose,
       discardMessage = R.string.suggestion_discard,

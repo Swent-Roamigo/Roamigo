@@ -27,6 +27,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -686,25 +687,67 @@ class SuggestionFormViewModelTest {
   }
 
   @Test
-  fun unavailableTripLostMembershipAndLookupFailureAllPreventWrites() = runTest {
+  fun confirmedUnavailableTripPreventsWrites() = runTest {
     val form = boundForm()
     form.edit { validFields }
     lookup = { null }
-    form.submit()
-    runCurrent()
-    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
 
-    lookup = { currentTrip.copy(memberIds = listOf(replacement.uid)) }
     form.submit()
     runCurrent()
-    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
 
-    lookup = { throw IllegalArgumentException("trip data could not be read") }
-    form.submit()
-    runCurrent()
     assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
     assertTrue(form.uiState.value.canSubmit)
     assertEquals(validFields, form.uiState.value.fields)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun failedTripVerificationPreservesDraftAndRetriesWithOriginalId() = runTest {
+    val handle = SavedStateHandle()
+    val form = boundForm(handle)
+    form.edit { validFields }
+    val id = handle.get<String>("id")
+
+    for (failure in listOf(IOException("offline"), IllegalStateException("pending trip changes"))) {
+      lookup = { throw failure }
+
+      form.submit()
+      runCurrent()
+
+      assertEquals(SuggestionSubmission.TRIP_CHECK_FAILED, form.uiState.value.submission)
+      assertTrue(form.uiState.value.canSubmit)
+      assertEquals(validFields, form.uiState.value.fields)
+      assertEquals(id, handle.get<String>("id"))
+      assertTrue(repository.requests.isEmpty())
+    }
+
+    lookup = { currentTrip }
+    form.submit()
+    runCurrent()
+    assertEquals(id, repository.requests.single().id)
+    assertEquals(id, form.consumeSaved())
+  }
+
+  @Test
+  fun failedTripLookupCannotShowFeedbackAfterAnAccountChange() = runTest {
+    val form = boundForm(repositoryAuth = laggingAuth())
+    val gate = CompletableDeferred<Unit>()
+    lookup = {
+      gate.await()
+      throw IOException("offline")
+    }
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+    assertTrue(form.uiState.value.saving)
+
+    auth.setCurrentAccount(replacement)
+    gate.complete(Unit)
+    runCurrent()
+
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertNull(form.uiState.value.submission.message)
+    assertEquals(SuggestionFields(), form.uiState.value.fields)
     assertTrue(repository.requests.isEmpty())
   }
 

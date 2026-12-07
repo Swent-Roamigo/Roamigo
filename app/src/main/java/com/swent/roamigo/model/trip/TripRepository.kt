@@ -16,9 +16,9 @@ interface TripRepository {
   suspend fun getTrip(tripId: String): Trip? = getTrips().firstOrNull { it.uid == tripId }
 
   /**
-   * Reads the current trip for a write precondition. Returns null if there is no confirmed trip
-   * visible to the current member. Remote implementations propagate lookup failures and exclude
-   * cached data and uncommitted changes.
+   * Reads the current trip for a write precondition. Returns null for a missing or inaccessible
+   * trip. Remote implementations use server data, propagate lookup failures, and throw when pending
+   * local changes prevent confirmation.
    */
   suspend fun getCurrentTrip(tripId: String): Trip?
 

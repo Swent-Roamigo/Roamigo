@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers.any
@@ -131,6 +132,17 @@ class TripRepositoryFirestoreTest {
   }
 
   @Test
+  fun currentTripTreatsPermissionDenialAsUnavailableWithoutChangingOrdinaryReads() = runTest {
+    val denial = FirebaseFirestoreException("No access", Code.PERMISSION_DENIED)
+    `when`(tripDocument.get(Source.SERVER)).thenReturn(Tasks.forException(denial))
+    `when`(tripDocument.get(Source.DEFAULT)).thenReturn(Tasks.forException(denial))
+
+    assertNull(repository.getCurrentTrip("trip-1"))
+    verify(tripDocument, never()).get(Source.DEFAULT)
+    assertSame(denial, runCatching { repository.getTrip("trip-1") }.exceptionOrNull())
+  }
+
+  @Test
   fun failedServerTripReadDoesNotFallBackToCachedData() = runTest {
     val failure = IOException("Server unreachable")
     val trip = navigationTestTrip("trip-1", "Lisbon", memberIds = listOf("alice"))
@@ -151,7 +163,12 @@ class TripRepositoryFirestoreTest {
     `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
     `when`(tripDocument.get(Source.SERVER)).thenReturn(Tasks.forResult(pending))
 
-    assertNull(repository.getCurrentTrip("trip-1"))
+    val result = runCatching { repository.getCurrentTrip("trip-1") }
+    assertTrue(result.exceptionOrNull() is IllegalStateException)
+    verify(tripDocument, never()).get(Source.DEFAULT)
+
+    `when`(tripDocument.get(Source.DEFAULT)).thenReturn(Tasks.forResult(pending))
+    assertEquals(trip, repository.getTrip("trip-1"))
   }
 
   private fun snapshot(data: Map<String, Any?>?): DocumentSnapshot =
