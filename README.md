@@ -16,7 +16,7 @@ Roamigo uses device sensors to provide location-aware and photo-sharing features
 Users can access cached itineraries, planned activities, and saved points of interest without an internet connection. Changes and photos created offline are stored locally and synchronized when connectivity returns. Live features such as member locations and new updates from the group require an internet connection. 
 
 ### Split-app model
-Roamigo uses Firebase Authentication for Google Sign-In. Cloud Firestore stores trips, itineraries, points of interest, group membership, votes, and trip history. Firebase Realtime Database stores information that changes frequently, such as live member locations and live voting results. Firebase Storage stores photos shared during a trip. Mapbox provides the interactive map used to display activities, points of interest, member locations andgeolocated photos.
+Roamigo uses Firebase Authentication for Google Sign-In. Cloud Firestore stores trips, itineraries, points of interest, group membership, votes, trip history, and shared trip photos as compressed JPEG bytes. Firestore listeners provide live voting updates. Firebase Realtime Database handles live member locations. Mapbox provides the interactive map used to display activities, points of interest, member locations and geolocated photos. See the [Architecture section in AGENTS.md](AGENTS.md#architecture) for photo storage details.
 
 ## Design Mockups
 The application's UI/UX mockups are available on [Figma](https://www.figma.com/design/MBdvemRiwWcgU1ELe5FVE6/Roamigo-%25E2%2580%2593-UX-Mockup--Copy-?node-id=0-1&p=f&t=ogY45RA5UUrANx5v-0).
