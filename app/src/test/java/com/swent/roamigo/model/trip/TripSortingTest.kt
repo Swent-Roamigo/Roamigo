@@ -15,20 +15,27 @@ class TripSortingTest {
   }
 
   @Test
-  fun sortedByStartDateKeepsTheOrderOfTripsStartingTogether() {
-    val trips = listOf(trip("later", 200), trip("first", 100), trip("second", 100))
+  fun sortedByStartDateComparesNanosecondsWithinTheSameSecond() {
+    val trips = listOf(trip("later", 100, nanoseconds = 500), trip("earlier", 100))
 
-    assertEquals(listOf("first", "second", "later"), trips.sortedByStartDate().map { it.uid })
+    assertEquals(listOf("earlier", "later"), trips.sortedByStartDate().map { it.uid })
   }
 
-  private fun trip(id: String, startSeconds: Long): Trip =
+  @Test
+  fun sortedByStartDateKeepsTheOrderOfTripsStartingTogether() {
+    val trips = listOf(trip("later", 200), trip("zulu", 100), trip("alpha", 100))
+
+    assertEquals(listOf("zulu", "alpha", "later"), trips.sortedByStartDate().map { it.uid })
+  }
+
+  private fun trip(id: String, startSeconds: Long, nanoseconds: Int = 0): Trip =
       Trip(
           uid = id,
           name = id,
           description = null,
           destinations = emptyList(),
-          startDate = Timestamp(startSeconds, 0),
-          endDate = Timestamp(startSeconds, 0),
+          startDate = Timestamp(startSeconds, nanoseconds),
+          endDate = Timestamp(startSeconds, nanoseconds),
           flexibleDates = false,
           travelMode = TravelMode.SOLO,
           travelerCount = 1,
