@@ -37,3 +37,7 @@ const val MIN_LONGITUDE = -180.0
 
 /** The largest valid longitude, in degrees. */
 const val MAX_LONGITUDE = 180.0
+
+/** Whether both coordinates are within their valid ranges. NaN fails every range check. */
+fun TripLocation.hasValidCoordinates(): Boolean =
+    latitude in MIN_LATITUDE..MAX_LATITUDE && longitude in MIN_LONGITUDE..MAX_LONGITUDE
