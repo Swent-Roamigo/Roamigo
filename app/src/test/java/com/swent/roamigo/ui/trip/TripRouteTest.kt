@@ -158,13 +158,7 @@ class TripRouteTest {
   fun tripPhotosAreRequestedOnlyOnceTheMapTabIsOpened() {
     val trip = trip()
     val photoRequests = mutableListOf<String>()
-    val photos =
-        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
-          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
-            photoRequests += tripId
-            return flowOf(emptyList())
-          }
-        }
+    val photos = countingPhotos(photoRequests)
     composeRule.setContent {
       RoamigoTheme {
         CompositionLocalProvider(LocalInspectionMode provides true) {
@@ -217,13 +211,7 @@ class TripRouteTest {
   fun slowActivitiesDoNotDelayTheHeaderTripActionsOrLocationObservation() {
     val trip = trip()
     val photoRequests = mutableListOf<String>()
-    val photos =
-        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
-          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
-            photoRequests += tripId
-            return flowOf(emptyList())
-          }
-        }
+    val photos = countingPhotos(photoRequests)
     val pendingActivities = CompletableDeferred<List<Activity>>()
     val activities =
         object : ActivityRepository by FakeActivityRepository() {
@@ -571,13 +559,7 @@ class TripRouteTest {
   @Test
   fun thePhotosTabCountsThePhotosWithoutReadingThemTwice() {
     val photoRequests = mutableListOf<String>()
-    val photos =
-        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
-          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
-            photoRequests += tripId
-            return flowOf(listOf(tripPhoto("a"), tripPhoto("b")))
-          }
-        }
+    val photos = countingPhotos(photoRequests, listOf(tripPhoto("a"), tripPhoto("b")))
     showRoute(fromHistory = false, photoRepository = photos)
 
     composeRule.onNodeWithText("Photos").performClick()
@@ -924,6 +906,18 @@ class TripRouteTest {
 
     composeRule.onAllNodesWithTag(C.Tag.trip_add_button).assertCountEquals(0)
   }
+
+  /** A photo repository that records each read of the trip's photos in [requests]. */
+  private fun countingPhotos(
+      requests: MutableList<String>,
+      photos: List<TripPhoto> = emptyList(),
+  ): PhotoRepository =
+      object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
+        override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
+          requests += tripId
+          return flowOf(photos)
+        }
+      }
 
   private fun signedInAuth() =
       FakeAuthRepository(
