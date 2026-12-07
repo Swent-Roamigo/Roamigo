@@ -26,9 +26,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -183,6 +187,8 @@ fun VotesScreen(
     onRetryEligibility: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
+  var snackbarHeight by remember { mutableIntStateOf(0) }
+  val density = LocalDensity.current
   Scaffold(
       modifier = modifier,
       containerColor = MaterialTheme.colorScheme.background,
@@ -242,13 +248,17 @@ fun VotesScreen(
                   onRevote = onRevote.takeUnless { readOnly },
                   onOwnerDecides = onOwnerDecides.takeUnless { readOnly },
                   listState = listState,
+                  extraBottomPadding = with(density) { snackbarHeight.toDp() },
               )
         }
         // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
-        // never covers New vote below it.
+        // never covers New vote below it. Its measured height (0 when nothing is shown) lets the
+        // list scroll its last card above it.
         SnackbarHost(
             snackbarHostState,
-            Modifier.align(Alignment.BottomCenter).testTag(C.Tag.votes_snackbar),
+            Modifier.align(Alignment.BottomCenter)
+                .onSizeChanged { snackbarHeight = it.height }
+                .testTag(C.Tag.votes_snackbar),
         )
       }
       if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {

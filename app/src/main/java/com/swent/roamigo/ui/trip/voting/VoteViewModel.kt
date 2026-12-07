@@ -12,14 +12,11 @@ import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,10 +34,6 @@ class VoteViewModel(
   private val _uiState = MutableStateFlow<VoteUiState>(VoteUiState.Loading)
   val uiState: StateFlow<VoteUiState> = _uiState.asStateFlow()
   private var observationJob: Job? = null
-  private val _voteSaved = Channel<Unit>(Channel.CONFLATED)
-
-  /** Emits once each time the repository accepts this member's ballot. */
-  val voteSaved: Flow<Unit> = _voteSaved.receiveAsFlow()
 
   init {
     loadVote()
@@ -200,8 +193,7 @@ class VoteViewModel(
         voteRepository.submitBallot(tripId, voteId, ballot)
         // The listener, not this write's completion, confirms the persisted selection. It may
         // already have emitted the echo, or emit it later; neither ordering discards the draft.
-        updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
-        _voteSaved.trySend(Unit)
+        updateReady { it.copy(submissionState = VoteSubmissionState.Saved) }
       } catch (cancelled: CancellationException) {
         updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
         throw cancelled

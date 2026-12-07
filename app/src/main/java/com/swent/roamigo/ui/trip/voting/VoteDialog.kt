@@ -47,7 +47,9 @@ fun VoteDialog(
   val viewModel = rememberVoteViewModel(voteId, createViewModel)
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val currentOnVoteSaved by rememberUpdatedState(onVoteSaved)
-  LaunchedEffect(viewModel) { viewModel.voteSaved.collect { currentOnVoteSaved() } }
+  // Keyed on the flag, not the whole state, so later ballot snapshots do not call it again.
+  val saved = (state as? VoteUiState.Ready)?.submissionState == VoteSubmissionState.Saved
+  LaunchedEffect(saved) { if (saved) currentOnVoteSaved() }
   VoteDialogContent(
       state,
       viewModel::selectOption,

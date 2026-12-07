@@ -105,7 +105,7 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
     check(getVotes(tripId).firstOrNull { it.uid == voteId }?.status == VoteStatus.OPEN)
     submitFailure?.let { throw it }
-    submissions +=Triple(tripId, voteId, ballot)
+    submissions += Triple(tripId, voteId, ballot)
     val stream = ballotStream(tripId, voteId)
     stream.value = stream.value.filterNot { it.userId == ballot.userId } + ballot
   }

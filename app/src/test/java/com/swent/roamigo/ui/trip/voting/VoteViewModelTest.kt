@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -401,7 +402,7 @@ class VoteViewModelTest {
     assertEquals("b", repository.persisted["member"]?.optionId)
     assertEquals(mapOf("a" to 0, "b" to 1), ready().voteCounts)
     assertEquals("b", ready().persistedOptionId)
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertFalse(ready().canSubmit)
   }
 
@@ -421,7 +422,7 @@ class VoteViewModelTest {
     assertEquals(1, repository.calls.size)
     repository.submitGate!!.complete(Unit)
     advanceUntilIdle()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
   }
 
   @Test
@@ -439,28 +440,53 @@ class VoteViewModelTest {
     repository.submitFailure = null
     viewModel.submitVote()
     advanceUntilIdle()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertEquals("b", ready().persistedOptionId)
   }
 
-  @Test
-  fun voteSavedIsEmittedOnlyAfterASuccessfulWrite() = runTest {
-    createViewModel()
-    advanceUntilIdle()
+  /** Counts every state published as saved, including ones replaced before the test reads them. */
+  private fun TestScope.countSavedStates(): () -> Int {
     var saved = 0
     backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-      viewModel.voteSaved.collect { saved++ }
+      viewModel.uiState.collect {
+        if ((it as? VoteUiState.Ready)?.submissionState == VoteSubmissionState.Saved) saved++
+      }
     }
+    return { saved }
+  }
+
+  @Test
+  fun savedStateFollowsOnlyASuccessfulWriteAndAnotherChoiceClearsIt() = runTest {
+    createViewModel()
+    advanceUntilIdle()
+    val saved = countSavedStates()
     repository.submitFailure = IllegalStateException("backend detail")
     viewModel.selectOption("a")
     viewModel.submitVote()
     advanceUntilIdle()
-    assertEquals(0, saved)
+    assertEquals(0, saved())
     repository.submitFailure = null
     viewModel.submitVote()
     advanceUntilIdle()
-    assertEquals(1, saved)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertEquals("a", ready().persistedOptionId)
+    viewModel.selectOption("b")
+    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertTrue(ready().canSubmit)
+  }
+
+  @Test
+  fun voteClosedBeforeSubmissionIsNeverSaved() = runTest {
+    createViewModel()
+    advanceUntilIdle()
+    val saved = countSavedStates()
+    viewModel.selectOption("a")
+    repository.vote = repository.vote!!.copy(status = VoteStatus.CLOSED)
+    viewModel.submitVote()
+    advanceUntilIdle()
+    assertEquals(0, saved())
+    assertTrue(repository.calls.isEmpty())
+    assertClosedResult()
   }
 
   @Test
@@ -634,7 +660,7 @@ class VoteViewModelTest {
     viewModel.selectOption("a")
     viewModel.submitVote()
     advanceUntilIdle()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertNull(ready().persistedOptionId)
     assertEquals("a", ready().selectedOptionId)
     repository.ballots.value = listOf(repository.calls.single().third)
@@ -658,7 +684,7 @@ class VoteViewModelTest {
     runCurrent()
     repository.submitGate!!.complete(Unit)
     advanceUntilIdle()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertEquals("b", ready().persistedOptionId)
     assertEquals("a", ready().selectedOptionId)
     assertTrue(ready().hasUnsavedSelection)
@@ -725,7 +751,7 @@ class VoteViewModelTest {
     repository.submitFailure = null
     viewModel.submitVote()
     advanceUntilIdle()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Saved, ready().submissionState)
     assertEquals("b", ready().persistedOptionId)
   }
 
