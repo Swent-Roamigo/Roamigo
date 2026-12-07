@@ -36,11 +36,13 @@ import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.photo.TripPhoto
+import com.swent.roamigo.model.photo.tripPhoto
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
@@ -114,11 +116,7 @@ class TripRouteTest {
 
   @Test
   fun staysReadOnlyAcrossTabsUntilTripLoadSucceeds() {
-    val auth =
-        FakeAuthRepository(
-            AuthenticatedUser("member", "Member", null, null),
-            initiallySignedIn = true,
-        )
+    val auth = signedInAuth()
     composeRule.setContent {
       RoamigoTheme {
         TripRoute(
@@ -555,6 +553,40 @@ class TripRouteTest {
   }
 
   @Test
+  fun aFailedStopOnACompletedTripIsShownAndCanBeRetried() {
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing("trip-id") }
+    locations.stopSharingError = LocationSharingException("offline")
+
+    showRoute(fromHistory = false, ended = true, locationRepository = locations)
+
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_error).assertIsDisplayed()
+    composeRule.runOnIdle { locations.stopSharingError = null }
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_retry).performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_error).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf("trip-id", "trip-id"), locations.stopSharingCalls) }
+  }
+
+  @Test
+  fun thePhotosTabCountsThePhotosWithoutReadingThemTwice() {
+    val photoRequests = mutableListOf<String>()
+    val photos =
+        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
+          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
+            photoRequests += tripId
+            return flowOf(listOf(tripPhoto("a"), tripPhoto("b")))
+          }
+        }
+    showRoute(fromHistory = false, photoRepository = photos)
+
+    composeRule.onNodeWithText("Photos").performClick()
+
+    composeRule.onNodeWithTag(C.Tag.photos_summary).assertTextEquals("2 photos · 1 person")
+    composeRule.runOnIdle { assertEquals(listOf("trip-id"), photoRequests) }
+  }
+
+  @Test
   fun votesHintIsShownOnceAndStaysDismissedOnALaterVisit() {
     val hintPreferences =
         composeRule.activity.getSharedPreferences("roamigo_hints", Context.MODE_PRIVATE)
@@ -617,6 +649,8 @@ class TripRouteTest {
       tripStored: Boolean = true,
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+      locationRepository: FakeLocationRepository = FakeLocationRepository(),
+      photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
   ) {
     val trip =
         trip(
@@ -636,9 +670,9 @@ class TripRouteTest {
             activityRepository = activityRepository,
             userRepository = FakeUserRepository(User("member", "Member", null)),
             voteRepository = voteRepository,
-            photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+            photoRepository = photoRepository,
             connectivityRepository = FakeConnectivityRepository(),
-            locationRepository = FakeLocationRepository(),
+            locationRepository = locationRepository,
             weatherRepository = weatherRepository,
             onBack = {},
             onAuthenticationRequired = onAuthenticationRequired,

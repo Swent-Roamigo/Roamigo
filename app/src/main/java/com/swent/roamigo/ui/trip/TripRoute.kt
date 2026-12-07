@@ -4,7 +4,6 @@
 package com.swent.roamigo.ui.trip
 
 import android.content.Context
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -63,8 +61,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
 
 /** Hosts the tabs and shared UI state for a single trip. */
 @Composable
@@ -144,25 +140,18 @@ internal fun TripRoute(
   val locationModel: LocationViewModel? = locationFactory?.let {
     viewModel(key = "trip_map_location_$tripId", factory = it)
   }
+  val endedSharing: EndedTripSharingViewModel =
+      viewModel(key = "ended_trip_sharing_$tripId") {
+        EndedTripSharingViewModel(tripId, resolveLocationRepository(locationRepository, context))
+      }
+  val sharingStopFailed by endedSharing.stopFailed.collectAsStateWithLifecycle()
   LaunchedEffect(tripId, loaded?.trip?.endDate, readOnly) {
     if (loaded?.trip != null && readOnly) {
-      if (locationModel != null) {
-        locationModel.onLeaveTrip()
-      } else {
-        val location = resolveLocationRepository(locationRepository, context)
-        runCatching { location.stopSharing(tripId) }
-            .onFailure { Log.w("TripRoute", "Could not stop sharing for completed trip", it) }
-      }
+      // The map's ViewModel also clears the member locations it shows, so it stops its own sharing.
+      if (locationModel != null) locationModel.onLeaveTrip() else endedSharing.stopSharing()
     }
   }
   val locationState = locationModel?.uiState?.collectAsStateWithLifecycle()?.value
-  val photosCount by
-      remember(tripId, tab) {
-            if (tab == TripSection.Photos) {
-              photoRepository.tripPhotos(tripId).map { it.size as Int? }.catch { emit(null) }
-            } else kotlinx.coroutines.flow.flowOf(null)
-          }
-          .collectAsStateWithLifecycle(initialValue = null)
   val header =
       loaded?.trip?.let { trip ->
         TripHeaderUiState(
@@ -205,6 +194,7 @@ internal fun TripRoute(
       onMembersClick = onMembersClick,
       onAddClick = if (readOnly) null else ({ showAdd = true }),
       showEndedBanner = readOnly && loaded?.trip != null,
+      onRetryStopSharing = if (sharingStopFailed) endedSharing::stopSharing else null,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
       onFriendsClick = onFriendsClick,
@@ -275,15 +265,7 @@ internal fun TripRoute(
               currentUserId = userId,
               onOpenMap = showMapTab,
               tripName = loaded?.trip?.name.orEmpty(),
-              summary =
-                  photosCount?.let { count ->
-                    val memberCount = loaded?.trip?.memberIds?.distinct()?.size ?: 0
-                    stringResource(
-                        R.string.trip_photo_summary,
-                        pluralStringResource(R.plurals.trip_photo_count, count, count),
-                        pluralStringResource(R.plurals.trip_person_count, memberCount, memberCount),
-                    )
-                  },
+              memberCount = header?.memberCount,
               readOnly = readOnly,
           )
         }
