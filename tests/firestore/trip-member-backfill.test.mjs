@@ -1,8 +1,9 @@
 // AI assistance was used for implementation support.
 // Run with isolated Firestore, Realtime Database and Functions emulators. The syncTripMember
 // trigger reacts to the seeded member documents, so a trip that predates it is recreated by waiting
-// for its entries and then deleting them. Other test files share the emulators, so assertions only
-// look at the trips created here.
+// for its entries and then deleting them. Other test files share the emulators and node --test runs
+// the files in parallel, so a plan is narrowed to the trips a test created before it is applied, and
+// assertions only look at those trips. Planning alone writes nothing, so it may scan every trip.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -29,6 +30,19 @@ async function staleEntry(tripId, uid) {
   });
 }
 
+// Keeps only the changes to the given trips, so applying the plan cannot touch other files' trips.
+const narrow = (plan, tripIds) => {
+  const inTrips = ({tripId}) => tripIds.includes(tripId);
+  return {
+    members: plan.members.filter(inTrips),
+    toAdd: plan.toAdd.filter(inTrips),
+    toRemove: plan.toRemove.filter(inTrips),
+    unchanged: plan.unchanged.filter(inTrips),
+    invalidTripIds: plan.invalidTripIds.filter(tripId => tripIds.includes(tripId)),
+    invalidUserIds: plan.invalidUserIds.filter(inTrips),
+  };
+};
+
 const keys = (list, tripIds) => list
   .filter(({tripId}) => tripIds.includes(tripId))
   .map(({tripId, userId}) => `${tripId}/${userId}`)
@@ -45,7 +59,7 @@ test('an applied backfill adds missing entries, keeps synced ones and removes st
   await staleEntry(staleTrip, 'erin');
   const trips = [oldTrip, synced, staleTrip];
 
-  const plan = await planBackfill(db, rtdb);
+  const plan = narrow(await planBackfill(db, rtdb), trips);
   const result = await applyBackfill(db, rtdb, plan);
 
   assert.deepEqual(keys(plan.unchanged, trips), [`${staleTrip}/dave`, `${synced}/carol`].sort());
@@ -80,10 +94,10 @@ test('a second applied backfill changes nothing', async () => {
   const staleTrip = await syncedTrip('bob');
   await staleEntry(staleTrip, 'carol');
   const trips = [oldTrip, staleTrip];
-  await applyBackfill(db, rtdb, await planBackfill(db, rtdb));
+  await applyBackfill(db, rtdb, narrow(await planBackfill(db, rtdb), trips));
   const before = await snapshot(trips);
 
-  const plan = await planBackfill(db, rtdb);
+  const plan = narrow(await planBackfill(db, rtdb), trips);
   const result = await applyBackfill(db, rtdb, plan);
 
   assert.deepEqual(keys(plan.toAdd, trips), []);
@@ -107,7 +121,7 @@ test('ids that are not valid database keys and members outside trips are skipped
   ]);
 
   const plan = await planBackfill(db, rtdb);
-  await applyBackfill(db, rtdb, plan);
+  await applyBackfill(db, rtdb, narrow(plan, [badTrip, goodTrip, outside]));
 
   assert.ok(plan.invalidTripIds.includes(badTrip));
   assert.deepEqual(keys(plan.invalidUserIds, [goodTrip]), [`${goodTrip}/bad#user`]);
@@ -137,7 +151,7 @@ test('changes made between the scan and the write are not undone', async () => {
     member(joining, 'bob').set({role: 'EDITOR'}),
   ]));
 
-  const plan = await planBackfill(db, rtdb);
+  const plan = narrow(await planBackfill(db, rtdb), trips);
   const result = await applyBackfill(firestore, rtdb, plan);
 
   assert.deepEqual(keys(plan.toAdd, trips), [`${leaving}/alice`]);
@@ -150,8 +164,8 @@ test('changes made between the scan and the write are not undone', async () => {
   assert.deepEqual(await value(`locations/${joining}/bob`), position);
 });
 
-// The CLI tests live here: a CLI run applies to every trip, so it must not overlap the tests above,
-// and tests within one file run one after another.
+// The CLI scans every trip, so an applying CLI test injects a plan narrowed to its own trips; the
+// real CLI output and applyBackfill still run.
 const {run} = functionsRequire('./lib/backfillTripMembersCli.js');
 const cliTarget = ['--project', 'demo-roamigo', '--database-url', 'https://demo-roamigo.firebaseio.com'];
 
@@ -205,7 +219,9 @@ test('the CLI writes the changes with --apply', async () => {
   const staleTrip = randomUUID();
   await staleEntry(staleTrip, 'bob');
 
-  const result = await runCli([...cliTarget, '--apply']);
+  const result = await runCli([...cliTarget, '--apply'], {
+    plan: async (firestore, database) => narrow(await planBackfill(firestore, database), [oldTrip, staleTrip]),
+  });
 
   assert.equal(result.code, 0, result.err);
   assert.doesNotMatch(result.out, /^DRY RUN/m);
