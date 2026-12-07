@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.swent.roamigo.R
+import com.swent.roamigo.ui.components.rememberDayFormatter
 import com.swent.roamigo.ui.trip.activity.ActivityFormContent
 import com.swent.roamigo.ui.trip.activity.ActivityFormDateField
 import com.swent.roamigo.ui.trip.activity.ActivityFormField
@@ -16,7 +17,6 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormTimeField
 import com.swent.roamigo.ui.trip.activity.FormTextField
 import com.swent.roamigo.ui.trip.activity.OutsideTripWarning
 import com.swent.roamigo.ui.trip.activity.PickerField
-import com.swent.roamigo.ui.trip.activity.rememberFormDayFormatter
 
 /** Renders one suggestion draft and forwards actions to the caller. */
 @Composable
@@ -76,7 +76,7 @@ internal fun SuggestionFormScreen(
         onClear = { onEdit { it.copy(date = null) } },
     )
     if (state.outsideTrip) {
-      val dayFormat = rememberFormDayFormatter()
+      val dayFormat = rememberDayFormatter()
       OutsideTripWarning(
           stringResource(
               R.string.activity_form_outside_trip,

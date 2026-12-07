@@ -12,9 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -28,11 +26,10 @@ import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.bestPatternFormatter
 import com.swent.roamigo.ui.components.markNotImplemented
+import com.swent.roamigo.ui.components.rememberDayFormatter
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
-import java.time.format.DateTimeFormatter
 
 /**
  * The popup of the tapped [activity], attached to its coordinate so that it moves with the map
@@ -174,12 +171,3 @@ private fun PopupDetail(text: String, maxLines: Int) {
       overflow = TextOverflow.Ellipsis,
   )
 }
-
-@Composable
-private fun rememberDayFormatter(): DateTimeFormatter {
-  val locale = LocalConfiguration.current.locales[0]
-  return remember(locale) { bestPatternFormatter(locale, POPUP_DAY_SKELETON) }
-}
-
-/** A short day such as "Sat, 12 Dec", in the locale's order and punctuation. */
-private const val POPUP_DAY_SKELETON = "EEEdMMM"
