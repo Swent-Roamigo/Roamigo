@@ -80,6 +80,9 @@ function formatPlan(plan: TripMemberBackfillPlan): string[] {
     lines.push(...plan.invalidTripIds.map((tripId) => `  ${tripId}`));
     lines.push(...list("Skipped, user IDs that are not valid database keys", plan.invalidUserIds));
   }
+  // Always printed, so a clean result is visible too.
+  lines.push(...list("Trip memberIds without a member document", plan.memberIdsWithoutDocument));
+  lines.push(...list("Member documents not in the trip's memberIds", plan.documentsNotInMemberIds));
   return lines;
 }
 

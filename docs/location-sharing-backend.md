@@ -73,6 +73,12 @@ is shown above the data, for example `https://<instance>.<region>.firebasedataba
      member's `locations/{tripId}/{userId}` are removed, as `syncTripMember` does.
    - **Skipped**: trip or user IDs that cannot be Realtime Database keys. Those members cannot
      share their location either way; report them to the team.
+   - **Trip memberIds without a member document** and **Member documents not in the trip's
+     memberIds**: trips where the `memberIds` array, which the rules use, and the member
+     documents, which the entries follow, disagree. A member document of a missing trip, or of a
+     trip whose `memberIds` is not an array, is in the second list. The backfill never changes
+     these. Both counts are always printed; if either is not 0, stop and report the lists to the
+     team before running `--apply`.
 
 2. Apply. Add `--apply`. The command prints the plan as in step 1, then what was written after
    `Applied: the changes below were written.`. Members whose document appeared or disappeared
@@ -98,7 +104,8 @@ with 1 when the backfill fails.
 - [ ] Removing a member document removes only their entry and their location (same file).
 - [ ] The backfill adds missing entries, keeps existing ones, removes stale entries with their
   location, writes nothing when only planning, changes nothing on a second run, skips members
-  whose document changed between the plan and the write, and skips invalid keys
+  whose document changed between the plan and the write, skips invalid keys, and reports
+  disagreements between `memberIds` and the member documents without acting on them
   (`tests/firestore/trip-member-backfill.test.mjs`, which also runs the command line).
 
 **Live project** (`roamigo-c6cb2`). The first two items are done; the others follow the backfill:
