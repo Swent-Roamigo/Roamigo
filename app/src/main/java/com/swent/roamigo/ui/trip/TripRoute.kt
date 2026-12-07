@@ -257,6 +257,7 @@ internal fun TripRoute(
                 onCreateVote,
                 highlightedVoteId,
                 onHighlightedVoteVisible,
+                clock,
             )
         TripSection.Photos -> {
           val connectivity =
@@ -323,6 +324,7 @@ private fun TripVotes(
     onCreateVote: () -> Unit,
     highlightedVoteId: String?,
     onHighlightedVoteVisible: (() -> Unit)?,
+    clock: Clock,
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -361,6 +363,7 @@ private fun TripVotes(
       hintStore = hintStore,
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
+      clock = clock,
   )
   val voteId = selectedVoteId
   if (voteId != null && userId != null) {

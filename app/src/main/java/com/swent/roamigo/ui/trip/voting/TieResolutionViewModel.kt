@@ -195,8 +195,9 @@ class TieResolutionViewModel(
         tripId: String,
         userId: String,
         readOnly: Boolean,
+        clock: Clock = Clock.systemDefaultZone(),
     ) = viewModelFactory {
-      initializer { TieResolutionViewModel(repository, trips, tripId, userId, readOnly) }
+      initializer { TieResolutionViewModel(repository, trips, tripId, userId, readOnly, clock) }
     }
   }
 }

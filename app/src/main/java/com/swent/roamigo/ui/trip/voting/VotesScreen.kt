@@ -48,10 +48,16 @@ import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
+import java.time.Clock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
-/** Connects [voteRepository] state and actions to [VotesScreen]. */
+/**
+ * Connects [voteRepository] state and actions to [VotesScreen].
+ *
+ * @param clock tells today's date, which decides whether the trip has ended and ties can still be
+ *   resolved.
+ */
 @Composable
 fun VotesRoute(
     voteRepository: VoteRepository,
@@ -66,6 +72,7 @@ fun VotesRoute(
     readOnly: Boolean = false,
     hintStore: VotesHintStore = NoVotesHint,
     tripRepository: TripRepository,
+    clock: Clock = Clock.systemDefaultZone(),
     votesViewModelFactory: ViewModelProvider.Factory =
         VotesViewModel.factory(voteRepository, tripId, currentUserId, hintStore),
     resolutionViewModelFactory: ViewModelProvider.Factory =
@@ -75,6 +82,7 @@ fun VotesRoute(
             tripId,
             currentUserId,
             readOnly,
+            clock,
         ),
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
@@ -97,7 +105,7 @@ fun VotesRoute(
   if (highlightedVoteId != null && onHighlightedVoteVisible != null) {
     ReportHighlightedVoteVisibility(listState, highlightedVoteId, onHighlightedVoteVisible)
   }
-  val today by rememberLocalDate()
+  val today by rememberLocalDate(clock)
   LaunchedEffect(today) { resolution.refreshEligibility() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     resolution.refreshEligibility()
