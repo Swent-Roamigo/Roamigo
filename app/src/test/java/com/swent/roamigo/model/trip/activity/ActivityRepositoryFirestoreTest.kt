@@ -174,7 +174,8 @@ class ActivityRepositoryFirestoreTest {
   fun createSuggestion_returnsTheWrittenPairWhenItCannotBeReadBack() = runTest {
     readOnlyFailure = FirebaseFirestoreException("offline", Code.UNAVAILABLE)
 
-    val (activity, vote) = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+    val (activity, vote) =
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
 
     assertEquals(stored, activity.copy(creationTime = serverTime))
     assertEquals(storedVote, vote.copy(creationTime = serverTime))
@@ -204,6 +205,7 @@ class ActivityRepositoryFirestoreTest {
             "trip-1",
             "activity-1",
             draft.copy(description = null, startTime = null, endTime = null),
+            "alice",
         )
 
     val (activity, vote) = created
@@ -240,22 +242,96 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
+  fun boundSuggestionRejectsReplacementAndSignedOutAuthorsBeforeStagingWrites() = runTest {
+    userId = "bob"
+    val replaced = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(replaced.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    userId = null
+    val signedOut = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+    assertTrue(signedOut.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
+    assertTrue(stagedWrites.isEmpty())
+    verifyNoInteractions(db, transaction)
+
+    userId = "alice"
+    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    assertEquals("alice", pair.activity.createdByUserId)
+    assertEquals("alice", pair.vote.createdByUserId)
+    assertEquals(serverTime, pair.activity.creationTime)
+    assertEquals(serverTime, pair.vote.creationTime)
+    val retry =
+        repository.createSuggestionWithVote(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "New"),
+            "alice",
+        )
+    assertEquals(pair, retry)
+    assertEquals(2, stagedWrites.size)
+  }
+
+  @Test
+  fun boundSuggestionRechecksTheAuthorWhenTheSdkRunsTheTransaction() = runTest {
+    doAnswer {
+          userId = "bob"
+          successfulTask(it.getArgument<Transaction.Function<Any?>>(0).apply(transaction))
+        }
+        .`when`(db)
+        .runTransaction(any<Transaction.Function<Any?>>())
+
+    val result = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+
+    assertTrue(result.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    assertTrue(stagedWrites.isEmpty())
+    verifyNoInteractions(transaction)
+  }
+
+  @Test
+  fun boundSuggestionDoesNotReturnACommittedPairAfterTheAccountChanges() = runTest {
+    afterRecoveryRead = { userId = "bob" }
+
+    val result = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
+
+    assertTrue(result.exceptionOrNull() is ActivityCreationException.PermissionDenied)
+    assertEquals("alice", stored?.createdByUserId)
+    assertEquals("alice", storedVote?.createdByUserId)
+    assertEquals(2, stagedWrites.size)
+  }
+
+  @Test
   fun createSuggestion_retriesReturnTheOriginalAndRejectAnotherAuthor() = runTest {
-    val first = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+    val first = repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     stored = first.activity
     storedVote = first.vote
 
-    assertEquals(first, repository.createSuggestionWithVote("trip-1", "activity-1", draft))
+    assertEquals(first, repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice"))
     assertEquals(
         first,
-        repository.createSuggestionWithVote("trip-1", "activity-1", draft.copy(name = "Changed")),
+        repository.createSuggestionWithVote(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "Changed"),
+            "alice",
+        ),
     )
 
     val invalid = draft.copy(name = " ")
-    assertEquals(first, repository.createSuggestionWithVote("trip-1", "activity-1", invalid))
+    assertEquals(
+        first,
+        repository.createSuggestionWithVote("trip-1", "activity-1", invalid, "alice"),
+    )
 
     userId = "bob"
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", invalid) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", invalid, "bob")
+    }
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     assertEquals(
         listOf(first.activity.toNewFirestoreData(), first.vote.toNewVoteFirestoreData()),
@@ -270,7 +346,7 @@ class ActivityRepositoryFirestoreTest {
             startTime = draft.startTime!!.plusNanos(123_456_789),
             endTime = draft.endTime!!.plusNanos(987_654_321),
         )
-    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", timedDraft)
+    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", timedDraft, "alice")
     val closed = pair.vote.copy(status = VoteStatus.CLOSED, nextRoundVoteId = "round-2")
     stored = pair.activity
     storedVote = closed
@@ -285,14 +361,14 @@ class ActivityRepositoryFirestoreTest {
     )
     assertEquals(
         pair.copy(vote = closed),
-        repository.createSuggestionWithVote("trip-1", "activity-1", draft.copy(name = "")),
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft.copy(name = ""), "alice"),
     )
     assertEquals(2, stagedWrites.size)
   }
 
   @Test
   fun createSuggestion_rejectsPartialPairsAndIncompatibleLinkageWithoutWriting() = runTest {
-    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+    val pair = repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     stagedWrites.clear()
     val invalidPairs =
         listOf(
@@ -310,7 +386,9 @@ class ActivityRepositoryFirestoreTest {
     for ((activity, vote) in invalidPairs) {
       stored = activity
       storedVote = vote
-      val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", draft) }
+      val error = runCatching {
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+      }
       assertTrue(
           error.toString(),
           error.exceptionOrNull() is ActivityCreationException.PairConflict,
@@ -319,7 +397,7 @@ class ActivityRepositoryFirestoreTest {
     stored = pair.activity
     storedVote = pair.vote.copy(createdByUserId = "bob")
     val ownership = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
     assertTrue(ownership.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     assertTrue(stagedWrites.isEmpty())
@@ -340,7 +418,7 @@ class ActivityRepositoryFirestoreTest {
 
     assertEquals(
         winner.copy(vote = closedVote),
-        repository.createSuggestionWithVote("trip-1", "activity-1", draft),
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice"),
     )
     verify(db, times(2)).runTransaction(any<Transaction.Function<Any?>>())
     assertEquals(2, stagedWrites.size)
@@ -376,7 +454,7 @@ class ActivityRepositoryFirestoreTest {
         denial
       }
       val error = runCatching {
-        repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
       }
           .exceptionOrNull()
       assertTrue(error is ActivityCreationException.PermissionDenied)
@@ -388,7 +466,9 @@ class ActivityRepositoryFirestoreTest {
   @Test
   fun createSuggestion_doesNotRecoverIfTheInitialReadsAreDenied() = runTest {
     transactionFailure = FirebaseFirestoreException("read denied", Code.PERMISSION_DENIED)
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", draft) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
 
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     verify(db).runTransaction(any<Transaction.Function<Any?>>())
@@ -410,7 +490,7 @@ class ActivityRepositoryFirestoreTest {
         .runTransaction(any<Transaction.Function<Any?>>())
 
     val failure = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
         .exceptionOrNull()
 
@@ -430,7 +510,7 @@ class ActivityRepositoryFirestoreTest {
     }
 
     val failure = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
         .exceptionOrNull()
 
@@ -449,7 +529,7 @@ class ActivityRepositoryFirestoreTest {
     }
 
     val failure = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
         .exceptionOrNull()
 
@@ -471,7 +551,7 @@ class ActivityRepositoryFirestoreTest {
     }
 
     val failure = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
         .exceptionOrNull()
 
@@ -489,7 +569,7 @@ class ActivityRepositoryFirestoreTest {
     `when`(transaction.get(document)).thenReturn(unreadable)
 
     val failure = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
     }
         .exceptionOrNull()
 
@@ -506,7 +586,9 @@ class ActivityRepositoryFirestoreTest {
       FirebaseFirestoreException("stale commit", Code.PERMISSION_DENIED)
     }
 
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", draft) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
 
     assertSame(cancellation, error.exceptionOrNull())
   }
@@ -514,7 +596,9 @@ class ActivityRepositoryFirestoreTest {
   @Test
   fun createSuggestion_validatesIdsBeforeAccessingFirestore() = runTest {
     for ((tripId, suggestionId) in listOf("a/b" to "activity-1", "trip-1" to "a/b")) {
-      val invalid = runCatching { repository.createSuggestionWithVote(tripId, suggestionId, draft) }
+      val invalid = runCatching {
+        repository.createSuggestionWithVote(tripId, suggestionId, draft, "alice")
+      }
       assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
       verifyNoInteractions(db)
     }
@@ -524,7 +608,9 @@ class ActivityRepositoryFirestoreTest {
   fun createSuggestion_checksAuthenticationBeforeValidatingIds() = runTest {
     userId = null
     for (id in listOf("activity-1", "a/b")) {
-      val signedOut = runCatching { repository.createSuggestionWithVote("trip-1", id, draft) }
+      val signedOut = runCatching {
+        repository.createSuggestionWithVote("trip-1", id, draft, "alice")
+      }
       assertTrue(signedOut.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
       verifyNoInteractions(db)
     }
@@ -552,7 +638,7 @@ class ActivityRepositoryFirestoreTest {
     stored = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
 
     val error = runCatching {
-      repository.createSuggestionWithVote("trip-1", "activity-1", draft.copy(name = " "))
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft.copy(name = " "), "alice")
     }
 
     val conflict = error.exceptionOrNull() as ActivityCreationException.TypeConflict
@@ -575,7 +661,7 @@ class ActivityRepositoryFirestoreTest {
 
     invalid.forEach { (invalidDraft, expected) ->
       val result = runCatching {
-        repository.createSuggestionWithVote("trip-1", "activity-1", invalidDraft)
+        repository.createSuggestionWithVote("trip-1", "activity-1", invalidDraft, "alice")
       }
       assertEquals(
           listOf(expected),
@@ -591,7 +677,9 @@ class ActivityRepositoryFirestoreTest {
     val cancellation = CancellationException("cancelled")
     transactionFailure = cancellation
 
-    val error = runCatching { repository.createSuggestionWithVote("trip-1", "activity-1", draft) }
+    val error = runCatching {
+      repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
+    }
 
     assertSame(cancellation, error.exceptionOrNull())
   }
@@ -679,7 +767,7 @@ class ActivityRepositoryFirestoreTest {
 
       assertEquals(code.name, type, error.exceptionOrNull()?.javaClass)
       val pairError = runCatching {
-        repository.createSuggestionWithVote("trip-1", "activity-1", draft)
+        repository.createSuggestionWithVote("trip-1", "activity-1", draft, "alice")
       }
       assertEquals(code.name, type, pairError.exceptionOrNull()?.javaClass)
     }

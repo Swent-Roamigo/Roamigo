@@ -112,8 +112,12 @@ class FakeActivityRepository(
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+      expectedAuthorId: String,
   ): SuggestionWithVote {
     val authorId = author()
+    if (!expectedAuthorId.matchesSuggestionAuthor(authorId)) {
+      throw ActivityCreationException.PermissionDenied()
+    }
     validateFirestoreDocumentId(tripId)
     val voteId = initialSuggestionVoteId(suggestionId)
     currentCoroutineContext().ensureActive()
