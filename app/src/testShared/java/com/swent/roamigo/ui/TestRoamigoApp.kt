@@ -84,12 +84,6 @@ private object MissingSuggestionRepository : SuggestionVoteRepository {
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
-  ): Nothing = error("Provide a suggestion repository")
-
-  override suspend fun createSuggestionWithVote(
-      tripId: String,
-      suggestionId: String,
-      draft: ActivityDraft,
       expectedAuthorId: String,
   ): Nothing = error("Provide a suggestion repository")
 }
