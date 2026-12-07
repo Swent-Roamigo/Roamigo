@@ -9,16 +9,19 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.atZone
+import com.swent.roamigo.model.place.PlaceSearchAreaState
+import com.swent.roamigo.model.place.placeSearchAreaOf
 import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
-import com.swent.roamigo.model.trip.activity.ActivityDraftError
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.toActivity
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
@@ -37,11 +40,16 @@ import kotlinx.coroutines.launch
  * the user must choose the time. Dates and times are read in [zone], since trips have no time zone
  * of their own.
  *
+ * It also reads the trip's destinations once, for both modes, into
+ * [ActivityFormUiState.placeSearchArea]: the place picker only reads its area when it opens, so it
+ * waits for the answer.
+ *
  * The draft and its activity ID are kept in [savedState], so the form survives process death while
  * the user is in the place picker, and a retry after it still reuses the same ID.
  */
 class ActivityFormViewModel(
     private val repository: ActivityRepository,
+    private val tripRepository: TripRepository,
     private val mode: ActivityFormMode,
     trip: ActivityFormTrip,
     private val savedState: SavedStateHandle,
@@ -73,16 +81,20 @@ class ActivityFormViewModel(
       MutableStateFlow(
           (savedState.restoreFields() ?: initialFields).let { fields ->
             ActivityFormUiState(
-                isEdit = editedActivity != null,
-                trip = trip,
-                fields = fields,
-                isDirty = fields != initialFields,
-                errors = if (saveAttempted) fields.errors() else emptyList(),
-            )
+                    isEdit = editedActivity != null,
+                    trip = trip,
+                    fields = fields,
+                    errors = if (saveAttempted) fields.errors() else emptyList(),
+                )
+                .showing(fields)
           }
       )
   /** The state the form screen renders. */
   val uiState: StateFlow<ActivityFormUiState> = _uiState.asStateFlow()
+
+  init {
+    loadPlaceSearchArea()
+  }
 
   /** Changes the activity name. */
   fun updateName(name: String) = edit { it.copy(name = name) }
@@ -90,8 +102,14 @@ class ActivityFormViewModel(
   /** Changes the day of the activity. */
   fun updateDate(date: LocalDate) = edit { it.copy(date = date) }
 
-  /** Changes the start time, or removes it with `null`. */
+  /**
+   * Changes the start time, or removes it with `null`. The duration is kept, so a set end moves
+   * with the start.
+   */
   fun updateTime(time: LocalTime?) = edit { it.copy(time = time) }
+
+  /** Changes how long the activity lasts, or removes its end with `null`. */
+  fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
   /** Sets the place picked in the place picker. */
   fun updatePlace(place: TripLocation) = edit { it.copy(place = place) }
@@ -149,6 +167,21 @@ class ActivityFormViewModel(
     }
   }
 
+  private fun loadPlaceSearchArea() {
+    viewModelScope.launch {
+      val area =
+          try {
+            tripRepository.getTrip(mode.tripId)?.destinations?.let(::placeSearchAreaOf)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            // Searching everywhere is better than a form that cannot pick a place.
+            null
+          }
+      _uiState.update { it.copy(placeSearchArea = PlaceSearchAreaState.Ready(area)) }
+    }
+  }
+
   private suspend fun store(draft: ActivityDraft): Activity =
       when (mode) {
         is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
@@ -185,12 +218,11 @@ class ActivityFormViewModel(
     val fields = stored.toFields(zone, _uiState.value.fields.date)
     savedState.storeFields(fields)
     _uiState.update {
-      it.copy(
-          fields = fields,
-          isDirty = fields != initialFields,
-          saveStatus = ActivityFormSaveStatus.IDLE,
-          failure = ActivityFormFailure.ALREADY_SAVED,
-      )
+      it.showing(fields)
+          .copy(
+              saveStatus = ActivityFormSaveStatus.IDLE,
+              failure = ActivityFormFailure.ALREADY_SAVED,
+          )
     }
   }
 
@@ -200,81 +232,78 @@ class ActivityFormViewModel(
     val fields = transform(state.fields)
     savedState.storeFields(fields)
     _uiState.value =
-        state.copy(
-            fields = fields,
-            isDirty = fields != initialFields,
-            errors = if (saveAttempted) fields.errors() else emptyList(),
-            failure = null,
-        )
+        state
+            .showing(fields)
+            .copy(errors = if (saveAttempted) fields.errors() else emptyList(), failure = null)
   }
+
+  // Every value derived from the fields is set here, so none can go stale when the fields change.
+  private fun ActivityFormUiState.showing(fields: ActivityFormFields) =
+      copy(fields = fields, isDirty = fields != initialFields, end = fields.end())
 
   private fun ActivityFormFields.errors(): List<ActivityFormError> =
       draftAt(place ?: NO_PLACE, zone, editedActivity)
-          .validate(startRequired = true)
+          .validate(startRequired = true, keptLocation = editedActivity?.location)
           .toFormErrors(placeChosen = place != null)
+
+  // Read from the draft, so the shown end is the one that would be stored, across DST changes too.
+  private fun ActivityFormFields.end(): LocalDateTime? =
+      draftAt(place ?: NO_PLACE, zone, editedActivity).endTime?.atZone(zone)?.toLocalDateTime()
 
   companion object {
     /** Builds the form's ViewModel; the place picker gets its own repository from the Route. */
     fun factory(
         repository: ActivityRepository,
+        tripRepository: TripRepository,
         mode: ActivityFormMode,
         trip: ActivityFormTrip,
         zone: ZoneId = ZoneId.systemDefault(),
     ) = viewModelFactory {
-      initializer { ActivityFormViewModel(repository, mode, trip, createSavedStateHandle(), zone) }
+      initializer {
+        ActivityFormViewModel(
+            repository,
+            tripRepository,
+            mode,
+            trip,
+            createSavedStateHandle(),
+            zone,
+        )
+      }
     }
   }
 }
 
 private const val KEY_ACTIVITY_ID = "activity_form_id"
 private const val KEY_SAVE_ATTEMPTED = "activity_form_save_attempted"
-private const val KEY_NAME = "activity_form_name"
-private const val KEY_DATE = "activity_form_date"
-private const val KEY_TIME = "activity_form_time"
-private const val KEY_PLACE_NAME = "activity_form_place_name"
-private const val KEY_PLACE_LATITUDE = "activity_form_place_latitude"
-private const val KEY_PLACE_LONGITUDE = "activity_form_place_longitude"
-private const val KEY_PLACE_COUNTRY = "activity_form_place_country"
-private const val KEY_DESCRIPTION = "activity_form_description"
+// The duration is specific to activities, so it is stored next to the draft shared with
+// suggestions.
+private const val KEY_DURATION = "activity_form_duration"
 
-// Dates and times are stored as ISO strings, which a saved-state Bundle can always hold.
 private fun SavedStateHandle.storeFields(fields: ActivityFormFields) {
-  this[KEY_NAME] = fields.name
-  this[KEY_DATE] = fields.date.toString()
-  this[KEY_TIME] = fields.time?.toString()
-  this[KEY_PLACE_NAME] = fields.place?.name
-  this[KEY_PLACE_LATITUDE] = fields.place?.latitude
-  this[KEY_PLACE_LONGITUDE] = fields.place?.longitude
-  this[KEY_PLACE_COUNTRY] = fields.place?.countryCode
-  this[KEY_DESCRIPTION] = fields.description
+  storeDraft(
+      FormDraftFields(fields.name, fields.place, fields.date, fields.time, fields.description)
+  )
+  this[KEY_DURATION] = fields.duration?.toString()
 }
 
-/** Returns the fields saved by [storeFields], or `null` when nothing was changed yet. */
 private fun SavedStateHandle.restoreFields(): ActivityFormFields? {
-  val date = get<String>(KEY_DATE)?.let(LocalDate::parse) ?: return null
-  val placeName = get<String>(KEY_PLACE_NAME)
-  val latitude = get<Double>(KEY_PLACE_LATITUDE)
-  val longitude = get<Double>(KEY_PLACE_LONGITUDE)
+  val draft = restoreDraft() ?: return null
+  val date = draft.date ?: return null
   return ActivityFormFields(
-      name = get<String>(KEY_NAME).orEmpty(),
+      name = draft.name,
       date = date,
-      time = get<String>(KEY_TIME)?.let(LocalTime::parse),
-      place =
-          if (placeName == null || latitude == null || longitude == null) null
-          else TripLocation(latitude, longitude, placeName, get(KEY_PLACE_COUNTRY)),
-      description = get<String>(KEY_DESCRIPTION).orEmpty(),
+      time = draft.time,
+      duration = get<String>(KEY_DURATION)?.let(Duration::parse),
+      place = draft.place,
+      description = draft.description,
   )
 }
-
-// A draft always has a location, so a missing place is validated as an empty one and reported as
-// MISSING_PLACE. This keeps every rule in ActivityDraft.validate.
-private val NO_PLACE = TripLocation(Double.NaN, Double.NaN, "")
 
 /**
  * Converts the entered values into a draft, or returns `null` without a place.
  *
- * Without a time the draft has no start, which validation reports instead of assuming midnight.
- * When [edited] has an end, the activity keeps its length, so moving the start moves the end too.
+ * Without a time the draft has no start, which validation reports instead of assuming midnight. The
+ * end is the start plus the chosen duration, so moving the start moves the end too.
  */
 internal fun ActivityFormFields.toDraft(zone: ZoneId, edited: Activity?): ActivityDraft? =
     place?.let {
@@ -298,23 +327,29 @@ private fun ActivityFormFields.draftAt(
       ) {
         editedStart
       } else {
-        time?.let { date.atTime(it).atZone(zone).toInstant() }
+        proposedStart(date, time, zone)
       }
-  val length = edited?.length()
-  return ActivityDraft(
-      name = name.trim(),
-      description = description.trim().ifEmpty { null },
-      location = location,
-      startTime = start,
-      endTime = start?.let { begin -> length?.let { begin + it } },
+  // Adding the duration to the instant keeps the real length when the day changes its offset.
+  return formDraft(
+      name,
+      description,
+      location,
+      start,
+      start?.let { begin -> duration?.let { begin + it } },
   )
 }
 
-/** How long this activity lasts, or `null` without both a start and an end. */
+/**
+ * How long this activity lasts, or `null` without both a start and an end. An end that does not
+ * come after the start, which only older or other clients can store, is shown as no duration, since
+ * the chips and the dialog only offer positive lengths.
+ */
 private fun Activity.length(): Duration? {
   val start = startTime ?: return null
   val end = endTime ?: return null
-  return Duration.between(start.toDomainInstant(), end.toDomainInstant())
+  return Duration.between(start.toDomainInstant(), end.toDomainInstant()).takeIf {
+    !it.isNegative && !it.isZero
+  }
 }
 
 // The stored activity matches when it is exactly what the repository would create from [draft].
@@ -328,27 +363,11 @@ private fun Activity.toFields(zone: ZoneId, fallbackDate: LocalDate): ActivityFo
       name = name,
       date = if (start == null) fallbackDate else start.toLocalDate(),
       time = start?.toLocalTime(),
+      duration = length(),
       place = location,
       description = description.orEmpty(),
   )
 }
-
-private fun List<ActivityDraftError>.toFormErrors(placeChosen: Boolean): List<ActivityFormError> =
-    map {
-      when (it) {
-        ActivityDraftError.BlankName -> ActivityFormError.BLANK_NAME
-        ActivityDraftError.NameTooLong -> ActivityFormError.NAME_TOO_LONG
-        ActivityDraftError.DescriptionTooLong -> ActivityFormError.DESCRIPTION_TOO_LONG
-        ActivityDraftError.BlankLocationName,
-        ActivityDraftError.InvalidLocationCoordinates ->
-            if (placeChosen) ActivityFormError.INVALID_PLACE else ActivityFormError.MISSING_PLACE
-        // The form never sets an end without a start, so both mean the start is missing.
-        ActivityDraftError.MissingStartTime,
-        ActivityDraftError.EndWithoutStart -> ActivityFormError.MISSING_TIME
-        ActivityDraftError.EndBeforeStart -> ActivityFormError.END_BEFORE_START
-      }
-    }
-    .distinct()
 
 private fun Exception.toFormFailure(): ActivityFormFailure =
     when (this) {

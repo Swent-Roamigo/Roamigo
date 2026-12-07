@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -102,6 +103,276 @@ class PlacePickerScreenTest {
         assertNotSame(models[opening], models[opening + 1])
       }
     }
+  }
+
+  @Test
+  fun typingReplacesTheGivenTextBecauseItIsSelectedWhenTheFieldIsFocused() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).requestFocus()
+    compose.waitForIdle()
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.TextSelectionRange,
+                TextRange(0, "Eiffel Tower visit".length),
+            )
+        )
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("Louvre")
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText,
+                AnnotatedString("Louvre"),
+            )
+        )
+  }
+
+  @Test
+  fun theFirstTapOnAGivenTextSelectsAllOfItAndLaterTapsMoveTheCursor() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "Eiffel Tower visit") }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+    val all = TextRange(0, "Eiffel Tower visit".length)
+
+    // A tap only moves the cursor; the first one selects everything instead.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInputSelection(TextRange(3))
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, all))
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInputSelection(TextRange(3))
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
+  }
+
+  @Test
+  fun aQueryLongerThanTheProviderTakesIsCutInTheField() {
+    val repo = FakePlaceRepository(search = { _, _ -> emptyList() })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}) }
+      }
+    }
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .performTextInput("a".repeat(MAX_PLACE_QUERY_LENGTH + 20))
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText,
+                AnnotatedString("a".repeat(MAX_PLACE_QUERY_LENGTH)),
+            )
+        )
+  }
+
+  @Test
+  fun textTheUserTypedIsNotSelectedWhenTheFieldIsFocusedAgain() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}) }
+      }
+    }
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("cafe")
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).requestFocus()
+    compose.waitForIdle()
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.QUERY)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.TextSelectionRange,
+                TextRange("cafe".length),
+            )
+        )
+  }
+
+  @Test
+  fun aSearchLimitedToCountriesOffersToLookEverywhereOnceAndThenSearchesWider() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(repo, {}, {}, countryCodes = setOf("CH"), initialQuery = "cafe")
+        }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).performClick()
+    compose.waitUntil(5_000) {
+      compose
+          .onAllNodesWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE)
+          .fetchSemanticsNodes()
+          .isEmpty()
+    }
+
+    compose.runOnIdle {
+      assertEquals(listOf(setOf("CH"), emptySet<String>()), repo.searchCountries)
+    }
+  }
+
+  @Test
+  fun noResultsInTheTripsCountriesAlsoOffersToLookEverywhere() {
+    val repo = FakePlaceRepository(search = { _, _ -> emptyList() })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(repo, {}, {}, countryCodes = setOf("CH"), initialQuery = "cafe")
+        }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.EMPTY)
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertIsDisplayed()
+  }
+
+  @Test
+  fun aSearchWithoutACountryLimitDoesNotOfferToLookEverywhere() {
+    val repo = FakePlaceRepository(search = { _, _ -> listOf(candidate) })
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "cafe") }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate(candidate.id))
+
+    compose.onNodeWithTag(PlacePickerTestTags.SEARCH_EVERYWHERE).assertDoesNotExist()
+  }
+
+  @Test
+  fun resultsShowTheirDistanceFromTheDestinationWhenTheSearchHasOne() {
+    val repo =
+        FakePlaceRepository(
+            search = { _, _ ->
+              listOf(
+                  PlaceCandidate("near", "Eiffel Tower", "Paris", distanceMeters = 350),
+                  PlaceCandidate("far", "Sacré-Cœur", "Paris", distanceMeters = 3570),
+                  PlaceCandidate("none", "Café Romand", null),
+              )
+            }
+        )
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme { PlacePickerRoute(repo, {}, {}, initialQuery = "tower") }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate("near"))
+
+    compose.onNodeWithText("350 m away").assertIsDisplayed()
+    compose.onNodeWithText("3.6 km away").assertIsDisplayed()
+    // A result without a distance shows no distance line.
+    compose.onAllNodesWithText("away", substring = true).assertCountEquals(2)
+  }
+
+  private fun campNouPhoto() = FakePlacePhotoRepository { name ->
+    PlacePhoto("https://x/nou.jpg", "https://x/file").takeIf { name == "Camp Nou" }
+  }
+
+  private fun showResultsWithPhotos(photos: PlacePhotoRepository?, proximity: PlaceProximity?) {
+    val repo =
+        FakePlaceRepository(
+            search = { _, _ ->
+              listOf(
+                  PlaceCandidate("nou", "Camp Nou", "Barcelona"),
+                  PlaceCandidate("bar", "Bar Camp", "Barcelona"),
+              )
+            }
+        )
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(
+              repo,
+              {},
+              {},
+              proximity = proximity,
+              initialQuery = "camp",
+              placePhotos = photos,
+          )
+        }
+      }
+    }
+    // The given text is only offered; searching it is the user's choice.
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performImeAction()
+    awaitTag(PlacePickerTestTags.candidate("nou"))
+  }
+
+  /** The thumbnail sits inside its result's button, so it is only found in the unmerged tree. */
+  private fun photoCount(candidateId: String) =
+      compose
+          .onAllNodesWithTag(
+              PlacePickerTestTags.candidatePhoto(candidateId),
+              useUnmergedTree = true,
+          )
+          .fetchSemanticsNodes()
+          .size
+
+  @Test
+  fun aResultWithAPhotoShowsItAndCreditsItsSourceWhileTheOthersShowNone() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, PlaceProximity(41.38, 2.17))
+
+    compose.waitUntil(5_000) { photoCount("nou") == 1 }
+    assertEquals(0, photoCount("bar"))
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
+    assertEquals(listOf("camp|41.38|2.17"), photos.searches)
+  }
+
+  @Test
+  fun aDestinationWithoutValidCoordinatesAsksForNoPhotos() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, PlaceProximity(Double.NaN, 2.17))
+    // The photos arrive after the results, so wait until nothing is still being asked for.
+    compose.waitForIdle()
+
+    assertEquals(0, photoCount("nou"))
+    assertTrue(photos.searches.isEmpty())
+  }
+
+  @Test
+  fun withoutProximityOrAPhotoSourceResultsShowNoPhotosAndNoCredit() {
+    val photos = campNouPhoto()
+
+    showResultsWithPhotos(photos, proximity = null)
+    compose.waitForIdle()
+    assertEquals(0, photoCount("nou"))
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertDoesNotExist()
+    assertTrue(photos.searches.isEmpty())
   }
 
   @Test
@@ -550,5 +821,112 @@ class PlacePickerScreenTest {
 
   private fun awaitTag(tag: String) {
     compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+  }
+
+  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+    val asked = mutableListOf<String>()
+
+    override suspend fun popularPlaces(
+        city: String,
+        countryCode: String?,
+        near: PlaceProximity?,
+    ): List<PopularPlace> {
+      asked += "$city|$countryCode"
+      return places
+    }
+  }
+
+  private val sagradaFamilia =
+      PopularPlace(
+          Place("Sagrada Família", null, 41.4036, 2.1744, "ES", "Wikipedia"),
+          PlacePhoto("https://x/sagrada.jpg", "https://x/file"),
+      )
+
+  private fun showPopular(
+      popular: PopularPlaceRepository?,
+      city: String? = "Barcelona",
+      initialQuery: String = "",
+      places: PlaceRepository = FakePlaceRepository(),
+  ) {
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        RoamigoTheme {
+          PlacePickerRoute(
+              places,
+              {},
+              {},
+              popularPlaces = popular,
+              city = city,
+              countryCode = "ES",
+              initialQuery = initialQuery,
+          )
+        }
+      }
+    }
+  }
+
+  @Test
+  fun anEmptySearchSuggestsThePopularPlacesOfTheCityAndPickingOneSelectsIt() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+
+    showPopular(popular)
+
+    awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
+    compose.onNodeWithText("Popular in Barcelona").assertExists()
+    // The thumbnail is decorative: the button says the name once and nothing else.
+    compose
+        .onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família"))
+        .assertTextEquals("Sagrada Família")
+    compose.onNodeWithText("Photos: Wikipedia and Wikimedia Commons").assertExists()
+    assertEquals(listOf("Barcelona|ES"), popular.asked)
+    compose.onNodeWithTag(PlacePickerTestTags.popular("Sagrada Família")).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.SELECTED).assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.CONFIRM).assertIsEnabled()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun typingReplacesThePopularPlacesWithTheSearch() {
+    showPopular(
+        FakePopular(listOf(sagradaFamilia)),
+        places =
+            FakePlaceRepository(
+                search = { _, _ -> listOf(PlaceCandidate("nou", "Camp Nou", null)) }
+            ),
+    )
+    awaitTag(PlacePickerTestTags.POPULAR)
+
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("camp")
+    awaitTag(PlacePickerTestTags.candidate("nou"))
+
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun withoutACityNothingIsSuggestedOrAskedFor() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+    showPopular(popular, city = null)
+    compose.waitForIdle()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    assertTrue(popular.asked.isEmpty())
+  }
+
+  @Test
+  fun aCityWithNoKnownPlacesShowsOnlyThePlainPrompt() {
+    showPopular(FakePopular(emptyList()))
+    compose.waitForIdle()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    compose.onNodeWithText("Search for a place and select a result.").assertExists()
+  }
+
+  @Test
+  fun thePlacesAreSuggestedWhileTheActivityNameWaitsToBeSearched() {
+    val popular = FakePopular(listOf(sagradaFamilia))
+
+    showPopular(popular, initialQuery = "Visit")
+
+    // The name is only offered, not searched, so the suggestions are what the picker shows.
+    awaitTag(PlacePickerTestTags.popular("Sagrada Família"))
+    assertEquals(listOf("Barcelona|ES"), popular.asked)
   }
 }

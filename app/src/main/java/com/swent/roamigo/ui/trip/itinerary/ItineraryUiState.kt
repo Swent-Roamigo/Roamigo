@@ -1,6 +1,8 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.itinerary
 
+import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlacePhoto
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -44,12 +46,19 @@ sealed interface ItineraryUiState {
  * One row of the plan.
  *
  * @property id the activity ID, used to identify the row.
- * @property locationName the name of the activity's place, shown under its name.
+ * @property location the activity's place; its name is shown under the activity's name.
  * @property startTime the local start time in the plan's zone.
+ * @property photo the photo of the place once found, or `null` while it loads and when none
+ *   matches.
  */
 data class ItineraryActivity(
     val id: String,
     val name: String,
-    val locationName: String,
+    val location: TripLocation,
     val startTime: LocalTime,
-)
+    val photo: PlacePhoto? = null,
+) {
+  /** The name of the activity's place. */
+  val locationName: String
+    get() = location.name
+}

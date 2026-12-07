@@ -11,6 +11,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.LocalCacheSettings
 import com.google.firebase.firestore.MemoryCacheSettings
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * The local Firebase emulators that CI starts for [PROJECT_ID]; the ports match `firebase.json`.
@@ -66,4 +70,41 @@ object FirebaseEmulators {
         useEmulator(HOST, FIRESTORE_PORT)
         firestoreSettings = FirebaseFirestoreSettings.Builder().setLocalCacheSettings(cache).build()
       }
+
+  /**
+   * Writes [fields], in the Firestore REST format, at [documentPath] as the backend, so that no
+   * security rule applies. Only [fieldPaths] change; by default, the top-level keys of [fields].
+   */
+  fun updateAsAdmin(
+      documentPath: String,
+      fields: JSONObject,
+      fieldPaths: List<String> = fields.keys().asSequence().toList(),
+  ) {
+    val update =
+        JSONObject()
+            .put("name", "projects/$PROJECT_ID/databases/(default)/documents/$documentPath")
+            .put("fields", fields)
+    val write =
+        JSONObject()
+            .put("update", update)
+            .put("updateMask", JSONObject().put("fieldPaths", JSONArray(fieldPaths)))
+    val body = JSONObject().put("writes", JSONArray().put(write)).toString()
+    val connection =
+        URL(
+                "http://$HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/(default)/documents:commit"
+            )
+            .openConnection() as HttpURLConnection
+    try {
+      connection.requestMethod = "POST"
+      connection.setRequestProperty("Authorization", "Bearer owner")
+      connection.setRequestProperty("Content-Type", "application/json")
+      connection.doOutput = true
+      connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+      check(connection.responseCode == HttpURLConnection.HTTP_OK) {
+        "Seeding Firestore failed with HTTP ${connection.responseCode}"
+      }
+    } finally {
+      connection.disconnect()
+    }
+  }
 }

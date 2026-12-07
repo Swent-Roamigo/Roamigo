@@ -5,6 +5,7 @@ import {
 } from "firebase-functions/v2/https";
 import {FieldPath, getFirestore, Timestamp} from "firebase-admin/firestore";
 import {callableOptions, documentId, isDocumentId} from "./callable.js";
+import {createNotification, notificationRef} from "./notifications.js";
 import {
   addTripMember, ensureProfile, INVITATION_LIFETIME_MS, MAX_MEMBERS,
   requireOwner, userIdOf,
@@ -15,6 +16,10 @@ const PAGE_SIZE = 20;
 
 function hash(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function previewName(value: unknown): string | null {
+  return typeof value === "string" ? value.trim() || null : null;
 }
 
 function invitationId(tripId: string, inviteeId: string): string {
@@ -197,6 +202,7 @@ export const sendDirectTripInvitation = onCall(callableOptions, async (request) 
     const expires = Timestamp.fromMillis(
       now.toMillis() + INVITATION_LIFETIME_MS,
     );
+    const inviter = (await tx.get(db.doc(`users/${senderId}`))).data();
 
     tx.set(inviteRef, {
       tripId,
@@ -207,6 +213,14 @@ export const sendDirectTripInvitation = onCall(callableOptions, async (request) 
       expirationTime: expires,
       respondedAt: null,
     });
+    await createNotification(db, inviteeId, [id, requestId], {
+      type: "TRIP_INVITATION_RECEIVED",
+      invitationId: id,
+      requestId,
+      inviterUserId: senderId,
+      tripName: previewName(trip!.name),
+      inviterName: previewName(inviter?.displayName),
+    }, tx);
 
     return {
       invitationId: id,
@@ -345,8 +359,9 @@ function invalidInvitation(): HttpsError {
  * Responds to a specific invitation generation.
  *
  * Acceptance and membership updates are atomic. Declining and revoking
- * never modify membership. Repeating a completed action does not rewrite
- * its response timestamp or affect a replacement invitation.
+ * never modify membership. Each response marks the corresponding inbox
+ * entry read. Repeating a completed action keeps its original response
+ * timestamp and cannot affect a replacement invitation.
  */
 async function respondToDirectInvitation(
   request: CallableRequest,
@@ -423,6 +438,9 @@ async function respondToDirectInvitation(
         )}`,
       ))).data()
       : undefined;
+    const notification = await tx.get(notificationRef(
+      db, invitation.inviteeUserId, "TRIP_INVITATION_RECEIVED", [id, requestId],
+    ));
 
     const now = Timestamp.now();
 
@@ -446,6 +464,9 @@ async function respondToDirectInvitation(
       status: response,
       respondedAt: now,
     });
+    if (notification.exists && notification.get("isRead") !== true) {
+      tx.update(notification.ref, {isRead: true});
+    }
 
     return {tripId};
   });

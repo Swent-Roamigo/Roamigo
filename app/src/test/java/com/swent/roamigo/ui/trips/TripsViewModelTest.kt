@@ -368,6 +368,7 @@ class TripsViewModelTest {
     assertNull(state.errorMessage)
 
     assertEquals("Good morning", state.greeting)
+    assertEquals("Thursday, 8 October", state.todayLabel)
     assertEquals("Alex", state.currentUserName)
     assertEquals("A", state.currentUserInitial)
 
@@ -449,6 +450,45 @@ class TripsViewModelTest {
     advanceUntilIdle()
     assertEquals(photo, vm.uiState.value.mainTripPhoto)
     assertEquals(2, searchCount)
+  }
+
+  /** A clock that tests move forward, as time passes while the app stays open. */
+  private class MovableClock(var now: Instant) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId): Clock = this
+
+    override fun instant(): Instant = now
+  }
+
+  @Test
+  fun comingBackOnAnotherDayReloadsTheDateAndNothingElseDoes() = runTest {
+    val clock = MovableClock(Instant.parse("2026-10-08T22:00:00Z"))
+    var loads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = emptyList()) {
+          override suspend fun getTrips(): List<Trip> {
+            loads++
+            return emptyList()
+          }
+        }
+    val vm = TripsViewModel(repository, FakeUserRepository(currentUser = alex), clock)
+    advanceUntilIdle()
+    assertEquals("Thursday, 8 October", vm.uiState.value.todayLabel)
+    assertEquals(1, loads)
+
+    // Later the same day: nothing is asked for again.
+    clock.now = Instant.parse("2026-10-08T23:59:00Z")
+    vm.refreshIfNewDay()
+    advanceUntilIdle()
+    assertEquals(1, loads)
+
+    // Past midnight, as when the app comes back from the background: the day is reloaded.
+    clock.now = Instant.parse("2026-10-09T00:01:00Z")
+    vm.refreshIfNewDay()
+    advanceUntilIdle()
+    assertEquals(2, loads)
+    assertEquals("Friday, 9 October", vm.uiState.value.todayLabel)
   }
 
   /** A fake whose "today" is 8 October, the day of the clock these tests use. */
@@ -1586,6 +1626,55 @@ class TripsViewModelTest {
 
     assertEquals(newer, selectMainTrip(trips, now))
     assertEquals(listOf(older), selectOtherTrips(trips, newer, now))
+  }
+
+  @Test
+  fun canInviteRequiresAnAuthenticatedOwnerWhoIsStillAMember() = runTest {
+    val original =
+        trip(
+            "lisbon",
+            "Lisbon",
+            "2026-10-08T00:00:00Z",
+            "2026-10-10T23:00:00Z",
+            TripStatus.ACTIVE,
+        )
+
+    val cases =
+        listOf(
+            Triple(original, "alex", true),
+            Triple(
+                original.copy(
+                    ownerId = "sarah",
+                    memberIds = listOf("alex", "sarah"),
+                ),
+                "alex",
+                false,
+            ),
+            Triple(original.copy(memberIds = listOf("sarah")), "alex", false),
+            Triple(original, null, false),
+            Triple(original.copy(ownerId = "", memberIds = listOf("")), "", false),
+        )
+
+    for ((candidate, userId, expected) in cases) {
+      val auth =
+          FakeAuthRepository(
+              AuthenticatedUser(userId ?: "alex", "Traveler", null, null),
+              initiallySignedIn = userId != null,
+          )
+
+      val vm =
+          TripsViewModel(
+              tripRepository = FakeTripRepository(trips = listOf(candidate)),
+              userRepository = FakeUserRepository(currentUser = alex),
+              clock = Clock.fixed(Instant.parse("2026-10-08T10:00:00Z"), ZoneOffset.UTC),
+              authRepository = auth,
+          )
+
+      advanceUntilIdle()
+
+      val main = requireNotNull(vm.uiState.value.mainTrip)
+      assertEquals(expected, main.canInvite)
+    }
   }
 
   private class OtherViewModel : ViewModel()

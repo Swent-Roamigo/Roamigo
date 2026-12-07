@@ -1,4 +1,4 @@
-// Implemented with assistance from Claude (Anthropic).
+// Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui.navigation
 
 import android.net.Uri
@@ -9,6 +9,7 @@ import java.time.LocalDate
 // The activity form's trip name and dates, read back by activityFormTrip(). Kept outside Route,
 // whose every constant is a destination.
 private const val ACTIVITY_FORM_TRIP = "tripName={tripName}&startDate={startDate}&endDate={endDate}"
+internal const val HIGHLIGHTED_VOTE_ID_ARG = "highlightedVoteId"
 
 /** Navigation route names, defined once so screens and tests never repeat string literals. */
 object Route {
@@ -27,9 +28,11 @@ object Route {
   const val TRIP_HISTORY = "trip_history"
   const val EXPLORED_WORLD = "explored_world"
   const val TRIP_DETAILS = "trip/{tripId}/details?readOnly={readOnly}&initialTab={initialTab}"
+  const val TRIP_DETAILS_FOR_VOTE = "trip/{tripId}/details/votes/{$HIGHLIGHTED_VOTE_ID_ARG}"
   const val VOTE = "trip/{tripId}/vote/{voteId}?readOnly={readOnly}"
   const val NEW_VOTE = "trip/{tripId}/new_vote"
   const val NEW_ACTIVITY = "trip/{tripId}/new_activity?$ACTIVITY_FORM_TRIP&day={day}"
+  const val NEW_SUGGESTION = "trip/{tripId}/new_suggestion?$ACTIVITY_FORM_TRIP"
   const val EDIT_ACTIVITY = "trip/{tripId}/activity/{activityId}/edit?$ACTIVITY_FORM_TRIP"
   const val MEMBERS = "trip/{tripId}/members"
   const val TRIP_OVERVIEW_MAP = "trip_overview_map"
@@ -39,6 +42,10 @@ object Route {
 
   fun tripDetails(tripId: String, readOnly: Boolean = false, openMap: Boolean = false): String =
       "trip/${Uri.encode(tripId)}/details?readOnly=$readOnly&initialTab=${if (openMap) "map" else "detail"}"
+
+  /** Opens [tripId] on the Votes tab and highlights [voteId]. */
+  internal fun tripDetailsForVote(tripId: String, voteId: String): String =
+      "trip/${Uri.encode(tripId)}/details/votes/${Uri.encode(voteId)}"
 
   fun vote(tripId: String, voteId: String, readOnly: Boolean = false): String =
       "trip/${Uri.encode(tripId)}/vote/${Uri.encode(voteId)}?readOnly=$readOnly"
@@ -55,6 +62,10 @@ object Route {
       "trip/${Uri.encode(tripId)}/new_activity?${trip.toQuery()}" +
           day?.let { "&day=$it" }.orEmpty()
 
+  /** Opens a suggestion form with the trip name and dates used to render its draft. */
+  fun newSuggestion(tripId: String, trip: ActivityFormTrip): String =
+      "trip/${Uri.encode(tripId)}/new_suggestion?${trip.toQuery()}"
+
   /** Opens the activity form to change the activity [activityId] of [trip]. */
   fun editActivity(tripId: String, activityId: String, trip: ActivityFormTrip): String =
       "trip/${Uri.encode(tripId)}/activity/${Uri.encode(activityId)}/edit?${trip.toQuery()}"
@@ -67,7 +78,10 @@ object Route {
 // Argument names are written in the route patterns above, so they are read back in one place.
 
 /** The trip this destination was opened for. */
-internal fun NavBackStackEntry.tripId(): String = requireNotNull(arguments?.getString("tripId"))
+internal fun NavBackStackEntry.tripId(): String = requireNotNull(tripIdOrNull())
+
+/** The trip argument for this entry, if the destination supplied one. */
+internal fun NavBackStackEntry.tripIdOrNull(): String? = arguments?.getString("tripId")
 
 /** The invitation token this destination was opened for. */
 internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getString("token"))
@@ -76,7 +90,7 @@ internal fun NavBackStackEntry.token(): String = requireNotNull(arguments?.getSt
 internal fun NavBackStackEntry.activityId(): String =
     requireNotNull(arguments?.getString("activityId"))
 
-/** The trip name and dates given to [Route.newActivity] or [Route.editActivity]. */
+/** The trip name and dates given to the activity and suggestion forms. */
 internal fun NavBackStackEntry.activityFormTrip(): ActivityFormTrip {
   fun argument(name: String): String =
       requireNotNull(arguments?.getString(name)) { "Missing route argument $name" }
@@ -99,3 +113,7 @@ internal fun NavBackStackEntry.isReadOnly(): Boolean = arguments?.getString("rea
 
 /** Whether a trip should open on its Map tab. */
 internal fun NavBackStackEntry.opensMap(): Boolean = arguments?.getString("initialTab") == "map"
+
+/** The vote to highlight on this trip, or `null` on the ordinary trip route. */
+internal fun NavBackStackEntry.highlightedVoteId(): String? =
+    arguments?.getString(HIGHLIGHTED_VOTE_ID_ARG)

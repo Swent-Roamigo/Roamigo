@@ -3,6 +3,10 @@ package com.swent.roamigo.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -21,18 +25,30 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
 import com.swent.roamigo.model.friends.FakeFriendRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.notification.FakeNotificationRepository
+import com.swent.roamigo.model.notification.Notification
+import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
+import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -41,13 +57,24 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.navigation.HIGHLIGHTED_VOTE_ID_ARG
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
+import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
 import com.swent.roamigo.ui.trip.itinerary.ItineraryViewModel
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFields
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormViewModel
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +86,7 @@ class VotesNavigationTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private val tripId = "trip #1"
   private val tripName = "Lisbon & Porto / 2026?"
+  private val voteNotificationId = "vote-entry"
   private val vote =
       Vote(
           "vote #1",
@@ -81,38 +109,45 @@ class VotesNavigationTest {
           initiallySignedIn = true,
       )
   private lateinit var navController: NavHostController
+  private val inboxRepository = FakeNotificationRepository()
+  private var navigationLifecycleOwner: LifecycleOwner? = null
+
+  private fun showApp(tripRepository: TripRepository, authRepository: AuthRepository = auth) {
+    composeRule.setContent {
+      navController = rememberNavController()
+      CompositionLocalProvider(
+          LocalLifecycleOwner provides (navigationLifecycleOwner ?: LocalLifecycleOwner.current)
+      ) {
+        RoamigoTheme {
+          TestRoamigoApp(
+              friendRepository = FakeFriendRepository("member"),
+              userRepository = FakeUserRepository(User("member", "Member", null)),
+              voteRepository = repository,
+              destinationRepository = sampleDestinationRepository(),
+              tripRepository = tripRepository,
+              suggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
+              notificationRepository = inboxRepository,
+              authRepository = authRepository,
+              navController = navController,
+              locationRepository = FakeLocationRepository(),
+          )
+        }
+      }
+    }
+  }
 
   private fun openVotes(historical: Boolean = false) {
     val now = Instant.now().epochSecond
     val trip = navigationTestTrip(tripId, tripName, ended = historical)
-    composeRule.setContent {
-      navController = rememberNavController()
-      RoamigoTheme {
-        TestRoamigoApp(
-            friendRepository = FakeFriendRepository("member"),
-            userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = repository,
-            destinationRepository = sampleDestinationRepository(),
-            tripRepository =
-                FakeTripRepository(
-                    trips =
-                        listOf(
-                            trip,
-                            trip.copy(
-                                uid = "other",
-                                name = "Other trip",
-                                startDate = Timestamp(now + 86400, 0),
-                                endDate = Timestamp(now + 172800, 0),
-                                status = TripStatus.PLANNED,
-                            ),
-                        )
-                ),
-            authRepository = auth,
-            navController = navController,
-            locationRepository = FakeLocationRepository(),
+    val otherTrip =
+        trip.copy(
+            uid = "other",
+            name = "Other trip",
+            startDate = Timestamp(now + 86400, 0),
+            endDate = Timestamp(now + 172800, 0),
+            status = TripStatus.PLANNED,
         )
-      }
-    }
+    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)))
     if (historical) {
       composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
       val cardTag = C.Tag.trip_history_card_prefix + tripId
@@ -131,6 +166,274 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Votes").performClick()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
   }
+
+  @Test
+  fun notificationHighlightsTheExactOlderVoteAndMarksOnlyThatEntryRead() {
+    val newer = vote.copy(uid = "newer", question = "Lunch?", creationTime = Timestamp(2, 0))
+    runBlocking { repository.createVote(newer) }
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips)
+    composeRule.runOnIdle {
+      val entry = inboxRepository.entries.value.single()
+      inboxRepository.entries.value = listOf(entry, entry.copy(uid = "other-entry"))
+    }
+    openInboxEntry()
+
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).assertIsSelected()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS_FOR_VOTE, navController.currentDestination?.route)
+      assertEquals(tripId, navController.currentBackStackEntry?.arguments?.getString("tripId"))
+      assertEquals(
+          vote.uid,
+          navController.currentBackStackEntry?.arguments?.getString(HIGHLIGHTED_VOTE_ID_ARG),
+      )
+    }
+    val highlightedQuestion =
+        composeRule.onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+    highlightedQuestion.assertIsDisplayed()
+    val newerQuestion = composeRule.onNodeWithText(newer.question).assertIsDisplayed()
+    assertTrue(
+        highlightedQuestion.fetchSemanticsNode().boundsInRoot.top <
+            newerQuestion.fetchSemanticsNode().boundsInRoot.top
+    )
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
+    assertVoteNotificationRead()
+    assertFalse(inboxRepository.entries.value.single { it.uid == "other-entry" }.isRead)
+
+    composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun voteRouteWithoutNotificationContextStillOpensTheHighlightedVote() {
+    showApp(FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName))))
+    composeRule.runOnIdle { navController.navigate(Route.tripDetailsForVote(tripId, vote.uid)) }
+
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertTrue(inboxRepository.writes.isEmpty())
+  }
+
+  @Test
+  fun suggestionReturnsToNotificationTripWithoutMarkingTheHighlightedVoteRead() {
+    repository.snapshots.value = Result.success(emptyList())
+    openVoteFromInbox(vote.uid)
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
+    assertVoteNotificationUnread()
+    val origin = composeRule.runOnIdle { navController.currentBackStackEntry }
+    composeRule.onNodeWithText(label(R.string.trip_details_tab)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText(label(R.string.trip_add_suggestion)).performClick()
+    composeRule.runOnIdle {
+      val form =
+          ViewModelProvider(checkNotNull(navController.currentBackStackEntry))[
+              SuggestionFormViewModel::class.java]
+      form.edit { SuggestionFields("See the market", place) }
+      repository.snapshots.value = Result.success(listOf(vote))
+    }
+    composeRule.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
+
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).assertIsSelected()
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    composeRule.runOnIdle { assertSame(origin, navController.currentBackStackEntry) }
+    assertVoteNotificationUnread()
+
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).performClick()
+    assertVoteNotificationRead()
+  }
+
+  @Test
+  fun queuedVoteVisibilityReportDoesNotMarkReadAfterSuggestionReturnSuppressesIt() {
+    val host =
+        object : LifecycleOwner {
+          override val lifecycle = LifecycleRegistry(this)
+        }
+    composeRule.runOnUiThread { host.lifecycle.currentState = Lifecycle.State.RESUMED }
+    navigationLifecycleOwner = host
+    repository.snapshots.value = Result.success(emptyList())
+    openVoteFromInbox(vote.uid)
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
+    val origin = composeRule.runOnIdle { checkNotNull(navController.currentBackStackEntry) }
+
+    composeRule.runOnIdle {
+      host.lifecycle.currentState = Lifecycle.State.STARTED
+      repository.snapshots.value = Result.success(listOf(vote))
+    }
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationUnread()
+
+    // Apply the return marker before the existing observer sees RESUMED, with no new UI frame.
+    composeRule.mainClock.autoAdvance = false
+    try {
+      composeRule.runOnUiThread {
+        origin.savedStateHandle[SUGGESTION_RETURN_KEY] = true
+        host.lifecycle.currentState = Lifecycle.State.RESUMED
+      }
+    } finally {
+      composeRule.mainClock.autoAdvance = true
+    }
+
+    composeRule.runOnIdle { assertVoteNotificationUnread() }
+    composeRule.onNodeWithText(label(R.string.trip_details_votes)).performClick()
+    assertVoteNotificationRead()
+  }
+
+  @Test
+  fun notificationTapIsIgnoredAfterAccountSwitchBeforeAuthObserverCatchesUp() {
+    val observedAccount = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = observedAccount
+        }
+    val trips = FakeTripRepository(trips = listOf(navigationTestTrip(tripId, tripName)))
+    openInboxWithVote(vote.uid, trips, authRepository = delayedAuth)
+
+    val nextAccount = AuthenticatedUser("other", "Other", null, null)
+    composeRule.runOnIdle { auth.setCurrentAccount(nextAccount) }
+    openInboxEntry()
+
+    composeRule.runOnIdle {
+      assertEquals(Route.NOTIFICATIONS, navController.currentDestination?.route)
+      observedAccount.value = nextAccount
+    }
+    composeRule.onNodeWithTag(C.Tag.notifications_screen).assertDoesNotExist()
+    assertVoteNotificationUnread()
+  }
+
+  @Test
+  fun missingNotifiedVoteShowsFeedbackAndKeepsOtherVotesAccessible() {
+    openVoteFromInbox("deleted")
+
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertIsDisplayed()
+    composeRule.onNode(highlightedVote()).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).assertHasClickAction()
+    assertVoteNotificationUnread()
+  }
+
+  @Test
+  fun unavailableNotifiedTripOffersRetryAndBack() {
+    openVoteFromInbox(vote.uid, tripAvailable = false)
+
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.vote_retry)).assertHasClickAction()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+    composeRule.onNodeWithContentDescription(label(R.string.trip_details_back)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+  }
+
+  @Test
+  fun notificationTripLoadFailureShowsRetryAndRecoversToTheHighlightedVote() {
+    val trips = listOf(navigationTestTrip(tripId, tripName))
+    val tripLookupFails = MutableStateFlow(false)
+    val tripRepository =
+        object : TripRepository by FakeTripRepository(trips = trips) {
+          override suspend fun getTrips(): List<Trip> {
+            if (tripLookupFails.value) throw IOException("Trip lookup unavailable")
+            return trips
+          }
+        }
+    openInboxWithVote(vote.uid, tripRepository)
+    composeRule.runOnIdle { tripLookupFails.value = true }
+    openInboxEntry()
+
+    val error = composeRule.onNodeWithText(label(R.string.trip_map_trip_load_error))
+    error.assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.itinerary_trip_not_found)).assertDoesNotExist()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+
+    composeRule.runOnIdle { tripLookupFails.value = false }
+    composeRule.onNodeWithText(label(R.string.vote_retry)).performClick()
+
+    error.assertDoesNotExist()
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationRead()
+  }
+
+  @Test
+  fun notificationShowsTripLoadingUntilTheVoteCanBeOpened() {
+    val trips = listOf(navigationTestTrip(tripId, tripName))
+    val allowTripLookup = CompletableDeferred<Unit>()
+    val holdTripLookup = MutableStateFlow(false)
+    val tripRepository =
+        object : TripRepository by FakeTripRepository(trips = trips) {
+          override suspend fun getTrips(): List<Trip> {
+            if (holdTripLookup.value) allowTripLookup.await()
+            return trips
+          }
+        }
+    openInboxWithVote(vote.uid, tripRepository)
+    composeRule.runOnIdle { holdTripLookup.value = true }
+    openInboxEntry()
+
+    composeRule.onNodeWithText(label(R.string.trip_map_trip_loading)).assertIsDisplayed()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+    assertVoteNotificationUnread()
+
+    allowTripLookup.complete(Unit)
+    composeRule
+        .onNode(hasText(vote.question) and hasAnyAncestor(highlightedVote()))
+        .assertIsDisplayed()
+    assertVoteNotificationRead()
+  }
+
+  private fun openVoteFromInbox(voteId: String, tripAvailable: Boolean = true) {
+    val trips = if (tripAvailable) listOf(navigationTestTrip(tripId, tripName)) else emptyList()
+    openInboxWithVote(voteId, FakeTripRepository(trips = trips, currentUserId = "member"))
+    openInboxEntry()
+  }
+
+  private fun openInboxWithVote(
+      voteId: String,
+      tripRepository: TripRepository,
+      authRepository: AuthRepository = auth,
+  ) {
+    inboxRepository.entries.value =
+        listOf(
+            Notification(
+                voteNotificationId,
+                "member",
+                NotificationEvent.TripVoteCreated(tripId, voteId),
+                Instant.EPOCH,
+                false,
+            )
+        )
+    showApp(tripRepository, authRepository)
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_notifications_row).performScrollTo().performClick()
+  }
+
+  private fun openInboxEntry() {
+    composeRule.onNodeWithTag(C.Tag.notifications_row_prefix + voteNotificationId).performClick()
+  }
+
+  private fun assertVoteNotificationRead() {
+    composeRule.waitUntil {
+      inboxRepository.entries.value.any { it.uid == voteNotificationId && it.isRead }
+    }
+    assertEquals(listOf(voteNotificationId), inboxRepository.writes)
+  }
+
+  private fun assertVoteNotificationUnread() {
+    assertFalse(inboxRepository.entries.value.single { it.uid == voteNotificationId }.isRead)
+    assertTrue(inboxRepository.writes.isEmpty())
+  }
+
+  private fun highlightedVote() =
+      SemanticsMatcher.expectValue(
+          SemanticsProperties.StateDescription,
+          label(R.string.vote_from_notification),
+      )
+
+  private fun label(id: Int) = composeRule.activity.getString(id)
 
   @Test
   fun historicalTripLetsMembersReadAnOpenVoteWithoutSubmitting() {
@@ -307,6 +610,153 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick()
     composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
+  }
+
+  @Test
+  fun backTappedTwiceDuringTheExitOnlyLeavesTheMembersScreen() {
+    openVotes()
+    composeRule.onNodeWithText("Plan").performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_member_avatars).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
+
+    // Hold the exit animation so the second tap reaches the screen that is already leaving.
+    composeRule.mainClock.autoAdvance = false
+    repeat(2) { composeRule.onNodeWithTag(C.Tag.trip_members_back).performClick() }
+    composeRule.mainClock.autoAdvance = true
+
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun backTappedTwiceDuringTheExitOnlyLeavesTheHistory() {
+    openVotes()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_history_back).assertIsDisplayed()
+
+    composeRule.mainClock.autoAdvance = false
+    repeat(2) { composeRule.onNodeWithTag(C.Tag.trip_history_back).performClick() }
+    composeRule.mainClock.autoAdvance = true
+
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIPS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  /** The system Back gesture or button, pressed [times] times while the exit is still running. */
+  private fun systemBackDuringTheExit(times: Int = 2) {
+    composeRule.mainClock.autoAdvance = false
+    repeat(times) {
+      composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+    }
+    composeRule.mainClock.autoAdvance = true
+  }
+
+  @Test
+  fun systemBackPressedTwiceDuringTheExitOnlyLeavesTheMembersScreen() {
+    openVotes()
+    composeRule.onNodeWithText("Plan").performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_member_avatars).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
+
+    systemBackDuringTheExit()
+
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun systemBackPressedTwiceDuringTheExitOnlyLeavesTheHistory() {
+    openVotes()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_history_back).assertIsDisplayed()
+
+    systemBackDuringTheExit()
+
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIPS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun systemBackPressedTwiceDuringTheExitOnlyLeavesTheNewVote() {
+    openVotes()
+    composeRule.onNodeWithText("New vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_question).assertIsDisplayed()
+
+    systemBackDuringTheExit()
+
+    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun cancelTappedTwiceDuringTheExitOnlyLeavesTheNewVote() {
+    openVotes()
+    composeRule.onNodeWithText("New vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_question).assertIsDisplayed()
+
+    composeRule.mainClock.autoAdvance = false
+    repeat(2) { composeRule.onNodeWithText("Cancel").performClick() }
+    composeRule.mainClock.autoAdvance = true
+
+    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun systemBackStillLeavesOneScreenAtATimeOnceEachHasArrived() {
+    openVotes()
+    composeRule.onNodeWithText("Plan").performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_member_avatars).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_members_screen).assertIsDisplayed()
+
+    // Not held back for good: each press works once the screen before it has settled.
+    composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("itinerary_screen").assertIsDisplayed()
+    composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIPS, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun backFromTheExploredWorldReturnsToTheHistory() {
+    openVotes()
+    composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).performClick()
+    composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_history_world_map).performClick()
+    composeRule.onNodeWithTag(C.Tag.heatmap_back).performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_history_screen).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_HISTORY, navController.currentBackStackEntry?.destination?.route)
+    }
+  }
+
+  @Test
+  fun backFromAPastTripReturnsToTheHistory() {
+    openVotes(historical = true)
+
+    composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+
+    composeRule.onNodeWithTag(C.Tag.trip_history_screen).assertIsDisplayed()
   }
 
   @Test

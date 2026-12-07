@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -29,11 +30,15 @@ import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.markNotImplemented
+import com.swent.roamigo.ui.trips.MainTripBadge
 
 /** Displays the Trips Home title and profile shortcut. */
 @Composable
 internal fun TripsHeader(
     greeting: String,
+    todayLabel: String,
+    mainTripName: String?,
+    mainTripBadge: MainTripBadge?,
     userName: String,
     userInitial: String,
     photoUrl: String? = null,
@@ -66,6 +71,24 @@ internal fun TripsHeader(
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onBackground,
       )
+
+      if (todayLabel.isNotBlank()) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = todayLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(C.Tag.trips_today),
+        )
+      }
+      if (mainTripName != null && mainTripBadge != null) {
+        Text(
+            text = countdownText(mainTripName, mainTripBadge),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag(C.Tag.trips_countdown),
+        )
+      }
     }
 
     if (userInitial.isNotBlank()) {
@@ -100,3 +123,15 @@ internal fun TripsHeader(
     }
   }
 }
+
+/** "Barcelona in 12 days", "Barcelona starts today" or "Barcelona is in progress". */
+@Composable
+private fun countdownText(tripName: String, badge: MainTripBadge): String =
+    when {
+      // Not an exhaustive `when` on the sealed type: its implicit else is a branch no test can
+      // reach.
+      badge is MainTripBadge.StartsIn ->
+          pluralStringResource(R.plurals.trips_countdown_in_days, badge.days, tripName, badge.days)
+      badge == MainTripBadge.StartsToday -> stringResource(R.string.trips_countdown_today, tripName)
+      else -> stringResource(R.string.trips_countdown_in_progress, tripName)
+    }

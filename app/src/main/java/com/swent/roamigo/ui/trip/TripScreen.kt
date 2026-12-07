@@ -94,7 +94,7 @@ internal fun TripScreen(
             onClick = onMembersClick,
         )
       }
-      if (selectedTab == TripSection.Detail && onAddClick != null) {
+      if (onAddClick != null) {
         IconButton(onClick = onAddClick, modifier = Modifier.testTag(C.Tag.trip_add_button)) {
           Icon(Icons.Default.Add, contentDescription = stringResource(R.string.trip_add_menu))
         }
@@ -110,7 +110,11 @@ internal fun TripScreen(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
       )
     }
-    SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+    // The same background as the header above it, not the white of a surface.
+    SecondaryTabRow(
+        selectedTabIndex = selectedTab.ordinal,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
       TripSection.entries.forEach { section ->
         Tab(
             selected = section == selectedTab,

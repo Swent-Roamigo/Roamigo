@@ -6,7 +6,10 @@ package com.swent.roamigo.ui.trip
 import android.content.Context
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -15,14 +18,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
@@ -30,13 +38,13 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
-import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.map.LocationViewModel
 import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
@@ -53,6 +61,7 @@ import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
+import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -77,24 +86,34 @@ internal fun TripRoute(
     connectivityRepository: ConnectivityRepository?,
     locationRepository: LocationRepository?,
     weatherRepository: WeatherRepository? = null,
+    placePhotoRepository: PlacePhotoRepository? = null,
     onBack: () -> Unit,
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit,
+    consumeSuggestionResult: (() -> Boolean)? = null,
+    onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
     onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
     activityRemovals: ActivityRemovalViewModel? = null,
     onMembersClick: () -> Unit,
     onTripsClick: () -> Unit,
     onMapClick: () -> Unit,
     onFriendsClick: () -> Unit,
+    highlightedVoteId: String? = null,
+    onHighlightedVoteVisible: (() -> Unit)? = null,
+    onVotesTabSelected: () -> Unit = {},
 ) {
   val context = LocalContext.current
   var tab by rememberSaveable {
-    mutableStateOf(if (openMap) TripSection.Map else TripSection.Detail)
+    mutableStateOf(
+        when {
+          highlightedVoteId != null -> TripSection.Votes
+          openMap -> TripSection.Map
+          else -> TripSection.Detail
+        }
+    )
   }
-  val notImplemented = rememberNotImplementedAction()
-  var showAdd by rememberSaveable { mutableStateOf(false) }
   val userId = authRepository.getCurrentUser()?.uid
   if (userId == null) {
     LaunchedEffect(Unit) { onAuthenticationRequired() }
@@ -170,33 +189,39 @@ internal fun TripRoute(
   val editActivity: ((String) -> Unit)? =
       if (readOnly || onEditActivity == null) null
       else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
-  if (showAdd) {
-    AddToTripSheet(
-        onDismiss = { showAdd = false },
-        onActivity = { openActivityForm(null) },
-        onSuggestion = notImplemented,
-        onVote = onCreateVote,
-    )
-  }
+  val writableTrip = formTrip.takeUnless { readOnly }
+  var showAdd by rememberSaveable { mutableStateOf(false) }
+  val openAdd =
+      writableTrip
+          ?.takeIf { tab == TripSection.Detail || tab == TripSection.Votes }
+          ?.let { { showAdd = true } }
   val openTab = { section: TripSection ->
     if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
   }
+  ShowSuggestionResult(consumeSuggestionResult) { openTab(TripSection.Votes) }
   val showMapTab = { openTab(TripSection.Map) }
   TripScreen(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
       onBack = onBack,
-      onTabSelected = openTab,
+      onTabSelected = {
+        if (it == TripSection.Votes) onVotesTabSelected()
+        openTab(it)
+      },
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
-      onAddClick = if (readOnly) null else ({ showAdd = true }),
+      onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
       onFriendsClick = onFriendsClick,
   ) {
     tabState.SaveableStateProvider(tab.name) {
+      if (highlightedVoteId != null && loaded == null) {
+        TripLandingPlaceholder(tripState as? TripMapUiState.Error, tripModel::retryTrip)
+        return@SaveableStateProvider
+      }
       when (tab) {
         TripSection.Detail ->
             ItineraryRoute(
@@ -209,6 +234,7 @@ internal fun TripRoute(
                 onOpenActivity = editActivity,
                 activityRemovals = activityRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
+                placePhotos = placePhotoRepository,
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {
                       if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
@@ -242,6 +268,8 @@ internal fun TripRoute(
                 onAuthenticationRequired,
                 onOpenVote,
                 onCreateVote,
+                highlightedVoteId,
+                onHighlightedVoteVisible,
             )
         TripSection.Photos -> {
           val connectivity =
@@ -268,6 +296,60 @@ internal fun TripRoute(
           )
         }
       }
+    }
+  }
+  val dismissAdd = { showAdd = false }
+  TripAddSheet(showAdd, writableTrip, dismissAdd) { trip ->
+    val suggest = onCreateSuggestion?.takeIf { userId in loaded?.trip?.memberIds.orEmpty() }
+    AddToTripSheet(
+        onDismiss = dismissAdd,
+        onActivity = { openActivityForm(null) },
+        onSuggestion =
+            suggest?.let { create ->
+              {
+                create
+                    .takeIf { authRepository.getCurrentUser()?.uid == userId }
+                    ?.invoke(trip, userId)
+              }
+            },
+        onVote = onCreateVote,
+    )
+  }
+}
+
+@Composable
+private fun TripAddSheet(
+    visible: Boolean,
+    writableTrip: ActivityFormTrip?,
+    onDismiss: () -> Unit,
+    content: @Composable (ActivityFormTrip) -> Unit,
+) {
+  if (!visible) return
+  if (writableTrip == null) SideEffect(onDismiss) else content(writableTrip)
+}
+
+@Composable
+private fun ShowSuggestionResult(
+    consume: (() -> Boolean)?,
+    openVotes: () -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val latestConsume by rememberUpdatedState(consume)
+  val latestOpenVotes by rememberUpdatedState(openVotes)
+  if (consume != null) {
+    LaunchedEffect(lifecycle) {
+      lifecycle.withResumed { if (latestConsume?.invoke() == true) latestOpenVotes() }
+    }
+  }
+}
+
+@Composable
+private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> Unit) {
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    when {
+      error == null -> Text(stringResource(R.string.trip_map_trip_loading))
+      error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }
 }
@@ -301,6 +383,8 @@ private fun TripVotes(
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
+    highlightedVoteId: String?,
+    onHighlightedVoteVisible: (() -> Unit)?,
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -341,6 +425,8 @@ private fun TripVotes(
       readOnly = readOnly,
       hintStore = hintStore,
       snackbarHostState = snackbarHostState,
+      highlightedVoteId = highlightedVoteId,
+      onHighlightedVoteVisible = onHighlightedVoteVisible,
   )
   val voteId = selectedVoteId
   if (voteId != null && userId != null) {

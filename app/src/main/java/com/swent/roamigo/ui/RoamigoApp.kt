@@ -3,11 +3,15 @@
 // Implemented with assistance from Claude (Anthropic) and OpenAI Codex.
 package com.swent.roamigo.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -24,14 +28,20 @@ import androidx.core.util.Consumer
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navDeepLink
+import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
@@ -39,11 +49,16 @@ import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.location.LocationRepository
+import com.swent.roamigo.model.notification.Notification
+import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.inviting.InvitationLinks
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -51,7 +66,6 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.ui.authentication.AuthenticationRoute
 import com.swent.roamigo.ui.components.LocalHasPendingFriendRequests
-import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.friends.FriendsRoute
 import com.swent.roamigo.ui.friends.FriendsSearchRoute
 import com.swent.roamigo.ui.friends.PendingFriendRequestsViewModel
@@ -63,31 +77,38 @@ import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.navigation.activityFormDay
 import com.swent.roamigo.ui.navigation.activityFormTrip
 import com.swent.roamigo.ui.navigation.activityId
+import com.swent.roamigo.ui.navigation.highlightedVoteId
 import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.navigation.opensMap
 import com.swent.roamigo.ui.navigation.token
 import com.swent.roamigo.ui.navigation.tripId
+import com.swent.roamigo.ui.navigation.tripIdOrNull
 import com.swent.roamigo.ui.navigation.voteId
 import com.swent.roamigo.ui.notifications.NotificationsRoute
+import com.swent.roamigo.ui.notifications.inboxViewModel
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
+import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.EditActivityRoute
 import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
-import com.swent.roamigo.ui.trip.inviting.InviteRoute
+import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
 import com.swent.roamigo.ui.trip.itinerary.activityRemovalUndoWindowMillis
 import com.swent.roamigo.ui.trip.members.TripMembersRoute
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormRoute
+import com.swent.roamigo.ui.trip.suggestion.SuggestionFormSession
 import com.swent.roamigo.ui.trip.voting.CreateVoteRoute
 import com.swent.roamigo.ui.trip.voting.VoteRoute
 import com.swent.roamigo.ui.trips.TripsRoute
+import java.io.Serializable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -108,8 +129,12 @@ import kotlinx.coroutines.launch
  *   through a single instance.
  * @param weatherRepository Forecasts the weather of a trip; the trip screen shows no forecast
  *   without one, so tests that do not care about it never reach the network.
- * @param placeRepository Searches places for the activity form; the app-wide instance of
- *   [RoamigoApplication] by default, since Search Box keeps one provider session.
+ * @param placePhotoRepository Finds a photo for the place of each activity of the plan; `null`
+ *   shows the place icon only, as the tests do.
+ * @param popularPlaceRepository Suggests the best-known places of the trip's city when the user
+ *   picks the place of an activity; `null` suggests none, as the tests do.
+ * @param placeRepository Searches places for activity and suggestion forms; the app-wide instance
+ *   of [RoamigoApplication] by default, since Search Box keeps one provider session.
  */
 @Composable
 fun RoamigoApp(
@@ -117,6 +142,7 @@ fun RoamigoApp(
     friendRepository: FriendRepository,
     tripRepository: TripRepository,
     activityRepository: ActivityRepository,
+    suggestionVoteRepository: SuggestionVoteRepository,
     userRepository: UserRepository,
     navController: NavHostController = rememberNavController(),
     authRepository: AuthRepository = remember { AuthRepositoryFirebase() },
@@ -126,6 +152,8 @@ fun RoamigoApp(
     connectivityRepository: ConnectivityRepository? = null,
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository? = null,
+    placePhotoRepository: PlacePhotoRepository? = null,
+    popularPlaceRepository: PopularPlaceRepository? = null,
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
@@ -137,6 +165,7 @@ fun RoamigoApp(
         friendRepository = friendRepository,
         tripRepository = tripRepository,
         activityRepository = activityRepository,
+        suggestionVoteRepository = suggestionVoteRepository,
         userRepository = userRepository,
         navController = navController,
         authRepository = authRepository,
@@ -147,6 +176,8 @@ fun RoamigoApp(
         locationRepository = locationRepository,
         placeRepository = placeRepository,
         weatherRepository = weatherRepository,
+        placePhotoRepository = placePhotoRepository,
+        popularPlaceRepository = popularPlaceRepository,
         countryCounts = countryCounts,
         invitationService = invitationService,
         notificationRepository = notificationRepository,
@@ -160,6 +191,7 @@ private fun RoamigoNavigation(
     friendRepository: FriendRepository,
     tripRepository: TripRepository,
     activityRepository: ActivityRepository,
+    suggestionVoteRepository: SuggestionVoteRepository,
     userRepository: UserRepository,
     navController: NavHostController,
     authRepository: AuthRepository,
@@ -170,6 +202,8 @@ private fun RoamigoNavigation(
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository?,
     weatherRepository: WeatherRepository?,
+    placePhotoRepository: PlacePhotoRepository?,
+    popularPlaceRepository: PopularPlaceRepository?,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
     notificationRepository: NotificationRepository,
@@ -297,7 +331,7 @@ private fun RoamigoNavigation(
             tripId = tripId,
             voteId = voteId,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             readOnly = entry.isReadOnly(),
         )
       }
@@ -305,12 +339,14 @@ private fun RoamigoNavigation(
     composable(Route.NEW_VOTE) { entry ->
       val tripId = entry.tripId()
       SignedIn(authRepository, navController) { userId ->
+        // Ignores a second back or save during the exit animation, which would also pop the trip.
+        val leave = dropUnlessResumed { navController.popBackStack() }
         CreateVoteRoute(
             voteRepository = voteRepository,
             tripId = tripId,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
-            onVoteCreated = { navController.popBackStack() },
+            onBack = leave,
+            onVoteCreated = { leave() },
         )
       }
     }
@@ -324,13 +360,26 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         ActivityFormRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             mode = ActivityFormMode.Create(tripId, defaultDate = day),
             trip = trip,
             onClose = leave,
             onActivitySaved = { leave() },
+            placePhotos = placePhotoRepository,
+            popularPlaces = popularPlaceRepository,
         )
       }
+    }
+    composable(Route.NEW_SUGGESTION) { entry ->
+      SuggestionDestination(
+          entry,
+          navController,
+          authRepository,
+          tripRepository,
+          suggestionVoteRepository,
+          rememberPlaceRepository(placeRepository),
+      )
     }
     composable(Route.EDIT_ACTIVITY) { entry ->
       val tripId = entry.tripId()
@@ -342,6 +391,7 @@ private fun RoamigoNavigation(
         val leave = dropUnlessResumed { navController.popBackStack() }
         EditActivityRoute(
             activityRepository = activityRepository,
+            tripRepository = tripRepository,
             placeRepository = places,
             tripId = tripId,
             activityId = activityId,
@@ -366,7 +416,7 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             tripRepository = tripRepository,
             userRepository = userRepository,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.
             currentUserName = authRepository.getCurrentUser()?.displayName,
@@ -395,7 +445,7 @@ private fun RoamigoNavigation(
             friendRepository = friendRepository,
             authRepository = authRepository,
             currentUserId = userId,
-            onBack = { navController.popBackStack() },
+            onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
         )
       }
@@ -404,6 +454,7 @@ private fun RoamigoNavigation(
       ProfileRoute(
           authRepository = authRepository,
           notificationRepository = notificationRepository,
+          locationRepository = locationRepository,
           onNotificationsClick =
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
@@ -437,7 +488,9 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
-            onOpenNotification = rememberNotImplementedAction(),
+            onOpenNotification = { notification ->
+              openVoteNotification(navController, authRepository, userId, notification)
+            },
         )
       }
     }
@@ -447,7 +500,7 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           countryCounts = countryCounts,
           sharedOwner = entry,
-          onBackClick = { navController.popBackStack() },
+          onBackClick = dropUnlessResumed { navController.popBackStack() },
           onMapClick = onMapClick,
           onTripsClick = onTripsClick,
           onOpenTrip = { tripId ->
@@ -467,21 +520,32 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           countryCounts = countryCounts,
           sharedOwner = historyEntry,
-          onBackClick = { navController.popBackStack() },
+          onBackClick = dropUnlessResumed { navController.popBackStack() },
       )
     }
 
-    composable(Route.TRIP_DETAILS) { entry ->
+    @Composable
+    fun TripDetailsDestination(
+        entry: NavBackStackEntry,
+        markHighlightedVoteRead: (() -> Unit)? = null,
+    ) {
       val tripId = entry.tripId()
       val fromHistory = entry.isReadOnly()
-      // A second tap during the transition would stack another form above the first one.
-      val openForm: (String) -> Unit = { route ->
-        if (navController.currentBackStackEntry == entry) navController.navigate(route)
-      }
+      val suggestionAuthor by
+          entry.savedStateHandle
+              .getStateFlow<String?>(SUGGESTION_CREATED_KEY, null)
+              .collectAsStateWithLifecycle()
       TripRoute(
           tripId = tripId,
           fromHistory = fromHistory,
           openMap = entry.opensMap(),
+          highlightedVoteId = entry.highlightedVoteId(),
+          onHighlightedVoteVisible = suggestionAwareVoteRead(entry, markHighlightedVoteRead),
+          onVotesTabSelected = {
+            if (markHighlightedVoteRead != null) {
+              entry.savedStateHandle[SUGGESTION_RETURN_KEY] = false
+            }
+          },
           authRepository = authRepository,
           tripRepository = tripRepository,
           activityRepository = activityRepository,
@@ -491,24 +555,36 @@ private fun RoamigoNavigation(
           connectivityRepository = connectivityRepository,
           locationRepository = locationRepository,
           weatherRepository = weatherRepository,
-          onBack = {
-            if (fromHistory) navController.popBackStack()
-            else navController.popBackStack(Route.TRIPS, inclusive = false)
-          },
+          placePhotoRepository = placePhotoRepository,
+          onBack = dropUnlessResumed { navController.leaveTripDetails(entry) },
           onAuthenticationRequired = { redirectToAuthentication(navController) },
           onOpenVote = { voteId, readOnly ->
             navController.navigate(Route.vote(tripId, voteId, readOnly))
           },
           onCreateVote = { navController.navigate(Route.newVote(tripId)) },
-          onCreateActivity = { trip, day -> openForm(Route.newActivity(tripId, trip, day)) },
+          onCreateActivity = { trip, day ->
+            navController.openTripForm(entry, Route.newActivity(tripId, trip, day))
+          },
+          consumeSuggestionResult =
+              suggestionAuthor?.let { { consumeSuggestionResult(entry, authRepository, context) } },
+          onCreateSuggestion = { trip, author ->
+            openSuggestionForm(entry, navController, author, trip)
+          },
           onEditActivity = { trip, activityId ->
-            openForm(Route.editActivity(tripId, activityId, trip))
+            navController.openTripForm(entry, Route.editActivity(tripId, activityId, trip))
           },
           activityRemovals = activityRemovals,
           onMembersClick = { navController.navigate(Route.members(tripId)) },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
+      )
+    }
+    composable(Route.TRIP_DETAILS) { TripDetailsDestination(it) }
+    composable(Route.TRIP_DETAILS_FOR_VOTE) { entry ->
+      TripDetailsDestination(
+          entry,
+          voteNotificationReadAction(entry, navController, notificationRepository, authRepository),
       )
     }
 
@@ -529,6 +605,7 @@ private fun RoamigoNavigation(
           onInviteClick = { inviteTripId = id },
           onShareLocationClick = { openTrip(openMap = true) },
           onOpenItineraryClick = { openTrip(openMap = false) },
+          currentUserId = authRepository.getCurrentUser()?.uid.orEmpty(),
       )
     }
 
@@ -563,11 +640,12 @@ private fun RoamigoNavigation(
                 launchSingleTop = true
               }
             },
-            onClose = {
-              if (!navController.popBackStack()) {
-                navController.navigate(Route.TRIPS) { launchSingleTop = true }
-              }
-            },
+            onClose =
+                dropUnlessResumed {
+                  if (!navController.popBackStack()) {
+                    navController.navigate(Route.TRIPS) { launchSingleTop = true }
+                  }
+                },
         )
       }
     }
@@ -577,7 +655,7 @@ private fun RoamigoNavigation(
           tripRepository = tripRepository,
           destinationRepository = destinationRepository,
           savedStateHandle = entry.savedStateHandle,
-          onClose = { navController.popBackStack() },
+          onClose = dropUnlessResumed { navController.popBackStack() },
           onSignIn = {
             navController.navigate(Route.AUTHENTICATION) {
               popUpTo(Route.TRIPS) { inclusive = true }
@@ -622,8 +700,18 @@ private fun RoamigoNavigation(
       )
     }
   }
+  // After the NavHost, so that it is asked first (the last handler added is).
+  IgnoreSystemBackWhileNavigating(navController)
   inviteTripId?.let { tripId ->
-    InviteRoute(tripId, invitationService, onDismiss = { inviteTripId = null })
+    DirectInvitationSheetRoute(
+        tripId = tripId,
+        service = invitationService,
+        friendRepository = friendRepository,
+        tripRepository = tripRepository,
+        userRepository = userRepository,
+        authRepository = authRepository,
+        onDismiss = { inviteTripId = null },
+    )
   }
   if (joinCodeOpen) {
     JoinWithCodeDialog(
@@ -637,9 +725,45 @@ private fun RoamigoNavigation(
 }
 
 /**
- * Shows [content] for the signed-in user, or sends the user to authentication when the session is
- * gone, so routes that need an account do not each repeat the check.
+ * Ignores the system Back while a screen is still arriving or leaving. The Back buttons already
+ * ignore a tap then ([dropUnlessResumed]), but the system Back goes to the NavHost's own handler,
+ * which pops again for each press and so could leave two screens at once.
+ *
+ * The handler is switched by navigation and lifecycle events and not by composition, so it is up to
+ * date at the moment of a press even when no frame has been drawn since the last one.
  */
+@Composable
+private fun IgnoreSystemBackWhileNavigating(navController: NavHostController) {
+  val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher ?: return
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(navController, dispatcher, lifecycleOwner) {
+    // Added after the NavHost's own handler, so it is asked first (the last one added is).
+    val ignoreBack =
+        object : OnBackPressedCallback(false) {
+          override fun handleOnBackPressed() = Unit
+        }
+    var watched: NavBackStackEntry? = null
+    val resumed = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) ignoreBack.isEnabled = false
+    }
+    val onDestination = NavController.OnDestinationChangedListener { controller, _, _ ->
+      watched?.lifecycle?.removeObserver(resumed)
+      // The controller only reports a destination that has an entry on the back stack.
+      val entry = controller.currentBackStackEntry!!
+      watched = entry
+      ignoreBack.isEnabled = entry.lifecycle.currentState != Lifecycle.State.RESUMED
+      entry.lifecycle.addObserver(resumed)
+    }
+    dispatcher.addCallback(lifecycleOwner, ignoreBack)
+    navController.addOnDestinationChangedListener(onDestination)
+    onDispose {
+      navController.removeOnDestinationChangedListener(onDestination)
+      watched?.lifecycle?.removeObserver(resumed)
+      ignoreBack.remove()
+    }
+  }
+}
+
 /** Returns [injected], or the app-wide place repository when none was injected. */
 @Composable
 private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository {
@@ -648,6 +772,136 @@ private fun rememberPlaceRepository(injected: PlaceRepository?): PlaceRepository
       ?: remember(context) { (context.applicationContext as RoamigoApplication).placeRepository }
 }
 
+private fun NavHostController.leaveTripDetails(entry: NavBackStackEntry) {
+  if (currentBackStackEntry != entry) return
+  if (entry.isReadOnly()) popBackStack() else popBackStack(Route.TRIPS, inclusive = false)
+}
+
+private fun NavHostController.openTripForm(
+    origin: NavBackStackEntry,
+    route: String,
+): NavBackStackEntry? {
+  // A second tap during the transition would stack another form above the first one.
+  if (currentBackStackEntry != origin) return null
+  navigate(route)
+  return currentBackStackEntry
+}
+
+private fun openSuggestionForm(
+    origin: NavBackStackEntry,
+    navController: NavHostController,
+    author: String,
+    trip: ActivityFormTrip,
+) {
+  val form =
+      navController.openTripForm(origin, Route.newSuggestion(origin.tripId(), trip)) ?: return
+  // Persist the opening account and entry rather than inferring them during restoration.
+  form.savedStateHandle[SUGGESTION_ORIGIN_KEY] = origin.id
+  form.savedStateHandle[SUGGESTION_AUTHOR_KEY] = author
+}
+
+@Composable
+private fun suggestionAwareVoteRead(
+    entry: NavBackStackEntry,
+    markRead: (() -> Unit)?,
+): (() -> Unit)? {
+  if (markRead == null) return null
+  val suppressed = entry.savedStateHandle.getStateFlow(SUGGESTION_RETURN_KEY, false)
+  val returningFromSuggestion by suppressed.collectAsStateWithLifecycle()
+  if (returningFromSuggestion) return null
+  return { if (!suppressed.value) markRead() }
+}
+
+@Composable
+private fun SuggestionDestination(
+    entry: NavBackStackEntry,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    tripRepository: TripRepository,
+    repository: SuggestionVoteRepository,
+    places: PlaceRepository,
+) {
+  val tripId = entry.tripId()
+  val trip = remember(entry) { entry.activityFormTrip() }
+  val session =
+      SuggestionFormSession(
+          authRepository,
+          tripRepository,
+          entry.savedStateHandle.get<String>(SUGGESTION_AUTHOR_KEY),
+          readOnly = suggestionOrigin(entry, navController)?.isReadOnly() == true,
+      )
+  val leave = dropUnlessResumed {
+    if (navController.currentBackStackEntry == entry) {
+      val returnedToTrip =
+          suggestionOrigin(entry, navController) != null && navController.popBackStack()
+      if (!returnedToTrip) leaveSuggestionForTrips(navController)
+    }
+  }
+  SuggestionFormRoute(
+      repository = repository,
+      placeRepository = places,
+      tripId = tripId,
+      trip = trip,
+      session = session,
+      onClose = leave,
+      isCurrent = { navController.currentBackStackEntry == entry },
+      onAccountInvalidated = leaveInvalidSuggestion(navController, authRepository),
+      onSaved = {
+        // A confirmed write without a matching origin must not notify another trip.
+        suggestionOrigin(entry, navController)?.let {
+          it.savedStateHandle[SUGGESTION_CREATED_KEY] = session.userId
+          // The automatic return to Votes is independent of the notification read action.
+          if (it.destination.route == Route.TRIP_DETAILS_FOR_VOTE) {
+            it.savedStateHandle[SUGGESTION_RETURN_KEY] = true
+          }
+        }
+        leave()
+      },
+  )
+}
+
+private fun leaveInvalidSuggestion(
+    navController: NavHostController,
+    authRepository: AuthRepository,
+): () -> Unit = {
+  if (authRepository.getCurrentUser() == null) redirectToAuthentication(navController)
+  else leaveSuggestionForTrips(navController)
+}
+
+private fun consumeSuggestionResult(
+    entry: NavBackStackEntry,
+    authRepository: AuthRepository,
+    context: Context,
+): Boolean {
+  val author = entry.savedStateHandle.get<String>(SUGGESTION_CREATED_KEY) ?: return false
+  entry.savedStateHandle[SUGGESTION_CREATED_KEY] = null
+  if (authRepository.getCurrentUser()?.uid != author) return false
+  // Selecting Votes takes the Plan tab's Undo snackbar host out of composition.
+  Toast.makeText(context, R.string.suggestion_added, Toast.LENGTH_SHORT).show()
+  return true
+}
+
+private fun suggestionOrigin(entry: NavBackStackEntry, navController: NavController) =
+    navController.previousBackStackEntry?.takeIf {
+      it.id == entry.savedStateHandle.get<String>(SUGGESTION_ORIGIN_KEY) &&
+          it.tripIdOrNull() == entry.tripId() &&
+          (it.destination.route == Route.TRIP_DETAILS ||
+              it.destination.route == Route.TRIP_DETAILS_FOR_VOTE)
+    }
+
+private fun leaveSuggestionForTrips(navController: NavHostController) {
+  if (!navController.popBackStack(Route.TRIPS, inclusive = false)) {
+    navController.navigate(Route.TRIPS) {
+      popUpTo(navController.graph.id)
+      launchSingleTop = true
+    }
+  }
+}
+
+/**
+ * Shows [content] for the signed-in user, or sends the user to authentication when the session is
+ * gone, so routes that need an account do not each repeat the check.
+ */
 @Composable
 private fun SignedIn(
     authRepository: AuthRepository,
@@ -702,8 +956,66 @@ private suspend fun publishProfileSafely(userRepository: UserRepository) {
   }
 }
 
+/** The account that opened the form, stored on the suggestion form entry. */
+internal const val SUGGESTION_AUTHOR_KEY = "suggestion_author"
+
+/** The originating trip entry ID, stored on the suggestion form entry. */
+internal const val SUGGESTION_ORIGIN_KEY = "suggestion_origin"
+
+/** The author of the saved suggestion, stored on the trip entry until confirmation is consumed. */
+internal const val SUGGESTION_CREATED_KEY = "suggestion_created"
+
+/**
+ * Stored on the notification trip entry so the automatic return to Votes leaves its highlighted
+ * notification unread until the user explicitly selects Votes.
+ */
+internal const val SUGGESTION_RETURN_KEY = "suggestion_return"
+
 /** The saved-state key that asks Trips home to reload, after a trip was created or joined. */
 private const val TRIP_CREATED_KEY = "trip_created"
+private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
+
+private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
+    Serializable
+
+private fun openVoteNotification(
+    navController: NavController,
+    authRepository: AuthRepository,
+    userId: String,
+    notification: Notification,
+) {
+  // The account can switch before the inbox's auth observer clears its rows.
+  if (
+      authRepository.getCurrentUser()?.uid != userId ||
+          navController.currentDestination?.route != Route.NOTIFICATIONS
+  )
+      return
+
+  val vote = notification.event as? NotificationEvent.TripVoteCreated ?: return
+  navController.navigate(Route.tripDetailsForVote(vote.tripId, vote.voteId))
+  navController
+      .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
+      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] =
+      OpenedVoteNotification(notification.uid, userId)
+}
+
+@Composable
+private fun voteNotificationReadAction(
+    entry: NavBackStackEntry,
+    navController: NavController,
+    notificationRepository: NotificationRepository,
+    authRepository: AuthRepository,
+): (() -> Unit)? {
+  val notification by
+      entry.savedStateHandle
+          .getStateFlow<OpenedVoteNotification?>(VOTE_NOTIFICATION_CONTEXT, null)
+          .collectAsStateWithLifecycle()
+  val opened = notification ?: return null
+  // The inbox stays on the back stack when it opens a vote notification.
+  val inboxEntry = remember(entry) { navController.getBackStackEntry(Route.NOTIFICATIONS) }
+  val inbox = inboxViewModel(notificationRepository, authRepository, opened.userId, inboxEntry)
+  return { inbox.markAsReadAfterViewing(opened.notificationId) }
+}
 
 /**
  * Asks Trips home to reload. Trips home is missing from the back stack only when a link was opened

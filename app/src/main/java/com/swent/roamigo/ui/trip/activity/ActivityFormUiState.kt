@@ -4,8 +4,11 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.annotation.StringRes
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.place.PlaceSearchAreaState
 import com.swent.roamigo.model.trip.Activity
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** What the activity form does: add a new activity to a trip, or change an existing one. */
@@ -29,12 +32,17 @@ sealed interface ActivityFormMode {
  */
 data class ActivityFormTrip(val name: String, val startDate: LocalDate, val endDate: LocalDate)
 
+/** Whether [date] falls between the first and last trip days, inclusive. */
+internal operator fun ActivityFormTrip.contains(date: LocalDate): Boolean =
+    date in startDate..endDate
+
 /**
  * The values the user can change in the form.
  *
  * @property name the activity name, as typed.
  * @property date the day of the activity.
  * @property time when the activity starts on [date], or `null` when no time is chosen.
+ * @property duration how long the activity lasts from [time], or `null` when it has no end.
  * @property place where the activity takes place, or `null` before one is picked.
  * @property description optional notes, as typed.
  */
@@ -42,6 +50,7 @@ data class ActivityFormFields(
     val name: String = "",
     val date: LocalDate,
     val time: LocalTime? = null,
+    val duration: Duration? = null,
     val place: TripLocation? = null,
     val description: String = "",
 )
@@ -51,8 +60,14 @@ enum class ActivityFormField {
   /** The activity name. */
   NAME,
 
+  /** The day of the activity or suggestion. */
+  DATE,
+
   /** The start time. */
   TIME,
+
+  /** How long the activity lasts, which sets its end. */
+  DURATION,
 
   /** The place. */
   PLACE,
@@ -89,8 +104,11 @@ enum class ActivityFormError(val field: ActivityFormField, @StringRes val messag
   /** No start time was chosen, which every itinerary activity needs. */
   MISSING_TIME(ActivityFormField.TIME, R.string.activity_form_error_time_missing),
 
+  /** A proposed time was supplied without a date. */
+  MISSING_DATE(ActivityFormField.DATE, R.string.suggestion_missing_date),
+
   /** The activity would end before it starts. */
-  END_BEFORE_START(ActivityFormField.TIME, R.string.activity_form_error_end_before_start),
+  END_BEFORE_START(ActivityFormField.DURATION, R.string.activity_form_error_end_before_start),
 }
 
 /**
@@ -153,6 +171,9 @@ sealed interface ActivityFormResult {
  * @property errors the problems with [fields], shown once the user has tried to save.
  * @property failure why the last save failed, or `null`.
  * @property pendingResult the outcome of the last save, until the Route consumes it.
+ * @property placeSearchArea where the place picker searches, once the trip's destinations are read.
+ * @property end when the activity ends in the form's time zone, or `null` without a time and a
+ *   duration.
  */
 data class ActivityFormUiState(
     val isEdit: Boolean,
@@ -163,10 +184,16 @@ data class ActivityFormUiState(
     val errors: List<ActivityFormError> = emptyList(),
     val failure: ActivityFormFailure? = null,
     val pendingResult: ActivityFormResult? = null,
+    val placeSearchArea: PlaceSearchAreaState = PlaceSearchAreaState.Loading,
+    val end: LocalDateTime? = null,
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean
-    get() = fields.date !in trip.startDate..trip.endDate
+    get() = fields.date !in trip
+
+  /** Whether the activity ends after midnight, so the end needs its day as well as its time. */
+  val endsOnAnotherDay: Boolean
+    get() = end != null && end.toLocalDate() != fields.date
 
   /** Whether a save is in progress. */
   val isSaving: Boolean

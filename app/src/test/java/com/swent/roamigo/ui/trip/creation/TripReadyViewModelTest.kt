@@ -52,11 +52,12 @@ class TripReadyViewModelTest {
                 TravelMode.SOLO,
                 1,
             )
-        repo.createTrip("trip", draft)
-        val vm = TripReadyViewModel(repo, "trip")
+        val created = repo.createTrip("trip", draft)
+        val vm = TripReadyViewModel(repo, "trip", created.ownerId)
         assertEquals(TripReadyState.Loading, vm.state.value)
         advanceUntilIdle()
         val ready = vm.state.value as TripReadyState.Ready
+        assertTrue(ready.canInvite)
         assertEquals("trip", ready.trip.uid)
         assertEquals(listOf("Lisbon", "Porto"), ready.trip.destinations.map { it.name })
         assertEquals(date, ready.startDate)
@@ -65,6 +66,11 @@ class TripReadyViewModelTest {
             date.plusDays(7),
             ready.endDate,
         )
+        for (userId in listOf(null, "", "another-user")) {
+          val otherVm = TripReadyViewModel(repo, "trip", userId)
+          advanceUntilIdle()
+          assertFalse((otherVm.state.value as TripReadyState.Ready).canInvite)
+        }
       }
 
   @Test
@@ -106,7 +112,7 @@ class TripReadyViewModelTest {
                 return result
               }
             }
-        val vm = TripReadyViewModel(source, "trip")
+        val vm = TripReadyViewModel(source, "trip", original.ownerId)
         advanceUntilIdle()
         assertEquals(TripReadyState.Error, vm.state.value)
         result = original.copy(uid = "other")
@@ -130,6 +136,22 @@ class TripReadyViewModelTest {
         vm.retry()
         advanceUntilIdle()
         assertEquals(original.endDate, (vm.state.value as TripReadyState.Ready).trip.endDate)
+        assertTrue((vm.state.value as TripReadyState.Ready).canInvite)
+
+        result = original.copy(memberIds = emptyList())
+        vm.retry()
+        advanceUntilIdle()
+        assertFalse((vm.state.value as TripReadyState.Ready).canInvite)
+
+        result = original.copy(ownerId = "another-owner")
+        vm.retry()
+        advanceUntilIdle()
+        assertFalse((vm.state.value as TripReadyState.Ready).canInvite)
+
+        result = original
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue((vm.state.value as TripReadyState.Ready).canInvite)
       }
 
   @Test
