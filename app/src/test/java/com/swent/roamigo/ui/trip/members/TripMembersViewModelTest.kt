@@ -295,4 +295,19 @@ class TripMembersViewModelTest {
         assertEquals(emptyList<Pair<String, String>>(), service.removedMembers)
         assertEquals(false, (model.uiState.value as TripMembersUiState.Loaded).canRemove)
       }
+
+  @Test
+  fun aCancelledRemovalIsNotReportedAsAFailure() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+        advanceUntilIdle()
+        service.failure = kotlinx.coroutines.CancellationException("screen left")
+
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(false, loaded.removalFailed)
+        assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+      }
 }

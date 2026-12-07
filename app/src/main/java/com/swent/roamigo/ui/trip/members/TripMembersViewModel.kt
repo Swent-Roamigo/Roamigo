@@ -113,22 +113,25 @@ class TripMembersViewModel(
         if (exception is InvitationException.NotAllowed) {
           load()
         } else {
-          _uiState.update {
-            (it as? TripMembersUiState.Loaded)?.copy(removingUserId = null, removalFailed = true)
-                ?: it
-          }
+          updateLoaded { it.copy(removingUserId = null, removalFailed = true) }
         }
         return@launch
       }
       // The list is not reloaded: a failing read must not turn a removal that worked into an error.
-      _uiState.update {
-        (it as? TripMembersUiState.Loaded)?.copy(
+      updateLoaded {
+        it.copy(
             members = it.members.filterNot { member -> member.userId == userId },
             removingUserId = null,
-        ) ?: it
+        )
       }
     }
   }
+
+  /** Applies [transform] unless the screen has moved on to loading or failed in the meantime. */
+  private fun updateLoaded(transform: (TripMembersUiState.Loaded) -> TripMembersUiState.Loaded) =
+      _uiState.update {
+        (it as? TripMembersUiState.Loaded)?.let(transform) ?: it
+      }
 
   /** Hides the failure message once the user has seen it. */
   fun dismissRemovalFailure() {
