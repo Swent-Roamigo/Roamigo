@@ -11,7 +11,7 @@ Only when the user has asked for a pull request. Never open, edit or close one o
 2. Find the issue. If none fits, ask the user whether to create one. The first line of the description is `Closes #n` (completes the issue) or `Part of #n`.
 3. Fill [`.github/pull_request_template.md`](../../../.github/pull_request_template.md): what and why, the changes, the tests and the exact commands run, screenshots for visible changes. State limitations and deploy steps (for example "deploy the function before merging").
 4. Screenshots: redact names, emails and other personal data first.
-5. **Do not set priority labels.** The `PR priority` check copies them from the issue. If the issue has no priority, ask the team.
+5. **Do not set priority labels.** The `PR priority` check copies them from the issue. If the issue has no priority, comment on the issue asking the team to set it, and tell the user.
 6. **Do not paste a coding-session link** or any credential into the title, body, comments or commit messages.
 7. End commit messages with the `Co-Authored-By` trailer for the model, and acknowledge AI assistance in the description.
 8. Target `main`. Create it as a **draft** (`gh pr create --draft --base main`).

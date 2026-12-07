@@ -33,7 +33,9 @@ flowchart LR
 
 ### 1. Issue
 
-Work starts from an issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1). The issue says what done means (acceptance criteria) and carries the `Priority` field. There is no work without an issue (issues labelled `good first issue` are the place to start): if you want to contribute something that has none (for example a missing test for a date edge), propose it to the team and create the issue first, with acceptance criteria and a priority on the board. If it is unclear or a decision is missing (who may remove a member, what happens to a removed member's votes), settle that with the team *before* writing code, and record the decision in the pull request.
+Work starts from an issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1). The issue says what done means (acceptance criteria) and carries the `Priority` field. There is no work without an issue (issues labelled `good first issue` are the place to start): if you want to contribute something that has none (for example a missing test for a date edge), propose it in a new issue first, with acceptance criteria and a priority on the board. If it is unclear or a decision is missing (who may remove a member, what happens to a removed member's votes), settle that with the team *before* writing code, and record the decision in the pull request.
+
+**Asking questions.** Everything goes through GitHub so that anyone can follow it, including a newcomer who is not in the team's chats: comment on the issue about *what* to build, on the pull request about *how*, and open a draft pull request early to get feedback on code. A decision made in a private chat is written back to the issue.
 
 ### 2. Plan and read
 
@@ -66,7 +68,7 @@ What this pass has repeatedly caught, and is worth looking for specifically:
 
 Use [`.github/pull_request_template.md`](../.github/pull_request_template.md).
 
-- First line `Closes #123` if the pull request completes the issue, otherwise `Part of #123`. The `PR priority` check copies the issue's priority into a `P0`/`P1`/`P2` label. **Never set or guess a priority label by hand**; if the issue has no priority, ask the team.
+- First line `Closes #123` if the pull request completes the issue, otherwise `Part of #123`. The `PR priority` check copies the issue's priority into a `P0`/`P1`/`P2` label. **Never set or guess a priority label by hand**; if the issue has no priority, say so in a comment on the issue and wait for the team to set it.
 - Explain what changed and why, list the tests and the commands you ran, state limitations and anything that needs a follow-up (for example "the function must be deployed before this works").
 - Add screenshots for visible changes, with Figma next to the app when a frame exists. Redact names, emails and other personal data first.
 - Acknowledge AI assistance in the description and, in the commit trailer, as `Co-Authored-By`. Do not paste private session links or credentials.
