@@ -37,6 +37,9 @@ jobs:
       - name: Test workflow scripts
         run: node --test .github/scripts/*.test.mjs
 
+      - name: Test the pull request gate script
+        run: bash .github/scripts/pr-gate.test.sh
+
       - name: Set up Android build
         uses: ./.github/actions/setup-android-build
         with:
