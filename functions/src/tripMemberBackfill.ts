@@ -1,15 +1,13 @@
 // AI assistance was used for implementation support.
 import type {Database} from "firebase-admin/database";
 import type {DocumentReference, Firestore} from "firebase-admin/firestore";
+import {memberEntryUpdates, type TripMemberKey} from "./tripMemberEntries.js";
+
+export type {TripMemberKey} from "./tripMemberEntries.js";
 
 // One-off backfill for syncTripMember: members who joined before the trigger was deployed have no
 // tripMembers entry, so the location rules deny them. Not exported as a Cloud Function: it is run
 // once by hand with Admin credentials, and running it again changes nothing.
-
-export interface TripMemberKey {
-  tripId: string;
-  userId: string;
-}
 
 export interface TripMemberBackfillReport {
   applied: boolean;
@@ -103,13 +101,8 @@ export async function backfillTripMembers(
     removed = removed.filter((key, i) => stillValid(key, added.length + i, false));
 
     const updates: Record<string, true | null> = {};
-    for (const {tripId, userId} of addedNow) {
-      updates[`tripMembers/${tripId}/${userId}`] = true;
-    }
-    for (const {tripId, userId} of removed) {
-      updates[`tripMembers/${tripId}/${userId}`] = null;
-      updates[`locations/${tripId}/${userId}`] = null;
-    }
+    for (const key of addedNow) Object.assign(updates, memberEntryUpdates(key, true));
+    for (const key of removed) Object.assign(updates, memberEntryUpdates(key, false));
     if (Object.keys(updates).length > 0) await rtdb.ref().update(updates);
   }
 
