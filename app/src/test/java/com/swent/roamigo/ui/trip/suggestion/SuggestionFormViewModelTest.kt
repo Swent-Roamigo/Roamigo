@@ -3,8 +3,15 @@ package com.swent.roamigo.ui.trip.suggestion
 
 import androidx.lifecycle.SavedStateHandle
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.toDomainInstant
+import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityDraftError
@@ -14,11 +21,13 @@ import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.activity.SuggestionWithVote
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.trip.activity.ActivityFormError
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -30,6 +39,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,6 +52,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,8 +69,7 @@ class SuggestionFormViewModelTest {
 
   @After fun tearDown() = Dispatchers.resetMain()
 
-  private fun form(handle: SavedStateHandle = SavedStateHandle()) =
-      SuggestionFormViewModel(repository, TRIP_ID, trip, handle, zone)
+  private fun form(handle: SavedStateHandle = SavedStateHandle()) = boundForm(handle)
 
   @Test
   fun startsWithAnUntouchedUnscheduledDraft() {
@@ -595,12 +605,381 @@ class SuggestionFormViewModelTest {
     assertEquals(original.activity.uid, form.consumeSaved())
   }
 
+  private val original = AuthenticatedUser("member", "Original", null, null)
+  private val replacement = AuthenticatedUser("other", "Replacement", null, null)
+  private val auth = FakeAuthRepository(original, initiallySignedIn = true)
+  private var today = trip.endDate
+  private val currentTrip =
+      navigationTestTrip(
+              TRIP_ID,
+              trip.name,
+              memberIds = listOf(original.uid, replacement.uid),
+          )
+          .copy(endDate = trip.endDate.atStartOfDay(zone).toInstant().toFirebaseTimestamp())
+  private var lookup: suspend () -> Trip? = { currentTrip }
+
+  private fun boundForm(
+      handle: SavedStateHandle = SavedStateHandle(),
+      userId: String? = original.uid,
+      repositoryAuth: AuthRepository = auth,
+      readOnly: Boolean = false,
+  ): SuggestionFormViewModel {
+    val trips =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun getCurrentTrip(tripId: String): Trip? {
+            assertEquals(TRIP_ID, tripId)
+            return lookup()
+          }
+        }
+    return SuggestionFormViewModel(
+        repository,
+        TRIP_ID,
+        trip,
+        handle,
+        SuggestionFormSession(repositoryAuth, trips, userId, readOnly),
+        zone,
+        today = { today },
+    )
+  }
+
+  @Test
+  fun submittingTheDayAfterOpeningOnTheLastTripDayKeepsTheDraftAndId() = runTest {
+    val handle = SavedStateHandle()
+    val form = boundForm(handle)
+    form.edit { validFields }
+    val id = handle.get<String>("id")
+    today = today.plusDays(1)
+
+    form.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
+    assertEquals(validFields, form.uiState.value.fields)
+    assertEquals(id, handle.get<String>("id"))
+    assertTrue(form.uiState.value.canClose)
+    assertTrue(form.uiState.value.needsDiscard)
+    assertTrue(repository.requests.isEmpty())
+
+    lookup = {
+      currentTrip.copy(endDate = today.atStartOfDay(zone).toInstant().toFirebaseTimestamp())
+    }
+    form.submit()
+    runCurrent()
+    assertEquals(id, repository.requests.single().id)
+    assertEquals(id, form.consumeSaved())
+  }
+
+  @Test
+  fun shortenedTripEndDateIsCheckedEvenWhenFormDatesAreStillValid() = runTest {
+    val form = boundForm()
+    form.edit { validFields }
+    lookup = {
+      currentTrip.copy(
+          endDate = today.minusDays(1).atStartOfDay(zone).toInstant().toFirebaseTimestamp()
+      )
+    }
+
+    form.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun confirmedUnavailableTripPreventsWrites() = runTest {
+    val form = boundForm()
+    form.edit { validFields }
+    lookup = { null }
+
+    form.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
+    assertTrue(form.uiState.value.canSubmit)
+    assertEquals(validFields, form.uiState.value.fields)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun failedTripVerificationPreservesDraftAndRetriesWithOriginalId() = runTest {
+    val handle = SavedStateHandle()
+    val form = boundForm(handle)
+    form.edit { validFields }
+    val id = handle.get<String>("id")
+
+    for (failure in listOf(IOException("offline"), IllegalStateException("pending trip changes"))) {
+      lookup = { throw failure }
+
+      form.submit()
+      runCurrent()
+
+      assertEquals(SuggestionSubmission.TRIP_CHECK_FAILED, form.uiState.value.submission)
+      assertTrue(form.uiState.value.canSubmit)
+      assertEquals(validFields, form.uiState.value.fields)
+      assertEquals(id, handle.get<String>("id"))
+      assertTrue(repository.requests.isEmpty())
+    }
+
+    lookup = { currentTrip }
+    form.submit()
+    runCurrent()
+    assertEquals(id, repository.requests.single().id)
+    assertEquals(id, form.consumeSaved())
+  }
+
+  @Test
+  fun failedTripLookupCannotShowFeedbackAfterAnAccountChange() = runTest {
+    val form = boundForm(repositoryAuth = laggingAuth())
+    val gate = CompletableDeferred<Unit>()
+    lookup = {
+      gate.await()
+      throw IOException("offline")
+    }
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+    assertTrue(form.uiState.value.saving)
+
+    auth.setCurrentAccount(replacement)
+    gate.complete(Unit)
+    runCurrent()
+
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertNull(form.uiState.value.submission.message)
+    assertEquals(SuggestionFields(), form.uiState.value.fields)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun explicitReadOnlyRestrictionPreventsEvenTheTripLookup() = runTest {
+    val form = boundForm(readOnly = true)
+    form.edit { validFields }
+    lookup = { throw AssertionError("read-only form should not look up its trip") }
+
+    form.submit()
+    runCurrent()
+
+    assertEquals(SuggestionSubmission.TRIP_UNWRITABLE, form.uiState.value.submission)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun tripLookupAndSubmissionAreOneInFlightOperation() = runTest {
+    val form = boundForm()
+    val gate = CompletableDeferred<Unit>()
+    var lookups = 0
+    lookup = {
+      lookups++
+      gate.await()
+      currentTrip
+    }
+    form.edit { validFields }
+
+    form.submit()
+    runCurrent()
+    assertTrue(form.uiState.value.saving)
+    assertFalse(form.uiState.value.canClose)
+    form.submit()
+    runCurrent()
+    assertEquals(1, lookups)
+    assertTrue(repository.requests.isEmpty())
+
+    gate.complete(Unit)
+    runCurrent()
+    assertEquals(repository.requests.single().id, form.consumeSaved())
+  }
+
+  @Test
+  fun observedSignOutCancelsSuspendedTripValidationWithoutWriting() = runTest {
+    val form = boundForm()
+    var cancelled = false
+    lookup = {
+      try {
+        awaitCancellation()
+      } finally {
+        cancelled = true
+      }
+    }
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+
+    auth.signOut()
+    runCurrent()
+
+    assertTrue(cancelled)
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun accountIsRecheckedAfterSuspendedLookupEvenBeforeTheObserverUpdates() = runTest {
+    val form = boundForm(repositoryAuth = laggingAuth())
+    val gate = CompletableDeferred<Unit>()
+    lookup = {
+      gate.await()
+      currentTrip
+    }
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+
+    auth.setCurrentAccount(replacement)
+    gate.complete(Unit)
+    runCurrent()
+
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertEquals(SuggestionFields(), form.uiState.value.fields)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun switchingAccountsCancelsPendingSubmissionAndCannotReactivateTheDraft() = runTest {
+    val handle = SavedStateHandle()
+    val form = boundForm(handle)
+    var cancelled = false
+    repository.beforeCreate = {
+      try {
+        awaitCancellation()
+      } finally {
+        cancelled = true
+      }
+    }
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+    assertEquals(1, repository.requests.size)
+
+    auth.setCurrentAccount(replacement)
+    runCurrent()
+    assertTrue(cancelled)
+    assertNull(form.consumeSaved())
+    assertEquals(SuggestionFields(), form.uiState.value.fields)
+    auth.setCurrentAccount(original)
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertEquals(SuggestionFields(), form.uiState.value.fields)
+    assertEquals(1, repository.requests.size)
+    assertTrue(boundForm(handle.snapshot()).uiState.value.accountInvalidated)
+  }
+
+  @Test
+  fun accountChangeBeforeTheSubmitCoroutineRunsSkipsTheTripRepository() = runTest {
+    val form = boundForm(repositoryAuth = laggingAuth())
+    form.edit { validFields }
+    lookup = { throw AssertionError("stale submission reached trip lookup") }
+
+    form.submit()
+    auth.setCurrentAccount(replacement)
+    runCurrent()
+
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertTrue(repository.requests.isEmpty())
+  }
+
+  @Test
+  fun committedPairCannotDeliverSuccessAfterAuthChangesBeforeTheObserver() = runTest {
+    val form = boundForm(repositoryAuth = laggingAuth())
+    form.edit { validFields }
+    repository.afterCreate = { pair ->
+      auth.setCurrentAccount(replacement)
+      pair
+    }
+
+    form.submit()
+    runCurrent()
+
+    assertEquals(listOf("Market"), repository.storedNames())
+    assertTrue(form.uiState.value.accountInvalidated)
+    assertNull(form.consumeSaved())
+  }
+
+  @Test
+  fun repositoryFailuresFromAnOldAccountCannotRestoreItsDraftOrFeedback() = runTest {
+    val failures =
+        listOf(
+            CancellationException("remote task interrupted"),
+            ActivityCreationException.Validation(listOf(ActivityDraftError.BlankLocationName)),
+            ActivityCreationException.NotAuthenticated(),
+        )
+    for (failure in failures) {
+      auth.setCurrentAccount(original)
+      val form = boundForm(repositoryAuth = laggingAuth())
+      form.edit { validFields }
+      repository.beforeCreate = {
+        auth.setCurrentAccount(replacement)
+        throw failure
+      }
+
+      form.submit()
+      runCurrent()
+
+      assertTrue(form.uiState.value.accountInvalidated)
+      assertEquals(SuggestionFields(), form.uiState.value.fields)
+      assertNull(form.uiState.value.submission.message)
+    }
+  }
+
+  @Test
+  fun pendingResultCannotBeConsumedByAReplacementAccount() = runTest {
+    val handle = SavedStateHandle()
+    val form = boundForm(handle, repositoryAuth = laggingAuth())
+    form.edit { validFields }
+    form.submit()
+    runCurrent()
+    assertNotNull(form.uiState.value.pendingResult)
+
+    auth.setCurrentAccount(replacement)
+
+    assertNull(form.consumeSaved())
+    assertNull(form.uiState.value.pendingResult)
+    assertTrue(form.uiState.value.accountInvalidated)
+    auth.setCurrentAccount(original)
+    assertNull(boundForm(handle.snapshot()).consumeSaved())
+  }
+
+  private fun laggingAuth(): AuthRepository {
+    val observer = MutableStateFlow<AuthenticatedUser?>(original)
+    return object : AuthRepository by auth {
+      override fun observeCurrentUser() = observer
+    }
+  }
+
+  @Test
+  fun restorationRequiresTheOriginalAccountAndKeepsItsDraftAndId() = runTest {
+    val handle = SavedStateHandle()
+    boundForm(handle).edit { validFields }
+    val originalId = handle.get<String>("id")
+    val restoredHandle = handle.snapshot()
+    auth.setCurrentAccount(replacement)
+    val wrongAccount = boundForm(restoredHandle.snapshot())
+    val missingAccount = boundForm(restoredHandle.snapshot(), userId = null)
+    listOf(wrongAccount, missingAccount).forEach {
+      assertTrue(it.uiState.value.accountInvalidated)
+      assertEquals(SuggestionFields(), it.uiState.value.fields)
+      it.submit()
+    }
+    runCurrent()
+    assertTrue(repository.requests.isEmpty())
+
+    auth.setCurrentAccount(original)
+    val restored = boundForm(restoredHandle)
+    assertEquals(validFields, restored.uiState.value.fields)
+    restored.submit()
+    runCurrent()
+    assertEquals(originalId, restored.consumeSaved())
+  }
+
   private fun SavedStateHandle.snapshot() = SavedStateHandle(keys().associateWith { get<Any?>(it) })
 
   private data class Request(val tripId: String, val id: String, val draft: ActivityDraft)
 
-  private class RecordingRepository : SuggestionVoteRepository {
-    private val fake = FakeActivityRepository()
+  private class RecordingRepository(
+      private val fake: FakeActivityRepository = FakeActivityRepository(currentUserId = "member"),
+  ) : SuggestionVoteRepository by fake {
     val requests = mutableListOf<Request>()
     var beforeCreate: suspend () -> Unit = {}
     var afterCreate: (SuggestionWithVote) -> SuggestionWithVote = { it }
@@ -612,12 +991,14 @@ class SuggestionFormViewModelTest {
         tripId: String,
         suggestionId: String,
         draft: ActivityDraft,
+        expectedAuthorId: String,
     ): SuggestionWithVote {
       requests += Request(tripId, suggestionId, draft)
       beforeCreate()
-      return afterCreate(fake.createSuggestionWithVote(tripId, suggestionId, draft)).also {
-        result = it
-      }
+      return afterCreate(
+              fake.createSuggestionWithVote(tripId, suggestionId, draft, expectedAuthorId)
+          )
+          .also { result = it }
     }
   }
 }

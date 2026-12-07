@@ -36,6 +36,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
@@ -118,6 +120,8 @@ fun TripsRoute(
               )
       )
 
+  // The date, the greeting and the badge belong to a day, so coming back on another day reloads.
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshIfNewDay() }
   LaunchedEffect(refreshRequested) {
     if (refreshRequested) {
       viewModel.refresh()
@@ -223,6 +227,9 @@ fun TripsScreen(
         item {
           TripsHeader(
               greeting = uiState.greeting,
+              todayLabel = uiState.todayLabel,
+              mainTripName = uiState.mainTrip?.name,
+              mainTripBadge = uiState.mainTrip?.badge,
               userName = uiState.currentUserName,
               userInitial = uiState.currentUserInitial,
               photoUrl = uiState.currentUserPhotoUrl,
