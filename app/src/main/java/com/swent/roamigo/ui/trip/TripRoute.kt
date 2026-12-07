@@ -188,7 +188,10 @@ internal fun TripRoute(
       else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
   val writableTrip = formTrip.takeUnless { readOnly }
   var showAdd by rememberSaveable { mutableStateOf(false) }
-  val canOpenAdd = writableTrip != null && (tab == TripSection.Detail || tab == TripSection.Votes)
+  val openAdd =
+      writableTrip
+          ?.takeIf { tab == TripSection.Detail || tab == TripSection.Votes }
+          ?.let { { showAdd = true } }
   val openTab = { section: TripSection ->
     if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
   }
@@ -205,7 +208,7 @@ internal fun TripRoute(
       },
       onPauseSharing = { locationModel?.stopSharing() },
       onMembersClick = onMembersClick,
-      onAddClick = if (canOpenAdd) ({ showAdd = true }) else null,
+      onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
@@ -292,23 +295,34 @@ internal fun TripRoute(
       }
     }
   }
-  if (writableTrip == null) {
-    if (showAdd) SideEffect { showAdd = false }
-  } else if (showAdd) {
-    val suggest =
-        if (onCreateSuggestion != null && loaded != null && userId in loaded.trip.memberIds) {
-          {
-            if (authRepository.getCurrentUser()?.uid == userId)
-                onCreateSuggestion(writableTrip, userId)
-          }
-        } else null
+  val dismissAdd = { showAdd = false }
+  TripAddSheet(showAdd, writableTrip, dismissAdd) { trip ->
+    val suggest = onCreateSuggestion?.takeIf { userId in loaded?.trip?.memberIds.orEmpty() }
     AddToTripSheet(
-        onDismiss = { showAdd = false },
+        onDismiss = dismissAdd,
         onActivity = { openActivityForm(null) },
-        onSuggestion = suggest,
+        onSuggestion =
+            suggest?.let { create ->
+              {
+                create
+                    .takeIf { authRepository.getCurrentUser()?.uid == userId }
+                    ?.invoke(trip, userId)
+              }
+            },
         onVote = onCreateVote,
     )
   }
+}
+
+@Composable
+private fun TripAddSheet(
+    visible: Boolean,
+    writableTrip: ActivityFormTrip?,
+    onDismiss: () -> Unit,
+    content: @Composable (ActivityFormTrip) -> Unit,
+) {
+  if (!visible) return
+  if (writableTrip == null) SideEffect(onDismiss) else content(writableTrip)
 }
 
 @Composable
