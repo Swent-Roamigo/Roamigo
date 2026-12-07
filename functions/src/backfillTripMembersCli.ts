@@ -5,10 +5,12 @@ import {deleteApp, initializeApp} from "firebase-admin/app";
 import {getDatabase} from "firebase-admin/database";
 import {getFirestore} from "firebase-admin/firestore";
 import {
-  backfillTripMembers, type TripMemberBackfillReport, type TripMemberKey,
+  applyBackfill, planBackfill, type TripMemberBackfillPlan, type TripMemberBackfillResult,
+  type TripMemberKey,
 } from "./tripMemberBackfill.js";
 
-// Runs backfillTripMembers against a project by hand; see docs/location-sharing-backend.md.
+// Runs planBackfill, and applyBackfill with --apply, against a project by hand; see
+// docs/location-sharing-backend.md.
 // Not exported from index.ts, so deploying the functions does not deploy it.
 
 const USAGE = `Usage: npm --prefix functions run backfill:trip-members -- \\
@@ -19,13 +21,15 @@ Without --apply, only reports the changes (dry run).`;
 export interface CliDependencies {
   log: (line: string) => void;
   error: (line: string) => void;
-  backfill: typeof backfillTripMembers;
+  plan: typeof planBackfill;
+  apply: typeof applyBackfill;
 }
 
 const defaults: CliDependencies = {
   log: (line) => console.log(line),
   error: (line) => console.error(line),
-  backfill: backfillTripMembers,
+  plan: planBackfill,
+  apply: applyBackfill,
 };
 
 interface Options {
@@ -59,26 +63,34 @@ function parseOptions(argv: string[]): Options | string {
   return {projectId, databaseURL, apply: values.apply === true};
 }
 
-function formatReport(report: TripMemberBackfillReport): string[] {
-  const list = (title: string, keys: TripMemberKey[]) => [
-    `${title}: ${keys.length}`,
-    ...keys.map(({tripId, userId}) => `  ${tripId}/${userId}`),
-  ];
+const list = (title: string, keys: TripMemberKey[]) => [
+  `${title}: ${keys.length}`,
+  ...keys.map(({tripId, userId}) => `  ${tripId}/${userId}`),
+];
+
+function formatPlan(plan: TripMemberBackfillPlan): string[] {
   const lines = [
-    report.applied ? "Applied: the changes below were written." :
-      "DRY RUN: nothing was written. Run again with --apply to write these changes.",
-    `Member documents: ${report.counts.members}`,
-    `Unchanged entries: ${report.counts.unchanged}`,
-    ...list(report.applied ? "Added" : "To add", report.added),
-    ...list(report.applied ? "Removed (with location)" : "To remove (with location)", report.removed),
+    `Member documents: ${plan.members.length}`,
+    `Unchanged entries: ${plan.unchanged.length}`,
+    ...list("To add", plan.toAdd),
+    ...list("To remove (with location)", plan.toRemove),
   ];
-  if (report.skippedConcurrentChange.length > 0) {
-    lines.push(...list("Skipped, membership changed during the run", report.skippedConcurrentChange));
+  if (plan.invalidTripIds.length > 0 || plan.invalidUserIds.length > 0) {
+    lines.push(`Skipped, trip IDs that are not valid database keys: ${plan.invalidTripIds.length}`);
+    lines.push(...plan.invalidTripIds.map((tripId) => `  ${tripId}`));
+    lines.push(...list("Skipped, user IDs that are not valid database keys", plan.invalidUserIds));
   }
-  if (report.invalidTripIds.length > 0 || report.invalidUserIds.length > 0) {
-    lines.push(`Skipped, trip IDs that are not valid database keys: ${report.invalidTripIds.length}`);
-    lines.push(...report.invalidTripIds.map((tripId) => `  ${tripId}`));
-    lines.push(...list("Skipped, user IDs that are not valid database keys", report.invalidUserIds));
+  return lines;
+}
+
+function formatResult(result: TripMemberBackfillResult): string[] {
+  const lines = [
+    "Applied: the changes below were written.",
+    ...list("Added", result.added),
+    ...list("Removed (with location)", result.removed),
+  ];
+  if (result.skippedConcurrentChange.length > 0) {
+    lines.push(...list("Skipped, membership changed during the run", result.skippedConcurrentChange));
   }
   return lines;
 }
@@ -86,7 +98,7 @@ function formatReport(report: TripMemberBackfillReport): string[] {
 /** Runs the backfill with command-line arguments and returns the process exit code. */
 export async function run(
   argv: string[],
-  {log, error, backfill}: CliDependencies = defaults,
+  {log, error, plan, apply}: CliDependencies = defaults,
 ): Promise<number> {
   const options = parseOptions(argv);
   if (typeof options === "string") {
@@ -102,8 +114,16 @@ export async function run(
   );
   try {
     log(`Project ${options.projectId}, database ${options.databaseURL}`);
-    const report = await backfill(getFirestore(app), getDatabase(app), {apply: options.apply});
-    formatReport(report).forEach((line) => log(line));
+    const firestore = getFirestore(app);
+    const rtdb = getDatabase(app);
+    if (!options.apply) {
+      log("DRY RUN: nothing was written. Run again with --apply to write these changes.");
+    }
+    const planned = await plan(firestore, rtdb);
+    formatPlan(planned).forEach((line) => log(line));
+    if (options.apply) {
+      formatResult(await apply(firestore, rtdb, planned)).forEach((line) => log(line));
+    }
     return 0;
   } catch (e) {
     error(`Backfill failed: ${(e as Error).message}`);

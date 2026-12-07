@@ -24,8 +24,9 @@ Two functions in `functions/src/index.ts`, in `europe-west1`, maintain this data
 
 `syncTripMember` only sees member documents written after it was deployed. Members who joined
 before have no entry, and the rules deny them. The one-off backfill in
-`functions/src/tripMemberBackfill.ts` gives them one. It is not a Cloud Function: it is run by
-hand with `backfill:trip-members`.
+`functions/src/tripMemberBackfill.ts` gives them one: `planBackfill` compares the member documents
+with `/tripMembers` and lists the changes, and `applyBackfill` writes them. It is not a Cloud
+Function: it is run by hand with `backfill:trip-members`.
 
 ## Deployment
 
@@ -47,9 +48,9 @@ database, so do not change the region in `functions/src/index.ts` without checki
 ## Backfill
 
 The trigger is already deployed, so a member who joins while the backfill runs is synced by the
-trigger. The backfill re-reads each member document just before writing and skips those that
-changed since its scan. A join or removal in the short gap between that re-read and the write can
-still be overwritten, which is why step 3 below runs the backfill again.
+trigger. Before writing, `applyBackfill` re-reads each member document of the plan and skips
+those that changed since the scan. A join or removal in the short gap between that re-read and the
+write can still be overwritten, which is why step 3 below runs the backfill again.
 
 The backfill needs Application Default Credentials for an account that can read Firestore and
 write the Realtime Database of the project, for example after `gcloud auth application-default
@@ -73,8 +74,9 @@ is shown above the data, for example `https://<instance>.<region>.firebasedataba
    - **Skipped**: trip or user IDs that cannot be Realtime Database keys. Those members cannot
      share their location either way; report them to the team.
 
-2. Apply. Add `--apply`. The report lists what was written. Members whose document appeared or
-   disappeared during the run are listed as skipped, and the trigger has handled them.
+2. Apply. Add `--apply`. The command prints the plan as in step 1, then what was written after
+   `Applied: the changes below were written.`. Members whose document appeared or disappeared
+   during the run are listed as skipped, and the trigger has handled them.
 
    ```sh
    npm --prefix functions run backfill:trip-members -- \
@@ -95,7 +97,8 @@ with 1 when the backfill fails.
   (`tests/firestore/trip-member-sync.test.mjs`).
 - [ ] Removing a member document removes only their entry and their location (same file).
 - [ ] The backfill adds missing entries, keeps existing ones, removes stale entries with their
-  location, writes nothing in a dry run, changes nothing on a second run, and skips invalid keys
+  location, writes nothing when only planning, changes nothing on a second run, skips members
+  whose document changed between the plan and the write, and skips invalid keys
   (`tests/firestore/trip-member-backfill.test.mjs`, which also runs the command line).
 
 **Live project** (`roamigo-c6cb2`). The first two items are done; the others follow the backfill:

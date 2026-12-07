@@ -18,7 +18,7 @@ const require = createRequire(new URL('../../functions/package.json', import.met
 const {initializeApp, deleteApp} = require('firebase-admin/app');
 const {getDatabase} = require('firebase-admin/database');
 const {getFirestore} = require('firebase-admin/firestore');
-const {backfillTripMembers} = require('./lib/tripMemberBackfill.js');
+const {applyBackfill, planBackfill} = require('./lib/tripMemberBackfill.js');
 
 // Same namespace as the trigger in the Functions emulator, see trip-member-sync.test.mjs.
 const app = initializeApp({
@@ -82,14 +82,13 @@ test('an applied backfill adds missing entries, keeps synced ones and removes st
   await staleEntry(staleTrip, 'erin');
   const trips = [oldTrip, synced, staleTrip];
 
-  const report = await backfillTripMembers(db, rtdb, {apply: true});
+  const plan = await planBackfill(db, rtdb);
+  const result = await applyBackfill(db, rtdb, plan);
 
-  assert.equal(report.applied, true);
-  assert.deepEqual(keys(report.added, trips), [`${oldTrip}/alice`, `${oldTrip}/bob`]);
-  assert.deepEqual(keys(report.removed, trips), [`${staleTrip}/erin`]);
-  assert.deepEqual(keys(report.unchanged, trips), [`${staleTrip}/dave`, `${synced}/carol`].sort());
-  assert.equal(report.counts.added, report.added.length);
-  assert.equal(report.counts.removed, report.removed.length);
+  assert.deepEqual(keys(plan.unchanged, trips), [`${staleTrip}/dave`, `${synced}/carol`].sort());
+  assert.deepEqual(keys(result.added, trips), [`${oldTrip}/alice`, `${oldTrip}/bob`]);
+  assert.deepEqual(keys(result.removed, trips), [`${staleTrip}/erin`]);
+  assert.deepEqual(keys(result.skippedConcurrentChange, trips), []);
   assert.deepEqual(await snapshot(trips), {
     [oldTrip]: {members: {alice: true, bob: true}, locations: null},
     [synced]: {members: {carol: true}, locations: {carol: position}},
@@ -97,19 +96,19 @@ test('an applied backfill adds missing entries, keeps synced ones and removes st
   });
 });
 
-test('a dry run reports the planned changes but writes nothing', async () => {
+test('a plan lists the changes but writes nothing', async () => {
   const oldTrip = await tripBeforeDeploy('alice');
   const staleTrip = await syncedTrip('bob');
   await staleEntry(staleTrip, 'carol');
   const trips = [oldTrip, staleTrip];
   const before = await snapshot(trips);
 
-  const report = await backfillTripMembers(db, rtdb, {apply: false});
+  const plan = await planBackfill(db, rtdb);
 
-  assert.equal(report.applied, false);
-  assert.deepEqual(keys(report.added, trips), [`${oldTrip}/alice`]);
-  assert.deepEqual(keys(report.removed, trips), [`${staleTrip}/carol`]);
-  assert.deepEqual(keys(report.unchanged, trips), [`${staleTrip}/bob`]);
+  assert.deepEqual(keys(plan.members, trips), [`${oldTrip}/alice`, `${staleTrip}/bob`].sort());
+  assert.deepEqual(keys(plan.toAdd, trips), [`${oldTrip}/alice`]);
+  assert.deepEqual(keys(plan.toRemove, trips), [`${staleTrip}/carol`]);
+  assert.deepEqual(keys(plan.unchanged, trips), [`${staleTrip}/bob`]);
   assert.deepEqual(await snapshot(trips), before);
 });
 
@@ -118,14 +117,17 @@ test('a second applied backfill changes nothing', async () => {
   const staleTrip = await syncedTrip('bob');
   await staleEntry(staleTrip, 'carol');
   const trips = [oldTrip, staleTrip];
-  await backfillTripMembers(db, rtdb, {apply: true});
+  await applyBackfill(db, rtdb, await planBackfill(db, rtdb));
   const before = await snapshot(trips);
 
-  const report = await backfillTripMembers(db, rtdb, {apply: true});
+  const plan = await planBackfill(db, rtdb);
+  const result = await applyBackfill(db, rtdb, plan);
 
-  assert.deepEqual(keys(report.added, trips), []);
-  assert.deepEqual(keys(report.removed, trips), []);
-  assert.deepEqual(keys(report.unchanged, trips), [`${oldTrip}/alice`, `${staleTrip}/bob`].sort());
+  assert.deepEqual(keys(plan.toAdd, trips), []);
+  assert.deepEqual(keys(plan.toRemove, trips), []);
+  assert.deepEqual(keys(plan.unchanged, trips), [`${oldTrip}/alice`, `${staleTrip}/bob`].sort());
+  assert.deepEqual(keys(result.added, trips), []);
+  assert.deepEqual(keys(result.removed, trips), []);
   assert.deepEqual(await snapshot(trips), before);
 });
 
@@ -141,11 +143,12 @@ test('ids that are not valid database keys and members outside trips are skipped
     db.doc(`trips/${outside}/activities/museum/members/alice`).set({role: 'EDITOR'}),
   ]);
 
-  const report = await backfillTripMembers(db, rtdb, {apply: true});
+  const plan = await planBackfill(db, rtdb);
+  await applyBackfill(db, rtdb, plan);
 
-  assert.ok(report.invalidTripIds.includes(badTrip));
-  assert.deepEqual(keys(report.invalidUserIds, [goodTrip]), [`${goodTrip}/bad#user`]);
-  assert.deepEqual(keys(report.members, [badTrip, goodTrip, outside]), []);
+  assert.ok(plan.invalidTripIds.includes(badTrip));
+  assert.deepEqual(keys(plan.invalidUserIds, [goodTrip]), [`${goodTrip}/bad#user`]);
+  assert.deepEqual(keys(plan.members, [badTrip, goodTrip, outside]), []);
   assert.equal(await value(`tripMembers/${goodTrip}`), null);
   assert.equal(await value(`tripMembers/${outside}`), null);
 });
@@ -153,7 +156,6 @@ test('ids that are not valid database keys and members outside trips are skipped
 // Runs `change` between the scan and the re-read, as a concurrent join or removal would.
 function racingFirestore(change) {
   return {
-    collectionGroup: id => db.collectionGroup(id),
     doc: path => db.doc(path),
     getAll: async (...refs) => {
       await change();
@@ -172,11 +174,14 @@ test('changes made between the scan and the write are not undone', async () => {
     member(joining, 'bob').set({role: 'EDITOR'}),
   ]));
 
-  const report = await backfillTripMembers(firestore, rtdb, {apply: true});
+  const plan = await planBackfill(db, rtdb);
+  const result = await applyBackfill(firestore, rtdb, plan);
 
-  assert.deepEqual(keys(report.skippedConcurrentChange, trips), [`${joining}/bob`, `${leaving}/alice`].sort());
-  assert.deepEqual(keys(report.added, trips), []);
-  assert.deepEqual(keys(report.removed, trips), []);
+  assert.deepEqual(keys(plan.toAdd, trips), [`${leaving}/alice`]);
+  assert.deepEqual(keys(plan.toRemove, trips), [`${joining}/bob`]);
+  assert.deepEqual(keys(result.skippedConcurrentChange, trips), [`${joining}/bob`, `${leaving}/alice`].sort());
+  assert.deepEqual(keys(result.added, trips), []);
+  assert.deepEqual(keys(result.removed, trips), []);
   assert.equal(await value(`tripMembers/${leaving}/alice`), null);
   assert.equal(await value(`tripMembers/${joining}/bob`), true);
   assert.deepEqual(await value(`locations/${joining}/bob`), position);
@@ -187,13 +192,14 @@ test('changes made between the scan and the write are not undone', async () => {
 const {run} = require('./lib/backfillTripMembersCli.js');
 const cliTarget = ['--project', 'demo-roamigo', '--database-url', 'https://demo-roamigo.firebaseio.com'];
 
-async function runCli(argv, backfill) {
+async function runCli(argv, {plan = planBackfill, apply = applyBackfill} = {}) {
   const out = [];
   const err = [];
   const code = await run(argv, {
     log: line => out.push(line),
     error: line => err.push(line),
-    backfill: backfill ?? backfillTripMembers,
+    plan,
+    apply,
   });
   return {code, out: out.join('\n'), err: err.join('\n')};
 }
@@ -210,7 +216,10 @@ test('the CLI prints usage and fails on missing or invalid arguments', async () 
     [...cliTarget, 'extra'],
   ];
   for (const argv of invalid) {
-    const result = await runCli(argv, () => assert.fail('The backfill must not run'));
+    const result = await runCli(argv, {
+      plan: () => assert.fail('The backfill must not plan'),
+      apply: () => assert.fail('The backfill must not apply'),
+    });
     assert.equal(result.code, 1, argv.join(' '));
     assert.match(result.err, /Usage: npm --prefix functions run backfill:trip-members/);
   }
@@ -219,10 +228,11 @@ test('the CLI prints usage and fails on missing or invalid arguments', async () 
 test('the CLI does a dry run without --apply and writes nothing', async () => {
   const oldTrip = await tripBeforeDeploy('alice');
 
-  const result = await runCli(cliTarget);
+  const result = await runCli(cliTarget, {apply: () => assert.fail('A dry run must not apply')});
 
   assert.equal(result.code, 0, result.err);
   assert.match(result.out, /^DRY RUN: nothing was written/m);
+  assert.doesNotMatch(result.out, /^Applied:/m);
   assert.match(result.out, new RegExp(`^To add: \\d+$[\\s\\S]*^  ${oldTrip}/alice$`, 'm'));
   assert.equal(await value(`tripMembers/${oldTrip}`), null);
 });
@@ -235,9 +245,12 @@ test('the CLI writes the changes with --apply', async () => {
   const result = await runCli([...cliTarget, '--apply']);
 
   assert.equal(result.code, 0, result.err);
-  assert.match(result.out, /^Applied: the changes below were written\.$/m);
-  assert.match(result.out, new RegExp(`^  ${oldTrip}/alice$`, 'm'));
-  assert.match(result.out, new RegExp(`^  ${staleTrip}/bob$`, 'm'));
+  assert.doesNotMatch(result.out, /^DRY RUN/m);
+  const [planned, applied] = result.out.split(/^Applied: the changes below were written\.$/m);
+  assert.ok(applied, result.out);
+  assert.match(planned, new RegExp(`^To add: \\d+$[\\s\\S]*^  ${oldTrip}/alice$`, 'm'));
+  assert.match(applied, new RegExp(`^Added: \\d+$[\\s\\S]*^  ${oldTrip}/alice$`, 'm'));
+  assert.match(applied, new RegExp(`^Removed \\(with location\\): \\d+$[\\s\\S]*^  ${staleTrip}/bob$`, 'm'));
   assert.equal(await value(`tripMembers/${oldTrip}/alice`), true);
   assert.equal(await value(`tripMembers/${staleTrip}`), null);
   assert.equal(await value(`locations/${staleTrip}`), null);
@@ -245,24 +258,31 @@ test('the CLI writes the changes with --apply', async () => {
 
 test('the CLI lists skipped members and reports failures', async () => {
   const skipped = {tripId: 'trip', userId: 'alice'};
-  const report = {
-    applied: true,
-    counts: {members: 0, added: 0, removed: 0, unchanged: 0, skippedConcurrentChange: 1},
-    members: [], added: [], removed: [], unchanged: [],
-    skippedConcurrentChange: [skipped],
+  const plan = {
+    members: [], toAdd: [skipped], toRemove: [], unchanged: [],
     invalidTripIds: ['bad.trip'],
     invalidUserIds: [{tripId: 'trip', userId: 'bad#user'}],
   };
+  const fail = async () => { throw new Error('PERMISSION_DENIED'); };
 
-  const listed = await runCli(cliTarget, async () => report);
-  const failed = await runCli(cliTarget, async () => { throw new Error('PERMISSION_DENIED'); });
+  const listed = await runCli([...cliTarget, '--apply'], {
+    plan: async () => plan,
+    apply: async (firestore, rtdb, received) => {
+      assert.equal(received, plan);
+      return {added: [], removed: [], skippedConcurrentChange: [skipped]};
+    },
+  });
+  const planFailed = await runCli(cliTarget, {plan: fail});
+  const applyFailed = await runCli([...cliTarget, '--apply'], {plan: async () => plan, apply: fail});
 
-  assert.equal(listed.code, 0);
+  assert.equal(listed.code, 0, listed.err);
   assert.match(listed.out, /^Skipped, membership changed during the run: 1\n  trip\/alice$/m);
   assert.match(listed.out, /^Skipped, trip IDs that are not valid database keys: 1\n  bad\.trip$/m);
   assert.match(listed.out, /^Skipped, user IDs that are not valid database keys: 1\n  trip\/bad#user$/m);
-  assert.equal(failed.code, 1);
-  assert.match(failed.err, /^Backfill failed: PERMISSION_DENIED$/m);
+  for (const failed of [planFailed, applyFailed]) {
+    assert.equal(failed.code, 1);
+    assert.match(failed.err, /^Backfill failed: PERMISSION_DENIED$/m);
+  }
 });
 
 test('the compiled CLI exits with 1 when started without arguments', () => {
