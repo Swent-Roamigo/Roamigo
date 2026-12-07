@@ -33,7 +33,7 @@ flowchart LR
 
 ### 1. Issue
 
-Work starts from an issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1). The issue says what done means (acceptance criteria) and carries the `Priority` field. There is no work without an issue: if you want to contribute something that has none (for example a missing test for a date edge), propose it to the team and create the issue first, with acceptance criteria and a priority on the board. If it is unclear or a decision is missing (who may remove a member, what happens to a removed member's votes), settle that with the team *before* writing code, and record the decision in the pull request.
+Work starts from an issue on the [Scrum board](https://github.com/orgs/Swent-Roamigo/projects/1). The issue says what done means (acceptance criteria) and carries the `Priority` field. There is no work without an issue (issues labelled `good first issue` are the place to start): if you want to contribute something that has none (for example a missing test for a date edge), propose it to the team and create the issue first, with acceptance criteria and a priority on the board. If it is unclear or a decision is missing (who may remove a member, what happens to a removed member's votes), settle that with the team *before* writing code, and record the decision in the pull request.
 
 ### 2. Plan and read
 

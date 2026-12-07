@@ -33,6 +33,10 @@ This runs ktfmt, lint, the JVM unit tests and the coverage inputs. CI adds `asse
 | Workflow script tests | `node --test .github/scripts/*.test.mjs` and `bash .github/scripts/update-milestone-apk-wiki.test.sh` (needs GNU `date`, so Linux) |
 | Review gate tests | `bash .github/scripts/pr-gate.test.sh` (needs only `bash` and `python3`; runs on macOS too) |
 
+### Android emulator
+
+`connectedCheck` needs a running Android emulator or a device. In Android Studio's Device Manager create a virtual device with **API 34, Google APIs, x86_64** (the image CI uses), start it, then run the command from the Firebase emulator section below. Without a device the task fails with "No connected devices".
+
 ### Firebase emulators
 
 Instrumented tests and backend tests use `demo-roamigo`, a project that never touches the real Firebase project. `firebase.json` defines the ports (Auth 9099, Firestore 8080, Realtime Database 9000, Functions 5001, UI 4000).
