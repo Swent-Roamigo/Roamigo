@@ -35,6 +35,7 @@ class VotesViewModel(
   private val _uiState = MutableStateFlow<VotesUiState>(VotesUiState.Loading)
   val uiState: StateFlow<VotesUiState> = _uiState.asStateFlow()
   private val _hintVisible = MutableStateFlow(!hintStore.isSeen())
+  private var reopened = false
 
   /** Whether to explain how votes work: until the user dismisses the hint once. */
   val hintVisible: StateFlow<Boolean> = _hintVisible.asStateFlow()
@@ -56,8 +57,15 @@ class VotesViewModel(
   }
 
   fun dismissHint() {
+    reopened = false
     _hintVisible.value = false
     hintStore.markSeen()
+  }
+
+  /** Shows the hint again on request. It does not clear the "seen" flag. */
+  fun showHint() {
+    reopened = true
+    _hintVisible.value = true
   }
 
   /**
@@ -66,7 +74,8 @@ class VotesViewModel(
    * is not undone.
    */
   fun refreshHint() {
-    if (hintStore.isSeen()) _hintVisible.value = false
+    // A hint the user asked for stays until they dismiss it, whatever the stored flag says.
+    if (!reopened && hintStore.isSeen()) _hintVisible.value = false
   }
 
   /** Returns a displayed vote's ID for navigation, ignoring stale or unknown selections. */

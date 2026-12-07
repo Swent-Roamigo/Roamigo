@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
@@ -31,6 +32,7 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +53,7 @@ class VotesScreenTest {
       readOnly: Boolean = false,
       showHint: Boolean = false,
       onDismissHint: () -> Unit = {},
+      onShowHint: () -> Unit = {},
       highlightedVoteId: String? = null,
   ) {
     composeRule.setContent {
@@ -64,6 +67,7 @@ class VotesScreenTest {
             readOnly = readOnly,
             showHint = showHint,
             onDismissHint = onDismissHint,
+            onShowHint = onShowHint,
             highlightedVoteId = highlightedVoteId,
         )
       }
@@ -357,6 +361,60 @@ class VotesScreenTest {
     content(VotesUiState.Empty, showHint = true)
     composeRule.onNodeWithTag(C.Tag.votes_hint).assertDoesNotExist()
     composeRule.onNodeWithText("Start a vote").assertIsDisplayed()
+  }
+
+  @Test
+  fun emptyStateButtonSitsRightUnderTheExplanation() {
+    content(VotesUiState.Empty)
+
+    val explanation =
+        composeRule
+            .onNodeWithText("Can't agree on lunch or a day trip", substring = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+    val button = composeRule.onNodeWithText("Start a vote").fetchSemanticsNode().boundsInRoot
+    // Right under the text, not pinned to the bottom of the screen.
+    assertTrue(button.top >= explanation.bottom)
+    assertTrue(button.top - explanation.bottom < 100f * 3)
+  }
+
+  @Test
+  fun emptyStateOffersNoButtonInReadOnlyTrips() {
+    content(VotesUiState.Empty, readOnly = true)
+
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+  }
+
+  @Test
+  fun aDismissedHintCanBeReopenedWithTheHelpButton() {
+    var shown = 0
+    content(
+        VotesUiState.Ready(listOf(live), emptyList()),
+        showHint = false,
+        onShowHint = { shown++ },
+    )
+
+    composeRule.onNodeWithContentDescription("How voting works").performClick()
+
+    assertEquals(1, shown)
+  }
+
+  @Test
+  fun theHelpButtonIsHiddenWhileTheHintIsShownAndInReadOnlyTrips() {
+    content(VotesUiState.Ready(listOf(live), emptyList()), showHint = true)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHelpButtonIsNotOfferedWhileAVoteFromANotificationIsHighlighted() {
+    content(VotesUiState.Ready(listOf(live), emptyList()), highlightedVoteId = live.uid)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHelpButtonIsNotOfferedInReadOnlyTrips() {
+    content(VotesUiState.Ready(listOf(live), emptyList()), readOnly = true)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
   }
 
   @Test
