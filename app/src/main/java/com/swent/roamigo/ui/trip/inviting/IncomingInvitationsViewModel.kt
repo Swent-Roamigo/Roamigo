@@ -28,6 +28,18 @@ internal sealed interface IncomingInvitationResponse {
   data class Declined(override val key: DirectInvitationKey) : IncomingInvitationResponse
 }
 
+/** The original response action, needed when its server outcome is unknown. */
+internal enum class IncomingInvitationAction {
+  ACCEPT,
+  DECLINE,
+}
+
+/** An exact invitation generation whose response could not be confirmed. */
+internal data class UnconfirmedInvitationResponse(
+    val key: DirectInvitationKey,
+    val action: IncomingInvitationAction,
+)
+
 /** Presentation state for the signed-in recipient's incoming invitations. */
 internal data class IncomingInvitationsUiState(
     val loadState: InvitationLoadState = InvitationLoadState.LOADING,
@@ -35,9 +47,20 @@ internal data class IncomingInvitationsUiState(
     val processingKey: DirectInvitationKey? = null,
     @StringRes val actionError: Int? = null,
     val response: IncomingInvitationResponse? = null,
+    val unconfirmedResponse: UnconfirmedInvitationResponse? = null,
 ) {
   val canAct: Boolean
-    get() = loadState == InvitationLoadState.READY && processingKey == null && response == null
+    get() =
+        loadState == InvitationLoadState.READY &&
+            processingKey == null &&
+            response == null &&
+            unconfirmedResponse == null
+
+  val canRetryResponse: Boolean
+    get() =
+        (loadState == InvitationLoadState.READY || loadState == InvitationLoadState.FAILED) &&
+            processingKey == null &&
+            unconfirmedResponse != null
 }
 
 /** Manages incoming invitations for the account that opened the screen. */
@@ -62,27 +85,48 @@ internal class IncomingInvitationsViewModel(
   /** Checks that pending UI effects still belong to the original account. */
   fun isSessionActive(): Boolean = session.isCurrent()
 
-  /** Retries or manually refreshes the list, clearing the previous action error. */
+  /** Refreshes the list without discarding an unresolved response. */
   fun refresh() = refresh(clearActionError = true)
 
-  /** Loads on first screen entry and on resume without dismissing action feedback. */
+  /**
+   * Requests a best-effort refresh on screen entry or resume. If an operation is already running,
+   * this request is ignored; the user can refresh manually.
+   */
   fun refreshOnResume() = refresh(clearActionError = false)
 
   private fun refresh(clearActionError: Boolean) = session.runExclusive {
-    if (clearActionError) mutableState.update { it.copy(actionError = null) }
+    if (clearActionError) {
+      mutableState.update {
+        if (it.unconfirmedResponse == null) it.copy(actionError = null) else it
+      }
+    }
     reload()
   }
 
   /** Accepts the displayed invitation generation and records the returned trip ID. */
   fun accept(key: DirectInvitationKey) =
-      respond(key) { IncomingInvitationResponse.Accepted(key, service.acceptDirectInvitation(key)) }
+      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.ACCEPT))
 
   /** Declines the displayed invitation generation without joining its trip. */
   fun decline(key: DirectInvitationKey) =
-      respond(key) {
-        service.declineDirectInvitation(key)
-        IncomingInvitationResponse.Declined(key)
-      }
+      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.DECLINE))
+
+  /** Retries only the unresolved action, even if its invitation is no longer listed. */
+  fun retryResponse(request: UnconfirmedInvitationResponse) {
+    if (!session.isCurrent()) return
+    val state = uiState.value
+    if (!state.canRetryResponse || state.unconfirmedResponse != request) return
+
+    executeResponse(request)
+  }
+
+  /** Stops recovery without claiming that the original operation failed. */
+  fun dismissUnconfirmedResponse(request: UnconfirmedInvitationResponse) = session.runExclusive {
+    val state = uiState.value
+    if (state.canRetryResponse && state.unconfirmedResponse == request) {
+      mutableState.update { it.copy(unconfirmedResponse = null, actionError = null) }
+    }
+  }
 
   /** A stale UI acknowledgement must not consume a different response. */
   fun acknowledgeResponse(response: IncomingInvitationResponse) {
@@ -92,30 +136,61 @@ internal class IncomingInvitationsViewModel(
     }
   }
 
-  private fun respond(
-      key: DirectInvitationKey,
-      action: suspend () -> IncomingInvitationResponse,
-  ) {
+  private fun respond(request: UnconfirmedInvitationResponse) {
     if (!session.isCurrent()) return
     val state = uiState.value
-    if (!state.canAct || state.invitations.none { it.key == key }) return
+    if (!state.canAct || state.invitations.none { it.key == request.key }) return
 
-    session.runExclusive {
-      mutableState.update { it.copy(processingKey = key, actionError = null) }
-      val response =
-          try {
-            action()
-          } catch (error: Exception) {
-            if (!canPublish()) return@runExclusive
-            mutableState.update { it.copy(actionError = invitationActionError(error)) }
-            null
-          }
+    executeResponse(request)
+  }
 
-      if (!canPublish()) return@runExclusive
-      if (response != null) recordResponse(response)
+  private fun executeResponse(request: UnconfirmedInvitationResponse) = session.runExclusive {
+    mutableState.update { it.copy(processingKey = request.key, actionError = null) }
 
-      // Reconcile both confirmed responses and failures whose server outcome may be unknown.
-      reload()
+    val response =
+        try {
+          performResponse(request)
+        } catch (error: Exception) {
+          if (!canPublish()) return@runExclusive
+          recordActionFailure(request, error)
+          null
+        }
+
+    if (!canPublish()) return@runExclusive
+    if (response != null) recordResponse(response)
+
+    // Reconcile confirmed writes and responses whose server outcome is unknown.
+    reload()
+  }
+
+  private suspend fun performResponse(
+      request: UnconfirmedInvitationResponse,
+  ): IncomingInvitationResponse =
+      when (request.action) {
+        IncomingInvitationAction.ACCEPT ->
+            IncomingInvitationResponse.Accepted(
+                request.key,
+                service.acceptDirectInvitation(request.key),
+            )
+
+        IncomingInvitationAction.DECLINE -> {
+          service.declineDirectInvitation(request.key)
+          IncomingInvitationResponse.Declined(request.key)
+        }
+      }
+
+  private fun recordActionFailure(
+      request: UnconfirmedInvitationResponse,
+      error: Exception,
+  ) {
+    // Transport failures may happen after the server has committed the response.
+    val ambiguous = error !is InvitationException || error is InvitationException.Unavailable
+
+    mutableState.update {
+      it.copy(
+          actionError = invitationActionError(error),
+          unconfirmedResponse = request.takeIf { ambiguous },
+      )
     }
   }
 
@@ -124,6 +199,7 @@ internal class IncomingInvitationsViewModel(
       state.copy(
           invitations = state.invitations.filterNot { it.key == response.key },
           response = response,
+          unconfirmedResponse = null,
       )
     }
   }

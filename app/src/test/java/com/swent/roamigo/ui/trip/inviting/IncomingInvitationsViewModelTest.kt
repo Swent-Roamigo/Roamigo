@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.inviting
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
@@ -16,7 +17,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -70,12 +74,27 @@ class IncomingInvitationsViewModelTest {
       service: TripInvitationService = fake,
       currentUserId: String = bob.uid,
       load: Boolean = true,
+      authRepository: AuthRepository = auth,
   ): IncomingInvitationsViewModel =
       ViewModelProvider(
               models,
-              IncomingInvitationsViewModel.factory(currentUserId, service, auth),
+              IncomingInvitationsViewModel.factory(
+                  currentUserId,
+                  service,
+                  authRepository,
+              ),
           )[IncomingInvitationsViewModel::class.java]
           .also { if (load) it.refreshOnResume() }
+
+  private fun assertSessionEnded(vm: IncomingInvitationsViewModel) {
+    assertEquals(
+        IncomingInvitationsUiState(
+            loadState = InvitationLoadState.SESSION_ENDED,
+        ),
+        vm.uiState.value,
+    )
+    assertFalse(vm.isSessionActive())
+  }
 
   @Test
   fun loadsInvitationsOnResumeAndRefreshesToAnEmptyList() =
@@ -366,7 +385,19 @@ class IncomingInvitationsViewModelTest {
           assertEquals(listOf(first), vm.uiState.value.invitations)
           assertNull(vm.uiState.value.processingKey)
           assertNull(vm.uiState.value.response)
-          assertTrue(vm.uiState.value.canAct)
+          val ambiguous = exception is InvitationException.Unavailable
+
+          assertEquals(!ambiguous, vm.uiState.value.canAct)
+          assertEquals(ambiguous, vm.uiState.value.canRetryResponse)
+          assertEquals(
+              if (ambiguous) {
+                UnconfirmedInvitationResponse(
+                    first.key,
+                    IncomingInvitationAction.ACCEPT,
+                )
+              } else null,
+              vm.uiState.value.unconfirmedResponse,
+          )
         }
 
         assertEquals(List(cases.size) { first.key }, attempts)
@@ -500,7 +531,15 @@ class IncomingInvitationsViewModelTest {
         assertEquals(InvitationLoadState.READY, vm.uiState.value.loadState)
         assertEquals(listOf(first), vm.uiState.value.invitations)
         assertNull(vm.uiState.value.response)
-        assertTrue(vm.uiState.value.canAct)
+        assertFalse(vm.uiState.value.canAct)
+        assertTrue(vm.uiState.value.canRetryResponse)
+        assertEquals(
+            UnconfirmedInvitationResponse(
+                first.key,
+                IncomingInvitationAction.DECLINE,
+            ),
+            vm.uiState.value.unconfirmedResponse,
+        )
       }
 
   @Test
@@ -513,11 +552,7 @@ class IncomingInvitationsViewModelTest {
           val vm = model()
           runCurrent()
 
-          assertEquals(
-              IncomingInvitationsUiState(loadState = InvitationLoadState.SESSION_ENDED),
-              vm.uiState.value,
-          )
-          assertFalse(vm.isSessionActive())
+          assertSessionEnded(vm)
 
           vm.refresh()
           vm.accept(first.key)
@@ -550,11 +585,7 @@ class IncomingInvitationsViewModelTest {
         vm.refresh()
         runCurrent()
 
-        assertEquals(
-            IncomingInvitationsUiState(loadState = InvitationLoadState.SESSION_ENDED),
-            vm.uiState.value,
-        )
-        assertFalse(vm.isSessionActive())
+        assertSessionEnded(vm)
         assertEquals(1, fake.incomingInvitationsRequested)
       }
 
@@ -581,10 +612,7 @@ class IncomingInvitationsViewModelTest {
         vm.decline(first.key)
         runCurrent()
 
-        assertEquals(
-            IncomingInvitationsUiState(loadState = InvitationLoadState.SESSION_ENDED),
-            vm.uiState.value,
-        )
+        assertSessionEnded(vm)
         assertEquals(listOf(first.key), fake.directAccepted)
         assertEquals(listOf(first), fake.incomingInvitations)
         assertTrue(fake.directDeclined.isEmpty())
@@ -599,13 +627,21 @@ class IncomingInvitationsViewModelTest {
             models.clear()
             auth.setCurrentAccount(bob)
 
+            val observedAccount = MutableStateFlow<AuthenticatedUser?>(bob)
+            val laggingAuth =
+                object : AuthRepository by auth {
+                  override fun observeCurrentUser() = observedAccount
+                }
+
             val delegate = FakeTripInvitationService().apply { incomingInvitations += first }
 
             val service =
                 object : TripInvitationService by delegate {
                   private fun switchAccount() {
                     auth.setCurrentAccount(carol)
-                    if (failAfterSwitch) throw InvitationException.Unavailable()
+                    if (failAfterSwitch) {
+                      throw InvitationException.Unavailable()
+                    }
                   }
 
                   override suspend fun listIncomingInvitations(): List<IncomingTripInvitation> {
@@ -621,7 +657,22 @@ class IncomingInvitationsViewModelTest {
                   }
                 }
 
-            val vm = model(service)
+            val vm = model(service, load = false, authRepository = laggingAuth)
+
+            val leakedStates = mutableListOf<IncomingInvitationsUiState>()
+            val collector =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                  vm.uiState.collect { state ->
+                    if (
+                        auth.getCurrentUser()?.uid != bob.uid &&
+                            state.loadState != InvitationLoadState.SESSION_ENDED
+                    ) {
+                      leakedStates += state
+                    }
+                  }
+                }
+
+            vm.refreshOnResume()
             runCurrent()
 
             if (duringResponse) {
@@ -630,12 +681,14 @@ class IncomingInvitationsViewModelTest {
               runCurrent()
             }
 
-            assertEquals(
-                IncomingInvitationsUiState(loadState = InvitationLoadState.SESSION_ENDED),
-                vm.uiState.value,
-            )
-            assertFalse(vm.isSessionActive())
+            assertEquals(carol, auth.getCurrentUser())
+            assertEquals(bob, observedAccount.value)
+            assertTrue(leakedStates.isEmpty())
+
+            assertSessionEnded(vm)
             assertEquals(1, delegate.incomingInvitationsRequested)
+
+            collector.cancel()
           }
         }
       }
@@ -660,10 +713,298 @@ class IncomingInvitationsViewModelTest {
         vm.refreshOnResume()
         runCurrent()
 
-        assertEquals(
-            IncomingInvitationsUiState(loadState = InvitationLoadState.SESSION_ENDED),
-            vm.uiState.value,
-        )
+        assertSessionEnded(vm)
         assertEquals(2, fake.incomingInvitationsRequested)
+      }
+
+  @Test
+  fun lostAcceptanceResponseCanBeRetriedAfterItsInvitationDisappears() =
+      runTest(dispatcher) {
+        fake.incomingInvitations.addAll(listOf(first, second))
+
+        val attempts = mutableListOf<DirectInvitationKey>()
+        val retryGate = CompletableDeferred<Unit>()
+        var committedTripId: String? = null
+
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+                attempts += key
+
+                // Simulate the backend's idempotent terminal response.
+                committedTripId?.let {
+                  retryGate.await()
+                  return it
+                }
+
+                committedTripId = fake.acceptDirectInvitation(key)
+                throw InvitationException.Unavailable()
+              }
+            }
+
+        val vm = model(service)
+        runCurrent()
+
+        val request =
+            UnconfirmedInvitationResponse(
+                first.key,
+                IncomingInvitationAction.ACCEPT,
+            )
+
+        vm.accept(first.key)
+        runCurrent()
+
+        assertEquals(listOf(second), vm.uiState.value.invitations)
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.response)
+        assertEquals(R.string.direct_invite_action_failed, vm.uiState.value.actionError)
+        assertFalse(vm.uiState.value.canAct)
+        assertTrue(vm.uiState.value.canRetryResponse)
+
+        // An ordinary refresh must not replay a mutation.
+        vm.refresh()
+        runCurrent()
+
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+        assertEquals(R.string.direct_invite_action_failed, vm.uiState.value.actionError)
+
+        val staleRequest = request.copy(key = first.key.copy(requestId = "obsolete"))
+
+        vm.retryResponse(staleRequest)
+        vm.dismissUnconfirmedResponse(staleRequest)
+        vm.decline(second.key)
+        runCurrent()
+
+        assertEquals(listOf(first.key), attempts)
+        assertTrue(fake.directDeclined.isEmpty())
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+
+        vm.retryResponse(request)
+        vm.retryResponse(request)
+        runCurrent()
+
+        assertEquals(first.key, vm.uiState.value.processingKey)
+        assertFalse(vm.uiState.value.canRetryResponse)
+
+        vm.retryResponse(request)
+        vm.dismissUnconfirmedResponse(request)
+        runCurrent()
+
+        assertEquals(listOf(first.key, first.key), attempts)
+
+        retryGate.complete(Unit)
+        runCurrent()
+
+        val accepted = IncomingInvitationResponse.Accepted(first.key, first.tripId)
+
+        assertEquals(accepted, vm.uiState.value.response)
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.actionError)
+        assertEquals(listOf(second), vm.uiState.value.invitations)
+
+        // Two response attempts, but only one simulated mutation.
+        assertEquals(listOf(first.key), fake.directAccepted)
+        assertEquals(listOf(second), fake.incomingInvitations)
+
+        vm.acknowledgeResponse(accepted)
+        assertTrue(vm.uiState.value.canAct)
+
+        vm.retryResponse(request)
+        runCurrent()
+
+        assertEquals(listOf(first.key, first.key), attempts)
+      }
+
+  @Test
+  fun lostDeclineResponseCanBeRetriedAfterFailedRefresh() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+
+        val attempts = mutableListOf<DirectInvitationKey>()
+        var committed = false
+
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun declineDirectInvitation(key: DirectInvitationKey) {
+                attempts += key
+
+                if (!committed) {
+                  fake.declineDirectInvitation(key)
+                  committed = true
+                  fake.failure = InvitationException.Unavailable()
+                  throw InvitationException.Unavailable()
+                }
+              }
+            }
+
+        val vm = model(service)
+        runCurrent()
+
+        val request =
+            UnconfirmedInvitationResponse(
+                first.key,
+                IncomingInvitationAction.DECLINE,
+            )
+
+        vm.decline(first.key)
+        runCurrent()
+
+        assertEquals(InvitationLoadState.FAILED, vm.uiState.value.loadState)
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.response)
+        assertTrue(vm.uiState.value.canRetryResponse)
+
+        fake.failure = null
+
+        vm.retryResponse(request)
+        runCurrent()
+
+        val declined = IncomingInvitationResponse.Declined(first.key)
+
+        assertEquals(declined, vm.uiState.value.response)
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.actionError)
+        assertTrue(vm.uiState.value.invitations.isEmpty())
+
+        assertEquals(listOf(first.key, first.key), attempts)
+        assertEquals(listOf(first.key), fake.directDeclined)
+        assertTrue(fake.directAccepted.isEmpty())
+
+        vm.acknowledgeResponse(declined)
+        assertTrue(vm.uiState.value.canAct)
+      }
+
+  @Test
+  fun retryOfAnUnconfirmedResponseCannotAffectAReplacementGeneration() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+
+        val attempts = mutableListOf<DirectInvitationKey>()
+
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+                attempts += key
+
+                if (attempts.size == 1) {
+                  throw InvitationException.Unavailable()
+                }
+
+                return fake.acceptDirectInvitation(key)
+              }
+            }
+
+        val vm = model(service)
+        runCurrent()
+
+        val request =
+            UnconfirmedInvitationResponse(
+                first.key,
+                IncomingInvitationAction.ACCEPT,
+            )
+
+        vm.accept(first.key)
+        runCurrent()
+
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+
+        val replacement = first.copy(key = first.key.copy(requestId = "generation-2"))
+
+        fake.incomingInvitations[0] = replacement
+
+        vm.refresh()
+        runCurrent()
+
+        assertEquals(listOf(replacement), vm.uiState.value.invitations)
+
+        vm.retryResponse(request)
+        runCurrent()
+
+        assertEquals(listOf(first.key, first.key), attempts)
+        assertEquals(listOf(replacement), fake.incomingInvitations)
+        assertEquals(listOf(replacement), vm.uiState.value.invitations)
+        assertEquals(R.string.direct_invite_invalid, vm.uiState.value.actionError)
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.response)
+        assertTrue(vm.uiState.value.canAct)
+
+        vm.retryResponse(request)
+        runCurrent()
+
+        assertEquals(2, attempts.size)
+      }
+
+  @Test
+  fun unresolvedResponseCanBeDismissedAndCannotSurviveAccountChange() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+
+        val attempts = mutableListOf<DirectInvitationKey>()
+
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+                attempts += key
+                throw InvitationException.Unavailable()
+              }
+            }
+
+        val vm = model(service)
+        runCurrent()
+
+        val request =
+            UnconfirmedInvitationResponse(
+                first.key,
+                IncomingInvitationAction.ACCEPT,
+            )
+
+        vm.accept(first.key)
+        runCurrent()
+
+        assertFalse(vm.uiState.value.canAct)
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+
+        fake.failure = InvitationException.NotAllowed()
+        vm.refresh()
+        runCurrent()
+
+        assertEquals(InvitationLoadState.NOT_ALLOWED, vm.uiState.value.loadState)
+        assertFalse(vm.uiState.value.canRetryResponse)
+
+        vm.dismissUnconfirmedResponse(request)
+        runCurrent()
+
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+
+        fake.failure = null
+        vm.refresh()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.canRetryResponse)
+
+        vm.dismissUnconfirmedResponse(request)
+        runCurrent()
+
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.actionError)
+        assertTrue(vm.uiState.value.canAct)
+        assertEquals(listOf(first.key), attempts)
+
+        vm.accept(first.key)
+        runCurrent()
+
+        assertEquals(request, vm.uiState.value.unconfirmedResponse)
+
+        auth.setCurrentAccount(carol)
+        runCurrent()
+
+        assertSessionEnded(vm)
+
+        vm.retryResponse(request)
+        vm.dismissUnconfirmedResponse(request)
+        runCurrent()
+
+        assertSessionEnded(vm)
+        assertEquals(listOf(first.key, first.key), attempts)
       }
 }
