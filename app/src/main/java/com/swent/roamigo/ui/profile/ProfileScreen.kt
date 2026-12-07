@@ -61,9 +61,9 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
 import com.swent.roamigo.ui.components.InfoRow
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
-import com.swent.roamigo.ui.theme.Ochre
-import com.swent.roamigo.ui.theme.Paper
+import com.swent.roamigo.ui.theme.Ink
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.theme.Sun
 
 /**
  * Connects [authRepository] to [ProfileScreen] and forwards successful sign-out.
@@ -174,14 +174,14 @@ fun ProfileScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Box(
-              modifier = Modifier.size(88.dp).background(Ochre, CircleShape),
+              modifier = Modifier.size(88.dp).background(Sun, CircleShape),
               contentAlignment = Alignment.Center,
           ) {
             Text(
                 state.user.displayName.take(1),
                 modifier = Modifier.testTag(C.Tag.profile_avatar),
                 style = MaterialTheme.typography.displaySmall,
-                color = Paper,
+                color = Ink,
             )
             // Drawn over the initial, which stays visible while loading or if the photo fails.
             state.user.profilePictureUrl?.let { url ->
