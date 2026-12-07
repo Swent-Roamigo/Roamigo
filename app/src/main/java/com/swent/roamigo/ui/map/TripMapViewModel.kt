@@ -10,6 +10,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
  * @param activityRepository the repository providing live activity and suggestion updates.
  * @param userRepository the repository providing the members' profiles.
  * @param photoRepository the repository providing the trip's gallery photos.
+ * @param zone time zone in which activity and suggestion times are shown.
  */
 class TripMapViewModel(
     private val tripId: String,
@@ -39,6 +41,7 @@ class TripMapViewModel(
     private val activityRepository: ActivityRepository,
     private val userRepository: UserRepository,
     private val photoRepository: PhotoRepository,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
@@ -130,7 +133,7 @@ class TripMapViewModel(
       try {
         activityRepository.observeActivities(tripId).collect { activities ->
           currentCoroutineContext().ensureActive()
-          val activityMarkers = activities.toTripMarkerUiStates()
+          val activityMarkers = activities.toTripMarkerUiStates(zone)
           _uiState.update { state ->
             val loaded = state as? TripMapUiState.Loaded ?: initialState
             val coordinates =

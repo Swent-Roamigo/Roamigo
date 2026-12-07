@@ -19,6 +19,8 @@ import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -228,6 +230,25 @@ class TripMapViewModelTest {
     assertEquals(listOf(suggestion.toTripMarkerUiState()), state.activityMarkers)
     assertEquals(TripMapViewport.Centered(LONDON.latitude, LONDON.longitude), state.viewport)
     assertEquals(ActivitiesLoadState.LOADED, state.activitiesLoadState)
+  }
+
+  @Test
+  fun activityStart_isShownInTheGivenZone() = runTest {
+    // Its quarter-hour offset matches no developer's or CI's zone, so the default cannot pass.
+    val kathmandu = ZoneId.of("Asia/Kathmandu")
+    // 1 January 2026 at 12:00 UTC.
+    val lunch = activity("lunch").copy(startTime = Timestamp(1_767_268_800, 0))
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(lunch)),
+            zone = kathmandu,
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(LocalDateTime.of(2026, 1, 1, 17, 45), state.activityMarkers.single().start)
   }
 
   @Test
@@ -1109,6 +1130,7 @@ class TripMapViewModelTest {
       userRepository: UserRepository = FakeUserRepository(ALICE),
       activityRepository: ActivityRepository = FakeActivityRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(),
+      zone: ZoneId = ZoneId.systemDefault(),
   ): TripMapViewModel =
       TripMapViewModel(
               tripId = TRIP_ID,
@@ -1116,6 +1138,7 @@ class TripMapViewModelTest {
               activityRepository = activityRepository,
               userRepository = userRepository,
               photoRepository = photoRepository,
+              zone = zone,
           )
           .also {
             store.put("map", it)
