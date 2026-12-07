@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,9 +77,10 @@ fun ActivityFormRoute(
       }
   val form: ActivityFormViewModel = viewModel(factory = viewModelFactory ?: factory)
   val state by form.uiState.collectAsStateWithLifecycle()
-  var pickingPlace by rememberSaveable { mutableStateOf(false) }
-  var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
-  var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+  val overlayState = rememberSaveable { mutableStateOf<FormOverlay?>(null) }
+  var overlay by overlayState
+  val activeOverlay = overlay
+  val latestOnDelete by rememberUpdatedState(onDelete)
   val notImplemented = rememberNotImplementedAction()
   val currentOnActivitySaved by rememberUpdatedState(onActivitySaved)
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -93,85 +95,88 @@ fun ActivityFormRoute(
       }
     }
   }
-  // Leaving would lose changes that can still be saved, so ask first. Nothing can be left during a
-  // save, and once saved or removed there is nothing left to lose.
-  val close: () -> Unit = {
-    if (!state.isSaving) {
-      if (state.isDirty && state.canSave) confirmingDiscard = true else onClose()
-    }
+  val confirmingDelete = activeOverlay?.kind == FormOverlay.Kind.CallerConfirmation
+  if (confirmingDelete && onDelete == null) {
+    SideEffect { if (overlay === activeOverlay) overlay = null }
   }
-
-  val searchArea = state.placeSearchArea
-  if (pickingPlace && searchArea is PlaceSearchAreaState.Loading) {
-    val description = stringResource(R.string.place_picker_area_loading)
-    Box(modifier.fillMaxSize().semantics { contentDescription = description }, Alignment.Center) {
-      CircularProgressIndicator()
-    }
-    BackHandler { pickingPlace = false }
-    return
-  }
-  if (pickingPlace) {
-    val area = (searchArea as? PlaceSearchAreaState.Ready)?.area
-    PlacePickerRoute(
-        placeRepository = placeRepository,
-        onPlacePicked = {
-          form.updatePlace(it)
-          pickingPlace = false
-        },
-        onCancel = { pickingPlace = false },
+  FormRouteContent(
+      canOpenPicker = { form.uiState.value.canSave },
+      canClose = { !form.uiState.value.isSaving },
+      // Ask only about changes that can still be saved. Saved or removed activities can exit.
+      needsDiscard = { form.uiState.value.let { it.isDirty && it.canSave } },
+      onClose = onClose,
+      discardMessage = R.string.activity_form_discard_message,
+      overlayState = overlayState,
+      picker = { closePicker ->
+        val searchArea = state.placeSearchArea
+        if (searchArea is PlaceSearchAreaState.Loading) {
+          val description = stringResource(R.string.place_picker_area_loading)
+          Box(
+              modifier.fillMaxSize().semantics { contentDescription = description },
+              Alignment.Center,
+          ) {
+            CircularProgressIndicator()
+          }
+          BackHandler(onBack = closePicker)
+        } else {
+          val area = (searchArea as? PlaceSearchAreaState.Ready)?.area
+          PlacePickerRoute(
+              placeRepository = placeRepository,
+              onPlacePicked = {
+                form.updatePlace(it)
+                closePicker()
+              },
+              onCancel = closePicker,
+              modifier = modifier,
+              initialLocation = state.fields.place,
+              proximity = area?.proximity,
+              countryCodes = area?.countryCodes.orEmpty(),
+              // What the user typed as the activity's name is the best guess for the place.
+              initialQuery = state.fields.name,
+              placePhotos = placePhotos,
+              popularPlaces = popularPlaces,
+              city = area?.city,
+              countryCode = area?.cityCountryCode,
+          )
+        }
+      },
+  ) { openPicker, close ->
+    ActivityFormScreen(
+        state = state,
+        onNameChange = form::updateName,
+        onDateChange = form::updateDate,
+        onTimeChange = form::updateTime,
+        onDurationChange = form::updateDuration,
+        onPlaceClick = openPicker,
+        onDescriptionChange = form::updateDescription,
+        onSave = form::save,
+        onClose = close,
+        onDelete =
+            if (onDelete == null) notImplemented
+            else {
+              {
+                if (overlay == null && form.uiState.value.canSave && latestOnDelete != null) {
+                  overlay = FormOverlay(FormOverlay.Kind.CallerConfirmation)
+                }
+              }
+            },
         modifier = modifier,
-        initialLocation = state.fields.place,
-        proximity = area?.proximity,
-        countryCodes = area?.countryCodes.orEmpty(),
-        // What the user typed as the activity's name is the best guess for the place.
-        initialQuery = state.fields.name,
-        placePhotos = placePhotos,
-        popularPlaces = popularPlaces,
-        city = area?.city,
-        countryCode = area?.cityCountryCode,
     )
-    return
-  }
-  BackHandler(onBack = close)
-  ActivityFormScreen(
-      state = state,
-      onNameChange = form::updateName,
-      onDateChange = form::updateDate,
-      onTimeChange = form::updateTime,
-      onDurationChange = form::updateDuration,
-      onPlaceClick = { pickingPlace = true },
-      onDescriptionChange = form::updateDescription,
-      onSave = form::save,
-      onClose = close,
-      onDelete = if (onDelete == null) notImplemented else ({ confirmingDelete = true }),
-      modifier = modifier,
-  )
-  if (confirmingDiscard) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.activity_form_discard_title),
-        message = stringResource(R.string.activity_form_discard_message),
-        confirmLabel = stringResource(R.string.discard_changes_confirm),
-        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
-        onConfirm = {
-          confirmingDiscard = false
-          onClose()
-        },
-        onDismiss = { confirmingDiscard = false },
-        confirmTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
-    )
-  }
-  if (confirmingDelete && onDelete != null) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.activity_form_delete_title),
-        message = stringResource(R.string.activity_form_delete_message),
-        confirmLabel = stringResource(R.string.activity_form_delete_confirm),
-        dismissLabel = stringResource(R.string.activity_form_delete_keep),
-        onConfirm = {
-          confirmingDelete = false
-          onDelete()
-        },
-        onDismiss = { confirmingDelete = false },
-        confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
-    )
+    if (confirmingDelete && onDelete != null) {
+      DestructiveConfirmationDialog(
+          title = stringResource(R.string.activity_form_delete_title),
+          message = stringResource(R.string.activity_form_delete_message),
+          confirmLabel = stringResource(R.string.activity_form_delete_confirm),
+          dismissLabel = stringResource(R.string.activity_form_delete_keep),
+          onConfirm = {
+            if (overlay === activeOverlay) {
+              overlay = null
+              if (form.uiState.value.canSave) latestOnDelete?.invoke()
+            }
+          },
+          onDismiss = { if (overlay === activeOverlay) overlay = null },
+          confirmTestTag = ActivityFormTestTags.DELETE_CONFIRM,
+      )
+    }
   }
 }

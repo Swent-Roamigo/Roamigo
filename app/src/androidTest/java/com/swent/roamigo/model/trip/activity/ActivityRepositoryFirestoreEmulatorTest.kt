@@ -121,9 +121,10 @@ class ActivityRepositoryFirestoreEmulatorTest {
             tripId,
             "unscheduled",
             draft.copy(description = null, startTime = null, endTime = null),
+            alice.userId,
         )
     val (scheduled, scheduledVote) =
-        bob.repository.createSuggestionWithVote(tripId, "scheduled", draft)
+        bob.repository.createSuggestionWithVote(tripId, "scheduled", draft, bob.userId)
 
     assertEquals(ActivityType.SUGGESTION, unscheduled.activityType)
     assertEquals(alice.userId, unscheduled.createdByUserId)
@@ -161,6 +162,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
                       tripId,
                       "suggestion",
                       draft.copy(name = "Place $index"),
+                      alice.userId,
                   )
                 }
               }
@@ -178,6 +180,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
             tripId,
             "suggestion",
             draft.copy(name = "Changed"),
+            alice.userId,
         ),
     )
     val trip = alice.db.collection("trips").document(tripId)
@@ -195,11 +198,17 @@ class ActivityRepositoryFirestoreEmulatorTest {
 
   @Test
   fun anotherMemberCannotReuseAnExistingSuggestionId() = runBlocking {
-    val (original) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    val (original) =
+        alice.repository.createSuggestionWithVote(tripId, "suggestion", draft, alice.userId)
     addBobToTrip()
 
     val error = runCatching {
-      bob.repository.createSuggestionWithVote(tripId, original.uid, draft.copy(name = "Other"))
+      bob.repository.createSuggestionWithVote(
+          tripId,
+          original.uid,
+          draft.copy(name = "Other"),
+          bob.userId,
+      )
     }
 
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
@@ -210,7 +219,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
 
   @Test
   fun createActivityCannotReuseASuggestionId() = runBlocking {
-    val (original) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    val (original) =
+        alice.repository.createSuggestionWithVote(tripId, "suggestion", draft, alice.userId)
 
     val error = runCatching { alice.repository.createActivity(tripId, original.uid, draft) }
 
@@ -225,7 +235,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
     val original = alice.repository.createActivity(tripId, "activity", draft)
 
     val error = runCatching {
-      alice.repository.createSuggestionWithVote(tripId, original.uid, draft)
+      alice.repository.createSuggestionWithVote(tripId, original.uid, draft, alice.userId)
     }
 
     val conflict = error.exceptionOrNull() as ActivityCreationException.TypeConflict
@@ -239,7 +249,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
     val proposal = activityData(alice, ActivityType.SUGGESTION)
     val stored = activityDocument(alice, "suggestion")
     assertPermissionDenied { stored.set(proposal).await() }
-    alice.repository.createSuggestionWithVote(tripId, stored.id, draft)
+    alice.repository.createSuggestionWithVote(tripId, stored.id, draft, alice.userId)
 
     // Use a separate, signed-out client whose cache and auth have never seen the trip.
     val signedOutDb = FirebaseEmulators.firestore(newApp())
@@ -258,7 +268,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
   @Test
   fun linkedVoteSupportsBallotsClosingAndAnInvalidDraftRetry() = runBlocking {
     addBobToTrip()
-    val (suggestion, vote) = alice.repository.createSuggestionWithVote(tripId, "proposal", draft)
+    val (suggestion, vote) =
+        alice.repository.createSuggestionWithVote(tripId, "proposal", draft, alice.userId)
     val voting = VoteRepositoryFirestore(alice.db)
     val ballot = VoteBallot(bob.userId, "YES", Timestamp(1_900_000_000, 0))
     VoteRepositoryFirestore(bob.db).submitBallot(tripId, vote.uid, ballot)
@@ -269,13 +280,33 @@ class ActivityRepositoryFirestoreEmulatorTest {
     )
     assertEquals(
         SuggestionWithVote(suggestion, vote.copy(status = VoteStatus.CLOSED)),
-        alice.repository.createSuggestionWithVote(tripId, suggestion.uid, draft.copy(name = " ")),
+        alice.repository.createSuggestionWithVote(
+            tripId,
+            suggestion.uid,
+            draft.copy(name = " "),
+            alice.userId,
+        ),
     )
   }
 
   @Test
+  fun mismatchedExpectedAuthorCannotStoreEitherDocument() = runBlocking {
+    addBobToTrip()
+    val failure = runCatching {
+      bob.repository.createSuggestionWithVote(tripId, "proposal", draft, alice.userId)
+    }
+        .exceptionOrNull()
+
+    assertTrue(failure is ActivityCreationException.PermissionDenied)
+    assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
+    assertTrue(VoteRepositoryFirestore(alice.db).getVotes(tripId).isEmpty())
+  }
+
+  @Test
   fun nonMemberCannotCreatePairAndNeitherDocumentIsStored() = runBlocking {
-    val error = runCatching { bob.repository.createSuggestionWithVote(tripId, "proposal", draft) }
+    val error = runCatching {
+      bob.repository.createSuggestionWithVote(tripId, "proposal", draft, bob.userId)
+    }
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
     assertTrue(VoteRepositoryFirestore(alice.db).getVotes(tripId).isEmpty())
@@ -284,7 +315,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
   @Test
   fun suggestionsCannotBeUpdatedOrDeleted() = runBlocking {
     val document = activityDocument(alice)
-    val (suggestion) = alice.repository.createSuggestionWithVote(tripId, document.id, draft)
+    val (suggestion) =
+        alice.repository.createSuggestionWithVote(tripId, document.id, draft, alice.userId)
     val fields = suggestion.toFirestoreData()
 
     assertPermissionDenied { document.update("name", "Changed").await() }
@@ -493,7 +525,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
         .set(vote, pair.vote.toNewVoteFirestoreData())
         .commit()
         .await()
-    val stored = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    val stored =
+        alice.repository.createSuggestionWithVote(tripId, "suggestion", draft, alice.userId)
     assertEquals(stored.activity.creationTime, stored.vote.creationTime)
   }
 
@@ -588,7 +621,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
   fun anotherMemberRemovesAnActivityAndTheSuggestionsStay() = runBlocking {
     addBobToTrip()
     alice.repository.createActivity(tripId, "activity-1", draft)
-    val (suggestion) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    val (suggestion) =
+        alice.repository.createSuggestionWithVote(tripId, "suggestion", draft, alice.userId)
 
     bob.repository.deleteActivity(tripId, "activity-1")
     bob.repository.deleteActivity(tripId, "activity-1")
@@ -602,7 +636,8 @@ class ActivityRepositoryFirestoreEmulatorTest {
   fun membersReadOneAcceptedActivityAndNonMembersAreDenied() = runBlocking {
     addBobToTrip()
     val accepted = alice.repository.createActivity(tripId, "activity-1", draft)
-    val (suggestion) = alice.repository.createSuggestionWithVote(tripId, "suggestion", draft)
+    val (suggestion) =
+        alice.repository.createSuggestionWithVote(tripId, "suggestion", draft, alice.userId)
 
     assertEquals(accepted, bob.repository.getAcceptedActivity(tripId, accepted.uid))
     assertNull(bob.repository.getAcceptedActivity(tripId, suggestion.uid))

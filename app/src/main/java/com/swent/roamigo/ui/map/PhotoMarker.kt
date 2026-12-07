@@ -25,7 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Ink
-import com.swent.roamigo.ui.theme.Ochre
+import com.swent.roamigo.ui.theme.Sun
 
 /** Test tag of the photo marker of the group at [coordinate]. */
 internal fun photoMarkerTag(coordinate: MapCoordinate): String =
@@ -43,7 +43,7 @@ internal fun PhotoMarkerIcon(photoCount: Int) {
     Surface(
         modifier = Modifier.size(PhotoMarkerSize),
         shape = RoundedCornerShape(10.dp),
-        color = Ochre,
+        color = Sun,
         border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
         shadowElevation = 2.dp,
     ) {
