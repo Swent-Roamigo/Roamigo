@@ -16,6 +16,9 @@ export interface TripMemberBackfillPlan {
   unchanged: TripMemberKey[];
   invalidTripIds: string[];
   invalidUserIds: TripMemberKey[];
+  // Report only: these never change toAdd, toRemove or what applyBackfill writes.
+  memberIdsWithoutDocument: TripMemberKey[];
+  documentsNotInMemberIds: TripMemberKey[];
 }
 
 export interface TripMemberBackfillResult {
@@ -40,6 +43,7 @@ const memberPath = ({tripId, userId}: TripMemberKey) => `trips/${tripId}/members
  * changes that would bring /tripMembers in line, as syncTripMember would have if it had seen every
  * write: `toAdd` lists members without an entry, `toRemove` lists entries without a member
  * document. Members whose trip or user ID is not a valid Realtime Database key are listed apart.
+ * Also lists, for the team to check, where a trip's `memberIds` and its member documents disagree.
  * Never writes.
  */
 export async function planBackfill(
@@ -49,7 +53,10 @@ export async function planBackfill(
   const members: TripMemberKey[] = [];
   const invalidTripIds = new Set<string>();
   const invalidUserIds: TripMemberKey[] = [];
-  const memberIds = new Set<string>();
+  // Includes documents with invalid keys: they still exist for the memberIds comparison, and no
+  // /tripMembers entry can have their path, so toRemove is unaffected.
+  const memberPaths = new Set<string>();
+  const memberDocKeys: TripMemberKey[] = [];
 
   const memberDocs = await firestore.collectionGroup("members").get();
   for (const doc of memberDocs.docs) {
@@ -57,13 +64,14 @@ export async function planBackfill(
     const segments = doc.ref.path.split("/");
     if (segments.length !== 4 || segments[0] !== "trips") continue;
     const key = {tripId: segments[1], userId: segments[3]};
+    memberPaths.add(memberPath(key));
+    memberDocKeys.push(key);
     if (!isValidRtdbKey(key.tripId)) {
       invalidTripIds.add(key.tripId);
     } else if (!isValidRtdbKey(key.userId)) {
       invalidUserIds.push(key);
     } else {
       members.push(key);
-      memberIds.add(memberPath(key));
     }
   }
 
@@ -73,9 +81,31 @@ export async function planBackfill(
   entries.forEach((trip) => {
     trip.forEach((entry) => {
       const key = {tripId: trip.key as string, userId: entry.key as string};
-      if (!memberIds.has(memberPath(key))) toRemove.push(key);
+      if (!memberPaths.has(memberPath(key))) toRemove.push(key);
     });
   });
+
+  // The rules decide membership from the trip's memberIds, while the /tripMembers entries follow
+  // the member documents, as syncTripMember does. Trip creation and invitations write both, but
+  // a hand-edited trip or a leftover member document (see tripInvitations.addTripMember) can make
+  // them disagree in either direction, so both are listed and left to the team.
+  const trips = await firestore.collection("trips").select("memberIds").get();
+  const tripMemberIds = new Map<string, Set<string>>();
+  const memberIdsWithoutDocument: TripMemberKey[] = [];
+  for (const trip of trips.docs) {
+    const ids = trip.get("memberIds");
+    const userIds = Array.isArray(ids) ?
+      ids.filter((id): id is string => typeof id === "string") :
+      [];
+    tripMemberIds.set(trip.id, new Set(userIds));
+    for (const userId of userIds) {
+      const key = {tripId: trip.id, userId};
+      if (!memberPaths.has(memberPath(key))) memberIdsWithoutDocument.push(key);
+    }
+  }
+  const documentsNotInMemberIds = memberDocKeys.filter(
+    ({tripId, userId}) => !tripMemberIds.get(tripId)?.has(userId),
+  );
 
   return {
     members,
@@ -84,6 +114,8 @@ export async function planBackfill(
     unchanged: members.filter(hasEntry),
     invalidTripIds: [...invalidTripIds],
     invalidUserIds,
+    memberIdsWithoutDocument,
+    documentsNotInMemberIds,
   };
 }
 

@@ -40,6 +40,8 @@ const narrow = (plan, tripIds) => {
     unchanged: plan.unchanged.filter(inTrips),
     invalidTripIds: plan.invalidTripIds.filter(tripId => tripIds.includes(tripId)),
     invalidUserIds: plan.invalidUserIds.filter(inTrips),
+    memberIdsWithoutDocument: plan.memberIdsWithoutDocument.filter(inTrips),
+    documentsNotInMemberIds: plan.documentsNotInMemberIds.filter(inTrips),
   };
 };
 
@@ -128,6 +130,50 @@ test('ids that are not valid database keys and members outside trips are skipped
   assert.deepEqual(keys(plan.members, [badTrip, goodTrip, outside]), []);
   assert.equal(await value(`tripMembers/${goodTrip}`), null);
   assert.equal(await value(`tripMembers/${outside}`), null);
+});
+
+// A trip document listing memberIds, written as by trip creation or by hand.
+const tripDoc = (tripId, memberIds) => db.doc(`trips/${tripId}`).set({memberIds});
+
+test('a plan lists memberIds without a member document and member documents not in memberIds', async () => {
+  const missingDoc = await tripBeforeDeploy('alice');
+  await tripDoc(missingDoc, ['alice', 'bob']);
+  const extraDoc = await tripBeforeDeploy('alice', 'carol');
+  await tripDoc(extraDoc, ['alice']);
+  const noTripDoc = await tripBeforeDeploy('dave');
+  const notArray = await tripBeforeDeploy('erin');
+  await db.doc(`trips/${notArray}`).set({memberIds: 'erin'});
+  const consistent = await tripBeforeDeploy('frank');
+  await tripDoc(consistent, ['frank']);
+  const trips = [missingDoc, extraDoc, noTripDoc, notArray, consistent];
+
+  const plan = narrow(await planBackfill(db, rtdb), trips);
+
+  assert.deepEqual(keys(plan.memberIdsWithoutDocument, trips), [`${missingDoc}/bob`]);
+  assert.deepEqual(keys(plan.documentsNotInMemberIds, trips),
+    [`${extraDoc}/carol`, `${noTripDoc}/dave`, `${notArray}/erin`].sort());
+  assert.deepEqual(keys(plan.memberIdsWithoutDocument, [consistent]), []);
+  assert.deepEqual(keys(plan.documentsNotInMemberIds, [consistent]), []);
+});
+
+test('memberIds disagreements do not change what the backfill adds or removes', async () => {
+  const trip = await tripBeforeDeploy('alice', 'carol');
+  await tripDoc(trip, ['alice', 'bob']);
+  await staleEntry(trip, 'dave');
+  const trips = [trip];
+
+  const plan = narrow(await planBackfill(db, rtdb), trips);
+  const result = await applyBackfill(db, rtdb, plan);
+
+  assert.deepEqual(keys(plan.memberIdsWithoutDocument, trips), [`${trip}/bob`]);
+  assert.deepEqual(keys(plan.documentsNotInMemberIds, trips), [`${trip}/carol`]);
+  assert.deepEqual(keys(plan.toAdd, trips), [`${trip}/alice`, `${trip}/carol`]);
+  assert.deepEqual(keys(plan.toRemove, trips), [`${trip}/dave`]);
+  assert.deepEqual(keys(result.added, trips), [`${trip}/alice`, `${trip}/carol`]);
+  assert.deepEqual(keys(result.removed, trips), [`${trip}/dave`]);
+  assert.deepEqual(await snapshot(trips), {
+    [trip]: {members: {alice: true, carol: true}, locations: null},
+  });
 });
 
 // Runs `change` between the scan and the re-read, as a concurrent join or removal would.
@@ -241,6 +287,8 @@ test('the CLI lists skipped members and reports failures', async () => {
     members: [], toAdd: [skipped], toRemove: [], unchanged: [],
     invalidTripIds: ['bad.trip'],
     invalidUserIds: [{tripId: 'trip', userId: 'bad#user'}],
+    memberIdsWithoutDocument: [{tripId: 'trip', userId: 'bob'}],
+    documentsNotInMemberIds: [{tripId: 'trip', userId: 'carol'}],
   };
   const fail = async () => { throw new Error('PERMISSION_DENIED'); };
 
@@ -258,10 +306,28 @@ test('the CLI lists skipped members and reports failures', async () => {
   assert.match(listed.out, /^Skipped, membership changed during the run: 1\n  trip\/alice$/m);
   assert.match(listed.out, /^Skipped, trip IDs that are not valid database keys: 1\n  bad\.trip$/m);
   assert.match(listed.out, /^Skipped, user IDs that are not valid database keys: 1\n  trip\/bad#user$/m);
+  assert.match(listed.out, /^Trip memberIds without a member document: 1\n  trip\/bob$/m);
+  assert.match(listed.out, /^Member documents not in the trip's memberIds: 1\n  trip\/carol$/m);
   for (const failed of [planFailed, applyFailed]) {
     assert.equal(failed.code, 1);
     assert.match(failed.err, /^Backfill failed: PERMISSION_DENIED$/m);
   }
+});
+
+test('the CLI prints both memberIds counts when they are zero', async () => {
+  const clean = {
+    members: [], toAdd: [], toRemove: [], unchanged: [], invalidTripIds: [], invalidUserIds: [],
+    memberIdsWithoutDocument: [], documentsNotInMemberIds: [],
+  };
+
+  const result = await runCli(cliTarget, {
+    plan: async () => clean,
+    apply: () => assert.fail('A dry run must not apply'),
+  });
+
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.out, /^Trip memberIds without a member document: 0$/m);
+  assert.match(result.out, /^Member documents not in the trip's memberIds: 0$/m);
 });
 
 test('the compiled CLI exits with 1 when started without arguments', () => {
