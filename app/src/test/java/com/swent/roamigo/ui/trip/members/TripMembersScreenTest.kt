@@ -225,7 +225,7 @@ class TripMembersScreenTest {
     show(TripMembersUiState.Loaded(team, canRemove = true))
 
     composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").performClick()
-    composeRule.onNodeWithText("Remove Sam from the trip?").assertIsDisplayed()
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
     composeRule.onNodeWithText("Keep").performClick()
     assertEquals(emptyList<String>(), removed)
 

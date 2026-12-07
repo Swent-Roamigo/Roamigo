@@ -572,7 +572,7 @@
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
     <string name="trip_members_remove">Remove</string>
-    <string name="trip_members_remove_title">Remove %1$s from the trip?</string>
+    <string name="trip_members_remove_title">Remove %1$s?</string>
     <string name="trip_members_remove_message">They lose access to the trip and stop sharing their location. Their votes and photos stay, and the invite links you shared stop working.</string>
     <string name="trip_members_remove_named">Remove %1$s</string>
     <string name="trip_members_removing">Removing %1$s</string>

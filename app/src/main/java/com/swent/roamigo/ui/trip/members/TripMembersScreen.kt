@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +48,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.theme.Paper
 import com.swent.roamigo.ui.theme.Spacing
 
@@ -262,23 +262,14 @@ private fun MemberRow(
 
 @Composable
 private fun RemoveMemberDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-  AlertDialog(
-      onDismissRequest = onDismiss,
-      title = { Text(stringResource(R.string.trip_members_remove_title, name)) },
-      text = { Text(stringResource(R.string.trip_members_remove_message)) },
-      confirmButton = {
-        TextButton(
-            onClick = onConfirm,
-            modifier = Modifier.testTag(C.Tag.trip_members_remove_confirm),
-        ) {
-          Text(stringResource(R.string.trip_members_remove))
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = onDismiss) {
-          Text(stringResource(R.string.trip_members_remove_cancel))
-        }
-      },
+  DestructiveConfirmationDialog(
+      title = stringResource(R.string.trip_members_remove_title, name),
+      message = stringResource(R.string.trip_members_remove_message),
+      confirmLabel = stringResource(R.string.trip_members_remove),
+      dismissLabel = stringResource(R.string.trip_members_remove_cancel),
+      onConfirm = onConfirm,
+      onDismiss = onDismiss,
+      confirmTestTag = C.Tag.trip_members_remove_confirm,
   )
 }
 
