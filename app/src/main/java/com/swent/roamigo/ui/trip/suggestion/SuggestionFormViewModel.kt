@@ -116,8 +116,10 @@ internal class SuggestionFormViewModel(
         } catch (_: Exception) {
           return SuggestionSubmission.TRIP_CHECK_FAILED
         }
-    return SuggestionSubmission.TRIP_UNWRITABLE.takeIf {
-      trip == null || trip.isCompletedOn(today(), zone)
+    return if (trip == null || trip.isCompletedOn(today(), zone)) {
+      SuggestionSubmission.TRIP_UNWRITABLE
+    } else {
+      null
     }
   }
 
