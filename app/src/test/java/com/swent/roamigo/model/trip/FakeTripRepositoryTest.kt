@@ -7,6 +7,7 @@ import com.swent.roamigo.model.TripLocation
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -66,6 +67,18 @@ class FakeTripRepositoryTest {
     val result = repository.getTrips()
 
     assertEquals(listOf(trip), result)
+  }
+
+  @Test
+  fun currentTripIsAvailableOnlyWhenItExistsAndTheCallerIsAMember() = runBlocking {
+    val member = FakeTripRepository(trips = listOf(trip), currentUserId = trip.ownerId)
+    val nonmember = FakeTripRepository(trips = listOf(trip), currentUserId = "nonmember")
+    val signedOut = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+
+    assertEquals(trip, member.getCurrentTrip(trip.uid))
+    assertNull(member.getCurrentTrip("unknown"))
+    assertNull(nonmember.getCurrentTrip(trip.uid))
+    assertNull(signedOut.getCurrentTrip(trip.uid))
   }
 
   @Test

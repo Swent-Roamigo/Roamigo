@@ -182,8 +182,12 @@ class ActivityRepositoryFirestore(
       tripId: String,
       suggestionId: String,
       draft: ActivityDraft,
+      expectedAuthorId: String,
   ): SuggestionWithVote {
     val authorId = currentUserId() ?: throw ActivityCreationException.NotAuthenticated()
+    if (!expectedAuthorId.matchesSuggestionAuthor(authorId)) {
+      throw ActivityCreationException.PermissionDenied()
+    }
     validateFirestoreDocumentId(tripId)
     val voteId = initialSuggestionVoteId(suggestionId)
     val trip = db.collection("trips").document(tripId)
@@ -202,6 +206,12 @@ class ActivityRepositoryFirestore(
           try {
             db.runTransaction<PairCreationOutcome?> { transaction ->
                   stagedPair.set(null)
+                  // The SDK may rerun the transaction after the caller's session changes.
+                  if (!expectedAuthorId.matchesSuggestionAuthor(currentUserId())) {
+                    return@runTransaction PairCreationOutcome(
+                        Result.failure(ActivityCreationException.PermissionDenied())
+                    )
+                  }
                   val activity = transaction.get(activityRef)
                   val vote = transaction.get(voteRef)
                   if (activity.exists() || vote.exists()) {
@@ -230,6 +240,9 @@ class ActivityRepositoryFirestore(
             db.runTransaction(readStoredPair).await()
           }
     }
+    if (!expectedAuthorId.matchesSuggestionAuthor(currentUserId())) {
+      throw ActivityCreationException.PermissionDenied()
+    }
     return outcome.result.getOrThrow()
   }
 
@@ -242,7 +255,7 @@ class ActivityRepositoryFirestore(
     if (
         error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED ||
             !stagedPair ||
-            currentUserId() != authorId
+            !authorId.matchesSuggestionAuthor(currentUserId())
     ) {
       throw error
     }
@@ -255,7 +268,7 @@ class ActivityRepositoryFirestore(
         } catch (_: FirebaseFirestoreException) {
           throw error
         }
-    if (recovered == null || currentUserId() != authorId) throw error
+    if (recovered == null || !authorId.matchesSuggestionAuthor(currentUserId())) throw error
     return PairCreationOutcome(Result.success(recovered))
   }
 

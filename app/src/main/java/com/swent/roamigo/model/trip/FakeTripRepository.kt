@@ -24,6 +24,11 @@ class FakeTripRepository(
   private val trips = trips.toMutableList()
   private val membersByTripId = membersByTripId.toMutableMap()
 
+  override suspend fun getCurrentTrip(tripId: String): Trip? {
+    val userId = currentUserId ?: return null
+    return getTrip(tripId)?.takeIf { userId in it.memberIds }
+  }
+
   override suspend fun getTrips(): List<Trip> {
     throwIfNeeded()
     return trips.toList()

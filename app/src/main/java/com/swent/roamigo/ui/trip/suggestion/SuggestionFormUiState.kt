@@ -31,7 +31,7 @@ internal enum class SuggestionSubmission(
   /** The user can edit and submit the draft. */
   EDITING,
 
-  /** The atomic write of the suggestion and its linked vote is in progress. */
+  /** Trip validation or the atomic suggestion and vote write is in progress. */
   SAVING,
 
   /** Persistence is confirmed and [SuggestionFormUiState.pendingResult] awaits acknowledgement. */
@@ -39,6 +39,9 @@ internal enum class SuggestionSubmission(
 
   /** The result was acknowledged. The route may still need to close the form after restoration. */
   FINISHED,
+
+  /** The originating account changed. The draft and pending result are no longer accessible. */
+  ACCOUNT_INVALIDATED,
 
   /** The repository requires a signed-in user. The draft and ID remain available for retry. */
   SIGN_IN(R.string.suggestion_sign_in, retryable = true),
@@ -54,6 +57,12 @@ internal enum class SuggestionSubmission(
 
   /** An earlier submission was stored, but the details changed since then were not persisted. */
   ALREADY_SAVED(R.string.suggestion_already_saved),
+
+  /** The trip is currently unavailable for suggestion creation. */
+  TRIP_UNWRITABLE(R.string.suggestion_trip_unwritable, true),
+
+  /** The current trip could not be verified. */
+  TRIP_CHECK_FAILED(R.string.suggestion_trip_check_failed, true),
 
   /** A network failure left the submission unconfirmed. */
   NETWORK(R.string.suggestion_network, true),
@@ -75,8 +84,9 @@ internal sealed interface SuggestionFormResult {
  * @property fields the draft values entered so far.
  * @property submission the current submission stage or failure.
  * @property errors the field problems shown after a submission attempt.
- * @property pendingResult the confirmed result awaiting route acknowledgement, or `null`.
- *   Acknowledgement and navigation are separate operations.
+ * @property pendingResult the confirmed result awaiting route acknowledgement, or `null`. Only
+ *   SAVED carries a pending result. Acknowledgement clears it and moves to FINISHED before the
+ *   route navigates.
  */
 internal data class SuggestionFormUiState(
     val trip: ActivityFormTrip,
@@ -85,7 +95,11 @@ internal data class SuggestionFormUiState(
     val errors: List<ActivityFormError> = emptyList(),
     val pendingResult: SuggestionFormResult? = null,
 ) {
-  /** Whether the atomic write is in progress. */
+  /** Whether this form is permanently invalidated for this session. */
+  val accountInvalidated
+    get() = submission == SuggestionSubmission.ACCOUNT_INVALIDATED
+
+  /** Whether trip validation or the atomic write is in progress. */
   val saving
     get() = submission == SuggestionSubmission.SAVING
 
@@ -95,7 +109,7 @@ internal data class SuggestionFormUiState(
 
   /** Whether the user can leave, subject to [needsDiscard]. */
   val canClose
-    get() = !saving && submission != SuggestionSubmission.SAVED
+    get() = !accountInvalidated && !saving && submission != SuggestionSubmission.SAVED
 
   /** Whether to confirm discarding a nonempty draft before the result has been consumed. */
   val needsDiscard
