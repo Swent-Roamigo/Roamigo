@@ -27,7 +27,7 @@ flowchart LR
 Three rules explain most of the design:
 
 1. **The UI never talks to Firebase or Mapbox.** Screens render state, ViewModels hold presentation logic, and repositories hide every data source behind an interface. This keeps ViewModels testable with fakes.
-2. **Clients cannot change who is in a trip.** Membership (`memberIds`, `trips/{id}/members`), invitations and vote resolution are written only by Cloud Functions using the Admin SDK. Firestore rules deny the corresponding client writes, so a modified client cannot add itself to a trip.
+2. **Clients cannot change who is in a trip after it exists.** A signed-in user may create a trip with themselves as its only member and write the matching `OWNER` member document, under strict Firestore rules (the trip's `memberIds` must be exactly `[their uid]`, and `createdAt` and `joinTime` are set by the server). Everything after that is done by Cloud Functions with the Admin SDK: joining through an invitation, the invitations themselves and vote resolution. Firestore rules deny those client writes, so a modified client cannot add itself to someone else's trip.
 3. **Private trip data is readable only by trip members**, in Firestore and in the Realtime Database alike.
 
 ## Layers of the app
@@ -66,7 +66,7 @@ Collection layout, as enforced by `firestore.rules`:
 | Path | Content |
 |---|---|
 | `trips/{tripId}` | The trip: name, dates, destinations, owner, `memberIds`, travel mode and traveler count. |
-| `trips/{tripId}/members/{userId}` | One document per member. Written only by functions. |
+| `trips/{tripId}/members/{userId}` | One document per member. A client may create only the `OWNER` document of the trip it is creating; every other write is done by functions. |
 | `trips/{tripId}/activities/{activityId}` | Itinerary activities and points of interest. |
 | `trips/{tripId}/photos/{photoId}` | Shared photos, stored as compressed JPEG bytes (see below). |
 | `trips/{tripId}/votes/{voteId}` and `.../ballots/{userId}` | Votes and one ballot per member. Live results come from Firestore snapshot listeners. |

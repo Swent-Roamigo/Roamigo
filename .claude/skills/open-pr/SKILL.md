@@ -15,5 +15,6 @@ Only when the user has asked for a pull request. Never open, edit or close one o
 6. **Do not paste a coding-session link** or any credential into the title, body, comments or commit messages.
 7. End commit messages with the `Co-Authored-By` trailer for the model, and acknowledge AI assistance in the description.
 8. Target `main`. Create it as a **draft** (`gh pr create --draft --base main`).
-9. Watch CI with `.github/scripts/pr-gate.sh <pr>`. When it exits 0 (every check green on the current head, Sonar included), mark the PR ready (`gh pr ready <pr>`). After merging `main` into the branch, wait for green again.
-10. Check Sonar's coverage on new code is at least 95%. If a check is red, fix the cause; do not mark the PR ready.
+9. **Check the coverage requirement before marking ready.** If the pull request changes Kotlin production code, Sonar's coverage on new code must be at least 95%. A documentation-only or non-Kotlin tooling pull request has no measurable percentage; it still needs the quality gate and the tests that apply.
+10. Watch CI with `.github/scripts/pr-gate.sh <pr>`. When it exits 0 (the required checks `CI`, `Priority label` and `SonarCloud Code Analysis` have all reported and passed on the current head), mark the PR ready (`gh pr ready <pr>`). After merging `main` into the branch, wait for green again.
+11. If a check is red, fix the cause; do not mark the PR ready.

@@ -48,6 +48,16 @@ Use this list when you review a pull request, as a person or as an agent, and wh
 - [ ] The screen still works in landscape and on a small display, and the primary action stays reachable.
 - [ ] The screen matches the Figma frame it claims to implement; differences are listed in the description.
 
+## Lessons from milestone feedback
+
+- [ ] Each UI-state fact lives in one place; dependent properties are derived, not stored twice.
+- [ ] Paginated reads are checked beyond the first page, including empty intermediate pages.
+- [ ] Repository calls are not repeated each time a Flow emits or a composable recomposes.
+- [ ] Public composables take a `Modifier`, controls have adequate touch targets, and potentially large collections use lazy lists.
+- [ ] Important regression tests fail when the safeguard they protect is removed (try removing it).
+- [ ] UI-state classes have KDoc, and existing documentation is preserved when code moves.
+- [ ] The author is assigned to the pull request, and the revision that is merged is the revision that was reviewed.
+
 ## Writing the review
 
 - Write in English, in a respectful tone.

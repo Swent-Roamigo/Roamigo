@@ -19,7 +19,7 @@ Users can access cached itineraries, planned activities, and saved points of int
 Roamigo uses Firebase Authentication for Google Sign-In. Cloud Firestore stores trips, itineraries, points of interest, group membership, votes, trip history, and shared trip photos as compressed JPEG bytes. Firestore listeners provide live voting updates. Firebase Realtime Database handles live member locations. Mapbox provides the interactive map used to display activities, points of interest, member locations and geolocated photos. See the [Architecture section in AGENTS.md](AGENTS.md#architecture) for photo storage details.
 
 ## Architecture
-Roamigo is an Android app (Kotlin, Jetpack Compose) that follows MVVM. Compose screens render a UI state, ViewModels hold the presentation logic, and repositories hide Firestore, the Realtime Database, Mapbox and the other data sources behind interfaces. Membership, invitations and vote resolution are written only by Cloud Functions, so a modified client cannot add itself to a trip.
+Roamigo is an Android app (Kotlin, Jetpack Compose) that follows MVVM. Compose screens render a UI state, ViewModels hold the presentation logic, and repositories hide Firestore, the Realtime Database, Mapbox and the other data sources behind interfaces. A client can create a trip with itself as the only member; joining a trip, invitations and vote resolution are done only by Cloud Functions, so a modified client cannot add itself to someone else's trip.
 
 ```mermaid
 flowchart LR

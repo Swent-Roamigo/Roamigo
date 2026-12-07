@@ -3,6 +3,8 @@
 
 # Claude Code in this repository
 
+The rules (`AGENTS.md`), the procedures (`docs/agentic-workflow.md`, the skills' Markdown) and the gate script (`.github/scripts/pr-gate.sh`) work with any coding agent. Skill discovery, the `code-reviewer` subagent and the guard hook are Claude Code specific; with another agent the same steps are followed by hand, see [Using it with another agent](docs/agentic-workflow.md#using-it-with-another-agent-codex-and-others).
+
 `AGENTS.md` above holds the rules every agent and contributor follows. This file only adds how Claude Code finds the project's pipeline. The full description is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
 
 | Task | Use |

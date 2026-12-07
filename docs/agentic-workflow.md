@@ -102,22 +102,35 @@ The steps above are not only advice. The repository carries the tooling, so any 
 | `open-pr` | `.claude/skills/open-pr` | Step 6: template, issue link, no priority labels, no session links, draft until green. |
 | `review-teammate-pr` | `.claude/skills/review-teammate-pr` | Step 7: gate first, checklist, comment prefixes, stale-review check. |
 | `add-callable` | `.claude/skills/add-callable` | The recipe for a Cloud Function: function, rules, Android service, emulator tests for the allowed *and* refused case, deploy note. |
-| `code-reviewer` | `.claude/agents/code-reviewer.md` | A read-only reviewer with fresh context. Returns findings with a concrete failing scenario, ranked by severity. |
-| `pr-gate.sh` | `.github/scripts/pr-gate.sh` | `pr-gate.sh <pr>` exits 0 only when every check, Sonar included, has finished and passed on the **current** head. |
+| `code-reviewer` | `.claude/agents/code-reviewer.md` | A reviewer with fresh context that is told never to edit, push or post. Returns findings with a concrete failing scenario, ranked by severity. Read-only is an **instruction**, not an enforced permission: the agent keeps `Bash` for `git` inspection and running tests. |
+| `pr-gate.sh` | `.github/scripts/pr-gate.sh` | `pr-gate.sh <pr \| url \| branch \| --current> [owner/repo]` exits 0 only when the **required** checks (`CI`, `Priority label`, `SonarCloud Code Analysis`) have all reported, finished and passed on the current head. A rollup holding only the checks that registered first is not ready. |
 | `guard.py` | `.claude/hooks/guard.py`, wired in `.claude/settings.json` | Runs before every shell command and refuses the rules that must never be broken (below). |
 
 ### What the guard refuses
 
 | Command | Why |
 |---|---|
-| `git push` to `main`, or `--force` | All changes go through reviewed pull requests; use `--force-with-lease` on your own branch. |
-| `git add` of `google-services.json`, `local.properties`, `firebase.local.json`, `.env`, service accounts | Secrets and local setup never enter the repository. |
+| `git push` to `main`, including a bare `git push` or `git push origin HEAD` while `main` is checked out, `--all`, `--mirror`, or plain `--force` | All changes go through reviewed pull requests; use `--force-with-lease` on your own branch. |
+| `git add` of `google-services.json`, `local.properties`, `firebase.local.json`, `.env`, service accounts, by name or through `git add .`, `-A` or `-u` when they are not git-ignored; and `git commit` with one staged | Secrets and local setup never enter the repository. The guard reads the real repository state, not only the words of the command. |
 | `gh pr edit/create` with `P0`, `P1` or `P2` labels | The `PR priority` check sets them from the issue. |
 | Any command containing a coding-session link | Private links stay out of commits, pull requests and comments. |
-| `gh pr review --approve` while a check is pending or failing on the current head | The review gate, enforced by running `pr-gate.sh`. A green pull request goes through. |
+| `gh pr review --approve` while a required check is missing, pending or failing on the current head | The review gate, enforced by running `pr-gate.sh` for the exact pull request: the number, URL or branch you name, the `-R` repository, or the current branch's pull request when none is named. A green pull request goes through. |
 | `gh pr close`, `merge`, `reopen` | Only a person decides this, and only when asked. |
 
-The guard has its own tests: `python3 -m unittest discover -s .claude/hooks`.
+The guard is a precaution against accidental agent actions. It is **not** a security boundary and does not replace branch protection, secret scanning or permission settings, and it does not parse every possible shell construct. It has its own tests, which run against temporary Git repositories: `python3 -m unittest discover -s .claude/hooks`. The gate has `bash .github/scripts/pr-gate.test.sh`. Both run in CI.
+
+### Using it with another agent (Codex and others)
+
+The pipeline is agent-independent in what matters; only the automation is Claude Code specific.
+
+| | Any agent | Claude Code only |
+|---|---|---|
+| Rules | `AGENTS.md` (the file Codex and most agents read), nested `AGENTS.md` files | `CLAUDE.md` imports `AGENTS.md` |
+| Procedure | This page and `docs/review-checklist.md`, followed step by step; the skills' Markdown (`.claude/skills/*/SKILL.md`) reads as a plain runbook | Skills are discovered and offered automatically; the `code-reviewer` agent runs as a subagent |
+| Review gate | `.github/scripts/pr-gate.sh` is a plain script: run it yourself before approving | Run for you by the hook |
+| Guard against forbidden commands | **Not enforced.** The agent and its operator must follow the list above by hand | `.claude/hooks/guard.py` refuses them |
+
+With another agent: tell it to read `AGENTS.md` and `docs/agentic-workflow.md` first, to use the matching `SKILL.md` as its checklist for the task, to run `pr-gate.sh` before any approval, and to run `./gradlew check` and the script tests itself. Branch protection and CI remain the real enforcement for everyone.
 
 ### Using it
 

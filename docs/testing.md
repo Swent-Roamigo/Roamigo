@@ -35,16 +35,29 @@ This runs ktfmt, lint, the JVM unit tests and the coverage inputs. CI adds `asse
 
 ### Android emulator
 
-`connectedCheck` needs a running Android emulator or a device. In Android Studio's Device Manager create a virtual device with **API 34, Google APIs, x86_64** (the image CI uses), start it, then run the command from the Firebase emulator section below. Without a device the task fails with "No connected devices".
+`connectedCheck` needs a running Android emulator or a device. In Android Studio's Device Manager create a virtual device with **API 34, Google APIs, x86_64** (the image CI uses), start it, then run the `connectedCheck` command from the Firebase emulator section below. Without a device the task fails with "No connected devices".
 
 ### Firebase emulators
 
 Instrumented tests and backend tests use `demo-roamigo`, a project that never touches the real Firebase project. `firebase.json` defines the ports (Auth 9099, Firestore 8080, Realtime Database 9000, Functions 5001, UI 4000).
 
+Backend tests (security rules and Cloud Functions), from the repository root. On a fresh checkout the first two lines install and build the functions the emulator runs, and `VOTE_FUNCTIONS_URL` tells the tests where the Functions emulator listens (CI sets the same value):
+
 ```
+npm ci --prefix functions
 npm --prefix functions run build
+
+export VOTE_FUNCTIONS_URL=http://127.0.0.1:5001/demo-roamigo/europe-west1
+
 firebase emulators:exec --only auth,database,firestore,functions --project demo-roamigo \
   'node --test tests/firestore/*.test.mjs'
+```
+
+Instrumented and end-to-end tests run inside the same emulators, with an Android emulator or device already running (see above). This is the command CI runs for each shard, without the sharding options:
+
+```
+firebase emulators:exec --only auth,database,firestore,functions --project demo-roamigo \
+  --non-interactive './gradlew connectedCheck --build-cache'
 ```
 
 If another program already holds a port (Docker commonly holds 9000), do not stop it. Copy `firebase.json` to `firebase.local.json`, change the port there and pass `--config firebase.local.json`. Keep that copy out of git.
@@ -73,7 +86,7 @@ Add a journey here when a feature spans several screens and the backend, and a f
 
 ## Coverage and the quality gate
 
-JaCoCo measures coverage from the JVM and the connected tests; the `report` job merges them and SonarCloud analyses the result. **A pull request must keep at least 95% coverage on new code** and pass the quality gate. Sonar reports the uncovered new lines for each file on the pull request page, which is the quickest way to see what a missing test should cover.
+JaCoCo measures coverage from the JVM and the connected tests; the `report` job merges them and SonarCloud analyses the result. **A pull request that changes measurable production code (Kotlin in `app/src/main`) must keep at least 95% coverage on new code** and pass the quality gate. A pull request that only changes documentation, workflows or non-Kotlin tooling still passes the quality gate and carries tests where they apply (for example the script tests below), but Sonar reports 0.0% new-code coverage for it and no percentage is required. Sonar reports the uncovered new lines for each file on the pull request page, which is the quickest way to see what a missing test should cover.
 
 Backend code in `functions/` is covered by the emulator tests above and is not part of Sonar's number, so a change there needs its own tests.
 
