@@ -6,55 +6,18 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {createRequire} from 'node:module';
-import {after, test} from 'node:test';
-import {setTimeout as delay} from 'node:timers/promises';
+import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {db, functionsRequire, member, rtdb, syncedTrip, value} from './trip-member-helpers.mjs';
 
-assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'Run through the local Firebase emulators');
-assert.ok(process.env.FIREBASE_DATABASE_EMULATOR_HOST, 'Run through the local Firebase emulators');
+const {applyBackfill, planBackfill} = functionsRequire('./lib/tripMemberBackfill.js');
 
-const require = createRequire(new URL('../../functions/package.json', import.meta.url));
-const {initializeApp, deleteApp} = require('firebase-admin/app');
-const {getDatabase} = require('firebase-admin/database');
-const {getFirestore} = require('firebase-admin/firestore');
-const {applyBackfill, planBackfill} = require('./lib/tripMemberBackfill.js');
-
-// Same namespace as the trigger in the Functions emulator, see trip-member-sync.test.mjs.
-const app = initializeApp({
-  projectId: 'demo-roamigo',
-  databaseURL: 'https://demo-roamigo.firebaseio.com',
-}, 'trip-member-backfill');
-const db = getFirestore(app);
-const rtdb = getDatabase(app);
-after(() => deleteApp(app));
-
-const member = (tripId, uid) => db.doc(`trips/${tripId}/members/${uid}`);
-const value = async path => (await rtdb.ref(path).get()).val();
 const position = {latitude: 46.52, longitude: 6.63, updatedAt: 1_700_000_000_000};
-
-async function waitForEntry(tripId, uid) {
-  const deadline = Date.now() + 20_000;
-  while (await value(`tripMembers/${tripId}/${uid}`) !== true) {
-    assert.ok(Date.now() < deadline, `syncTripMember did not add ${tripId}/${uid} in time`);
-    await delay(100);
-  }
-}
 
 // A trip whose members joined before syncTripMember was deployed: member documents, no entries.
 async function tripBeforeDeploy(...uids) {
-  const tripId = randomUUID();
-  await Promise.all(uids.map(uid => member(tripId, uid).set({role: 'EDITOR'})));
-  for (const uid of uids) await waitForEntry(tripId, uid);
+  const tripId = await syncedTrip(...uids);
   await rtdb.ref(`tripMembers/${tripId}`).remove();
-  return tripId;
-}
-
-// A trip the trigger already synced, so its entries must be left as they are.
-async function syncedTrip(...uids) {
-  const tripId = randomUUID();
-  await Promise.all(uids.map(uid => member(tripId, uid).set({role: 'EDITOR'})));
-  for (const uid of uids) await waitForEntry(tripId, uid);
   return tripId;
 }
 
@@ -189,7 +152,7 @@ test('changes made between the scan and the write are not undone', async () => {
 
 // The CLI tests live here: a CLI run applies to every trip, so it must not overlap the tests above,
 // and tests within one file run one after another.
-const {run} = require('./lib/backfillTripMembersCli.js');
+const {run} = functionsRequire('./lib/backfillTripMembersCli.js');
 const cliTarget = ['--project', 'demo-roamigo', '--database-url', 'https://demo-roamigo.firebaseio.com'];
 
 async function runCli(argv, {plan = planBackfill, apply = applyBackfill} = {}) {

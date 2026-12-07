@@ -4,45 +4,9 @@
 // rules require.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {createRequire} from 'node:module';
-import {after, test} from 'node:test';
+import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-
-assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'Run through the local Firebase emulators');
-assert.ok(process.env.FIREBASE_DATABASE_EMULATOR_HOST, 'Run through the local Firebase emulators');
-
-const require = createRequire(new URL('../../functions/package.json', import.meta.url));
-const {initializeApp, deleteApp} = require('firebase-admin/app');
-const {getDatabase} = require('firebase-admin/database');
-const {getFirestore} = require('firebase-admin/firestore');
-
-// For a demo- project the Functions emulator gives the Admin SDK https://demo-roamigo.firebaseio.com
-// as its database URL, so the trigger writes to the "demo-roamigo" namespace, not to
-// "demo-roamigo-default-rtdb".
-const app = initializeApp({
-  projectId: 'demo-roamigo',
-  databaseURL: 'https://demo-roamigo.firebaseio.com',
-});
-const db = getFirestore(app);
-const rtdb = getDatabase(app);
-after(() => deleteApp(app));
-
-const member = (tripId, uid) => db.doc(`trips/${tripId}/members/${uid}`);
-const value = async path => (await rtdb.ref(path).get()).val();
-
-async function waitFor(path, matches, description) {
-  const deadline = Date.now() + 20_000;
-  let current;
-  do {
-    current = await value(path);
-    if (matches(current)) return current;
-    await delay(100);
-  } while (Date.now() < deadline);
-  assert.fail(`Expected ${path} ${description} before the trigger timed out, got ${JSON.stringify(current)}`);
-}
-
-const waitForPresent = path => waitFor(path, current => current === true, 'to be true');
-const waitForAbsent = path => waitFor(path, current => current === null, 'to be removed');
+import {db, member, rtdb, value, waitForAbsent, waitForPresent} from './trip-member-helpers.mjs';
 
 test('adding a member document grants the member a tripMembers entry', async () => {
   const tripId = randomUUID();
