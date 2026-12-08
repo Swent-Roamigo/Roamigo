@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.resources.C
@@ -35,6 +37,7 @@ fun VotesList(
     onOwnerDecides: ((VoteUiState.Closed) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     highlightedVoteId: String? = null,
+    extraBottomPadding: Dp = 0.dp,
 ) {
   val highlighted = highlightedVoteId?.let { id ->
     state.liveVotes.firstOrNull { it.uid == id } ?: state.closedVotes.firstOrNull { it.uid == id }
@@ -62,7 +65,7 @@ fun VotesList(
   LazyColumn(
       modifier.fillMaxSize(),
       state = listState,
-      contentPadding = PaddingValues(bottom = Spacing.small),
+      contentPadding = PaddingValues(bottom = Spacing.small + extraBottomPadding),
       verticalArrangement = Arrangement.spacedBy(Spacing.large),
   ) {
     when (state.syncState) {
