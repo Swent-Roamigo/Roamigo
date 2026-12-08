@@ -8,6 +8,9 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.util.DebugLogger
+import com.swent.roamigo.model.authentication.AccountSignOut
+import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
+import com.swent.roamigo.model.authentication.FirestoreSession
 import com.swent.roamigo.model.destination.CachingDestinationRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.destination.FileDestinationPhotoStore
@@ -23,6 +26,7 @@ import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
 import com.swent.roamigo.model.place.WikipediaPopularPlaceRepository
+import com.swent.roamigo.model.trip.TripQueryCache
 import com.swent.roamigo.model.weather.CachingWeatherRepository
 import com.swent.roamigo.model.weather.DataStoreWeatherCache
 import com.swent.roamigo.model.weather.OpenMeteoWeatherRepository
@@ -36,7 +40,6 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
   // Shared by picker callers because Search Box keeps a provider session.
   val placeRepository: PlaceRepository by lazy { MapboxPlaceRepository() }
 
-  // One instance, so that the photos found for places are remembered across screens.
   val placePhotoRepository: PlacePhotoRepository by lazy { WikipediaPlacePhotoRepository() }
 
   val popularPlaceRepository: PopularPlaceRepository by lazy { WikipediaPopularPlaceRepository() }
@@ -55,7 +58,29 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
   }
 
   // Outside any screen, because the uploads run in the background.
-  val photos: PhotoModule by lazy { PhotoModule(this) }
+  val photos: PhotoModule by lazy {
+    PhotoModule(this, firestore = firestoreSession::requireDatabase)
+  }
+
+  internal val firestoreSession by lazy { FirestoreSession() }
+
+  internal val authRepository by lazy {
+    AuthRepositoryFirebase(canSignIn = { !firestoreSession.isResetting })
+  }
+
+  internal val tripQueryCache by lazy {
+    TripQueryCache(this) { uid ->
+      !firestoreSession.isResetting && authRepository.getCurrentUser()?.uid == uid
+    }
+  }
+
+  internal val accountSignOut = AccountSignOut { signOut ->
+    firestoreSession.reset(
+        beforeReset = { photos.cancelSync() },
+        clearMetadata = { tripQueryCache.clear() },
+        signOut = signOut,
+    )
+  }
 
   override val workManagerConfiguration: Configuration
     get() =
