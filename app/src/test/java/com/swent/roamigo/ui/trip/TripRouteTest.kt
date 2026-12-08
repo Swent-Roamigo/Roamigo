@@ -61,6 +61,7 @@ import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -970,6 +971,10 @@ class TripRouteTest {
       onNavReady: ((NavHostController) -> Unit)? = null,
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+      connectivity: FakeConnectivityRepository = FakeConnectivityRepository(),
+      tripRepositoryFor: (Trip) -> TripRepository = {
+        FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
+      },
       locationRepository: FakeLocationRepository = FakeLocationRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
   ) {
@@ -981,10 +986,7 @@ class TripRouteTest {
             destinations = destinations,
         )
     val trips =
-        object :
-            TripRepository by FakeTripRepository(
-                trips = listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip")),
-            ) {
+        object : TripRepository by tripRepositoryFor(trip) {
           override suspend fun getTrips(): List<Trip> {
             onTripFetch()
             return listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
@@ -1004,7 +1006,7 @@ class TripRouteTest {
                 userRepository = users,
                 voteRepository = voteRepository,
                 photoRepository = photoRepository,
-                connectivityRepository = FakeConnectivityRepository(),
+                connectivityRepository = connectivity,
                 locationRepository = locationRepository,
                 weatherRepository = weatherRepository,
                 onBack = {},
@@ -1033,6 +1035,39 @@ class TripRouteTest {
         }
       }
     }
+  }
+
+  @Test
+  fun reconnectRefreshesTheCachedPlanAndPublishesItsFirstConfirmedTime() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              assertEquals(trip.uid, tripId)
+              reads++
+              return if (connectivity.online.value) {
+                TripPlanRead(TripReadResult.ServerConfirmed(trip), lastConfirmedAt = Instant.EPOCH)
+              } else {
+                TripPlanRead(TripReadResult.Cached(trip))
+              }
+            }
+          }
+        },
+    )
+
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = true
+    }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(2, reads) }
   }
 
   @Test
