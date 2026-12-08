@@ -687,8 +687,18 @@ class ActivityRepositoryFirestoreEmulatorTest {
     alice.repository.deleteActivity(tripId, "activity-1")
 
     val error = runCatching { alice.repository.updateActivity(tripId, "activity-1", draft) }
+    val patch = runCatching {
+      alice.repository.updateActivity(
+          tripId,
+          "activity-1",
+          draft.copy(name = "Late"),
+          draft,
+          "late-edit",
+      )
+    }
 
     assertTrue(error.exceptionOrNull() is ActivityChangeException.NotFound)
+    assertTrue(patch.exceptionOrNull() is ActivityChangeException.NotFound)
     assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
   }
 
