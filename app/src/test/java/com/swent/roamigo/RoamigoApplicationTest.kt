@@ -19,6 +19,7 @@ import com.swent.roamigo.model.network.ROAMIGO_USER_AGENT
 import com.swent.roamigo.model.photo.PhotoSchedulerWorkManager
 import com.swent.roamigo.model.trip.TripReadQuery
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Protocol
@@ -65,7 +66,8 @@ class RoamigoApplicationTest {
     val auth = mock(FirebaseAuth::class.java)
     val user = mock(FirebaseUser::class.java)
     `when`(user.uid).thenReturn("alice")
-    `when`(auth.currentUser).thenReturn(user, user, null)
+    val signedInUser = AtomicReference<FirebaseUser?>(user)
+    `when`(auth.currentUser).thenAnswer { signedInUser.get() }
     // The SDK validates the token shape before our account guard runs.
     val testToken =
         "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0IiwiZW1haWwiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.c2lnbmF0dXJl"
@@ -92,6 +94,13 @@ class RoamigoApplicationTest {
                 .get(5, TimeUnit.SECONDS)
                 .single()
         assertFalse(pendingSync.state.isFinished)
+        runBlocking { app.activityCreationWork.schedule("alice") }
+        val pendingActivitySync =
+            work
+                .getWorkInfosForUniqueWork("offline-activity-creation-alice")
+                .get(5, TimeUnit.SECONDS)
+                .single()
+        assertFalse(pendingActivitySync.state.isFinished)
 
         runBlocking {
           cache.recordServerResult("alice", TripReadQuery.Trips, empty = true)
@@ -104,6 +113,7 @@ class RoamigoApplicationTest {
                 verify(auth, never()).signInWithCredential(any())
                 cache.recordServerResult("alice", TripReadQuery.Trips, empty = true)
                 assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Trips))
+                signedInUser.set(null)
               }
               .getOrThrow()
           app.authRepository.signInWithGoogle(credential)
@@ -115,6 +125,10 @@ class RoamigoApplicationTest {
         assertEquals(
             androidx.work.WorkInfo.State.CANCELLED,
             work.getWorkInfoById(pendingSync.id).get(5, TimeUnit.SECONDS)?.state,
+        )
+        assertEquals(
+            androidx.work.WorkInfo.State.CANCELLED,
+            work.getWorkInfoById(pendingActivitySync.id).get(5, TimeUnit.SECONDS)?.state,
         )
         assertTrue(pendingPhoto.exists())
         assertSame(newDatabase, app.firestoreSession.requireDatabase())

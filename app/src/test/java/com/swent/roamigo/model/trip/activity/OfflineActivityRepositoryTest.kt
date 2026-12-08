@@ -1,11 +1,22 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
@@ -70,6 +81,7 @@ class OfflineActivityRepositoryTest {
   private val attempts = mutableListOf<String>()
   private val schedules = mutableListOf<String>()
   private var user: String? = "owner"
+  private var tripRead: TripReadResult<Trip?> = TripReadResult.Cached(trip)
   private val upstream = FakeActivityRepository(currentUserId = "owner")
   private var remoteCreate: suspend (String, String, ActivityDraft) -> Activity =
       upstream::createActivity
@@ -86,6 +98,137 @@ class OfflineActivityRepositoryTest {
           return remoteCreate(tripId, activityId, draft)
         }
       }
+
+  @Test
+  fun onlineSuccessReturnsTheRemoteActivityWithoutEnqueuingWork() = runBlocking {
+    withQueue { queue ->
+      online.value = true
+      val created = repository(queue).createActivity("trip", "online", draft)
+      assertEquals(upstream.observeActivities("trip").first().single(), created)
+      assertTrue(queue.observe("owner").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun unavailableTripsAndInvalidDraftsAreNeverEnqueued() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      val cases =
+          listOf(
+              TripReadResult.UnavailableOffline to ActivityCreationException.Network::class,
+              TripReadResult.PermissionDenied to ActivityCreationException.PermissionDenied::class,
+              TripReadResult.SignedOut to ActivityCreationException.NotAuthenticated::class,
+              TripReadResult.Cached(null) to ActivityCreationException.PermissionDenied::class,
+              TripReadResult.Cached(trip.copy(memberIds = listOf("another"))) to
+                  ActivityCreationException.PermissionDenied::class,
+          )
+      for ((result, expectedFailure) in cases) {
+        tripRead = result
+        val error = runCatching {
+          repository.createActivity("trip", "museum", draft)
+        }
+            .exceptionOrNull()
+        assertEquals(expectedFailure, error?.let { it::class })
+      }
+      tripRead = TripReadResult.ServerConfirmed(trip)
+      val error = runCatching {
+        repository.createActivity("trip", "museum", draft.copy(startTime = null))
+      }
+          .exceptionOrNull()
+      assertTrue(error is ActivityCreationException.Validation)
+      assertTrue(queue.observe("owner").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun cachedAndConfirmedSnapshotsBothIncludeWaitingRows() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      val waiting = repository.createActivity("trip", "museum", draft)
+      val existing = upstream.createActivity("trip", "dinner", draft)
+      for (read in
+          listOf(
+              TripReadResult.Cached(listOf(existing)),
+              TripReadResult.ServerConfirmed(listOf(existing)),
+          )) {
+        serverReads.value = read
+        assertEquals(
+            TripReadResult.Cached(listOf(existing, waiting)),
+            repository.observeActivityReads("trip").first(),
+        )
+      }
+      user = null
+      assertEquals(TripReadResult.SignedOut, repository.observeActivityReads("trip").first())
+      val error = runCatching { repository.observeActivities("trip").first() }.exceptionOrNull()
+      assertTrue(error is ActivityCreationException.NotAuthenticated)
+    }
+  }
+
+  @Test
+  fun replayRecordsValidationAndIdConflictsWithoutRetryingThem() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "invalid", draft)
+      repository.createActivity("trip", "conflict", draft)
+      remoteCreate = { _, id, _ ->
+        if (id == "invalid") {
+          throw ActivityCreationException.Validation(listOf(ActivityDraftError.MissingStartTime))
+        }
+        throw ActivityCreationException.TypeConflict(
+            ActivityType.ACCEPTED,
+            ActivityType.SUGGESTION,
+        )
+      }
+      assertFalse(sync(queue).replay("owner"))
+      val outcomes = queue.observe("owner").first().associate { it.key.activityId to it.status }
+      assertEquals(ActivityCreationStatus.DraftRejected, outcomes["invalid"])
+      assertEquals(ActivityCreationStatus.Conflict, outcomes["conflict"])
+    }
+  }
+
+  @Test
+  fun workerRetriesTransientFailuresThenAcknowledgesTheSameDraft() = runBlocking {
+    withQueue { queue ->
+      repository(queue).createActivity("trip", "museum", draft)
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val factory = ActivityCreationWorkerFactory { sync(queue) }
+      suspend fun runWorker(owner: String?): ListenableWorker.Result =
+          TestListenableWorkerBuilder<ActivityCreationWorker>(context)
+              .setInputData(workDataOf("owner" to owner))
+              .setWorkerFactory(factory)
+              .build()
+              .doWork()
+
+      assertEquals(ListenableWorker.Result.failure(), runWorker(null))
+      remoteCreate = { _, _, _ -> throw ActivityCreationException.Network() }
+      assertEquals(ListenableWorker.Result.retry(), runWorker("owner"))
+      assertEquals(ActivityCreationStatus.Waiting, queue.observe("owner").first().single().status)
+      remoteCreate = upstream::createActivity
+      assertEquals(ListenableWorker.Result.success(), runWorker("owner"))
+      assertEquals(ActivityCreationStatus.Confirmed, queue.observe("owner").first().single().status)
+    }
+  }
+
+  @Test
+  fun cancellingOneOwnersWorkLeavesTheOtherOwnersConnectedWorkEnqueued() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().build())
+    val workManager = WorkManager.getInstance(context)
+    val work = ActivityCreationWork { workManager }
+    work.schedule("owner")
+    work.schedule("another")
+    work.cancel("owner")
+
+    val stopped =
+        workManager.getWorkInfosForUniqueWork("offline-activity-creation-owner").get().single()
+    val pending =
+        workManager.getWorkInfosForUniqueWork("offline-activity-creation-another").get().single()
+    assertEquals(WorkInfo.State.CANCELLED, stopped.state)
+    assertEquals(WorkInfo.State.ENQUEUED, pending.state)
+    assertEquals(NetworkType.CONNECTED, pending.constraints.requiredNetworkType)
+  }
 
   @Test
   fun offlineSaveKeepsFirstDraftAndSurvivesReopeningTheStore() = runBlocking {
@@ -181,8 +324,7 @@ class OfflineActivityRepositoryTest {
   private fun repository(queue: ActivityCreationQueue): OfflineActivityRepository {
     val trips =
         object : TripRepository by FakeTripRepository() {
-          override suspend fun readTrip(tripId: String) =
-              TripReadResult.Cached(trip.takeIf { it.uid == tripId })
+          override suspend fun readTrip(tripId: String) = tripRead
         }
     val connectivity =
         object : ConnectivityRepository {
