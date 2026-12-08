@@ -1,6 +1,7 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -17,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,7 +43,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
+import java.util.Date
 
 internal data class TripHeaderUiState(
     val name: String,
@@ -175,23 +178,19 @@ private fun SharingStopError(onRetry: () -> Unit) {
 @Composable
 private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
   val context = LocalContext.current
-  val locale = LocalConfiguration.current.locales[0]
-  val now = Instant.now()
-  val time =
-      lastConfirmedAt?.atZone(ZoneId.systemDefault())?.let { confirmed ->
-        val formatter =
-            if (
-                ChronoUnit.DAYS.between(
-                    confirmed.toLocalDate(),
-                    now.atZone(ZoneId.systemDefault()).toLocalDate(),
-                ) > 0
-            ) {
-              DateTimeFormatter.ofPattern("MMM d, h:mm a", locale)
-            } else {
-              DateTimeFormatter.ofPattern("h:mm a", locale)
-            }
-        formatter.format(confirmed)
-      }
+  val time = lastConfirmedAt?.let { confirmed ->
+    val date = Date.from(confirmed)
+    val localTime = DateFormat.getTimeFormat(context).format(date)
+    if (confirmed.atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()) {
+      localTime
+    } else {
+      stringResource(
+          R.string.trip_sync_date_and_time,
+          DateFormat.getMediumDateFormat(context).format(date),
+          localTime,
+      )
+    }
+  }
   FlowRow(
       modifier =
           Modifier.fillMaxWidth()
@@ -202,22 +201,30 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
     Text(
         text =
             stringResource(if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline),
-        modifier = Modifier.testTag(C.Tag.trip_sync_status),
+        modifier = Modifier.align(Alignment.CenterVertically).testTag(C.Tag.trip_sync_status),
         color =
             if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.labelMedium,
     )
     if (time != null) {
-      Text(
-          text = stringResource(R.string.trip_sync_last, time),
-          modifier =
-              Modifier.semantics {
-                    contentDescription =
-                        context.getString(R.string.trip_sync_last_accessibility, time)
-                  }
-                  .testTag(C.Tag.trip_sync_last),
-          style = MaterialTheme.typography.labelMedium,
-      )
+      Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.align(Alignment.CenterVertically),
+      ) {
+        Text(
+            text = stringResource(R.string.trip_sync_last, time),
+            modifier =
+                Modifier.semantics {
+                      contentDescription =
+                          context.getString(R.string.trip_sync_last_accessibility, time)
+                    }
+                    .testTag(C.Tag.trip_sync_last)
+                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            style = MaterialTheme.typography.labelMedium,
+        )
+      }
     }
   }
 }
