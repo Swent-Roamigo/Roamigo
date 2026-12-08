@@ -198,14 +198,24 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
       horizontalArrangement = Arrangement.spacedBy(Spacing.small),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
-    Text(
-        text =
-            stringResource(if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline),
-        modifier = Modifier.align(Alignment.CenterVertically).testTag(C.Tag.trip_sync_status),
-        color =
-            if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.labelMedium,
-    )
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (isOnline) colors.primaryContainer else colors.errorContainer,
+        contentColor = if (isOnline) colors.onPrimaryContainer else colors.onErrorContainer,
+        modifier = Modifier.align(Alignment.CenterVertically),
+    ) {
+      Text(
+          text =
+              stringResource(
+                  if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline
+              ),
+          modifier =
+              Modifier.testTag(C.Tag.trip_sync_status)
+                  .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+          style = MaterialTheme.typography.labelMedium,
+      )
+    }
     if (time != null) {
       Surface(
           shape = CircleShape,
