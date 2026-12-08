@@ -115,6 +115,26 @@ The Android side calls callables through a service interface (for example `TripI
 - Rules cannot count or aggregate, and cannot read other documents cheaply, so operations that must look at several documents atomically are callables that use a transaction.
 - Backend behaviour is covered by emulator tests, see [testing.md](testing.md).
 
+## Testing and structure
+
+Every layer of the app depends on the one below it through an interface, so each layer is tested alone with a fake of the layer beneath, and a few end-to-end tests then run the layers together. The commands are in [testing.md](testing.md). The examples below follow one feature, the trips list.
+
+| Layer | Example | Its tests | What those tests prove |
+|---|---|---|---|
+| Route and Screen | `TripsRoute`, `TripsScreen` in `ui/trips/TripsScreen.kt` | `app/src/test/.../ui/trips/TripsScreenTest.kt`, and navigation tests such as `ui/NavigationFlowTest.kt` | The screen renders a given UI state and emits callbacks. They are Compose tests that run on the JVM, find elements by the tags in `resources/C.kt`, and never need a ViewModel or Firebase. |
+| ViewModel | `TripsViewModel` | `ui/trips/TripsViewModelTest.kt` | Presentation logic: repository results become a UI state, including the case where a repository call fails. The repositories are fakes. |
+| Repository interface | `TripRepository` in `model/trip` | `FakeTripRepository` (in `src/main`, used by tests, previews and demo mode) has its own `FakeTripRepositoryTest`; more fakes are in `app/src/testShared` | The fake returns what it is configured with and applies the same membership checks, so a ViewModel test is not built on a broken fake. |
+| Firebase implementation | `TripRepositoryFirestore` | JVM: `TripFirestoreMappingTest` and `TripRepositoryFirestoreTest` (mocked Firestore). Emulator: `app/src/androidTest/.../model/trip/TripRepositoryFirestoreEmulatorTest.kt` | The mapping between documents and domain types, and that the real Firestore SDK, against the Firestore emulator, stores and returns what the app expects. |
+| Rules and Cloud Functions | `firestore.rules`, `database.rules.json`, `functions/src` | `tests/firestore/*.test.mjs` | Who may read and write what, and what each function does, whatever the client sends. |
+
+`app/src/testShared` holds fakes and `TestRoamigoApp`, which is `RoamigoApp` with in-memory data sources. It lives in the test sources so that production code can never fall back to sample data.
+
+### End-to-end tests
+
+An end-to-end test drives the real navigation graph through the screens and checks the data the real repositories wrote. `TripCreationEndToEndTest` follows one user from sign-in through trip creation and the profile to sign-out, with the real `AuthRepositoryFirebase` and `TripRepositoryFirestore`. `VotingEndToEndTest` creates a vote, changes a ballot and checks the stored ballot and counts with the real `VoteRepositoryFirestore`. Both run in `app/src/androidTest` against the Auth and Firestore emulators of the `demo-roamigo` project (`FirebaseEmulators.kt`), never against the real Firebase project. Only what is outside the app is faked: Google's account picker, which the emulator replaces with an unsigned token, and the data sources the test is not about.
+
+A new feature is finished when its logic is covered at the lowest layer that can prove it (usually the ViewModel), its screen is covered with a UI state, and anything that depends on the backend has an emulator or rules test. An end-to-end test is for a journey that crosses layers, not for logic that a ViewModel test can show.
+
 ## Where to read next
 
 - [AGENTS.md](../AGENTS.md): conventions every contributor and agent follows.
