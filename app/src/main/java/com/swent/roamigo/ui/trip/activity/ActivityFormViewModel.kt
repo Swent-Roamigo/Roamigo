@@ -193,8 +193,19 @@ class ActivityFormViewModel(
         is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
         // Only the fields the user changed are sent, so other members' edits of the rest stay.
         is ActivityFormMode.Edit ->
-            repository.updateActivity(mode.tripId, activityId, draft, mode.activity.toDraft())
+            repository.updateActivity(mode.tripId, activityId, draft, shownOriginal(mode.activity))
       }
+
+  // The details as the form first showed them, so a stored value it only shows differently, like
+  // a padded description, is not sent as a change. An end the form cannot show because it comes
+  // before the start, or without one, is still cleared, since it would make the patch invalid.
+  private fun shownOriginal(activity: Activity): ActivityDraft {
+    val stored = activity.toDraft()
+    val shown = initialFields.draftAt(activity.location, zone, activity)
+    val start = stored.startTime
+    val end = stored.endTime ?: return shown
+    return if (start == null || end < start) shown.copy(endTime = end) else shown
+  }
 
   // Only a creation retry can return values stored by an earlier attempt: an update always stores
   // the fields it changed.
