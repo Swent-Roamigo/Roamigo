@@ -1,11 +1,8 @@
 // AI assistance was used for test development and code review.
 package com.swent.roamigo.model.trip
 
-import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.Timestamp
@@ -29,7 +26,6 @@ import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.observeActivitySnapshots
-import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -41,17 +37,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
@@ -336,7 +326,7 @@ class TripRepositoryFirestoreReadTest {
 
   @Test
   fun legacyActivityObservationClearsOldEmptyConfirmationBeforePublishingAList() = runBlocking {
-    val cache = TripQueryCache(TestPreferenceStore())
+    val cache = TripQueryCache(InMemoryPreferencesStore())
     val activity =
         Activity(
             uid = "walk",
@@ -391,7 +381,7 @@ class TripRepositoryFirestoreReadTest {
 
   @Test
   fun pendingEmptyQueryNeedsPriorConfirmationAndDoesNotChangeIt() = runBlocking {
-    val cache = TripQueryCache(TestPreferenceStore())
+    val cache = TripQueryCache(InMemoryPreferencesStore())
     val repository = TripRepositoryFirestore(db, cache) { userId }
     val pendingEmpty = querySnapshot(fromCache = true)
     `when`(pendingEmpty.metadata.hasPendingWrites()).thenReturn(true)
@@ -413,7 +403,7 @@ class TripRepositoryFirestoreReadTest {
 
   @Test
   fun metadataReadFailureDoesNotConfirmAnEmptyQuery() = runBlocking {
-    val store = TestPreferenceStore().apply { failReads = true }
+    val store = InMemoryPreferencesStore().apply { failReads = true }
     val cache = TripQueryCache(store)
 
     assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Trips))
@@ -421,7 +411,7 @@ class TripRepositoryFirestoreReadTest {
 
   @Test
   fun obsoleteServerReadCannotRestoreClearedMetadata() = runBlocking {
-    val store = TestPreferenceStore()
+    val store = InMemoryPreferencesStore()
     val cache = TripQueryCache(store)
     val repository = TripRepositoryFirestore(db, cache) { userId }
     val requestStarted = CompletableDeferred<Unit>()
@@ -848,19 +838,7 @@ class TripRepositoryFirestoreReadTest {
   }
 
   private fun memoryPlanCache(canRecord: (String) -> Boolean = { true }): TripQueryCache =
-      TripQueryCache(
-          object : DataStore<Preferences> {
-            private val preferences = MutableStateFlow(emptyPreferences())
-            private val mutex = Mutex()
-            override val data: Flow<Preferences> = preferences
-
-            override suspend fun updateData(transform: suspend (Preferences) -> Preferences) =
-                mutex.withLock {
-                  transform(preferences.value).also { preferences.value = it }
-                }
-          },
-          canRecord,
-      )
+      TripQueryCache(InMemoryPreferencesStore(), canRecord)
 
   private fun persistentPlanCache(job: Job): TripQueryCache =
       TripQueryCache(
@@ -902,19 +880,4 @@ class TripRepositoryFirestoreReadTest {
     `when`(get()).thenReturn(Tasks.forResult(snapshot))
   }
 
-  private class TestPreferenceStore : DataStore<Preferences> {
-    private val mutex = Mutex()
-    private val preferences = MutableStateFlow<Preferences>(emptyPreferences())
-    var failReads = false
-
-    override val data = flow {
-      if (failReads) throw IOException("Could not read preferences")
-      emitAll(preferences)
-    }
-
-    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
-        mutex.withLock {
-          transform(preferences.value).also { preferences.value = it }
-        }
-  }
 }

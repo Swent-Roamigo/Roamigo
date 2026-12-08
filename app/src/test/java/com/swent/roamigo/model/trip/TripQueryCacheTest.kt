@@ -1,14 +1,7 @@
 // AI assistance was used for test development and code review.
 package com.swent.roamigo.model.trip
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
-import java.io.IOException
 import java.time.Instant
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TripQueryCacheTest {
-  private val store = ControlledStore()
+  private val store = InMemoryPreferencesStore()
   private val trip = "lisbon"
   private val account = "alice"
   private val itinerary = TripReadQuery.Activities(trip)
@@ -82,21 +75,5 @@ class TripQueryCacheTest {
     assertFalse(cache.wasConfirmedEmpty(account, TripReadQuery.Trips))
     assertFalse(cache.wasConfirmedEmpty(account, itinerary))
     assertNull(cache.lastConfirmedPlanRefresh(account, trip))
-  }
-
-  private class ControlledStore : DataStore<Preferences> {
-    private val values = MutableStateFlow(emptyPreferences())
-    var failReads = false
-    var failWrites = false
-
-    override val data = flow {
-      if (failReads) throw IOException("Could not read preferences")
-      emitAll(values)
-    }
-
-    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
-      if (failWrites) throw IOException("Could not write preferences")
-      return transform(values.value).also { values.value = it }
-    }
   }
 }
