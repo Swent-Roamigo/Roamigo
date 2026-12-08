@@ -149,6 +149,98 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun heldRemovalIsHiddenAndUndoBeforeItsDeadlineRestoresItAfterReopening() = runBlocking {
+    seed("museum")
+    val deadline = clock.instant().plusSeconds(5)
+    withQueue { queue ->
+      repository(queue).holdRemoval("trip", "museum", "Museum", deadline)
+      assertTrue(repository(queue).observeActivities("trip").first().isEmpty())
+      online.value = true
+      // Online too, the removal is not sent before its deadline.
+      repository(queue).deleteActivity("trip", "museum")
+      assertTrue(sync(queue).replay("owner"))
+      assertTrue(attempts.isEmpty())
+    }
+    withQueue { reopened ->
+      val repository = repository(reopened)
+      assertEquals(
+          listOf(HeldActivityRemoval("trip", "museum", "Museum", deadline)),
+          repository.observeHeldRemovals().first(),
+      )
+      assertTrue(repository.undoRemoval("trip", "museum"))
+      assertEquals(listOf("museum"), repository.observeActivities("trip").first().map { it.uid })
+
+      clock.now = deadline.plusSeconds(1)
+      assertFalse(sync(reopened).replay("owner"))
+      assertTrue(attempts.isEmpty())
+      assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+    }
+  }
+
+  @Test
+  fun undoAfterTheDeadlineIsRefusedAndTheRemovalIsSent() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant().plusSeconds(5))
+      clock.now = clock.instant().plusSeconds(5)
+
+      assertFalse(repository.undoRemoval("trip", "museum"))
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("delete:museum"), attempts)
+      assertTrue(storedActivities().isEmpty())
+      val outcome = repository.observeSyncState("trip").first().outcomes.single()
+      assertEquals(ActivityChangeKind.Remove, outcome.kind)
+      assertNull(outcome.failure)
+    }
+  }
+
+  @Test
+  fun onlineRemovalAtItsDeadlineIsSentAtOnceAndConfirmed() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      repository.deleteActivity("trip", "museum")
+
+      assertEquals(listOf("delete:museum"), attempts)
+      assertEquals(0, repository.observeSyncState("trip").first().pendingCount)
+      assertTrue(repository.observeHeldRemovals().first().isEmpty())
+    }
+  }
+
+  @Test
+  fun onlineRemovalKeepsTransientFailuresForTheSyncAndReportsRejections() = runBlocking {
+    seed("museum", "park")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      failure = {
+        when (it) {
+          "delete:museum" -> ActivityChangeException.Unknown(null)
+          "delete:park" -> ActivityChangeException.PermissionDenied()
+          else -> null
+        }
+      }
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      repository.holdRemoval("trip", "park", "Park", clock.instant())
+
+      repository.deleteActivity("trip", "museum")
+      val denied = runCatching { repository.deleteActivity("trip", "park") }
+
+      assertTrue(denied.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+      assertEquals(listOf("owner"), schedules)
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(1, state.pendingCount)
+      assertEquals(ActivitySyncFailure.PermissionDenied, state.outcomes.single().failure)
+      // The rejected removal shows the park again; the museum stays hidden until it is sent.
+      assertEquals(listOf("park"), repository.observeActivities("trip").first().map { it.uid })
+    }
+  }
+
+  @Test
   fun replayKeepsTheOrderOfEachActivityIncludingAnOfflineCreation() = runBlocking {
     seed("museum")
     withQueue { queue ->
@@ -156,10 +248,9 @@ class OfflineActivityChangeTest {
       repository.createActivity("trip", "park", draft.copy(name = "Park"))
       repository.updateActivity("trip", "park", renamed(), draft.copy(name = "Park"))
       repository.updateActivity("trip", "museum", draft.copy(description = "Moved"), draft)
-      assertEquals(
-          listOf("Museum", "Renamed"),
-          repository.observeActivities("trip").first().map { it.name },
-      )
+      repository.holdRemoval("trip", "park", "Renamed", clock.instant())
+      repository.deleteActivity("trip", "park")
+      assertEquals(listOf("museum"), repository.observeActivities("trip").first().map { it.uid })
 
       // The creation fails for now, so the later changes of the park wait, but not the museum's.
       failure = { if (it == "create:park") ActivityCreationException.Network() else null }
@@ -170,9 +261,9 @@ class OfflineActivityChangeTest {
       failure = { null }
       attempts.clear()
       assertFalse(sync(queue).replay("owner"))
-      assertEquals(listOf("create:park", "edit:park"), attempts)
-      assertEquals("Renamed", storedActivities().single { it.uid == "park" }.name)
-      assertEquals("Moved", storedActivities().single { it.uid == "museum" }.description)
+      assertEquals(listOf("create:park", "edit:park", "delete:park"), attempts)
+      assertEquals(listOf("museum"), storedActivities().map { it.uid })
+      assertEquals("Moved", storedActivities().single().description)
     }
   }
 
@@ -250,23 +341,29 @@ class OfflineActivityChangeTest {
     withQueue { queue ->
       val repository = repository(queue)
       repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant().plusSeconds(5))
 
       user = "second"
+      assertTrue(repository.observeHeldRemovals().first().isEmpty())
       assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
       assertEquals("Museum", repository.observeActivities("trip").first().single().name)
+      assertFalse(repository.undoRemoval("trip", "museum"))
       online.value = true
       assertFalse(sync(queue).replay("owner"))
       assertTrue(attempts.isEmpty())
 
       user = "owner"
-      assertEquals("Renamed", repository.observeActivities("trip").first().single().name)
-      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+      // The owner's held removal hides the museum again, behind its waiting edit.
+      assertTrue(repository.observeActivities("trip").first().isEmpty())
+      assertEquals(1, repository.observeHeldRemovals().first().size)
+      assertEquals(2, repository.observeSyncState("trip").first().pendingCount)
       failure = { ActivityChangeException.Network() }
       assertTrue(sync(queue).replay("owner"))
       failure = { null }
+      clock.now = clock.instant().plusSeconds(5)
       assertFalse(sync(queue).replay("owner"))
-      assertEquals(listOf("edit:museum", "edit:museum"), attempts)
-      assertEquals("Renamed", storedActivities().single().name)
+      assertEquals(listOf("edit:museum", "edit:museum", "delete:museum"), attempts)
+      assertTrue(storedActivities().isEmpty())
     }
   }
 
@@ -884,7 +981,8 @@ class OfflineActivityChangeTest {
     )
   }
 
-  private fun sync(queue: ActivityCreationQueue) = ActivityCreationSync(queue, { remote }, { user })
+  private fun sync(queue: ActivityCreationQueue) =
+      ActivityCreationSync(queue, { remote }, { user }, clock)
 
   private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) {
     val job = SupervisorJob()

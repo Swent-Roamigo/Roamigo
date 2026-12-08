@@ -8,6 +8,7 @@ import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.validDocumentId
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -94,6 +95,47 @@ internal class OfflineActivityRepository(
     return updated
   }
 
+  /**
+   * Completes the held removal of [activityId] once its deadline has passed, or removes it at once.
+   * Offline, the removal is saved and sent on reconnect after the activity's earlier changes.
+   */
+  override suspend fun deleteActivity(tripId: String, activityId: String) {
+    val key = changeKey(tripId, activityId)
+    val userId = key.userId
+    val changes = waitingChanges(key)
+    val held = changes.lastOrNull { it.change is ActivityChange.Removal }
+    val deadline = (held?.change as? ActivityChange.Removal)?.deadline
+    if (deadline != null && clock.instant() < deadline) return scheduleSync(userId)
+    val earlierWork = changes.any { it != held } || waitingCreation(key)
+    if (!earlierWork && connectivity.isOnline.first()) {
+      try {
+        remote.deleteActivity(tripId, activityId)
+        requireChangeOwner(userId)
+        held?.let { queue.setChangeStatus(it, ActivityCreationStatus.Confirmed) }
+        return
+      } catch (failure: ActivityChangeException) {
+        if (failure is ActivityChangeException.NotAuthenticated) throw failure
+        val rejection = failure.rejection()
+        if (rejection != null) {
+          held?.let { queue.setChangeStatus(it, rejection) }
+          throw failure
+        }
+        // Removing again an activity already removed succeeds, so the sync can retry it.
+      }
+    }
+    if (held == null) {
+      requireCachedMember(userId, tripId)
+      val local = localActivity(tripId, activityId)
+      val name = local?.takeIf { it.activityType == ActivityType.ACCEPTED }?.name ?: return
+      queue.enqueueChange(
+          key,
+          UUID.randomUUID().toString(),
+          ActivityChange.Removal(name, clock.instant()),
+      )
+    }
+    scheduleSync(userId)
+  }
+
   /** Reads the server version, or the local one while offline or while changes of it wait. */
   override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
     val key = changeKey(tripId, activityId)
@@ -109,6 +151,43 @@ internal class OfflineActivityRepository(
     return localActivity(tripId, activityId)?.takeIf { it.activityType == ActivityType.ACCEPTED }
   }
 
+  override suspend fun holdRemoval(
+      tripId: String,
+      activityId: String,
+      name: String,
+      deadline: Instant,
+  ) {
+    val key = changeKey(tripId, activityId)
+    requireCachedMember(key.userId, tripId)
+    if (waitingChanges(key).none { it.change is ActivityChange.Removal }) {
+      queue.enqueueChange(key, UUID.randomUUID().toString(), ActivityChange.Removal(name, deadline))
+    }
+    requireChangeOwner(key.userId)
+  }
+
+  override suspend fun undoRemoval(tripId: String, activityId: String): Boolean {
+    val userId = currentUserId() ?: return false
+    val key = QueuedActivityKey(userId, validDocumentId(tripId), validDocumentId(activityId))
+    return queue.undoRemoval(key, clock.instant())
+  }
+
+  override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> =
+      ownedFlow(emptyList()) { userId ->
+        queue.observeChanges(userId).map { changes ->
+          changes.mapNotNull { entry ->
+            val removal = entry.change as? ActivityChange.Removal
+            if (removal == null || entry.status != ActivityCreationStatus.Waiting) null
+            else
+                HeldActivityRemoval(
+                    entry.key.tripId,
+                    entry.key.activityId,
+                    removal.name,
+                    removal.deadline,
+                )
+          }
+        }
+      }
+
   override fun observeSyncState(tripId: String): Flow<ActivitySyncState> =
       ownedFlow(ActivitySyncState()) { userId ->
         queue.observe(userId).combine(queue.observeChanges(userId)) { creations, changes ->
@@ -123,11 +202,14 @@ internal class OfflineActivityRepository(
                   changes
                       .filter { it.key.tripId == tripId }
                       .map {
+                        val kind =
+                            if (it.change is ActivityChange.Edit) ActivityChangeKind.Edit
+                            else ActivityChangeKind.Remove
                         it.status to
                             ActivitySyncOutcome(
                                 it.operationId,
                                 it.key.activityId,
-                                ActivityChangeKind.Edit,
+                                kind,
                                 it.status.failure(),
                             )
                       }
@@ -314,10 +396,11 @@ internal class ConfirmedEditTracker {
 /** Applies the waiting [changes] in their saved order, as the server will once they are sent. */
 private fun List<Activity>.withChanges(changes: List<QueuedActivityChange>): List<Activity> =
     changes.fold(this) { activities, entry ->
-      activities.map { activity ->
+      activities.mapNotNull { activity ->
         if (activity.uid != entry.key.activityId) activity
         else
             when (val change = entry.change) {
+              is ActivityChange.Removal -> null
               is ActivityChange.Edit ->
                   runCatching {
                         activity.withDetailsOf(
