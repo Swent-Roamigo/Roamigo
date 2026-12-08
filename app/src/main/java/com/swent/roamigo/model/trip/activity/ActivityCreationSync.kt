@@ -25,6 +25,8 @@ internal class ActivityCreationSync(
   suspend fun replay(userId: String): Boolean {
     if (currentUserId() != userId) return false
     var needsRetry = false
+    // Activities with an earlier change still waiting, so their later changes keep their order.
+    val blocked = mutableSetOf<QueuedActivityKey>()
     for (entry in queue.observe(userId).first()) {
       if (entry.status != ActivityCreationStatus.Waiting) continue
       if (currentUserId() != userId) return false
@@ -35,10 +37,31 @@ internal class ActivityCreationSync(
             return false
           } catch (_: ActivityCreationException.Network) {
             needsRetry = true
+            blocked += entry.key
             continue
           }
       if (currentUserId() != userId) return false
       queue.setStatus(entry.key, status)
+    }
+    for (entry in queue.observeChanges(userId).first()) {
+      if (entry.status != ActivityCreationStatus.Waiting || entry.key in blocked) continue
+      if (currentUserId() != userId) return false
+      val status =
+          try {
+            send(userId, entry)
+            ActivityCreationStatus.Confirmed
+          } catch (_: ActivityChangeException.NotAuthenticated) {
+            return false
+          } catch (failure: ActivityChangeException) {
+            failure.rejection()
+          }
+      if (status == null) {
+        needsRetry = true
+        blocked += entry.key
+        continue
+      }
+      if (currentUserId() != userId) return false
+      queue.setChangeStatus(entry, status)
     }
     return needsRetry
   }
@@ -59,7 +82,28 @@ internal class ActivityCreationSync(
       } catch (_: ActivityCreationException.Unknown) {
         ActivityCreationStatus.ReplayFailed
       }
+
+  private suspend fun send(userId: String, entry: QueuedActivityChange) {
+    val (_, tripId, activityId) = entry.key
+    when (val change = entry.change) {
+      is ActivityChange.Edit ->
+          remote(userId)
+              .updateActivity(tripId, activityId, change.draft, change.original, entry.operationId)
+    }
+  }
 }
+
+/** The final status of a change the server rejected, or `null` when a retry may succeed. */
+internal fun ActivityChangeException.rejection(): ActivityCreationStatus? =
+    when (this) {
+      is ActivityChangeException.PermissionDenied -> ActivityCreationStatus.AccessRejected
+      is ActivityChangeException.Validation -> ActivityCreationStatus.DraftRejected
+      is ActivityChangeException.NotFound -> ActivityCreationStatus.NotFound
+      is ActivityChangeException.NotAccepted -> ActivityCreationStatus.Conflict
+      is ActivityChangeException.NotAuthenticated,
+      is ActivityChangeException.Network,
+      is ActivityChangeException.Unknown -> null
+    }
 
 internal class ActivityCreationWork(private val manager: () -> WorkManager) {
   suspend fun schedule(userId: String) {
