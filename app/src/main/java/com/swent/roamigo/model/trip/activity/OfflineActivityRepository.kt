@@ -3,10 +3,13 @@ package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.validDocumentId
 import java.time.Clock
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
@@ -64,6 +67,79 @@ internal class OfflineActivityRepository(
     return saved.toActivity()
   }
 
+  override suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
+  ): Activity {
+    val key = changeKey(tripId, activityId)
+    val userId = key.userId
+    val operation = operationId ?: UUID.randomUUID().toString()
+    if (!hasWaitingWork(key) && connectivity.isOnline.first()) {
+      try {
+        val updated = remote.updateActivity(tripId, activityId, draft, original, operation)
+        requireChangeOwner(userId)
+        return updated
+      } catch (_: ActivityChangeException.Network) {
+        // The edit may have committed: replaying it with the same operation ID changes nothing.
+      }
+    }
+    requireCachedMember(userId, tripId)
+    val current = localActivity(tripId, activityId) ?: throw ActivityChangeException.NotFound()
+    val from = original ?: current.toDraft()
+    val updated = current.withDetailsOf(patch(current.toDraft(), draft, from))
+    requireChangeOwner(userId)
+    queue.enqueueChange(key, operation, ActivityChange.Edit(draft, from))
+    scheduleSync(userId)
+    return updated
+  }
+
+  /** Reads the server version, or the local one while offline or while changes of it wait. */
+  override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+    val key = changeKey(tripId, activityId)
+    if (!hasWaitingWork(key) && connectivity.isOnline.first()) {
+      try {
+        return remote.getAcceptedActivity(tripId, activityId)
+      } catch (callerBug: IllegalArgumentException) {
+        throw callerBug
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // The connection may be lost although the device reports it: the local version is shown.
+      }
+    }
+    return localActivity(tripId, activityId)
+  }
+
+  override fun observeSyncState(tripId: String): Flow<ActivitySyncState> =
+      ownedFlow(ActivitySyncState()) { userId ->
+        queue.observe(userId).combine(queue.observeChanges(userId)) { creations, changes ->
+          val operations =
+              creations
+                  .filter { it.key.tripId == tripId }
+                  .map {
+                    val id = it.key.activityId
+                    it.status to
+                        ActivitySyncOutcome(id, id, ActivityChangeKind.Create, it.status.failure())
+                  } +
+                  changes
+                      .filter { it.key.tripId == tripId }
+                      .map {
+                        it.status to
+                            ActivitySyncOutcome(
+                                it.operationId,
+                                it.key.activityId,
+                                ActivityChangeKind.Edit,
+                                it.status.failure(),
+                            )
+                      }
+          val (waiting, done) = operations.partition { it.first == ActivityCreationStatus.Waiting }
+          ActivitySyncState(waiting.size, done.map { it.second })
+        }
+      }
+
   /** Used by the itinerary and map while the server acknowledgement is pending. */
   override fun observeActivities(tripId: String): Flow<List<Activity>> =
       observeActivityReads(tripId).transform { result ->
@@ -89,27 +165,25 @@ internal class OfflineActivityRepository(
       }
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
-      flow {
-        val userId = currentUserId()
-        if (userId == null) {
-          emit(TripReadResult.SignedOut)
-          return@flow
+      ownedFlow(TripReadResult.SignedOut) { userId ->
+        combine(
+            remote.observeActivitySnapshots(tripId),
+            queue.observe(userId),
+            queue.observeChanges(userId),
+        ) { read, creations, changes ->
+          if (currentUserId() != userId) {
+            TripReadResult.SignedOut
+          } else {
+            read.withLocalWork(tripId, creations, changes)
+          }
         }
-        emitAll(
-            remote.observeActivitySnapshots(tripId).combine(queue.observe(userId)) { read, creations
-              ->
-              if (currentUserId() != userId) {
-                TripReadResult.SignedOut
-              } else {
-                read.withWaiting(tripId, creations)
-              }
-            }
-        )
       }
 
-  private fun TripReadResult<ActivitySnapshot>.withWaiting(
+  /** Adds the waiting creations and applies the waiting changes to an available snapshot. */
+  private fun TripReadResult<ActivitySnapshot>.withLocalWork(
       tripId: String,
       creations: List<QueuedActivityCreation>,
+      changes: List<QueuedActivityChange>,
   ): TripReadResult<ActivitySnapshot> {
     val snapshot =
         when (this) {
@@ -128,11 +202,11 @@ internal class OfflineActivityRepository(
                   it.key.activityId !in storedIds
             }
             .map { it.toActivity() }
-    return if (additions.isEmpty()) this
-    else
-        TripReadResult.Cached(
-            ActivitySnapshot(snapshot.activities + additions, ActivitySnapshotSource.PENDING_WRITES)
-        )
+    val pending =
+        changes.filter { it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting }
+    val projected = (snapshot.activities + additions).withChanges(pending)
+    return if (projected == snapshot.activities) this
+    else TripReadResult.Cached(ActivitySnapshot(projected, ActivitySnapshotSource.PENDING_WRITES))
   }
 
   private suspend fun requireTripMember(key: QueuedActivityKey) {
@@ -150,7 +224,93 @@ internal class OfflineActivityRepository(
     }
   }
 
+  /** Emits [signedOut] without a user, else the flow [owned] builds for the current user. */
+  private fun <T> ownedFlow(signedOut: T, owned: (String) -> Flow<T>): Flow<T> = flow {
+    val userId = currentUserId()
+    if (userId == null) emit(signedOut) else emitAll(owned(userId))
+  }
+
+  private fun changeKey(tripId: String, activityId: String): QueuedActivityKey {
+    val userId = currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    return QueuedActivityKey(userId, validDocumentId(tripId), validDocumentId(activityId))
+  }
+
+  private suspend fun waitingChanges(key: QueuedActivityKey): List<QueuedActivityChange> =
+      queue.observeChanges(key.userId).first().filter {
+        it.key == key && it.status == ActivityCreationStatus.Waiting
+      }
+
+  private suspend fun waitingCreation(key: QueuedActivityKey): Boolean =
+      queue.observe(key.userId).first().any {
+        it.key == key && it.status == ActivityCreationStatus.Waiting
+      }
+
+  private suspend fun hasWaitingWork(key: QueuedActivityKey): Boolean =
+      waitingCreation(key) || waitingChanges(key).isNotEmpty()
+
+  /** The accepted activity as this device shows it, with the changes still waiting applied. */
+  private suspend fun localActivity(tripId: String, activityId: String): Activity? {
+    val activities =
+        when (val read = observeActivityReads(tripId).first()) {
+          is TripReadResult.ServerConfirmed -> read.value
+          is TripReadResult.Cached -> read.value
+          TripReadResult.UnavailableOffline -> throw ActivityChangeException.Network()
+          TripReadResult.PermissionDenied -> throw ActivityChangeException.PermissionDenied()
+          TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
+        }
+    return activities.find { it.uid == activityId && it.activityType == ActivityType.ACCEPTED }
+  }
+
+  private suspend fun requireCachedMember(userId: String, tripId: String) {
+    val trip =
+        when (val result = trips.readTrip(tripId)) {
+          is TripReadResult.Cached -> result.value
+          is TripReadResult.ServerConfirmed -> result.value
+          TripReadResult.UnavailableOffline -> throw ActivityChangeException.Network()
+          TripReadResult.PermissionDenied -> throw ActivityChangeException.PermissionDenied()
+          TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
+        }
+    requireChangeOwner(userId)
+    if (trip == null || userId !in trip.memberIds) throw ActivityChangeException.PermissionDenied()
+  }
+
   private fun requireOwner(userId: String) {
     if (currentUserId() != userId) throw ActivityCreationException.NotAuthenticated()
   }
+
+  private fun requireChangeOwner(userId: String) {
+    if (currentUserId() != userId) throw ActivityChangeException.NotAuthenticated()
+  }
 }
+
+/** Applies the waiting [changes] in their saved order, as the server will once they are sent. */
+private fun List<Activity>.withChanges(changes: List<QueuedActivityChange>): List<Activity> =
+    changes.fold(this) { activities, entry ->
+      val id = entry.key.activityId
+      when (val change = entry.change) {
+        is ActivityChange.Edit ->
+            activities.map { activity ->
+              if (activity.uid != id) activity
+              else
+                  runCatching {
+                        activity.withDetailsOf(
+                            patch(activity.toDraft(), change.draft, change.original)
+                        )
+                      }
+                      // The server rejects an edit it cannot apply, so the current version stays.
+                      .getOrDefault(activity)
+            }
+      }
+    }
+
+/** Why the server rejected an operation in this status, or `null` if it did not. */
+private fun ActivityCreationStatus.failure(): ActivitySyncFailure? =
+    when (this) {
+      ActivityCreationStatus.Waiting,
+      ActivityCreationStatus.Confirmed -> null
+      ActivityCreationStatus.AccessRejected -> ActivitySyncFailure.PermissionDenied
+      ActivityCreationStatus.DraftRejected -> ActivitySyncFailure.InvalidDetails
+      ActivityCreationStatus.NotFound -> ActivitySyncFailure.NotFound
+      ActivityCreationStatus.Conflict -> ActivitySyncFailure.Conflict
+      ActivityCreationStatus.ReplayFailed -> ActivitySyncFailure.Unknown
+    }

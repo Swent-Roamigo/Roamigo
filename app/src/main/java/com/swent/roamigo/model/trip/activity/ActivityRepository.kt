@@ -7,6 +7,7 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -134,6 +135,9 @@ interface ActivityRepository {
       observeActivities(tripId).map {
         TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
       }
+
+  /** The trip's changes waiting to be sent, and those the server confirmed or rejected. */
+  fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
 }
 
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
@@ -143,6 +147,50 @@ enum class ActivitySnapshotSource {
   CACHED,
   PENDING_WRITES,
   SERVER_CONFIRMED,
+}
+
+/**
+ * The itinerary changes of one trip saved on this device.
+ *
+ * @property pendingCount the changes not yet confirmed by the server.
+ * @property outcomes the changes the server confirmed or rejected, oldest first.
+ */
+data class ActivitySyncState(
+    val pendingCount: Int = 0,
+    val outcomes: List<ActivitySyncOutcome> = emptyList(),
+)
+
+/**
+ * What happened to a saved change of the activity [activityId].
+ *
+ * @property operationId the stable ID of the change.
+ * @property failure why the server rejected the change, or `null` when it was confirmed.
+ */
+data class ActivitySyncOutcome(
+    val operationId: String,
+    val activityId: String,
+    val kind: ActivityChangeKind,
+    val failure: ActivitySyncFailure?,
+)
+
+/** The kind of a saved itinerary change. */
+enum class ActivityChangeKind {
+  Create,
+  Edit,
+}
+
+/** Why the server rejected a saved itinerary change. */
+enum class ActivitySyncFailure {
+  /** The user is not allowed to change the trip, for example after leaving it. */
+  PermissionDenied,
+  /** The resulting details are invalid. */
+  InvalidDetails,
+  /** The activity no longer exists, for example because another member removed it. */
+  NotFound,
+  /** The activity cannot be changed this way, for example because it is a suggestion. */
+  Conflict,
+  /** The server failed for another reason, so the change is kept but not sent again. */
+  Unknown,
 }
 
 /** The details of this activity, as a draft an edit starts from. */
