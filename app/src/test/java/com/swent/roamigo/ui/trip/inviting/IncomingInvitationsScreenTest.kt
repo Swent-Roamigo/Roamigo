@@ -2,24 +2,34 @@
 package com.swent.roamigo.ui.trip.inviting
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.swent.roamigo.R
+import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
+import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.IncomingTripInvitation
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -296,5 +306,149 @@ class IncomingInvitationsScreenTest {
 
     assertEquals(listOf(second.key), accepted)
     assertEquals(listOf(second.key), declined)
+  }
+
+  @Test
+  fun routeRejectsAnExpiredSessionBeforeLoadingInvitations() {
+    val user = AuthenticatedUser("alex", "Alex", null, null)
+
+    val auth =
+        FakeAuthRepository(
+            user,
+            initiallySignedIn = false,
+        )
+
+    val service = FakeTripInvitationService().apply { incomingInvitations += first }
+
+    var sessionEnds = 0
+    val joinedTrips = mutableListOf<String>()
+
+    rule.setContent {
+      RoamigoTheme {
+        IncomingInvitationsRoute(
+            service = service,
+            authRepository = auth,
+            currentUserId = user.uid,
+            onBack = {},
+            onSessionEnded = { sessionEnds++ },
+            onAccepted = { joinedTrips += it },
+        )
+      }
+    }
+
+    rule.waitUntil(5_000) { rule.runOnUiThread { sessionEnds == 1 } }
+
+    rule.onNodeWithTag(C.Tag.incoming_invites_screen).assertDoesNotExist()
+
+    rule.onNodeWithText("Lisbon").assertDoesNotExist()
+
+    rule.runOnIdle {
+      assertEquals(1, sessionEnds)
+      assertEquals(0, service.incomingInvitationsRequested)
+      assertEquals(emptyList<DirectInvitationKey>(), service.directAccepted)
+      assertEquals(emptyList<DirectInvitationKey>(), service.directDeclined)
+      assertEquals(emptyList<String>(), joinedTrips)
+    }
+  }
+
+  @Test
+  fun routeClosesWhenTheObservedSessionEnds() {
+    val user = AuthenticatedUser("alex", "Alex", null, null)
+
+    val auth =
+        FakeAuthRepository(
+            user,
+            initiallySignedIn = true,
+        )
+
+    val observedAccount = MutableStateFlow<AuthenticatedUser?>(user)
+
+    val observedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = observedAccount
+        }
+
+    val service = FakeTripInvitationService().apply { incomingInvitations += first }
+
+    var sessionEnds = 0
+    val joinedTrips = mutableListOf<String>()
+
+    rule.setContent {
+      RoamigoTheme {
+        IncomingInvitationsRoute(
+            service = service,
+            authRepository = observedAuth,
+            currentUserId = user.uid,
+            onBack = {},
+            onSessionEnded = { sessionEnds++ },
+            onAccepted = { joinedTrips += it },
+        )
+      }
+    }
+
+    rule.onNodeWithText("Lisbon").assertIsDisplayed()
+
+    rule.runOnIdle {
+      assertEquals(0, sessionEnds)
+      observedAccount.value = null
+    }
+
+    rule.waitUntil(5_000) { rule.runOnUiThread { sessionEnds == 1 } }
+
+    rule.onNodeWithText("Lisbon").assertDoesNotExist()
+
+    rule.onNodeWithTag(acceptTag(first)).assertDoesNotExist()
+
+    rule.onNodeWithTag(declineTag(first)).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.direct_invite_refresh).assertDoesNotExist()
+
+    rule.runOnIdle {
+      assertEquals(user, observedAuth.getCurrentUser())
+      assertEquals(1, sessionEnds)
+      assertEquals(emptyList<DirectInvitationKey>(), service.directAccepted)
+      assertEquals(emptyList<DirectInvitationKey>(), service.directDeclined)
+      assertEquals(emptyList<String>(), joinedTrips)
+    }
+  }
+
+  @Test
+  fun screenPreservesCallerModifierAndBackInvokesCallback() {
+    state.value = ready(first)
+
+    val backLabel =
+        InstrumentationRegistry.getInstrumentation()
+            .targetContext
+            .getString(R.string.notifications_back)
+
+    rule.setContent {
+      RoamigoTheme {
+        IncomingInvitationsScreen(
+            state = state.value,
+            onBack = { backs++ },
+            onRefresh = { refreshes++ },
+            onAccept = { accepted += it },
+            onDecline = { declined += it },
+            onRetryResponse = { retried += it },
+            onDismissResponse = { dismissed += it },
+            modifier =
+                Modifier.semantics { contentDescription = "Incoming invitations destination" },
+            zoneId = ZoneOffset.UTC,
+        )
+      }
+    }
+
+    rule.onNodeWithContentDescription("Incoming invitations destination").assertIsDisplayed()
+
+    rule.onNodeWithContentDescription(backLabel).assertIsDisplayed().performClick()
+
+    rule.runOnIdle {
+      assertEquals(1, backs)
+      assertEquals(0, refreshes)
+      assertEquals(emptyList<DirectInvitationKey>(), accepted)
+      assertEquals(emptyList<DirectInvitationKey>(), declined)
+      assertEquals(emptyList<UnconfirmedInvitationResponse>(), retried)
+      assertEquals(emptyList<UnconfirmedInvitationResponse>(), dismissed)
+    }
   }
 }
