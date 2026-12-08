@@ -37,6 +37,12 @@ jobs:
       - name: Test workflow scripts
         run: node --test .github/scripts/*.test.mjs
 
+      - name: Test the pull request gate script
+        run: bash .github/scripts/pr-gate.test.sh
+
+      - name: Test the agent guard hook
+        run: python3 -m unittest discover -s .claude/hooks
+
       - name: Set up Android build
         uses: ./.github/actions/setup-android-build
         with:
