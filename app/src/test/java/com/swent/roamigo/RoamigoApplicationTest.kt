@@ -7,8 +7,10 @@ import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import coil.annotation.ExperimentalCoilApi
 import com.google.android.gms.tasks.Tasks
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
@@ -29,8 +31,11 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.stubbing.Answer
 import org.robolectric.RobolectricTestRunner
@@ -61,6 +66,13 @@ class RoamigoApplicationTest {
     val user = mock(FirebaseUser::class.java)
     `when`(user.uid).thenReturn("alice")
     `when`(auth.currentUser).thenReturn(user, user, null)
+    // The SDK validates the token shape before our account guard runs.
+    val testToken =
+        "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0IiwiZW1haWwiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.c2lnbmF0dXJl"
+    val credential =
+        GoogleIdTokenCredential.Builder().setId("test@example.com").setIdToken(testToken).build()
+    `when`(auth.signInWithCredential(any()))
+        .thenReturn(Tasks.forException<AuthResult>(IllegalStateException("Test Firebase response")))
     `when`(oldDatabase.terminate()).thenReturn(Tasks.forResult(null))
     `when`(oldDatabase.clearPersistence()).thenReturn(Tasks.forResult(null))
 
@@ -88,10 +100,14 @@ class RoamigoApplicationTest {
           assertFalse(cache.wasConfirmedEmpty("bob", TripReadQuery.Trips))
           app.accountSignOut
               .end {
+                assertTrue(app.authRepository.signInWithGoogle(credential).isFailure)
+                verify(auth, never()).signInWithCredential(any())
                 cache.recordServerResult("alice", TripReadQuery.Trips, empty = true)
                 assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Trips))
               }
               .getOrThrow()
+          app.authRepository.signInWithGoogle(credential)
+          verify(auth).signInWithCredential(any())
           cache.recordServerResult("alice", TripReadQuery.Trips, empty = true)
           assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Trips))
         }
