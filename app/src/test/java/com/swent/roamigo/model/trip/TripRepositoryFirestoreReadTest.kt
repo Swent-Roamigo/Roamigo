@@ -879,5 +879,4 @@ class TripRepositoryFirestoreReadTest {
   private fun Query.returns(snapshot: QuerySnapshot) {
     `when`(get()).thenReturn(Tasks.forResult(snapshot))
   }
-
 }
