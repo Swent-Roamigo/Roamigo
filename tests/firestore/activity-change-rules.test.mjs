@@ -155,6 +155,11 @@ test('operation markers are created only by members, for themselves and existing
     extra: string('field'),
   });
   await write(403, `${markers}/stranger`, stranger.token, marker('museum', stranger.uid));
+  await write(403, `${markers}/number`, member.token, {
+    activityId: {integerValue: '1'},
+    userId: string(member.uid),
+  });
+  await write(403, `${markers}/no-user`, member.token, {activityId: string('museum')});
   await request(403, 'GET', `${documents}/${markers}/operation-1`, stranger.token);
 
   await write(200, `${markers}/operation-2`, member.token, marker('museum', member.uid));
