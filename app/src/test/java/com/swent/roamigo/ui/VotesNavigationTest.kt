@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -45,7 +47,7 @@ import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.trip.FakeTripRepository
-import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -332,11 +334,12 @@ class VotesNavigationTest {
   fun notificationTripLoadFailureShowsRetryAndRecoversToTheHighlightedVote() {
     val trips = listOf(navigationTestTrip(tripId, tripName))
     val tripLookupFails = MutableStateFlow(false)
+    val delegate = FakeTripRepository(trips = trips)
     val tripRepository =
-        object : TripRepository by FakeTripRepository(trips = trips) {
-          override suspend fun getTrips(): List<Trip> {
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (tripLookupFails.value) throw IOException("Trip lookup unavailable")
-            return trips
+            return delegate.readTripPlan(tripId)
           }
         }
     openInboxWithVote(vote.uid, tripRepository)
@@ -364,11 +367,12 @@ class VotesNavigationTest {
     val trips = listOf(navigationTestTrip(tripId, tripName))
     val allowTripLookup = CompletableDeferred<Unit>()
     val holdTripLookup = MutableStateFlow(false)
+    val delegate = FakeTripRepository(trips = trips)
     val tripRepository =
-        object : TripRepository by FakeTripRepository(trips = trips) {
-          override suspend fun getTrips(): List<Trip> {
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (holdTripLookup.value) allowTripLookup.await()
-            return trips
+            return delegate.readTripPlan(tripId)
           }
         }
     openInboxWithVote(vote.uid, tripRepository)
@@ -854,7 +858,13 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Park")
     composeRule.onNodeWithTag(C.Tag.voteOption(1)).performTextInput("Beach")
     composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+    val votesList = composeRule.onNode(hasScrollAction())
+    votesList.performScrollToNode(hasText("Where tomorrow?"))
     composeRule.onNodeWithText("Where tomorrow?").assertIsDisplayed()
+    votesList.performScrollToNode(hasText(vote.question))
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
     releasePlanListener()
     composeRule.runOnIdle {
@@ -866,6 +876,7 @@ class VotesNavigationTest {
       assertEquals(1, repository.activeObservers)
       assertEquals(PLAN_AND_VOTES_OBSERVERS, repository.maximumObservers)
     }
+    votesList.performScrollToNode(hasText("Where tomorrow?"))
     composeRule.onNode(hasText("Vote") and hasAnySibling(hasText("Where tomorrow?"))).performClick()
     dialogText("Park").assertIsDisplayed()
     dialogText("Beach").assertIsDisplayed()
