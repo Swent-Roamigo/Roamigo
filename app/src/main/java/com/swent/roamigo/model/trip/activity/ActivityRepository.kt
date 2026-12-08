@@ -6,6 +6,7 @@ import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -137,6 +138,28 @@ interface ActivityRepository {
       }
 
   /**
+   * Hides the accepted activity [activityId] at once and saves that it is removed at [deadline],
+   * unless [undoRemoval] is called first. The removal is completed by [deleteActivity] at the
+   * deadline, or by the background sync when the app was closed meanwhile.
+   *
+   * By default nothing is saved, so the caller alone holds the removal until it calls
+   * [deleteActivity].
+   *
+   * @param name the activity name, shown again by [observeHeldRemovals] after a restart.
+   */
+  suspend fun holdRemoval(tripId: String, activityId: String, name: String, deadline: Instant) {}
+
+  /**
+   * Cancels the held removal of [activityId] before its deadline.
+   *
+   * @return whether the activity is restored: `false` once the deadline has passed.
+   */
+  suspend fun undoRemoval(tripId: String, activityId: String): Boolean = true
+
+  /** The removals of the current user that can still be undone or are waiting to be sent. */
+  fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flowOf(emptyList())
+
+  /**
    * Observes the current user's itinerary changes of the trip [tripId] saved on this device: those
    * waiting to be sent, and those the server confirmed or rejected. Emits an empty state when no
    * user is signed in, or when this repository saves no changes.
@@ -153,12 +176,21 @@ enum class ActivitySnapshotSource {
   SERVER_CONFIRMED,
 }
 
+/** A removal saved by [ActivityRepository.holdRemoval], completed at [deadline] unless undone. */
+data class HeldActivityRemoval(
+    val tripId: String,
+    val activityId: String,
+    val name: String,
+    val deadline: Instant,
+)
+
 /**
  * The itinerary changes of one trip saved on this device.
  *
- * @property pendingCount the changes waiting to be sent, or to be confirmed or rejected.
- * @property outcomes the changes the server confirmed or rejected: creations first, then edits,
- *   each in the order they were saved.
+ * @property pendingCount the changes waiting to be sent, or to be confirmed or rejected, including
+ *   held removals.
+ * @property outcomes the changes the server confirmed or rejected: creations first, then edits and
+ *   removals, each in the order they were saved.
  */
 data class ActivitySyncState(
     val pendingCount: Int = 0,
@@ -183,6 +215,7 @@ data class ActivitySyncOutcome(
 enum class ActivityChangeKind {
   Create,
   Edit,
+  Remove,
 }
 
 /** Why the server rejected a saved itinerary change. */
