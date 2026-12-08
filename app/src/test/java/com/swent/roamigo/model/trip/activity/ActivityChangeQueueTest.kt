@@ -1,7 +1,11 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
@@ -357,19 +361,56 @@ class ActivityChangeQueueTest {
     )
   }
 
+  @Test
+  fun savingAnOperationAgainKeepsItsPlaceAndOutcome() = runBlocking {
+    withQueue { queue ->
+      val first = queue.enqueueChange(key("museum"), "first", ActivityChange.Edit(renamed, draft))
+      val later = queue.enqueueChange(key("museum"), "later", ActivityChange.Edit(draft, renamed))
+      queue.setChangeStatus(first, ActivityCreationStatus.DraftRejected)
+
+      val again = queue.enqueueChange(key("museum"), "first", ActivityChange.Edit(draft, renamed))
+
+      val rejected = first.copy(status = ActivityCreationStatus.DraftRejected)
+      assertEquals(rejected, again)
+      assertEquals(listOf(rejected, later), queue.observeChanges("owner").first())
+    }
+  }
+
+  @Test
+  fun unreadableChangesAreSkippedAndReplacedBySavingThemAgain() = runBlocking {
+    withStore { store ->
+      store.edit {
+        it[stringPreferencesKey("5:owner~4:tripbroken")] = "{not json"
+        it[stringPreferencesKey("5:owner~4:tripold")] = """{"tripId":"trip","status":"Waiting"}"""
+      }
+      val queue = ActivityCreationQueue(store)
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+      assertTrue(queue.observe("owner").first().isEmpty())
+
+      val saved = queue.enqueueChange(key("museum"), "broken", ActivityChange.Edit(renamed, draft))
+
+      assertEquals(listOf(saved), queue.observeChanges("owner").first())
+      assertEquals(1L, saved.sequence)
+    }
+  }
+
   private fun key(activityId: String, userId: String = "owner") =
       QueuedActivityKey(userId, "trip", activityId)
 
   private fun sync(queue: ActivityCreationQueue) = ActivityCreationSync(queue, { remote }, { user })
 
-  private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) {
+  private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) = withStore {
+    test(ActivityCreationQueue(it))
+  }
+
+  private suspend fun withStore(test: suspend (DataStore<Preferences>) -> Unit) {
     val job = SupervisorJob()
     val store =
         PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
           folder.root.resolve("changes.preferences_pb")
         }
     try {
-      test(ActivityCreationQueue(store))
+      test(store)
     } finally {
       job.cancelAndJoin()
     }
