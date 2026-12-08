@@ -1125,6 +1125,94 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
+  fun update_appliesAnOperationWhoseCommitFailedWhenItIsRetried() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    val edit = draft.copy(name = "Lunch")
+    commitFailure = { FirebaseFirestoreException("offline", Code.UNAVAILABLE) }
+
+    val failed = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+
+    // The edit and its marker were staged in one transaction, so neither was stored.
+    assertTrue(failed.exceptionOrNull() is ActivityChangeException.Network)
+    assertEquals(draft.name, stored!!.name)
+    assertTrue(!markerStored)
+    verify(transaction).set(marker, mapOf("activityId" to "activity-1", "userId" to "alice"))
+
+    val retried = repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+
+    assertEquals("Lunch", retried.name)
+    assertEquals("Lunch", stored!!.name)
+    assertTrue(markerStored)
+  }
+
+  @Test
+  fun update_withoutAnOperationIdWritesNoMarker() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+
+    repository.updateActivity("trip-1", "activity-1", draft.copy(name = "Lunch"), draft)
+    repository.updateActivity("trip-1", "activity-1", draft.copy(name = "Lunch"), draft)
+
+    assertEquals("Lunch", stored!!.name)
+    verify(tripDocument, never()).collection("activityChanges")
+    verify(transaction, never()).set(any(DocumentReference::class.java), anyMap<String, Any?>())
+  }
+
+  @Test
+  fun update_thatChangesNothingOnlyRecordsItsOperation() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime).copy(name = "Lunch")
+
+    // Another member already made the same change.
+    val updated =
+        repository.updateActivity(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "Lunch"),
+            draft,
+            "operation-1",
+        )
+
+    assertEquals(stored, updated)
+    verify(transaction, never()).update(any(DocumentReference::class.java), anyMap<String, Any?>())
+    assertEquals(listOf(mapOf("activityId" to "activity-1", "userId" to "alice")), stagedWrites)
+    assertTrue(markerStored)
+  }
+
+  @Test
+  fun update_withAnOperationIdOfARemovedActivityOrSuggestionFailsWithoutAMarker() = runTest {
+    val edit = draft.copy(name = "Lunch")
+    val missing = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+    assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
+    assertNull(stored)
+
+    stored =
+        draft
+            .toActivity("activity-1", "trip-1", "bob", serverTime)
+            .copy(activityType = ActivityType.SUGGESTION, linkedVoteId = "vote")
+    val suggestion = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+    assertTrue(suggestion.exceptionOrNull() is ActivityChangeException.NotAccepted)
+
+    assertEquals(draft.name, stored!!.name)
+    assertTrue(stagedWrites.isEmpty())
+    assertTrue(!markerStored)
+  }
+
+  @Test
+  fun update_withAnInvalidOperationIdSendsNoRequest() = runTest {
+    val invalid = runCatching {
+      repository.updateActivity("trip-1", "activity-1", draft, draft, "a/b")
+    }
+
+    assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+    verify(db, never()).runTransaction(any<Transaction.Function<Any?>>())
+  }
+
+  @Test
   fun update_rejectsMissingActivitiesSuggestionsAndInvalidDraftsWithoutWriting() = runTest {
     val missing = runCatching { repository.updateActivity("trip-1", "activity-1", draft) }
     assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
