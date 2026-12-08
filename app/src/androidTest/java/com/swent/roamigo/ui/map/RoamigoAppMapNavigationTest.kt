@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.Destination
@@ -37,6 +38,7 @@ import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.TestRoamigoApp
+import com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.TripReadyTestTags
@@ -68,6 +70,12 @@ class RoamigoAppMapNavigationTest {
   private lateinit var navController: NavHostController
   private val authRepository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
+  // Control observer delivery independently of the session seen by getCurrentUser().
+  private val observedAccount = MutableStateFlow(authRepository.getCurrentUser())
+  private val controlledAuth =
+      object : AuthRepository by authRepository {
+        override fun observeCurrentUser() = observedAccount
+      }
   private val now = Instant.now().epochSecond
   private val mainTrip =
       Trip(
@@ -134,7 +142,7 @@ class RoamigoAppMapNavigationTest {
             tripRepository = tripRepository,
             activityRepository = activityRepository,
             suggestionVoteRepository = activities,
-            authRepository = authRepository,
+            authRepository = controlledAuth,
             destinationRepository = destinationRepository,
             navController = navController,
             locationRepository = locationRepository,
@@ -226,13 +234,30 @@ class RoamigoAppMapNavigationTest {
   }
 
   @Test
-  fun expiredSessionRedirectsTheTripMapToAuthentication() {
+  fun observedSignOutRedirectsFromTripDetailsWithoutATabClick() {
+    openMainTripDetails()
+
+    composeRule.runOnIdle {
+      authRepository.signOut()
+      observedAccount.value = authRepository.getCurrentUser()
+    }
+
+    assertAuthenticationWithTripRemoved()
+  }
+
+  @Test
+  fun mapTabClickRedirectsAfterSignOutBeforeObserverDelivery() {
     openMainTripDetails()
     composeRule.runOnIdle { authRepository.signOut() }
 
     openTripMapTab()
 
+    assertAuthenticationWithTripRemoved()
+  }
+
+  private fun assertAuthenticationWithTripRemoved() {
     waitForRoute(Route.AUTHENTICATION)
+    composeRule.onNodeWithTag(AuthenticationScreenTestTags.heading).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_map_sharing_banner).assertDoesNotExist()
     composeRule.runOnIdle { assertNull(navController.previousBackStackEntry) }
   }
