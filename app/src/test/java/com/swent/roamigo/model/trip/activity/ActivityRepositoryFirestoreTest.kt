@@ -937,14 +937,10 @@ class ActivityRepositoryFirestoreTest {
             }
         val confirmed = querySnapshotOf(listOf(activity))
         val emitted = mutableListOf<TripReadResult<List<Activity>>>()
-        launch(observationDispatcher) {
-          repository.observeActivityReads("trip-1").toList(emitted)
-        }
+        launch(observationDispatcher) { repository.observeActivityReads("trip-1").toList(emitted) }
 
         listener!!.onEvent(
-            querySnapshotOf(emptyList()).also {
-              `when`(it.metadata.isFromCache).thenReturn(true)
-            },
+            querySnapshotOf(emptyList()).also { `when`(it.metadata.isFromCache).thenReturn(true) },
             null,
         )
         listener!!.onEvent(cached, null)
