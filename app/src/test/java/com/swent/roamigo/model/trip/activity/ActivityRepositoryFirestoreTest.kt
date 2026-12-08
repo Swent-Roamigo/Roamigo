@@ -903,6 +903,68 @@ class ActivityRepositoryFirestoreTest {
       }
 
   @Test
+  fun observeSnapshotsPropagatesNonPermissionFirestoreErrors() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("unavailable", Code.UNAVAILABLE)
+        var observedFailure: Throwable? = null
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
+        launch(observationDispatcher) {
+          try {
+            repository.observeActivitySnapshots("trip-1").toList(emitted)
+          } catch (error: Throwable) {
+            observedFailure = error
+          }
+        }
+
+        listener!!.onEvent(null, failure)
+
+        assertSame(failure, observedFailure)
+        assertTrue(emitted.isEmpty())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observeActivityReadsProjectsSnapshotAvailabilityAndProvenance() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val cachedTrip = mock(DocumentSnapshot::class.java)
+        `when`(cachedTrip.exists()).thenReturn(true)
+        `when`(cachedTrip.get("memberIds")).thenReturn(listOf("alice"))
+        `when`(tripDocument.get(Source.CACHE)).thenReturn(successfulTask(cachedTrip))
+        val cached =
+            querySnapshotOf(listOf(activity)).also {
+              `when`(it.metadata.isFromCache).thenReturn(true)
+            }
+        val confirmed = querySnapshotOf(listOf(activity))
+        val emitted = mutableListOf<TripReadResult<List<Activity>>>()
+        launch(observationDispatcher) {
+          repository.observeActivityReads("trip-1").toList(emitted)
+        }
+
+        listener!!.onEvent(
+            querySnapshotOf(emptyList()).also {
+              `when`(it.metadata.isFromCache).thenReturn(true)
+            },
+            null,
+        )
+        listener!!.onEvent(cached, null)
+        listener!!.onEvent(confirmed, null)
+        userId = null
+        listener!!.onEvent(confirmed, null)
+
+        assertEquals(
+            listOf(
+                TripReadResult.UnavailableOffline,
+                TripReadResult.Cached(listOf(activity)),
+                TripReadResult.ServerConfirmed(listOf(activity)),
+                TripReadResult.SignedOut,
+            ),
+            emitted,
+        )
+        verify(registration).remove()
+      }
+
+  @Test
   fun observe_failsWhenFirestoreReportsAnError() =
       runTest(observationDispatcher) {
         val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
