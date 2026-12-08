@@ -434,6 +434,75 @@ class FakeActivityRepositoryTest {
   }
 
   @Test
+  fun patchesOfDifferentFieldsAreBothKeptAndTheLastPatchOfAFieldWins() = runBlocking {
+    val repository = FakeActivityRepository()
+    val existing = repository.createActivity("trip-1", "a", draft)
+
+    repository.updateActivity("trip-1", "a", draft.copy(name = "Lunch"), draft)
+    repository.updateActivity("trip-1", "a", draft.copy(description = "By the lake"), draft)
+    val updated = repository.updateActivity("trip-1", "a", draft.copy(name = "Dinner"), draft)
+
+    assertEquals(existing.copy(name = "Dinner", description = "By the lake"), updated)
+    assertEquals(listOf(updated), repository.observeActivities("trip-1").first())
+  }
+
+  @Test
+  fun editWithoutAnOriginalReplacesEveryDetail() = runBlocking {
+    val repository = FakeActivityRepository()
+    val existing = repository.createActivity("trip-1", "a", draft)
+    repository.updateActivity("trip-1", "a", draft.copy(description = "By the lake"), draft)
+
+    val updated = repository.updateActivity("trip-1", "a", draft.copy(name = "Lunch"))
+
+    assertEquals(existing.copy(name = "Lunch"), updated)
+  }
+
+  @Test
+  fun anOperationAppliedTwiceChangesNothingEvenAfterALaterEdit() = runBlocking {
+    val repository = FakeActivityRepository()
+    repository.createActivity("trip-1", "a", draft)
+    val edit = draft.copy(name = "Lunch")
+    repository.updateActivity("trip-1", "a", edit, draft, "operation-1")
+    // Another member renames it after the first answer was lost.
+    val later = repository.updateActivity("trip-1", "a", draft.copy(name = "Dinner"), edit)
+
+    val retried = repository.updateActivity("trip-1", "a", edit, draft, "operation-1")
+
+    assertEquals(later, retried)
+    assertEquals(listOf(later), repository.observeActivities("trip-1").first())
+  }
+
+  @Test
+  fun operationIdsAreScopedToTheirTripAndValidatedLikeDocumentIds(): Unit = runBlocking {
+    val repository = FakeActivityRepository()
+    repository.createActivity("trip-1", "a", draft)
+    repository.createActivity("trip-2", "a", draft)
+    repository.updateActivity("trip-1", "a", draft.copy(name = "Lunch"), draft, "operation-1")
+
+    val otherTrip =
+        repository.updateActivity("trip-2", "a", draft.copy(name = "Lunch"), draft, "operation-1")
+
+    assertEquals("Lunch", otherTrip.name)
+    assertThrows(IllegalArgumentException::class.java) {
+      runBlocking { repository.updateActivity("trip-1", "a", draft, draft, "a/b") }
+    }
+  }
+
+  @Test
+  fun operationOfARemovedActivityFailsAndIsNotRecorded() = runBlocking {
+    val repository = FakeActivityRepository()
+
+    assertThrows(ActivityChangeException.NotFound::class.java) {
+      runBlocking { repository.updateActivity("trip-1", "a", draft, draft, "operation-1") }
+    }
+    assertTrue(repository.observeActivities("trip-1").first().isEmpty())
+    // A failed operation is not recorded, so it is applied once the activity exists again.
+    repository.createActivity("trip-1", "a", draft)
+    val edit = draft.copy(name = "Lunch")
+    assertEquals("Lunch", repository.updateActivity("trip-1", "a", edit, draft, "operation-1").name)
+  }
+
+  @Test
   fun invalidEditIsRejectedAndTheActivityIsKept() = runBlocking {
     val repository = FakeActivityRepository()
     val existing = repository.createActivity("trip-1", "a", draft)
@@ -464,6 +533,7 @@ class FakeActivityRepositoryTest {
 
     listOf<suspend () -> Unit>(
             { repository.updateActivity("trip-1", "s", draft.copy(name = "Other")) },
+            { repository.updateActivity("trip-1", "s", draft.copy(name = "Other"), draft, "op") },
             { repository.deleteActivity("trip-1", "s") },
         )
         .forEach { change ->
