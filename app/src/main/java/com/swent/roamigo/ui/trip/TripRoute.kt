@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -67,6 +69,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** Hosts the tabs and shared UI state for a single trip. */
 @Composable
@@ -388,6 +391,9 @@ private fun TripVotes(
   val userId = auth.getCurrentUser()?.uid
   val context = LocalContext.current
   val hintStore = remember(context) { PreferencesVotesHintStore(context) }
+  val snackbarHostState = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
+  val voteSavedMessage = stringResource(R.string.vote_saved)
   VotesRoute(
       voteRepository = repository,
       tripRepository = tripRepository,
@@ -418,6 +424,7 @@ private fun TripVotes(
       onCreateVote = { if (!readOnly) onCreateVote() },
       readOnly = readOnly,
       hintStore = hintStore,
+      snackbarHostState = snackbarHostState,
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
   )
@@ -434,6 +441,13 @@ private fun TripVotes(
           voteId,
           { VoteViewModel(repository, tripId, it, userId) },
           onDismiss = { selectedVoteId = null },
+          onVoteSaved = {
+            selectedVoteId = null
+            scope.launch {
+              snackbarHostState.currentSnackbarData?.dismiss()
+              snackbarHostState.showSnackbar(voteSavedMessage, withDismissAction = true)
+            }
+          },
       )
     }
   }
