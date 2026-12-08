@@ -363,6 +363,7 @@
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
     <string name="vote_ballot_submission_error">Unable to submit your vote. Please try again.</string>
+    <string name="vote_saved">Vote saved</string>
     <string name="vote_retry">Retry</string>
     <string name="vote_back">Back</string>
     <plurals name="vote_count">
@@ -546,6 +547,8 @@
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
+    <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
+    <string name="trip_sharing_stop_retry">Retry</string>
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>

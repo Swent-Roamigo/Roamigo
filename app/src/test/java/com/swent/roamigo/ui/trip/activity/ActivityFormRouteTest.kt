@@ -42,7 +42,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
-import com.swent.roamigo.model.place.PlaceProximity
+import com.swent.roamigo.model.place.londonProximity
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.Trip
@@ -211,13 +211,22 @@ class ActivityFormRouteTest {
 
   @Test
   fun thePlaceSearchIsLimitedToTheAreaOfTheTrip() {
-    val london = PlaceProximity(51.5, -0.12)
     tripRepository =
         FakeTripRepository(
             trips =
                 listOf(
                     navigationTestTrip(TRIP_ID, "London")
-                        .copy(destinations = listOf(TripLocation(51.5, -0.12, "London", "GB")))
+                        .copy(
+                            destinations =
+                                listOf(
+                                    TripLocation(
+                                        londonProximity.latitude,
+                                        londonProximity.longitude,
+                                        "London",
+                                        "GB",
+                                    )
+                                )
+                        )
                 )
         )
     show()
@@ -225,8 +234,8 @@ class ActivityFormRouteTest {
     compose.pickPlace(candidate)
 
     compose.runOnIdle {
-      assertEquals(london, places.searchRequests.last().second)
-      assertEquals(setOf("GB"), places.searchCountries.last())
+      assertEquals(londonProximity, places.searchRequests.last().proximity)
+      assertEquals(setOf("GB"), places.searchRequests.last().countryCodes)
     }
   }
 
@@ -257,8 +266,8 @@ class ActivityFormRouteTest {
     compose.pickPlace(candidate)
 
     compose.runOnIdle {
-      assertEquals(null, places.searchRequests.last().second)
-      assertEquals(emptySet<String>(), places.searchCountries.last())
+      assertEquals(null, places.searchRequests.last().proximity)
+      assertEquals(emptySet<String>(), places.searchRequests.last().countryCodes)
     }
   }
 

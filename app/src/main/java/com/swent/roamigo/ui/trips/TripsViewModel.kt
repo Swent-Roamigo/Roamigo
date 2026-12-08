@@ -20,6 +20,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.model.trip.isOrganizer
+import com.swent.roamigo.model.trip.sortedByStartDate
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.ForecastWindow
@@ -259,6 +260,16 @@ class TripsViewModel(
     if (key == null || previousPhoto != null || destinationRepository == null) return
 
     try {
+      // A trip that stores its city's id reads the photo kept for it, without searching.
+      key.location.destinationId?.let { id ->
+        destinationRepository.findCachedPhoto(id)?.let { photo ->
+          cachedPhoto = key to photo
+          _uiState.update {
+            it.copy(mainTripPhoto = photo, mainTripPhotoAttempt = it.mainTripPhotoAttempt + 1)
+          }
+          return
+        }
+      }
       val destination =
           destinationRepository
               .searchDestinations(key.location.name)
@@ -513,7 +524,7 @@ internal fun selectOtherTrips(
         .filter { trip ->
           trip.uid != mainTrip?.uid && !trip.isCompletedOn(now.toLocalDate(), now.zone)
         }
-        .sortedBy { trip -> trip.startDate.seconds }
+        .sortedByStartDate()
 
 /**
  * Converts a highlighted trip into the presentation model used by the main trip card.

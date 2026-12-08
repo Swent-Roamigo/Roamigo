@@ -20,6 +20,7 @@ import com.swent.roamigo.model.country.GeoNamesCountryCodeLookup
 import com.swent.roamigo.model.country.VisitedCountryRepository
 import com.swent.roamigo.model.friends.FriendRepositoryFirestore
 import com.swent.roamigo.model.notification.NotificationRepositoryFirestore
+import com.swent.roamigo.model.trip.TripQueryCache
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.inviting.TripInvitationServiceFunctions
@@ -43,14 +44,15 @@ class MainActivity : ComponentActivity() {
             color = MaterialTheme.colorScheme.background,
         ) {
           val authRepository = remember { AuthRepositoryFirebase() }
+          val tripQueryCache = remember { TripQueryCache(applicationContext) }
           val tripRepository = remember {
-            TripRepositoryFirestore(FirebaseFirestore.getInstance()) {
+            TripRepositoryFirestore(FirebaseFirestore.getInstance(), tripQueryCache) {
               authRepository.getCurrentUser()?.uid
             }
           }
           val activityRepository =
               remember(authRepository) {
-                ActivityRepositoryFirestore(FirebaseFirestore.getInstance()) {
+                ActivityRepositoryFirestore(FirebaseFirestore.getInstance(), tripQueryCache) {
                   authRepository.getCurrentUser()?.uid
                 }
               }
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
                   },
               tripRepository = tripRepository,
               activityRepository = activityRepository,
+              suggestionVoteRepository = activityRepository,
               authRepository = authRepository,
               voteRepository = voteRepository,
               destinationRepository = (application as RoamigoApplication).destinationRepository,

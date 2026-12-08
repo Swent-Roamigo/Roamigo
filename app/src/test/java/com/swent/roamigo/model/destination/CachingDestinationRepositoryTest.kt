@@ -87,6 +87,30 @@ class CachingDestinationRepositoryTest {
   }
 
   @Test
+  fun aKeptPhotoIsFoundByIdWithoutAnySearchOrLookup() = runTest {
+    delegate.photo = photo
+    repository().findPhoto(lisbon)
+    val lookups = delegate.photoLookups
+    val searches = delegate.searches
+
+    // A new repository, as after a restart: the photo comes from the store.
+    assertEquals(photo, repository().findCachedPhoto(lisbon.stableId))
+
+    assertEquals(lookups, delegate.photoLookups)
+    assertEquals(searches, delegate.searches)
+  }
+
+  @Test
+  fun noPhotoIsFoundByIdForAnUnknownOrExpiredOne() = runTest {
+    delegate.photo = photo
+    repository().findPhoto(lisbon)
+
+    assertNull(repository().findCachedPhoto("geonames:unknown"))
+    now += TimeUnit.DAYS.toMillis(31)
+    assertNull(repository().findCachedPhoto(lisbon.stableId))
+  }
+
+  @Test
   fun aSavedPhotoIsLookedUpAgainAfterThirtyDays() = runTest {
     delegate.photo = photo
     repository().findPhoto(lisbon)
