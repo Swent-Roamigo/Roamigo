@@ -38,6 +38,7 @@ class FakeActivityRepository(
   private data class State(val activities: List<Activity>, val votes: List<Vote>)
 
   private val stored = MutableStateFlow(State(activities, votes))
+  private val appliedEdits = mutableSetOf<String>()
 
   override suspend fun createActivity(
       tripId: String,
@@ -67,13 +68,18 @@ class FakeActivityRepository(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
     requireChangeAllowed(tripId, activityId)
     synchronized(stored) {
       val activities = stored.value.activities
       val index = activities.indexOfFirst { it.tripId == tripId && it.uid == activityId }
       if (index < 0) throw ActivityChangeException.NotFound()
-      val updated = activities[index].withDetailsOf(draft)
+      val current = activities[index]
+      if (operationId in appliedEdits) return current
+      val updated = current.withDetailsOf(patch(current.toDraft(), draft, original))
+      operationId?.let(appliedEdits::add)
       stored.value =
           stored.value.copy(activities = activities.toMutableList().apply { set(index, updated) })
       return updated

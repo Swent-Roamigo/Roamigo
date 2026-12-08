@@ -114,18 +114,27 @@ class ActivityRepositoryFirestore(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
-    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val userId = currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
     val document = activities(tripId).document(validDocumentId(activityId))
-    // Reading and writing in one transaction makes concurrent edits replace each other whole, and
-    // never recreates an activity another member removed meanwhile.
+    val marker = operationId?.let { changes(tripId).document(validDocumentId(it)) }
+    // Reading and writing in one transaction applies the patch to the latest committed version,
+    // and never recreates an activity another member removed meanwhile.
     return try {
       changeInTransaction { transaction ->
         val existing = transaction.get(document)
+        val applied = marker != null && transaction.get(marker).exists()
         if (!existing.exists()) throw ActivityChangeException.NotFound()
-        val updated =
-            activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
-        transaction.set(document, updated.toFirestoreData())
+        val current = activityFromFirestore(existing.id, tripId, existing.requireData())
+        // The marker commits with the edit, so a retry after a lost answer changes nothing.
+        if (applied) return@changeInTransaction current
+        val updated = current.withDetailsOf(patch(current.toDraft(), draft, original))
+        val before = current.toFirestoreData()
+        val changed = updated.toFirestoreData().filter { (field, value) -> before[field] != value }
+        if (changed.isNotEmpty()) transaction.update(document, changed)
+        marker?.let { transaction.set(it, mapOf("activityId" to activityId, "userId" to userId)) }
         updated
       }
     } catch (denied: ActivityChangeException.PermissionDenied) {
@@ -431,6 +440,10 @@ class ActivityRepositoryFirestore(
 
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")
+
+  /** Markers of the edits already applied, keyed by their operation ID. */
+  private fun changes(tripId: String): CollectionReference =
+      db.collection("trips").document(validDocumentId(tripId)).collection("activityChanges")
 }
 
 private data class PairCreationOutcome(val result: Result<SuggestionWithVote>)

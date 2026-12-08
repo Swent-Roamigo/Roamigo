@@ -159,9 +159,11 @@ class ActivityFormRouteTest {
               tripId: String,
               activityId: String,
               draft: ActivityDraft,
+              original: ActivityDraft?,
+              operationId: String?,
           ): Activity {
             gate.await()
-            return stored.updateActivity(tripId, activityId, draft)
+            return stored.updateActivity(tripId, activityId, draft, original, operationId)
           }
         }
     return if (mode is ActivityFormMode.Edit) {
