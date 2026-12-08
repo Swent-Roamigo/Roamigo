@@ -264,6 +264,62 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun holdingTheSameRemovalTwiceKeepsItsFirstDeadline() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val deadline = clock.instant().plusSeconds(5)
+      repository.holdRemoval("trip", "museum", "Museum", deadline)
+      repository.holdRemoval("trip", "museum", "Museum", deadline.plusSeconds(60))
+
+      assertEquals(
+          listOf(HeldActivityRemoval("trip", "museum", "Museum", deadline)),
+          repository.observeHeldRemovals().first(),
+      )
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+    }
+  }
+
+  @Test
+  fun aRemovalIsSentOnceAfterItsDeadlineAndRepeatingItIsHarmless() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant().plusSeconds(5))
+      clock.now = clock.instant().plusSeconds(5)
+      // Offline after the deadline, the removal still waits for the connection.
+      repository.deleteActivity("trip", "museum")
+      assertTrue(attempts.isEmpty())
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("delete:museum"), attempts)
+
+      // The Undo timer ends after the sync sent it: removing it again changes nothing.
+      repository.deleteActivity("trip", "museum")
+      online.value = false
+      repository.deleteActivity("trip", "museum")
+      assertEquals(listOf("delete:museum", "delete:museum"), attempts)
+      assertTrue(storedActivities().isEmpty())
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(0, state.pendingCount)
+      assertEquals(
+          listOf(
+              ActivitySyncOutcome(
+                  state.outcomes.single().operationId,
+                  "museum",
+                  ActivityChangeKind.Remove,
+                  null,
+              )
+          ),
+          state.outcomes,
+      )
+      assertTrue(repository.observeHeldRemovals().first().isEmpty())
+    }
+  }
+
+  @Test
   fun aRemovalUndoneWhileTheSyncSendsEarlierChangesIsNeverSent() = runBlocking {
     seed("museum", "park")
     withQueue { queue ->
@@ -286,6 +342,179 @@ class OfflineActivityChangeTest {
       assertEquals(listOf("edit:park"), attempts)
       assertEquals(setOf("museum", "park"), storedActivities().map { it.uid }.toSet())
       assertTrue(repository.observeHeldRemovals().first().isEmpty())
+    }
+  }
+
+  @Test
+  fun anOnlineRemovalWaitsBehindAnEarlierEditWhichIsReplayedFirst() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.holdRemoval("trip", "museum", "Renamed", clock.instant())
+
+      online.value = true
+      repository.deleteActivity("trip", "museum")
+      assertTrue(attempts.isEmpty())
+      assertEquals(2, repository.observeSyncState("trip").first().pendingCount)
+
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("edit:museum", "delete:museum"), attempts)
+      assertTrue(storedActivities().isEmpty())
+      assertEquals(
+          listOf(ActivityChangeKind.Edit, ActivityChangeKind.Remove),
+          repository.observeSyncState("trip").first().outcomes.map { it.kind },
+      )
+    }
+  }
+
+  @Test
+  fun rejectedRemovalsAreReportedWithTheActivityWhichShowsAgainIfItStillExists() = runBlocking {
+    seed("museum", "park", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      for (id in listOf("museum", "park", "zoo")) {
+        repository.holdRemoval("trip", id, "Museum", clock.instant().plusSeconds(5))
+      }
+      clock.now = clock.instant().plusSeconds(5)
+      // Another member removed the museum, and the park is no longer removable by this member.
+      upstream.deleteActivity("trip", "museum")
+      failure = {
+        when (it) {
+          "delete:museum" -> ActivityChangeException.NotFound()
+          "delete:park" -> ActivityChangeException.PermissionDenied()
+          else -> null
+        }
+      }
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(0, state.pendingCount)
+      assertEquals(
+          mapOf(
+              "museum" to ActivitySyncFailure.NotFound,
+              "park" to ActivitySyncFailure.PermissionDenied,
+              "zoo" to null,
+          ),
+          state.outcomes.associate { it.activityId to it.failure },
+      )
+      assertTrue(state.outcomes.all { it.kind == ActivityChangeKind.Remove })
+      assertEquals(listOf("park"), repository.observeActivities("trip").first().map { it.uid })
+    }
+  }
+
+  @Test
+  fun anOnlineRemovalOfAnActivityAnotherMemberRemovedIsHarmlessOrReportedNotFound() = runBlocking {
+    seed("museum", "park")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      upstream.deleteActivity("trip", "museum")
+      upstream.deleteActivity("trip", "park")
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      repository.holdRemoval("trip", "park", "Park", clock.instant())
+
+      repository.deleteActivity("trip", "museum")
+      failure = { if (it == "delete:park") ActivityChangeException.NotFound() else null }
+      val missing = runCatching { repository.deleteActivity("trip", "park") }
+
+      assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
+      assertEquals(
+          mapOf("museum" to null, "park" to ActivitySyncFailure.NotFound),
+          repository.observeSyncState("trip").first().outcomes.associate {
+            it.activityId to it.failure
+          },
+      )
+      assertTrue(repository.observeActivities("trip").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun anUnheldRemovalIsSentOnlineOrSavedOfflineToBeSentOnReconnect() = runBlocking {
+    seed("museum", "park", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      repository.deleteActivity("trip", "museum")
+      assertEquals(listOf("delete:museum"), attempts)
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+
+      // A lost connection, or no connection at all, saves the removal for the sync.
+      failure = { if (it == "delete:park") ActivityChangeException.Network() else null }
+      repository.deleteActivity("trip", "park")
+      online.value = false
+      repository.deleteActivity("trip", "zoo")
+      // An activity no longer shown has nothing to remove.
+      repository.deleteActivity("trip", "gone")
+      assertEquals(listOf("owner", "owner"), schedules)
+      assertTrue(repository.observeActivities("trip").first().isEmpty())
+      assertEquals(2, repository.observeSyncState("trip").first().pendingCount)
+
+      failure = { null }
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertTrue(storedActivities().isEmpty())
+      failure = { ActivityChangeException.PermissionDenied() }
+      val denied = runCatching { repository.deleteActivity("trip", "other") }
+      assertTrue(denied.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+      assertEquals(0, repository.observeSyncState("trip").first().pendingCount)
+    }
+  }
+
+  @Test
+  fun heldRemovalsAreScopedToTheAccountAndListedForEveryTrip() = runBlocking {
+    seed("museum")
+    upstream.createActivity("other", "elsewhere", draft)
+    withQueue { queue ->
+      val repository = repository(queue)
+      val deadline = clock.instant().plusSeconds(5)
+      repository.holdRemoval("trip", "museum", "Museum", deadline)
+      repository.holdRemoval("other", "elsewhere", "Museum", deadline)
+
+      assertEquals(
+          setOf(
+              HeldActivityRemoval("trip", "museum", "Museum", deadline),
+              HeldActivityRemoval("other", "elsewhere", "Museum", deadline),
+          ),
+          repository.observeHeldRemovals().first().toSet(),
+      )
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+      assertEquals(1, repository.observeSyncState("other").first().pendingCount)
+      assertEquals(ActivitySyncState(), repository.observeSyncState("third").first())
+
+      user = null
+      assertTrue(repository.observeHeldRemovals().first().isEmpty())
+      assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+      assertFalse(repository.undoRemoval("trip", "museum"))
+      val signedOut = runCatching { repository.holdRemoval("trip", "museum", "Museum", deadline) }
+      assertTrue(signedOut.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+
+      user = "second"
+      repository.holdRemoval("trip", "museum", "Museum", deadline)
+      assertTrue(repository.undoRemoval("trip", "museum"))
+      user = "owner"
+      assertEquals(2, repository.observeHeldRemovals().first().size)
+    }
+  }
+
+  @Test
+  fun aRemovalIsRefusedBeforeSavingWithoutACachedMembership() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      tripRead = TripReadResult.ServerConfirmed(trip.copy(memberIds = listOf("second")))
+      val denied = runCatching {
+        repository.holdRemoval("trip", "museum", "Museum", clock.instant().plusSeconds(5))
+      }
+      tripRead = TripReadResult.UnavailableOffline
+      val uncached = runCatching { repository.deleteActivity("trip", "museum") }
+
+      assertTrue(denied.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+      assertTrue(uncached.exceptionOrNull() is ActivityChangeException.Network)
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+      assertEquals(listOf("museum"), repository.observeActivities("trip").first().map { it.uid })
     }
   }
 
