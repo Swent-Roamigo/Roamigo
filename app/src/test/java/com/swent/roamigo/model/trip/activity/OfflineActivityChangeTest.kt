@@ -6,6 +6,7 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
@@ -16,6 +17,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -72,10 +75,21 @@ class OfflineActivityChangeTest {
   private val schedules = mutableListOf<String>()
   private var user: String? = "owner"
   private var failure: suspend (String) -> Exception? = { null }
+  private val operations = mutableListOf<String?>()
+  private var serverRead: (List<Activity>) -> TripReadResult<List<Activity>> = {
+    TripReadResult.Cached(it)
+  }
+  private var tripRead: TripReadResult<Trip?> = TripReadResult.Cached(trip)
   private val remote =
       object : ActivityRepository by upstream {
         override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-            MutableStateFlow(TripReadResult.Cached(storedActivities()))
+            MutableStateFlow(serverRead(storedActivities(tripId)))
+
+        override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
+          attempts += "read:$activityId"
+          failure("read:$activityId")?.let { throw it }
+          return upstream.getAcceptedActivity(tripId, activityId)
+        }
 
         // The offline repository reads snapshots, so they follow the reads this test controls.
         override fun observeActivitySnapshots(tripId: String) =
@@ -99,6 +113,7 @@ class OfflineActivityChangeTest {
             operationId: String?,
         ): Activity {
           attempts += "edit:$activityId"
+          operations += operationId
           failure("edit:$activityId")?.let { throw it }
           return upstream.updateActivity(tripId, activityId, draft, original, operationId)
         }
@@ -238,6 +253,8 @@ class OfflineActivityChangeTest {
       assertTrue(attempts.isEmpty())
 
       user = "owner"
+      assertEquals("Renamed", repository.observeActivities("trip").first().single().name)
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
       failure = { ActivityChangeException.Network() }
       assertTrue(sync(queue).replay("owner"))
       failure = { null }
@@ -276,20 +293,360 @@ class OfflineActivityChangeTest {
     }
   }
 
+  @Test
+  fun waitingEditsAreShownInEveryReadTheItineraryAndMapUse() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      serverRead = { TripReadResult.ServerConfirmed(it) }
+      val serverVersion = repository.observeActivityReads("trip").first()
+      assertEquals(TripReadResult.ServerConfirmed(storedActivities()), serverVersion)
+
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      val edited = repository.observeActivityReads("trip").first()
+      assertEquals("Renamed", (edited as TripReadResult.Cached).value.single().name)
+      assertEquals("Renamed", repository.observeActivities("trip").first().single().name)
+
+      serverRead = { TripReadResult.PermissionDenied }
+      assertEquals(TripReadResult.PermissionDenied, repository.observeActivityReads("trip").first())
+
+      // Once the server applied the edit, its version is shown as confirmed again.
+      serverRead = { TripReadResult.ServerConfirmed(it) }
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      val confirmed = repository.observeActivityReads("trip").first()
+      assertEquals(TripReadResult.ServerConfirmed(storedActivities()), confirmed)
+    }
+  }
+
+  @Test
+  fun anOfflineCreationCannotBeEditedWithoutCachedTripData() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      serverRead = { TripReadResult.UnavailableOffline }
+      repository.createActivity("trip", "park", draft.copy(name = "Park"))
+
+      // A cache miss keeps the itinerary unavailable, so its waiting creation cannot be edited.
+      assertEquals(TripReadResult.UnavailableOffline, repository.observeActivityReads("trip").first())
+      val edit = runCatching {
+        repository.updateActivity("trip", "park", renamed(), draft.copy(name = "Park"))
+      }
+      assertTrue(edit.exceptionOrNull() is ActivityChangeException.Network)
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+    }
+  }
+
+  @Test
+  fun anOnlineEditIsSentWithAStableOperationId() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      repository.updateActivity("trip", "museum", renamed(), draft, "chosen")
+      repository.updateActivity("trip", "museum", draft, renamed())
+
+      assertEquals("chosen", operations[0])
+      assertTrue(operations[1].orEmpty().isNotBlank())
+      assertTrue(operations[0] != operations[1])
+      assertEquals("Museum", storedActivities().single().name)
+    }
+  }
+
+  @Test
+  fun aTransientOnlineFailureQueuesTheEditWithTheOperationIdAlreadySent() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      failure = { if (it == "edit:museum") ActivityChangeException.Network() else null }
+
+      val edited = repository.updateActivity("trip", "museum", renamed(), draft)
+
+      assertEquals("Renamed", edited.name)
+      val queued = queue.observeChanges("owner").first().single()
+      assertEquals(operations.single(), queued.operationId)
+      assertEquals(ActivityChange.Edit(renamed(), draft), queued.change)
+      assertEquals(listOf("owner"), schedules)
+      assertEquals("Renamed", repository.observeActivities("trip").first().single().name)
+    }
+  }
+
+  @Test
+  fun anOnlineRejectionIsReportedWithoutQueuing() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      val rejections =
+          listOf(
+              ActivityChangeException.PermissionDenied(),
+              ActivityChangeException.NotFound(),
+              ActivityChangeException.Validation(listOf(ActivityDraftError.BlankName)),
+              ActivityChangeException.Unknown(null),
+          )
+      for (rejection in rejections) {
+        failure = { rejection }
+        val result = runCatching { repository.updateActivity("trip", "museum", renamed(), draft) }
+        assertSame(rejection, result.exceptionOrNull())
+      }
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+      assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+    }
+  }
+
+  @Test
+  fun anOnlineEditWaitsBehindEarlierWorkOfTheSameActivity() = runBlocking {
+    seed("museum", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.createActivity("trip", "park", draft.copy(name = "Park"))
+
+      online.value = true
+      val museum =
+          repository.updateActivity(
+              "trip",
+              "museum",
+              renamed().copy(description = "Later"),
+              renamed(),
+          )
+      val park = repository.updateActivity("trip", "park", renamed(), draft.copy(name = "Park"))
+      repository.updateActivity("trip", "zoo", renamed(), draft)
+
+      assertEquals("Later", museum.description)
+      assertEquals("Renamed", museum.name)
+      assertEquals("Renamed", park.name)
+      // Only the zoo has nothing waiting, so only its edit is sent at once.
+      assertEquals(listOf("edit:zoo"), attempts)
+      assertEquals(4, repository.observeSyncState("trip").first().pendingCount)
+
+      attempts.clear()
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("create:park", "edit:museum", "edit:museum", "edit:park"), attempts)
+      val stored = storedActivities().associateBy { it.uid }
+      assertEquals("Later", stored.getValue("museum").description)
+      assertEquals("Renamed", stored.getValue("park").name)
+    }
+  }
+
+  @Test
+  fun offlineEditsAreRefusedBeforeQueuingWithoutAValidCachedMembership() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val refusals =
+          mapOf(
+              TripReadResult.UnavailableOffline to ActivityChangeException.Network::class,
+              TripReadResult.PermissionDenied to ActivityChangeException.PermissionDenied::class,
+              TripReadResult.SignedOut to ActivityChangeException.NotAuthenticated::class,
+              TripReadResult.Cached(null) to ActivityChangeException.PermissionDenied::class,
+              TripReadResult.ServerConfirmed(trip.copy(memberIds = listOf("second"))) to
+                  ActivityChangeException.PermissionDenied::class,
+          )
+      for ((read, expected) in refusals) {
+        tripRead = read
+        val result = runCatching { repository.updateActivity("trip", "museum", renamed(), draft) }
+        assertEquals(read.toString(), expected, result.exceptionOrNull()!!::class)
+      }
+      tripRead = TripReadResult.ServerConfirmed(trip)
+      val missing = runCatching { repository.updateActivity("trip", "gone", renamed(), draft) }
+      assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
+      serverRead = { TripReadResult.UnavailableOffline }
+      val uncached = runCatching { repository.updateActivity("trip", "museum", renamed(), draft) }
+      assertTrue(uncached.exceptionOrNull() is ActivityChangeException.Network)
+      user = null
+      val signedOut = runCatching { repository.updateActivity("trip", "museum", renamed(), draft) }
+      assertTrue(signedOut.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun theEditFormReadsTheLocalVersionWhileOfflineOrWhileChangesWait() = runBlocking {
+    seed("museum", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      assertEquals("Museum", repository.getAcceptedActivity("trip", "museum")?.name)
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      assertEquals("Renamed", repository.getAcceptedActivity("trip", "museum")?.name)
+      assertTrue(attempts.isEmpty())
+
+      online.value = true
+      assertEquals("Renamed", repository.getAcceptedActivity("trip", "museum")?.name)
+      assertEquals("Museum", repository.getAcceptedActivity("trip", "zoo")?.name)
+      assertEquals(listOf("read:zoo"), attempts)
+
+      // The device reports a connection that is lost: the local version is shown instead.
+      failure = { if (it == "read:zoo") IllegalStateException("unreachable") else null }
+      assertEquals("Museum", repository.getAcceptedActivity("trip", "zoo")?.name)
+      failure = { if (it == "read:zoo") IllegalArgumentException("caller bug") else null }
+      val bug = runCatching { repository.getAcceptedActivity("trip", "zoo") }
+      assertTrue(bug.exceptionOrNull() is IllegalArgumentException)
+      val cancelled = CancellationException("left the form")
+      failure = { if (it == "read:zoo") cancelled else null }
+      assertSame(
+          cancelled,
+          runCatching { repository.getAcceptedActivity("trip", "zoo") }.exceptionOrNull(),
+      )
+
+      online.value = false
+      serverRead = { TripReadResult.UnavailableOffline }
+      val uncached = runCatching { repository.getAcceptedActivity("trip", "zoo") }
+      assertTrue(uncached.exceptionOrNull() is ActivityChangeException.Network)
+    }
+  }
+
+  @Test
+  fun syncStateReportsEachTripsPendingChangesAndOutcomes() = runBlocking {
+    seed("museum", "park", "zoo", "garden", "tower")
+    upstream.createActivity("other", "elsewhere", draft)
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "new", draft.copy(name = "New"))
+      repository.createActivity("trip", "invalid", draft.copy(name = "Invalid"))
+      for (id in listOf("museum", "park", "zoo", "garden", "tower")) {
+        repository.updateActivity("trip", id, renamed(), draft, "op-$id")
+      }
+      repository.updateActivity("other", "elsewhere", renamed(), draft, "op-elsewhere")
+      assertEquals(7, repository.observeSyncState("trip").first().pendingCount)
+      assertEquals(1, repository.observeSyncState("other").first().pendingCount)
+
+      failure = {
+        when (it) {
+          "create:invalid" -> ActivityCreationException.Validation(emptyList())
+          "edit:park" -> ActivityChangeException.PermissionDenied()
+          "edit:zoo" -> ActivityChangeException.Validation(emptyList())
+          "edit:garden" -> ActivityChangeException.NotAccepted(ActivityType.SUGGESTION)
+          "edit:tower" -> ActivityChangeException.Network()
+          else -> null
+        }
+      }
+      upstream.deleteActivity("trip", "museum")
+      online.value = true
+      assertTrue(sync(queue).replay("owner"))
+
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(1, state.pendingCount)
+      val create = ActivityChangeKind.Create
+      val edit = ActivityChangeKind.Edit
+      assertEquals(
+          setOf(
+              ActivitySyncOutcome("new", "new", create, null),
+              ActivitySyncOutcome("invalid", "invalid", create, ActivitySyncFailure.InvalidDetails),
+              ActivitySyncOutcome("op-museum", "museum", edit, ActivitySyncFailure.NotFound),
+              ActivitySyncOutcome("op-park", "park", edit, ActivitySyncFailure.PermissionDenied),
+              ActivitySyncOutcome("op-zoo", "zoo", edit, ActivitySyncFailure.InvalidDetails),
+              ActivitySyncOutcome("op-garden", "garden", edit, ActivitySyncFailure.Conflict),
+          ),
+          state.outcomes.toSet(),
+      )
+      assertEquals(6, state.outcomes.size)
+      assertEquals(
+          ActivitySyncState(
+              0,
+              listOf(ActivitySyncOutcome("op-elsewhere", "elsewhere", edit, null)),
+          ),
+          repository.observeSyncState("other").first(),
+      )
+      // A rejected edit is no longer shown, so the itinerary matches the server again.
+      assertEquals(
+          "Museum",
+          repository.observeActivities("trip").first().single { it.uid == "park" }.name,
+      )
+
+      user = "second"
+      assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+      user = null
+      assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+    }
+  }
+
+  @Test
+  fun anEditOfAnActivityAnotherMemberRemovedEndsNotFoundWithItsId() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft, "rename")
+      upstream.deleteActivity("trip", "museum")
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+
+      assertEquals(
+          ActivitySyncState(
+              0,
+              listOf(
+                  ActivitySyncOutcome(
+                      "rename",
+                      "museum",
+                      ActivityChangeKind.Edit,
+                      ActivitySyncFailure.NotFound,
+                  )
+              ),
+          ),
+          repository.observeSyncState("trip").first(),
+      )
+      assertTrue(repository.observeActivities("trip").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun anAccountChangeDuringAnOnlineEditHidesItsResult() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      online.value = true
+      failure = {
+        user = "second"
+        null
+      }
+      val result = runCatching {
+        repository(queue).updateActivity("trip", "museum", renamed(), draft)
+      }
+      assertTrue(result.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+      assertTrue(queue.observeChanges("second").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun aWaitingEditThatNoLongerAppliesIsNotShownAndIsRejected() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val end = Instant.parse("2026-12-10T16:00:00Z")
+      repository.updateActivity("trip", "museum", draft.copy(endTime = end), draft, "end")
+      // Another member moves the start after this end, so the edit would end before it starts.
+      val later = draft.copy(startTime = Instant.parse("2026-12-10T18:00:00Z"))
+      upstream.updateActivity("trip", "museum", later, draft)
+
+      val shown = repository.observeActivities("trip").first().single()
+      assertEquals(storedActivities().single(), shown)
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(
+          ActivitySyncFailure.InvalidDetails,
+          repository.observeSyncState("trip").first().outcomes.single().failure,
+      )
+    }
+  }
+
   private fun renamed() = draft.copy(name = "Renamed")
 
   private suspend fun seed(vararg ids: String) {
     for (id in ids) upstream.createActivity("trip", id, draft)
   }
 
-  private fun storedActivities(): List<Activity> = runBlocking {
-    upstream.observeActivities("trip").first()
+  private fun storedActivities(tripId: String = "trip"): List<Activity> = runBlocking {
+    upstream.observeActivities(tripId).first()
   }
 
   private fun repository(queue: ActivityCreationQueue): OfflineActivityRepository {
     val trips =
         object : TripRepository by FakeTripRepository() {
-          override suspend fun readTrip(tripId: String) = TripReadResult.Cached(trip)
+          override suspend fun readTrip(tripId: String) = tripRead
         }
     val connectivity =
         object : ConnectivityRepository {

@@ -35,6 +35,12 @@ class FakeActivityRepositoryTest {
   private val later = draft.startTime!!.plusSeconds(3600)
 
   @Test
+  fun aRepositoryWithoutSavedChangesReportsNothingWaiting() = runBlocking {
+    val repository = FakeActivityRepository(failure = IOException("unused"))
+    assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
+  }
+
+  @Test
   fun boundSuggestionRejectsWrongAuthorBeforeStoringEitherDocument() = runBlocking {
     val repository = FakeActivityRepository(currentUserId = "member")
     val result = runCatching {
