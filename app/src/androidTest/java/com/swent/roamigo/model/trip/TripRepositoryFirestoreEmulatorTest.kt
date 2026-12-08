@@ -10,6 +10,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.LocalCacheSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
@@ -100,15 +102,23 @@ class TripRepositoryFirestoreEmulatorTest {
 
   @Test
   fun offlineReadsReturnCachedTripAndMembers() = runBlocking {
-    val trip = alice.repository.createTrip(tripId, draft)
-    assertEquals(TripReadResult.ServerConfirmed(trip), alice.repository.readTrip(tripId))
-    val members = alice.repository.getMembersForTrip(tripId)
-    assertEquals(1, members.size)
+    val traveler = signInUser(PersistentCacheSettings.newBuilder().build())
+    val db = traveler.db
+    val repository = traveler.repository
+    try {
+      val trip = repository.createTrip(tripId, draft)
+      assertEquals(TripReadResult.ServerConfirmed(trip), repository.readTrip(tripId))
+      val members = repository.getMembersForTrip(tripId)
+      assertEquals(1, members.size)
 
-    alice.db.disableNetwork().await()
+      db.disableNetwork().await()
 
-    assertEquals(TripReadResult.Cached(trip), alice.repository.readTrip(tripId))
-    assertEquals(TripReadResult.Cached(members), alice.repository.readMembersForTrip(tripId))
+      assertEquals(TripReadResult.Cached(trip), repository.readTrip(tripId))
+      assertEquals(TripReadResult.Cached(members), repository.readMembersForTrip(tripId))
+    } finally {
+      db.terminate().await()
+      db.clearPersistence().await()
+    }
   }
 
   @Test
@@ -783,12 +793,14 @@ class TripRepositoryFirestoreEmulatorTest {
     val voteRepository = VoteRepositoryFirestore(db)
   }
 
-  private suspend fun signInUser(): User {
+  private suspend fun signInUser(cache: LocalCacheSettings? = null): User {
     val appName = "trip-test-${UUID.randomUUID()}"
     val app = FirebaseEmulators.newApp(context, appName)
     apps += app
     val auth = FirebaseEmulators.auth(app)
-    val db = FirebaseEmulators.firestore(app)
+    val db =
+        if (cache == null) FirebaseEmulators.firestore(app)
+        else FirebaseEmulators.firestore(app, cache)
     val userId = auth.signInAnonymously().await().user!!.uid
     return User(userId, db, TripRepositoryFirestore(db) { auth.currentUser?.uid }, auth)
   }
