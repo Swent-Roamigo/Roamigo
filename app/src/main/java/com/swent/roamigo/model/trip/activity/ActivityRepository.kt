@@ -136,7 +136,11 @@ interface ActivityRepository {
         TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
       }
 
-  /** The trip's changes waiting to be sent, and those the server confirmed or rejected. */
+  /**
+   * Observes the current user's itinerary changes of the trip [tripId] saved on this device: those
+   * waiting to be sent, and those the server confirmed or rejected. Emits an empty state when no
+   * user is signed in, or when this repository saves no changes.
+   */
   fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
 }
 
@@ -152,8 +156,9 @@ enum class ActivitySnapshotSource {
 /**
  * The itinerary changes of one trip saved on this device.
  *
- * @property pendingCount the changes not yet confirmed by the server.
- * @property outcomes the changes the server confirmed or rejected, oldest first.
+ * @property pendingCount the changes waiting to be sent, or to be confirmed or rejected.
+ * @property outcomes the changes the server confirmed or rejected: creations first, then edits,
+ *   each in the order they were saved.
  */
 data class ActivitySyncState(
     val pendingCount: Int = 0,
@@ -163,7 +168,8 @@ data class ActivitySyncState(
 /**
  * What happened to a saved change of the activity [activityId].
  *
- * @property operationId the stable ID of the change.
+ * @property operationId the stable ID of the change. A creation uses its activity ID.
+ * @property kind what the change does.
  * @property failure why the server rejected the change, or `null` when it was confirmed.
  */
 data class ActivitySyncOutcome(

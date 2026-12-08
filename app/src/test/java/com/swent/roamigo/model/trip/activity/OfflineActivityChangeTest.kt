@@ -705,6 +705,26 @@ class OfflineActivityChangeTest {
     }
   }
 
+  @Test
+  fun outcomesListCreationsBeforeEditsEachInTheirSavedOrder() = runBlocking {
+    seed("museum", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "zoo", renamed(), draft, "zoo-edit")
+      repository.createActivity("trip", "park", draft.copy(name = "Park"))
+      repository.updateActivity("trip", "museum", renamed(), draft, "museum-edit")
+      clock.now = clock.instant().plusSeconds(1)
+      repository.createActivity("trip", "garden", draft.copy(name = "Garden"))
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(
+          listOf("park", "garden", "zoo-edit", "museum-edit"),
+          repository.observeSyncState("trip").first().outcomes.map { it.operationId },
+      )
+    }
+  }
+
   private fun renamed() = draft.copy(name = "Renamed")
 
   private fun serverConfirmed() = TripReadResult.ServerConfirmed(storedActivities())
