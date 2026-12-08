@@ -33,8 +33,8 @@ import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
-import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.TestRoamigoApp
@@ -117,7 +117,7 @@ class RoamigoAppMapNavigationTest {
   private val activityUpdates = MutableStateFlow(emptyList<Activity>())
   private val activities = FakeActivityRepository()
   private val activityRepository =
-      object : ActivityRepository by activities {
+      object : PayloadActivityRepository(activities) {
         override fun observeActivities(tripId: String): Flow<List<Activity>> =
             activityUpdates.map { activities ->
               activities.filter { it.tripId == tripId }

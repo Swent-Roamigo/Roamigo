@@ -3,6 +3,8 @@ package com.swent.roamigo.ui.trip.itinerary
 
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -101,6 +103,28 @@ class ActivityRemovalViewModelTest {
 
     assertEquals(listOf("lunch"), storedIds())
     assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+  }
+
+  @Test
+  fun aPendingRemovalCannotSurviveAnAccountChange() = runTest {
+    addLunch()
+    val auth =
+        FakeAuthRepository(
+            AuthenticatedUser("first", "First", null, null),
+            initiallySignedIn = true,
+        )
+    val removals = ActivityRemovalViewModel(repository, auth)
+    runCurrent()
+    removals.remove(lunch)
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
+
+    auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+    advanceUntilIdle()
+
+    assertEquals("second", removals.accountId.value)
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    assertEquals(listOf("lunch"), storedIds())
+    removals.viewModelScope.cancel()
   }
 
   @Test

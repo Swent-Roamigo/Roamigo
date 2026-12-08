@@ -61,7 +61,6 @@ import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
-import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.rememberTimeFormatter
@@ -89,14 +88,14 @@ import kotlinx.coroutines.flow.flowOf
  *   offers to undo the latest one, or `null` when nothing can be removed.
  * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
  * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
- * @param activityObservation the shared trip activity source when hosted in the trip tabs.
+ * @param activityObservation the trip’s shared activity source.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
  *   none to show.
  */
 @Composable
 fun ItineraryRoute(
     tripId: String,
-    activityRepository: ActivityRepository,
+    activityObservation: TripActivityObservation,
     voteRepository: VoteRepository,
     tripStartDate: LocalDate?,
     tripEndDate: LocalDate?,
@@ -109,7 +108,6 @@ fun ItineraryRoute(
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
     placePhotos: PlacePhotoRepository? = null,
-    activityObservation: TripActivityObservation? = null,
 ) {
   val model: ItineraryViewModel =
       viewModel(
@@ -119,11 +117,10 @@ fun ItineraryRoute(
           factory =
               ItineraryViewModel.factory(
                   tripId,
-                  activityRepository,
+                  activityObservation,
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
                   placePhotos,
-                  activityObservation,
               ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
@@ -226,6 +223,12 @@ fun ItineraryScreen(
             CircularProgressIndicator()
             Text(stringResource(R.string.itinerary_loading))
           }
+      ItineraryUiState.Unavailable ->
+          PlanUnavailable(
+              stringResource(R.string.itinerary_unavailable_offline),
+              onRetry,
+              Modifier.align(Alignment.Center),
+          )
       ItineraryUiState.Error ->
           PlanUnavailable(
               stringResource(R.string.itinerary_load_failed),

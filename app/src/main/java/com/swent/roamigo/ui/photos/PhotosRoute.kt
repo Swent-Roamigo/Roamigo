@@ -42,6 +42,7 @@ import java.io.File
  * @param currentUserId identifier of the signed-in user, or null when signed out.
  * @param onOpenMap switches the trip to its Map tab; this screen never asks for the location
  *   permission itself.
+ * @param memberCount the trip's member count, shown with its photo count, or null until known.
  * @param photoUri provides the content URI handed to the external camera for a capture file.
  */
 @Composable
@@ -54,20 +55,21 @@ fun PhotosRoute(
     currentUserId: String?,
     onOpenMap: () -> Unit,
     modifier: Modifier = Modifier,
-    summary: String? = null,
+    memberCount: Int? = null,
     readOnly: Boolean = false,
     photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
-  val viewModel = viewModel {
-    PhotosViewModel(
-        repository = photoRepository,
-        connectivity = connectivityRepository,
-        tripId = tripId,
-        locator = DefaultPhotoLocator(locationRepository),
-        currentUserId = currentUserId,
-        savedStateHandle = createSavedStateHandle(),
-    )
-  }
+  val viewModel =
+      viewModel(key = "photos-$tripId-$currentUserId") {
+        PhotosViewModel(
+            repository = photoRepository,
+            connectivity = connectivityRepository,
+            tripId = tripId,
+            locator = DefaultPhotoLocator(locationRepository),
+            currentUserId = currentUserId,
+            savedStateHandle = createSavedStateHandle(),
+        )
+      }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val activity = LocalActivity.current
@@ -176,7 +178,7 @@ fun PhotosRoute(
         onPendingRetryClick = viewModel::onPendingRetry,
         onPhotoClick = viewModel::onPhotoClick,
         onGalleryRetryClick = viewModel::onGalleryRetry,
-        summary = summary,
+        memberCount = memberCount,
         readOnly = readOnly,
         modifier = modifier,
     )

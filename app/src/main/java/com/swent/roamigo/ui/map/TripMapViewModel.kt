@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.photo.PhotoRepository
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
-import com.swent.roamigo.model.trip.activity.observeActivitySnapshots
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityObservation
@@ -26,7 +28,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Loads a trip and independently observes its activities and gallery photos.
+ * Loads a trip and implements [TripActivityObservation], sharing its activities across all trip
+ * tabs. The activity listener starts after a successful trip load and runs until the scope is
+ * cleared, the listener fails or is retried. Gallery photos are observed separately.
  *
  * The viewport covers destinations, activities and suggestions. Member profiles may load later.
  * Gallery photos load only once the map has been shown, see [onMapShown], since the trip screen
@@ -62,7 +66,8 @@ class TripMapViewModel(
   }
 
   /**
-   * Loads the trip again, cancelling any running load so only the latest one updates the UI.
+   * Loads the trip again and resets [activityState] to [TripActivityState.Loading]. Only the latest
+   * load can update the UI.
    *
    * The trip is shown as soon as it is fetched, with fallback information for every member.
    * Activities and member profiles load independently. Activity failures leave the trip usable and
@@ -77,11 +82,11 @@ class TripMapViewModel(
     tripLoadJob = viewModelScope.launch {
       try {
         val trip = tripRepository.getTrips().find { it.uid == tripId }
+        currentCoroutineContext().ensureActive()
         if (trip == null) {
           _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
           return@launch
         }
-        currentCoroutineContext().ensureActive()
         val loaded =
             TripMapUiState.Loaded(
                 trip = trip,
@@ -97,6 +102,7 @@ class TripMapViewModel(
         if (photosRequested) observePhotos()
 
         val profiles = loadProfiles(trip.memberIds)
+        currentCoroutineContext().ensureActive()
         val members =
             trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, profiles[userId]) }
         val photographerNames =
@@ -109,6 +115,7 @@ class TripMapViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
         // Repository messages can expose backend details, so users only see a fixed message.
         Log.w(TAG, "Could not load trip $tripId", e)
         _uiState.value = TripMapUiState.Error(LOAD_FAILED_MESSAGE)
@@ -124,7 +131,7 @@ class TripMapViewModel(
    */
   override fun retryActivities() {
     if (_uiState.value !is TripMapUiState.Loaded) return
-    _activityState.value = TripActivityState.Retrying(_activityState.value.snapshot)
+    publishActivities(TripActivityState.Retrying(displaySnapshot()))
     observeActivities()
   }
 
@@ -133,41 +140,66 @@ class TripMapViewModel(
     activitiesObserveJob = viewModelScope.launch {
       // Wait for listener cleanup even if several retries cancel waiting jobs in quick succession.
       activityListener.withLock {
-        updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.LOADING) }
         try {
-          activityRepository.observeActivitySnapshots(tripId).collect { snapshot ->
+          activityRepository.observeActivitySnapshots(tripId).collect { result ->
             currentCoroutineContext().ensureActive()
-            if (snapshot.activities != _activityState.value.snapshot?.activities) {
-              val markers = snapshot.activities.toTripMarkerUiStates()
-              updateLoaded { loaded ->
-                val coordinates =
-                    (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
-                            markers.map { MapCoordinate(it.latitude, it.longitude) })
-                        .distinct()
-                loaded.copy(
-                    activityMarkers = markers,
-                    viewport = tripMapViewportOf(coordinates),
-                    // The popup closes when its activity is removed from the trip.
-                    selectedActivityId =
-                        loaded.selectedActivityId?.takeIf { selected ->
-                          markers.any { it.id == selected }
-                        },
-                    activitiesLoadState = ActivitiesLoadState.LOADED,
-                )
-              }
-            } else {
-              updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.LOADED) }
-            }
-            _activityState.value = TripActivityState.Current(snapshot)
+            val state =
+                when (result) {
+                  is TripReadResult.ServerConfirmed ->
+                      TripActivityState.Current(
+                          result.value.copy(source = ActivitySnapshotSource.SERVER_CONFIRMED)
+                      )
+                  is TripReadResult.Cached ->
+                      TripActivityState.Current(result.value.withoutConfirmation())
+                  TripReadResult.UnavailableOffline ->
+                      TripActivityState.Unavailable(displaySnapshot())
+                  TripReadResult.PermissionDenied -> TripActivityState.Invalidated.PERMISSION_DENIED
+                  TripReadResult.SignedOut -> TripActivityState.Invalidated.SIGNED_OUT
+                }
+            publishActivities(state)
           }
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
           currentCoroutineContext().ensureActive()
           Log.w(TAG, "Could not load activities for trip $tripId", e)
-          _activityState.value = TripActivityState.Failed(_activityState.value.snapshot)
-          updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.ERROR) }
+          publishActivities(TripActivityState.Failed(displaySnapshot()))
         }
+      }
+    }
+  }
+
+  private fun displaySnapshot(): ActivitySnapshot? =
+      _activityState.value.snapshot?.withoutConfirmation()
+
+  private fun publishActivities(state: TripActivityState) {
+    val previous = _activityState.value.snapshot?.activities
+    val activities = state.snapshot?.activities
+    _activityState.value = state
+    val status =
+        when (state) {
+          TripActivityState.Loading,
+          is TripActivityState.Retrying -> ActivitiesLoadState.LOADING
+          is TripActivityState.Current -> ActivitiesLoadState.LOADED
+          is TripActivityState.Unavailable -> ActivitiesLoadState.UNAVAILABLE
+          is TripActivityState.Failed -> ActivitiesLoadState.ERROR
+          is TripActivityState.Invalidated -> ActivitiesLoadState.INVALIDATED
+        }
+    updateLoaded { loaded ->
+      if (activities == previous) loaded.copy(activitiesLoadState = status)
+      else {
+        val markers = activities.orEmpty().toTripMarkerUiStates()
+        val coordinates =
+            (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
+                    markers.map { MapCoordinate(it.latitude, it.longitude) })
+                .distinct()
+        loaded.copy(
+            activityMarkers = markers,
+            viewport = tripMapViewportOf(coordinates),
+            selectedActivityId =
+                loaded.selectedActivityId?.takeIf { id -> markers.any { it.id == id } },
+            activitiesLoadState = status,
+        )
       }
     }
   }
@@ -316,6 +348,11 @@ class TripMapViewModel(
         }
   }
 }
+
+private fun ActivitySnapshot.withoutConfirmation(): ActivitySnapshot =
+    if (source == ActivitySnapshotSource.SERVER_CONFIRMED)
+        copy(source = ActivitySnapshotSource.UNKNOWN)
+    else this
 
 /**
  * Shows the latest gallery [markers]. The open group stays selected only while it is still in the

@@ -114,8 +114,7 @@ import com.swent.roamigo.ui.theme.WarningSurface
  * dialog through the Activity Result API and opening the app's settings. The permission is checked
  * again each time the screen resumes, e.g. after the user visited the settings.
  *
- * @param tripId identifier of the trip to show. Must be the trip both factories were built for.
- * @param tripMapViewModelFactory creates the [TripMapViewModel] of the trip.
+ * @param tripId identifier of the trip to show.
  * @param locationViewModelFactory creates the location ViewModel, or null while it is unavailable.
  * @param modifier modifier applied to the screen.
  * @param permissionChecker tells whether the location permission is granted, and whether the system
@@ -131,7 +130,7 @@ import com.swent.roamigo.ui.theme.WarningSurface
 @Composable
 fun TripMapRoute(
     tripId: String,
-    tripMapViewModelFactory: ViewModelProvider.Factory,
+    sharedTripModel: TripMapViewModel,
     locationViewModelFactory: ViewModelProvider.Factory?,
     modifier: Modifier = Modifier,
     permissionChecker: LocationPermissionChecker = rememberLocationPermissionChecker(),
@@ -139,10 +138,8 @@ fun TripMapRoute(
     readOnly: Boolean = false,
     currentUserId: String? = null,
     uriNavigator: UriNavigator = rememberUriNavigator(),
-    sharedTripModel: TripMapViewModel? = null,
 ) {
-  val tripMapViewModel: TripMapViewModel =
-      sharedTripModel ?: viewModel(key = "trip_map_$tripId", factory = tripMapViewModelFactory)
+  val tripMapViewModel = sharedTripModel
   val locationViewModel: LocationViewModel? = locationViewModelFactory?.let {
     viewModel(key = "trip_map_location_$tripId", factory = it)
   }
@@ -585,7 +582,12 @@ fun TripMapScreen(
                     },
                 onRetryActivities =
                     onRetryActivities.takeIf {
-                      loaded?.activitiesLoadState == ActivitiesLoadState.ERROR
+                      when (loaded?.activitiesLoadState) {
+                        ActivitiesLoadState.ERROR,
+                        ActivitiesLoadState.UNAVAILABLE,
+                        ActivitiesLoadState.INVALIDATED -> true
+                        else -> false
+                      }
                     },
                 onRetryPhotos =
                     onRetryPhotos.takeIf { loaded?.photosLoadState == PhotosLoadState.ERROR },

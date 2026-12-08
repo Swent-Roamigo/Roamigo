@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.Intents.intended
 import androidx.test.espresso.intent.Intents.intending
@@ -62,6 +63,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
@@ -333,7 +335,7 @@ class TripMapScreenTest {
           }
         }
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = flow {
             assertEquals(TRIP_ID, tripId)
             if (activityRequests.incrementAndGet() == 1) error("Activities unavailable")
@@ -371,7 +373,7 @@ class TripMapScreenTest {
     val activities = distantActivities()
     val pendingActivities = CompletableDeferred<List<TripActivity>>()
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = flow {
             emit(pendingActivities.await())
           }
@@ -395,7 +397,7 @@ class TripMapScreenTest {
     val activities = distantActivities()
     val updates = MutableStateFlow(emptyList<TripActivity>())
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = updates
         }
     setScreen(
@@ -440,7 +442,7 @@ class TripMapScreenTest {
         )
     val updates = MutableStateFlow(emptyList<TripActivity>())
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = updates
         }
     // Keep the framing unchanged so this test isolates the annotation's position update.
@@ -976,7 +978,7 @@ class TripMapScreenTest {
           if (recordStartedIntents) {
             TripMapRoute(
                 tripId = TRIP_ID,
-                tripMapViewModelFactory = tripMapViewModelFactory,
+                sharedTripModel = viewModel(factory = tripMapViewModelFactory),
                 locationViewModelFactory = locationViewModelFactory,
                 permissionChecker = permissionChecker,
                 startActivity = { intent -> startedIntents += intent },
@@ -985,7 +987,7 @@ class TripMapScreenTest {
             // Leaves the intents to the route's default, which starts them from its context.
             TripMapRoute(
                 tripId = TRIP_ID,
-                tripMapViewModelFactory = tripMapViewModelFactory,
+                sharedTripModel = viewModel(factory = tripMapViewModelFactory),
                 locationViewModelFactory = locationViewModelFactory,
                 permissionChecker = permissionChecker,
             )

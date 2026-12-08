@@ -234,7 +234,10 @@ class PlacePickerScreenTest {
     }
 
     compose.runOnIdle {
-      assertEquals(listOf(setOf("CH"), emptySet<String>()), repo.searchCountries)
+      assertEquals(
+          listOf(setOf("CH"), emptySet<String>()),
+          repo.searchRequests.map { it.countryCodes },
+      )
     }
   }
 

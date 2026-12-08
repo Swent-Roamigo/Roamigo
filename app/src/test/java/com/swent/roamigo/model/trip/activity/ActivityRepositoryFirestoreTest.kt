@@ -20,6 +20,7 @@ import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
@@ -80,6 +81,7 @@ class ActivityRepositoryFirestoreTest {
   // The writes of the running transaction, stored once it commits.
   private val pendingWrites = mutableListOf<Pair<DocumentReference, Map<String, Any?>>>()
   private val serverTime = Timestamp(1_800_000_000, 123_000)
+  private val observationDispatcher = UnconfinedTestDispatcher()
 
   private val draft =
       ActivityDraft(
@@ -90,7 +92,8 @@ class ActivityRepositoryFirestoreTest {
           endTime = Instant.ofEpochSecond(1_900_003_600),
       )
 
-  private val repository = ActivityRepositoryFirestore(db) { userId }
+  private val repository =
+      ActivityRepositoryFirestore(db, observationDispatcher = observationDispatcher) { userId }
 
   @Before
   fun setUp() {
@@ -808,105 +811,215 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
-  fun observe_emitsEveryListSnapshotMappedFromItsDocuments() = runTest {
-    val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-    val suggestion =
-        draft
-            .copy(startTime = null, endTime = null)
-            .toActivity(
-                "suggestion-1",
-                "trip-1",
-                "alice",
-                Timestamp(900, 0),
-                ActivityType.SUGGESTION,
-            )
-            .copy(linkedVoteId = "suggestion-suggestion-1")
-    val emitted = mutableListOf<List<Activity>>()
-    val job =
-        launch(UnconfinedTestDispatcher(testScheduler)) {
-          repository.observeActivities("trip-1").toList(emitted)
-        }
+  fun observe_emitsEveryListSnapshotMappedFromItsDocuments() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val suggestion =
+            draft
+                .copy(startTime = null, endTime = null)
+                .toActivity(
+                    "suggestion-1",
+                    "trip-1",
+                    "alice",
+                    Timestamp(900, 0),
+                    ActivityType.SUGGESTION,
+                )
+                .copy(linkedVoteId = "suggestion-suggestion-1")
+        val emitted = mutableListOf<List<Activity>>()
+        val job =
+            launch(observationDispatcher) { repository.observeActivities("trip-1").toList(emitted) }
 
-    listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
-    listener!!.onEvent(querySnapshotOf(listOf(activity, suggestion)), null)
-    listener!!.onEvent(querySnapshotOf(emptyList()), null)
+        listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
+        listener!!.onEvent(querySnapshotOf(listOf(activity, suggestion)), null)
+        listener!!.onEvent(querySnapshotOf(emptyList()), null)
 
-    assertEquals(listOf(listOf(activity), listOf(activity, suggestion), emptyList()), emitted)
-    job.cancel()
-    verify(registration).remove()
-  }
+        assertEquals(listOf(listOf(activity), listOf(activity, suggestion), emptyList()), emitted)
+        job.cancel()
+        verify(registration).remove()
+      }
 
   @Test
-  fun observeSnapshotsPreservesMetadataChangesForIdenticalAndEmptyPayloads() = runTest {
-    val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-    val documents = listOf(snapshot(activity))
-    val emitted = mutableListOf<ActivitySnapshot>()
-    val job =
-        launch(UnconfinedTestDispatcher(testScheduler)) {
+  fun observeSnapshotsReportsLossOfConfirmationAndRecoversOnTheSameListener() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val cachedTrip = mock(DocumentSnapshot::class.java)
+        `when`(cachedTrip.exists()).thenReturn(true)
+        `when`(cachedTrip.get("memberIds")).thenReturn(listOf("alice"))
+        val cachedTripTask = successfulTask(cachedTrip)
+        `when`(tripDocument.get(Source.CACHE)).thenReturn(cachedTripTask)
+        val unconfirmedEmpty = querySnapshotOf(emptyList())
+        `when`(unconfirmedEmpty.metadata.isFromCache).thenReturn(true)
+        val pending = querySnapshotOf(listOf(activity))
+        `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
+        val confirmed = querySnapshotOf(listOf(activity))
+        val delegated = object : ActivityRepository by repository {}
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
+        launch(observationDispatcher) {
+          delegated.observeActivitySnapshots("trip-1").toList(emitted)
+        }
+
+        listener!!.onEvent(unconfirmedEmpty, null)
+        assertEquals(listOf(TripReadResult.UnavailableOffline), emitted)
+        listener!!.onEvent(pending, null)
+        listener!!.onEvent(confirmed, null)
+        listener!!.onEvent(unconfirmedEmpty, null)
+        listener!!.onEvent(confirmed, null)
+        userId = null
+        listener!!.onEvent(confirmed, null)
+
+        assertEquals(
+            listOf(
+                TripReadResult.UnavailableOffline,
+                TripReadResult.Cached(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.PENDING_WRITES)
+                ),
+                TripReadResult.ServerConfirmed(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED)
+                ),
+                TripReadResult.UnavailableOffline,
+                TripReadResult.ServerConfirmed(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED)
+                ),
+                TripReadResult.SignedOut,
+            ),
+            emitted,
+        )
+        verify(activities)
+            .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observeSnapshotsReportsPermissionDenialBeforeClosing() =
+      runTest(observationDispatcher) {
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
+        launch(observationDispatcher) {
           repository.observeActivitySnapshots("trip-1").toList(emitted)
         }
 
-    listener!!.onEvent(querySnapshot(documents, cached = true), null)
-    listener!!.onEvent(querySnapshot(documents, pending = true), null)
-    listener!!.onEvent(querySnapshot(documents), null)
-    listener!!.onEvent(querySnapshot(emptyList(), cached = true), null)
-    listener!!.onEvent(querySnapshot(emptyList()), null)
+        listener!!.onEvent(null, FirebaseFirestoreException("denied", Code.PERMISSION_DENIED))
 
-    assertEquals(
-        listOf(
-            ActivitySnapshot(listOf(activity), ActivitySnapshotSource.CACHED),
-            ActivitySnapshot(listOf(activity), ActivitySnapshotSource.PENDING_WRITES),
-            ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED),
-            ActivitySnapshot(emptyList(), ActivitySnapshotSource.CACHED),
-            ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED),
-        ),
-        emitted,
-    )
-    job.cancel()
-  }
+        assertEquals(listOf(TripReadResult.PermissionDenied), emitted)
+        verify(registration).remove()
+      }
 
   @Test
-  fun observe_failsWhenFirestoreReportsAnError() = runTest {
-    val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
-    val result = launchObserver()
+  fun observeSnapshotsPropagatesNonPermissionFirestoreErrors() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("unavailable", Code.UNAVAILABLE)
+        var observedFailure: Throwable? = null
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
+        launch(observationDispatcher) {
+          try {
+            repository.observeActivitySnapshots("trip-1").toList(emitted)
+          } catch (error: Throwable) {
+            observedFailure = error
+          }
+        }
 
-    listener!!.onEvent(null, failure)
+        listener!!.onEvent(null, failure)
 
-    assertEquals(failure, result())
-    verify(registration).remove()
-  }
-
-  @Test
-  fun observe_failsWhenAStoredActivityIsMalformed() = runTest {
-    val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-    val result = launchObserver()
-    val malformed = snapshot(activity, data = activity.toFirestoreData() - "name")
-
-    listener!!.onEvent(querySnapshot(listOf(malformed)), null)
-
-    assertTrue(result() is IllegalArgumentException)
-  }
-
-  @Test
-  fun observe_failsWhenTheSnapshotIsMissing() = runTest {
-    val result = launchObserver()
-
-    listener!!.onEvent(null, null)
-
-    assertTrue(result() is IllegalArgumentException)
-  }
+        assertSame(failure, observedFailure)
+        assertTrue(emitted.isEmpty())
+        verify(registration).remove()
+      }
 
   @Test
-  fun observe_withAnInvalidTripIdFailsOnCollection() = runTest {
-    val error = runCatching { repository.observeActivities(" ").first() }
+  fun observeActivityReadsProjectsSnapshotAvailabilityAndProvenance() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val cachedTrip = mock(DocumentSnapshot::class.java)
+        `when`(cachedTrip.exists()).thenReturn(true)
+        `when`(cachedTrip.get("memberIds")).thenReturn(listOf("alice"))
+        val cachedTripTask = successfulTask(cachedTrip)
+        `when`(tripDocument.get(Source.CACHE)).thenReturn(cachedTripTask)
+        val cached =
+            querySnapshotOf(listOf(activity)).also {
+              `when`(it.metadata.isFromCache).thenReturn(true)
+            }
+        val confirmed = querySnapshotOf(listOf(activity))
+        val emitted = mutableListOf<TripReadResult<List<Activity>>>()
+        launch(observationDispatcher) { repository.observeActivityReads("trip-1").toList(emitted) }
 
-    assertTrue(error.exceptionOrNull() is IllegalArgumentException)
-  }
+        listener!!.onEvent(
+            querySnapshotOf(emptyList()).also { `when`(it.metadata.isFromCache).thenReturn(true) },
+            null,
+        )
+        listener!!.onEvent(cached, null)
+        listener!!.onEvent(confirmed, null)
+        userId = null
+        listener!!.onEvent(confirmed, null)
+
+        assertEquals(
+            listOf(
+                TripReadResult.UnavailableOffline,
+                TripReadResult.Cached(listOf(activity)),
+                TripReadResult.ServerConfirmed(listOf(activity)),
+                TripReadResult.SignedOut,
+            ),
+            emitted,
+        )
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observeActivityReadsMapsPermissionDenial() =
+      runTest(observationDispatcher) {
+        val emitted = mutableListOf<TripReadResult<List<Activity>>>()
+        launch(observationDispatcher) { repository.observeActivityReads("trip-1").toList(emitted) }
+
+        listener!!.onEvent(null, FirebaseFirestoreException("denied", Code.PERMISSION_DENIED))
+
+        assertEquals(listOf(TripReadResult.PermissionDenied), emitted)
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observe_failsWhenFirestoreReportsAnError() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
+        val result = launchObserver()
+
+        listener!!.onEvent(null, failure)
+
+        assertEquals(failure, result())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observe_failsWhenAStoredActivityIsMalformed() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val result = launchObserver()
+        val malformed = snapshot(activity, data = activity.toFirestoreData() - "name")
+
+        listener!!.onEvent(querySnapshot(listOf(malformed)), null)
+
+        assertTrue(result() is IllegalArgumentException)
+      }
+
+  @Test
+  fun observe_failsWhenTheSnapshotIsMissing() =
+      runTest(observationDispatcher) {
+        val result = launchObserver()
+
+        listener!!.onEvent(null, null)
+
+        assertTrue(result() is IllegalArgumentException)
+      }
+
+  @Test
+  fun observe_withAnInvalidTripIdFailsOnCollection() =
+      runTest(observationDispatcher) {
+        val error = runCatching { repository.observeActivities(" ").first() }
+
+        assertTrue(error.exceptionOrNull() is IllegalArgumentException)
+      }
 
   /** Starts collecting and returns a function giving the error that ended the collection. */
   private fun kotlinx.coroutines.test.TestScope.launchObserver(): () -> Throwable? {
     var failure: Throwable? = null
-    launch(UnconfinedTestDispatcher(testScheduler)) {
+    launch(observationDispatcher) {
       try {
         repository.observeActivities("trip-1").collect {}
       } catch (error: Throwable) {
@@ -1149,19 +1262,13 @@ class ActivityRepositoryFirestoreTest {
         `when`(it.reference).thenReturn(document)
       }
 
-  private fun querySnapshot(
-      documents: List<DocumentSnapshot>,
-      cached: Boolean = false,
-      pending: Boolean = false,
-  ): QuerySnapshot {
-    val metadata = mock(SnapshotMetadata::class.java)
-    `when`(metadata.isFromCache).thenReturn(cached)
-    `when`(metadata.hasPendingWrites()).thenReturn(pending)
-    return mock(QuerySnapshot::class.java).also {
-      `when`(it.documents).thenReturn(documents)
-      `when`(it.metadata).thenReturn(metadata)
-    }
-  }
+  private fun querySnapshot(documents: List<DocumentSnapshot>): QuerySnapshot =
+      mock(QuerySnapshot::class.java).also {
+        val metadata = mock(SnapshotMetadata::class.java)
+        `when`(it.documents).thenReturn(documents)
+        `when`(it.isEmpty).thenReturn(documents.isEmpty())
+        `when`(it.metadata).thenReturn(metadata)
+      }
 
   private fun querySnapshotOf(activities: List<Activity>): QuerySnapshot =
       querySnapshot(activities.map { snapshot(it) })

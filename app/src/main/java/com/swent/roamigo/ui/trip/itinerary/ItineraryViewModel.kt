@@ -11,7 +11,6 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
-import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
@@ -27,7 +26,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -42,9 +40,9 @@ import kotlinx.coroutines.launch
  * Observes a trip's accepted activities and groups them by local day for the Plan tab, and counts
  * the suggestions whose vote is still open.
  *
- * The repository listeners only run while the UI is subscribed. Dates use the [clock]'s zone, which
- * is also the zone used for the trip's start and end dates. The activities in [hiddenActivityIds],
- * whose removal is pending or stored, are left out.
+ * Activities come from [activityObservation]. The vote listener runs while the UI is subscribed.
+ * Dates use the [clock]'s zone, including the trip's start and end dates. The activities in
+ * [hiddenActivityIds], whose removal is pending or stored, are left out.
  *
  * With [placePhotos], each row of the plan gets the photo of its place as it is found. A lookup is
  * asked once per place and activity name, so scrolling a row back into view does not repeat it, and
@@ -52,12 +50,11 @@ import kotlinx.coroutines.launch
  */
 class ItineraryViewModel(
     private val tripId: String,
-    private val activityRepository: ActivityRepository,
+    private val activityObservation: TripActivityObservation,
     private val voteRepository: VoteRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
     private val placePhotos: PlacePhotoRepository? = null,
-    private val activityObservation: TripActivityObservation? = null,
 ) : ViewModel() {
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
@@ -71,12 +68,7 @@ class ItineraryViewModel(
   // so that adding or removing an activity elsewhere does not move the selection.
   private var shownDay: LocalDate? = null
 
-  private val activities =
-      activityObservation
-          ?.activityState
-          ?.map { LiveValue(it.snapshot?.activities, it is TripActivityState.Failed) }
-          ?.distinctUntilChanged()
-          ?: attempts.observeKeepingLast { activityRepository.observeActivities(tripId) }
+  private val activities = activityObservation.activityState
 
   // Votes only feed the suggestion count. Their listener stops on any unreadable vote of the trip,
   // which Retry cannot fix, so a failure hides the count instead of warning about a plan that is
@@ -85,22 +77,26 @@ class ItineraryViewModel(
 
   val uiState: StateFlow<ItineraryUiState> =
       combine(activities, votes, tripDays, chosenDay, hiddenActivityIds) {
-              activities,
+              activityState,
               votes,
               days,
               chosen,
               hidden ->
-            val loaded = activities.value?.filterNot { it.uid in hidden }
+            val loaded = activityState.snapshot?.activities?.filterNot { it.uid in hidden }
+            val unavailable = activityState is TripActivityState.Unavailable
+            val failed = activityState is TripActivityState.Failed
             when {
+              activityState is TripActivityState.Invalidated -> ItineraryUiState.TripNotFound
+              unavailable && loaded.isNullOrEmpty() -> ItineraryUiState.Unavailable
               loaded != null ->
                   readyState(
                       loaded,
                       votes.value.takeUnless { votes.failed },
                       days,
                       chosen,
-                      activities.failed,
+                      failed || unavailable,
                   )
-              activities.failed -> ItineraryUiState.Error
+              failed -> ItineraryUiState.Error
               else -> ItineraryUiState.Loading
             }
           }
@@ -116,7 +112,7 @@ class ItineraryViewModel(
           }
           .stateIn(
               viewModelScope,
-              SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+              SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
               ItineraryUiState.Loading,
           )
 
@@ -136,7 +132,7 @@ class ItineraryViewModel(
   /** Restarts observation after a failure, and asks again for the photos that were not found. */
   fun retry() {
     requestedPhotos.removeAll(photos.value.filterValues { it == null }.keys)
-    activityObservation?.retryActivities()
+    activityObservation.retryActivities()
     attempts.value++
   }
 
@@ -233,25 +229,23 @@ class ItineraryViewModel(
     internal const val STOP_TIMEOUT_MILLIS = 5_000L
 
     /**
-     * Creates the ViewModel for [tripId] backed by [activityRepository] and [voteRepository],
-     * leaving out the activities in [hiddenActivityIds].
+     * Creates the ViewModel for [tripId] backed by the shared [activityObservation] and
+     * [voteRepository], leaving out the activities in [hiddenActivityIds].
      */
     fun factory(
         tripId: String,
-        activityRepository: ActivityRepository,
+        activityObservation: TripActivityObservation,
         voteRepository: VoteRepository,
         hiddenActivityIds: Flow<Set<String>>,
         placePhotos: PlacePhotoRepository? = null,
-        activityObservation: TripActivityObservation? = null,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         ItineraryViewModel(
             tripId,
-            activityRepository,
+            activityObservation,
             voteRepository,
             hiddenActivityIds = hiddenActivityIds,
             placePhotos = placePhotos,
-            activityObservation = activityObservation,
         )
       }
     }

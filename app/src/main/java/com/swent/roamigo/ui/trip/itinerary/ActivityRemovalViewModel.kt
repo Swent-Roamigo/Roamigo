@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -79,12 +82,35 @@ sealed interface RemovalMessage {
  * leaving the trip during the Undo window still removes the activity. When the app is closed during
  * the window, nothing is removed.
  */
-class ActivityRemovalViewModel(private val repository: ActivityRepository) : ViewModel() {
+class ActivityRemovalViewModel(
+    private val repository: ActivityRepository,
+    private val auth: AuthRepository? = null,
+) : ViewModel() {
   private val _uiState = MutableStateFlow(ActivityRemovalUiState())
   /** The removals the plan hides and offers to undo. */
   val uiState: StateFlow<ActivityRemovalUiState> = _uiState.asStateFlow()
 
   private val timers = mutableMapOf<String, Job>()
+  private val _accountId = MutableStateFlow(auth?.getCurrentUser()?.uid)
+  val accountId = _accountId.asStateFlow()
+
+  init {
+    if (auth != null) {
+      viewModelScope.launch {
+        auth.observeCurrentUser().collect { account ->
+          if (_accountId.value != account?.uid) {
+            timers.values.forEach { it.cancel() }
+            timers.clear()
+            _uiState.value = ActivityRemovalUiState()
+            _accountId.value = account?.uid
+          }
+        }
+      }
+    }
+  }
+
+  private fun isCurrentAccount(): Boolean =
+      auth == null || auth.getCurrentUser()?.uid?.let { it == _accountId.value } == true
 
   /**
    * The activities of [tripId] the plan must not show, updated as soon as a removal starts, even
@@ -99,18 +125,20 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
    */
   fun remove(removal: PendingActivityRemoval, undoWindowMillis: Long = UNDO_WINDOW_MILLIS) {
     val key = removal.key()
-    if (key in timers) return
+    if (!isCurrentAccount() || key in timers) return
     _uiState.update { it.copy(pending = it.pending + removal) }
     timers[key] = viewModelScope.launch {
       delay(undoWindowMillis)
+      if (!isCurrentAccount()) return@launch
       _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
       try {
         repository.deleteActivity(removal.tripId, removal.activityId)
-        finish(removal, failed = false)
+        if (currentCoroutineContext().isActive && isCurrentAccount())
+            finish(removal, failed = false)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        finish(removal, failed = true)
+        if (currentCoroutineContext().isActive && isCurrentAccount()) finish(removal, failed = true)
       }
     }
   }
@@ -120,7 +148,7 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
    * once the window ended: cancelling then would not stop a delete Firestore may already commit.
    */
   fun undo(removal: PendingActivityRemoval) {
-    if (removal !in _uiState.value.pending) return
+    if (!isCurrentAccount() || removal !in _uiState.value.pending) return
     timers.remove(removal.key())?.cancel()
     _uiState.update { it.copy(pending = it.pending - removal) }
   }
@@ -151,8 +179,11 @@ class ActivityRemovalViewModel(private val repository: ActivityRepository) : Vie
     const val UNDO_WINDOW_MILLIS = 5_000L
 
     /** Creates the app's removal holder, backed by [repository]. */
-    fun factory(repository: ActivityRepository): ViewModelProvider.Factory = viewModelFactory {
-      initializer { ActivityRemovalViewModel(repository) }
+    fun factory(
+        repository: ActivityRepository,
+        auth: AuthRepository? = null,
+    ): ViewModelProvider.Factory = viewModelFactory {
+      initializer { ActivityRemovalViewModel(repository, auth) }
     }
   }
 }
