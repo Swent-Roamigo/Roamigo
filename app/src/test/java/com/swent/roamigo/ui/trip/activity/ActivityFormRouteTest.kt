@@ -195,6 +195,21 @@ class ActivityFormRouteTest {
     compose.onNodeWithText(place.name).assertIsDisplayed()
   }
 
+  @Test
+  fun offlinePlacePickerExplainsWhenNoPlacesAreSaved() {
+    show(
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            }
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithText("No trip places are available offline.").assertIsDisplayed()
+    compose.onNodeWithText("Cancel").performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+  }
+
   private fun pressBack() {
     compose.waitForIdle()
     compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }

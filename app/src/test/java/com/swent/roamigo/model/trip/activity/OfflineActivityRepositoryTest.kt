@@ -30,10 +30,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -106,6 +109,63 @@ class OfflineActivityRepositoryTest {
       val created = repository(queue).createActivity("trip", "online", draft)
       assertEquals(upstream.observeActivities("trip").first().single(), created)
       assertTrue(queue.observe("owner").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun accountChangeAfterAnOnlineWriteSuppressesTheOldAccountsResult() = runBlocking {
+    withQueue { queue ->
+      online.value = true
+      remoteCreate = { tripId, id, changed ->
+        val created = upstream.createActivity(tripId, id, changed)
+        user = "another"
+        created
+      }
+      val failure = runCatching {
+        repository(queue).createActivity("trip", "museum", draft)
+      }
+          .exceptionOrNull()
+      assertTrue(failure is ActivityCreationException.NotAuthenticated)
+      assertTrue(queue.observe("another").first().isEmpty())
+      assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun aDuplicateSubmissionPreservesTheStoredOutcomeAfterReplay() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      val created = repository.createActivity("trip", "confirmed", draft)
+      for (id in listOf("denied", "invalid", "conflict")) {
+        repository.createActivity("trip", id, draft)
+      }
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "confirmed"),
+          ActivityCreationStatus.Confirmed,
+      )
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "denied"),
+          ActivityCreationStatus.AccessRejected,
+      )
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "invalid"),
+          ActivityCreationStatus.DraftRejected,
+      )
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "conflict"),
+          ActivityCreationStatus.Conflict,
+      )
+      schedules.clear()
+
+      assertEquals(created, repository.createActivity("trip", "confirmed", draft))
+      val failures =
+          listOf("denied", "invalid", "conflict").map { id ->
+            runCatching { repository.createActivity("trip", id, draft) }.exceptionOrNull()
+          }
+      assertTrue(failures[0] is ActivityCreationException.PermissionDenied)
+      assertTrue(failures[1] is ActivityCreationException.Unknown)
+      assertTrue(failures[2] is ActivityCreationException.Unknown)
       assertTrue(schedules.isEmpty())
     }
   }
@@ -228,6 +288,72 @@ class OfflineActivityRepositoryTest {
     assertEquals(WorkInfo.State.CANCELLED, stopped.state)
     assertEquals(WorkInfo.State.ENQUEUED, pending.state)
     assertEquals(NetworkType.CONNECTED, pending.constraints.requiredNetworkType)
+  }
+
+  @Test
+  fun anOpenActivityStreamDropsPendingRowsAfterTheAccountChanges() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      val waiting = repository.createActivity("trip", "museum", draft)
+      val readings = Channel<TripReadResult<List<Activity>>>(Channel.UNLIMITED)
+      val listener = launch {
+        repository.observeActivityReads("trip").collect { readings.send(it) }
+      }
+      try {
+        assertEquals(
+            TripReadResult.Cached(listOf(waiting)),
+            withTimeout(5_000) { readings.receive() },
+        )
+        user = "another"
+        serverReads.value = TripReadResult.ServerConfirmed(emptyList())
+        assertEquals(TripReadResult.SignedOut, withTimeout(5_000) { readings.receive() })
+      } finally {
+        listener.cancelAndJoin()
+      }
+    }
+  }
+
+  @Test
+  fun replayKeepsTheDraftWaitingIfSignOutInterruptsAcknowledgement() = runBlocking {
+    withQueue { queue ->
+      repository(queue).createActivity("trip", "museum", draft)
+      val sync = sync(queue)
+      remoteCreate = { _, _, _ -> throw ActivityCreationException.NotAuthenticated() }
+      assertFalse(sync.replay("owner"))
+      assertEquals(ActivityCreationStatus.Waiting, queue.observe("owner").first().single().status)
+      remoteCreate = { tripId, id, changed ->
+        val result = upstream.createActivity(tripId, id, changed)
+        user = null
+        result
+      }
+      assertFalse(sync.replay("owner"))
+      assertEquals(ActivityCreationStatus.Waiting, queue.observe("owner").first().single().status)
+      user = "owner"
+      remoteCreate = upstream::createActivity
+      assertFalse(sync.replay("owner"))
+      assertEquals(ActivityCreationStatus.Confirmed, queue.observe("owner").first().single().status)
+      assertEquals(1, upstream.observeActivities("trip").first().size)
+    }
+  }
+
+  @Test
+  fun queueRetainsOptionalDraftFieldsAndDoesNotRewriteAnOutcome() = runBlocking {
+    withQueue { queue ->
+      val optional =
+          draft.copy(
+              description = null,
+              location = draft.location.copy(countryCode = null),
+              endTime = draft.startTime?.plusSeconds(3_600),
+          )
+      val key = QueuedActivityKey("owner", "trip", "museum")
+      queue.enqueue(QueuedActivityCreation(key, optional, now))
+      queue.setStatus(key, ActivityCreationStatus.AccessRejected)
+      queue.setStatus(key, ActivityCreationStatus.Confirmed)
+      queue.setStatus(key.copy(activityId = "missing"), ActivityCreationStatus.Confirmed)
+      val saved = queue.observe("owner").first().single()
+      assertEquals(optional, saved.draft)
+      assertEquals(ActivityCreationStatus.AccessRejected, saved.status)
+    }
   }
 
   @Test
