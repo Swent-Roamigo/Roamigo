@@ -170,7 +170,7 @@ internal class OfflineActivityRepository(
   override suspend fun undoRemoval(tripId: String, activityId: String): Boolean {
     val userId = currentUserId() ?: return false
     val key = QueuedActivityKey(userId, validDocumentId(tripId), validDocumentId(activityId))
-    return queue.undoRemoval(key, clock.instant())
+    return queue.undoRemoval(key, clock::instant)
   }
 
   override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> =
