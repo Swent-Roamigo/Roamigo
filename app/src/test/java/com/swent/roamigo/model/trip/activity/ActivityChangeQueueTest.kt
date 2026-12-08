@@ -4,6 +4,7 @@ package com.swent.roamigo.model.trip.activity
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +189,172 @@ class ActivityChangeQueueTest {
       assertFalse(sync(queue).replay("owner"))
       assertEquals("Renamed", upstream.getAcceptedActivity("trip", "museum")?.name)
     }
+  }
+
+  @Test
+  fun everyDraftFieldAndMissingValueSurviveReopeningTheStore() = runBlocking {
+    val complete =
+        ActivityDraft(
+            "Louvre",
+            "Bring the tickets",
+            TripLocation(48.8606, 2.3376, "Louvre Museum", "FR"),
+            Instant.parse("2026-12-10T09:30:00Z"),
+            Instant.parse("2026-12-10T12:15:00Z"),
+        )
+    val sparse = ActivityDraft("Walk", null, TripLocation(-33.5, 151.25, "Harbour"), null, null)
+    lateinit var saved: List<QueuedActivityChange>
+    withQueue { queue ->
+      saved =
+          listOf(
+              queue.enqueueChange(key("louvre"), "full", ActivityChange.Edit(complete, sparse)),
+              queue.enqueueChange(key("walk"), "sparse", ActivityChange.Edit(sparse, complete)),
+          )
+      queue.setChangeStatus(saved[1], ActivityCreationStatus.DraftRejected)
+    }
+    withQueue { reopened ->
+      assertEquals(
+          listOf(saved[0], saved[1].copy(status = ActivityCreationStatus.DraftRejected)),
+          reopened.observeChanges("owner").first(),
+      )
+    }
+  }
+
+  @Test
+  fun creationsAndChangesOfTheSameActivityStaySeparate() = runBlocking {
+    withQueue { queue ->
+      val creation = queue.enqueue(QueuedActivityCreation(key("museum"), draft, Instant.EPOCH))
+      val change = queue.enqueueChange(key("museum"), "museum", ActivityChange.Edit(renamed, draft))
+
+      queue.setStatus(key("museum"), ActivityCreationStatus.Confirmed)
+
+      assertEquals(1L, change.sequence)
+      assertEquals(
+          listOf(creation.copy(status = ActivityCreationStatus.Confirmed)),
+          queue.observe("owner").first(),
+      )
+      assertEquals(listOf(change), queue.observeChanges("owner").first())
+    }
+  }
+
+  @Test
+  fun anOutcomeOnlyUpdatesTheGivenChange() = runBlocking {
+    withQueue { queue ->
+      val first = queue.enqueueChange(key("museum"), "first", ActivityChange.Edit(renamed, draft))
+      val second = queue.enqueueChange(key("museum"), "second", ActivityChange.Edit(draft, renamed))
+      val elsewhere =
+          queue.enqueueChange(key("museum", "second"), "first", ActivityChange.Edit(renamed, draft))
+
+      queue.setChangeStatus(first, ActivityCreationStatus.NotFound)
+      // An outcome for a change that was never saved does not create it.
+      queue.setChangeStatus(
+          first.copy(operationId = "unknown"),
+          ActivityCreationStatus.Confirmed,
+      )
+
+      assertEquals(
+          listOf(first.copy(status = ActivityCreationStatus.NotFound), second),
+          queue.observeChanges("owner").first(),
+      )
+      assertEquals(listOf(elsewhere), queue.observeChanges("second").first())
+    }
+  }
+
+  @Test
+  fun eachRejectionKeepsItsOutcomeAndLaterChangesStillSync() = runBlocking {
+    for (id in listOf("museum", "park", "zoo")) upstream.createActivity("trip", id, draft)
+    withQueue { queue ->
+      queue.enqueueChange(key("museum"), "invalid", ActivityChange.Edit(renamed, draft))
+      queue.enqueueChange(key("park"), "accepted", ActivityChange.Edit(renamed, draft))
+      queue.enqueueChange(key("zoo"), "unknown", ActivityChange.Edit(renamed, draft))
+      queue.enqueueChange(key("museum"), "after-invalid", ActivityChange.Edit(renamed, draft))
+      queue.enqueueChange(key("zoo"), "after-unknown", ActivityChange.Edit(draft, renamed))
+      failure = {
+        when (it) {
+          "edit:museum" ->
+              if (attempts.size == 1) ActivityChangeException.Validation(emptyList()) else null
+          "edit:park" -> ActivityChangeException.NotAccepted(ActivityType.SUGGESTION)
+          "edit:zoo" -> ActivityChangeException.Unknown(null)
+          else -> null
+        }
+      }
+
+      assertTrue(sync(queue).replay("owner"))
+      assertEquals(
+          listOf(
+              "edit:museum:invalid",
+              "edit:park:accepted",
+              "edit:zoo:unknown",
+              "edit:museum:after-invalid",
+          ),
+          attempts,
+      )
+      assertEquals(
+          listOf(
+              key("museum") to ActivityCreationStatus.DraftRejected,
+              key("park") to ActivityCreationStatus.Conflict,
+              key("zoo") to ActivityCreationStatus.Waiting,
+              key("museum") to ActivityCreationStatus.Confirmed,
+              key("zoo") to ActivityCreationStatus.Waiting,
+          ),
+          queue.observeChanges("owner").first().map { it.key to it.status },
+      )
+    }
+  }
+
+  @Test
+  fun aSignOutDuringReplayLeavesTheChangeWaitingForItsOwner() = runBlocking {
+    upstream.createActivity("trip", "museum", draft)
+    upstream.createActivity("trip", "park", draft)
+    withQueue { queue ->
+      queue.enqueueChange(key("museum"), "museum-edit", ActivityChange.Edit(renamed, draft))
+      queue.enqueueChange(key("park"), "park-edit", ActivityChange.Edit(renamed, draft))
+      failure = {
+        user = "second"
+        null
+      }
+
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("edit:museum:museum-edit"), attempts)
+      assertTrue(
+          queue.observeChanges("owner").first().all { it.status == ActivityCreationStatus.Waiting }
+      )
+
+      user = "owner"
+      failure = { null }
+      attempts.clear()
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("edit:museum:museum-edit", "edit:park:park-edit"), attempts)
+      assertTrue(
+          queue.observeChanges("owner").first().all {
+            it.status == ActivityCreationStatus.Confirmed
+          }
+      )
+    }
+  }
+
+  @Test
+  fun onlyFinalRejectionsHaveAnOutcome() {
+    assertEquals(
+        listOf(
+            ActivityCreationStatus.AccessRejected,
+            ActivityCreationStatus.DraftRejected,
+            ActivityCreationStatus.NotFound,
+            ActivityCreationStatus.Conflict,
+            null,
+            null,
+            null,
+        ),
+        listOf(
+                ActivityChangeException.PermissionDenied(),
+                ActivityChangeException.Validation(listOf(ActivityDraftError.BlankName)),
+                ActivityChangeException.NotFound(),
+                ActivityChangeException.NotAccepted(ActivityType.SUGGESTION),
+                ActivityChangeException.NotAuthenticated(),
+                ActivityChangeException.Network(),
+                ActivityChangeException.Unknown(null),
+            )
+            .map { it.rejection() },
+    )
   }
 
   private fun key(activityId: String, userId: String = "owner") =
