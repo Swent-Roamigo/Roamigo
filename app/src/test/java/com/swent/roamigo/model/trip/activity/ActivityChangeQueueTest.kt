@@ -88,6 +88,9 @@ class ActivityChangeQueueTest {
       )
       // Changes are not mistaken for creations of the same account.
       assertTrue(reopened.observe("owner").first().isEmpty())
+      // The order continues after a restart instead of starting again.
+      val next = reopened.enqueueChange(key("park"), "third", ActivityChange.Edit(renamed, draft))
+      assertEquals(3L, next.sequence)
     }
   }
 
