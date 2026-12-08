@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.HeldActivityRemoval
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -125,16 +127,8 @@ class ActivityRemovalViewModel(
 
   init {
     viewModelScope.launch {
-      val held =
-          try {
-            repository.observeHeldRemovals().first()
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (_: Exception) {
-            emptyList()
-          }
       // Removals whose deadline has passed can no longer be undone: the sync completes them.
-      held
+      heldRemovals()
           .filter { clock.instant() < it.deadline }
           .forEach { start(PendingActivityRemoval(it.tripId, it.activityId, it.name), it.deadline) }
     }
@@ -176,8 +170,14 @@ class ActivityRemovalViewModel(
         if (!isCurrentAccount()) return@launch
         _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
         repository.deleteActivity(removal.tripId, removal.activityId)
+        // A removal still waiting to be sent is hidden by the repository, which shows the
+        // activity again if the server rejects it.
+        val waiting =
+            heldRemovals().any {
+              it.tripId == removal.tripId && it.activityId == removal.activityId
+            }
         if (currentCoroutineContext().isActive && isCurrentAccount())
-            finish(removal, failed = false)
+            finish(removal, failed = false, hide = !waiting)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -218,13 +218,17 @@ class ActivityRemovalViewModel(
     _uiState.update { if (it.failedRemoval == removal) it.copy(failedRemoval = null) else it }
   }
 
-  private fun finish(removal: PendingActivityRemoval, failed: Boolean) {
+  /** The removals saved by the repository, or none when they cannot be read. */
+  private suspend fun heldRemovals(): List<HeldActivityRemoval> =
+      repository.observeHeldRemovals().catch { emit(emptyList()) }.first()
+
+  private fun finish(removal: PendingActivityRemoval, failed: Boolean, hide: Boolean = !failed) {
     timers.remove(removal.key())
     _uiState.update {
       it.copy(
           pending = it.pending - removal,
           storing = it.storing - removal,
-          removed = if (failed) it.removed else it.removed + removal,
+          removed = if (hide) it.removed + removal else it.removed,
           failedRemoval = if (failed) removal else it.failedRemoval,
       )
     }
