@@ -41,6 +41,7 @@ import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
@@ -178,10 +179,7 @@ internal fun TripRoute(
       )
   val sharingStopFailed by endedSharing.stopFailed.collectAsStateWithLifecycle()
   LaunchedEffect(tripDataOwner, loaded?.trip?.endDate, readOnly) {
-    if (loaded?.trip != null && readOnly) {
-      // The map's ViewModel also clears the member locations it shows, so it stops its own sharing.
-      if (locationModel != null) locationModel.onLeaveTrip() else endedSharing.stopSharing()
-    }
+    stopEndedTripSharing(loaded?.trip, readOnly, locationModel, endedSharing)
   }
   val locationState = locationModel?.uiState?.collectAsStateWithLifecycle()?.value
   val header =
@@ -205,6 +203,7 @@ internal fun TripRoute(
   val writableTrip =
       header?.takeUnless { readOnly }?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
   val openActivityForm = onCreateActivity.forWritableTrip(writableTrip, ::canUseTrip)
+  val createVote = onCreateVote.forTripAccount(::canUseTrip)
   val editActivity = onEditActivity?.forWritableTrip(writableTrip, ::canUseTrip)
   var showAdd by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
   val openAdd =
@@ -265,7 +264,7 @@ internal fun TripRoute(
                 tripRepository,
                 onAuthenticationRequired,
                 onOpenVote,
-                { if (canUseTrip()) onCreateVote() },
+                createVote,
                 highlightedVoteId,
                 onHighlightedVoteVisible,
                 clock,
@@ -301,7 +300,7 @@ internal fun TripRoute(
         }
       },
       onPauseSharing = locationModel?.let { it::stopSharing } ?: {},
-      onMembersClick = { if (canUseTrip()) onMembersClick() },
+      onMembersClick = onMembersClick.forTripAccount(::canUseTrip),
       onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,
       onRetryStopSharing = if (sharingStopFailed) endedSharing::stopSharing else null,
@@ -325,9 +324,24 @@ internal fun TripRoute(
                     create(trip, currentUserId)
               }
             },
-        onVote = { if (canUseTrip()) onCreateVote() },
+        onVote = createVote,
     )
   }
+}
+
+private fun stopEndedTripSharing(
+    trip: Trip?,
+    readOnly: Boolean,
+    locationModel: LocationViewModel?,
+    endedSharing: EndedTripSharingViewModel,
+) {
+  if (trip == null || !readOnly) return
+  // The map's ViewModel also clears the member locations it shows, so it stops its own sharing.
+  if (locationModel != null) locationModel.onLeaveTrip() else endedSharing.stopSharing()
+}
+
+private fun (() -> Unit).forTripAccount(canUseTrip: () -> Boolean): () -> Unit = {
+  if (canUseTrip()) this()
 }
 
 private fun <T> ((ActivityFormTrip, T) -> Unit).forWritableTrip(

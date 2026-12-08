@@ -925,6 +925,32 @@ class ActivityRepositoryFirestoreTest {
       }
 
   @Test
+  fun downstreamPermissionFailureIsPropagatedEvenAfterAnAccountChange() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("collector denied", Code.PERMISSION_DENIED)
+        var observedFailure: Throwable? = null
+        var emissions = 0
+        launch(observationDispatcher) {
+          observedFailure =
+              runCatching {
+                repository.observeActivitySnapshots("trip-1").collect { result ->
+                  assertTrue(result is TripReadResult.ServerConfirmed)
+                  emissions++
+                  userId = null
+                  throw failure
+                }
+              }
+                  .exceptionOrNull()
+        }
+
+        listener!!.onEvent(querySnapshotOf(emptyList()), null)
+
+        assertSame(failure, observedFailure)
+        assertEquals(1, emissions)
+        verify(registration).remove()
+      }
+
+  @Test
   fun observeActivityReadsProjectsSnapshotAvailabilityAndProvenance() =
       runTest(observationDispatcher) {
         val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
