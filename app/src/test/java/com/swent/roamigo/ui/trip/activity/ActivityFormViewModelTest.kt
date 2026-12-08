@@ -189,7 +189,18 @@ class ActivityFormViewModelTest {
 
   @Test
   fun theSearchAreaIsLoadingUntilTheTripIsRead() = runTest {
-    val form = createForm(trips = tripsAround(TripLocation(51.5, -0.12, "London", "GB")))
+    val form =
+        createForm(
+            trips =
+                tripsAround(
+                    TripLocation(
+                        londonProximity.latitude,
+                        londonProximity.longitude,
+                        "London",
+                        "GB",
+                    )
+                )
+        )
     assertEquals(PlaceSearchAreaState.Loading, form.uiState.value.placeSearchArea)
 
     advanceUntilIdle()

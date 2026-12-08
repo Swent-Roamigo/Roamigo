@@ -216,7 +216,17 @@ class ActivityFormRouteTest {
             trips =
                 listOf(
                     navigationTestTrip(TRIP_ID, "London")
-                        .copy(destinations = listOf(TripLocation(51.5, -0.12, "London", "GB")))
+                        .copy(
+                            destinations =
+                                listOf(
+                                    TripLocation(
+                                        londonProximity.latitude,
+                                        londonProximity.longitude,
+                                        "London",
+                                        "GB",
+                                    )
+                                )
+                        )
                 )
         )
     show()
