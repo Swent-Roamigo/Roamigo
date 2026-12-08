@@ -514,6 +514,12 @@ class OfflineActivityChangeTest {
       serverRead = { TripReadResult.UnavailableOffline }
       val uncached = runCatching { repository.getAcceptedActivity("trip", "zoo") }
       assertTrue(uncached.exceptionOrNull() is ActivityChangeException.Network)
+      serverRead = { TripReadResult.PermissionDenied }
+      val denied = runCatching { repository.getAcceptedActivity("trip", "zoo") }
+      assertTrue(denied.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+      serverRead = { TripReadResult.SignedOut }
+      val signedOut = runCatching { repository.getAcceptedActivity("trip", "zoo") }
+      assertTrue(signedOut.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
     }
   }
 
