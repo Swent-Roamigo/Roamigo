@@ -394,6 +394,21 @@ class ActivityChangeQueueTest {
     }
   }
 
+  @Test
+  fun accountsWhoseIdsShareAPrefixDoNotSeeEachOthersChanges() = runBlocking {
+    withQueue { queue ->
+      val user =
+          queue.enqueueChange(key("museum", "user"), "edit", ActivityChange.Edit(renamed, draft))
+      val longer =
+          queue.enqueueChange(key("museum", "user2"), "edit", ActivityChange.Edit(draft, renamed))
+      queue.enqueue(QueuedActivityCreation(key("museum", "user2"), draft, Instant.EPOCH))
+
+      assertEquals(listOf(user), queue.observeChanges("user").first())
+      assertEquals(listOf(longer), queue.observeChanges("user2").first())
+      assertTrue(queue.observe("user").first().isEmpty())
+    }
+  }
+
   private fun key(activityId: String, userId: String = "owner") =
       QueuedActivityKey(userId, "trip", activityId)
 
