@@ -217,6 +217,7 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
       )
     }
     if (time != null) {
+      val lastSyncDescription = stringResource(R.string.trip_sync_last_accessibility, time)
       Surface(
           shape = CircleShape,
           color = MaterialTheme.colorScheme.secondaryContainer,
@@ -226,10 +227,7 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
         Text(
             text = stringResource(R.string.trip_sync_last, time),
             modifier =
-                Modifier.semantics {
-                      contentDescription =
-                          context.getString(R.string.trip_sync_last_accessibility, time)
-                    }
+                Modifier.semantics { contentDescription = lastSyncDescription }
                     .testTag(C.Tag.trip_sync_last)
                     .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
             style = MaterialTheme.typography.labelMedium,
