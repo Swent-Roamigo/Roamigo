@@ -183,8 +183,11 @@ class TripScreenTest {
   @Config(qualifiers = "w640dp-h360dp-land")
   fun landscapeKeepsPauseSharingAndThePrimaryActionReachable() {
     selectedTab = TripSection.Votes
+    lastConfirmedAt = Instant.EPOCH
     show(isSharing = true)
 
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertIsDisplayed()
     composeRule.onNodeWithText("Pause sharing").assertIsDisplayed().performClick()
     composeRule.onNodeWithText("Primary action").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).assertIsDisplayed()
