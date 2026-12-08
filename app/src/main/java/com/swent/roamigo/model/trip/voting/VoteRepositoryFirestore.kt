@@ -20,6 +20,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /** Firestore implementation of [VoteRepository], using the existing trip subcollections. */
@@ -27,7 +29,7 @@ class VoteRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val resolutionService: VoteResolutionService = VoteResolutionServiceFunctions(),
     private val clock: Clock = Clock.systemDefaultZone(),
-) : VoteRepository {
+) : VoteRepository, VoteSnapshotRepository {
   override suspend fun createVote(vote: Vote) {
     require(vote.suggestionId == null && !vote.uid.startsWith(SUGGESTION_VOTE_PREFIX)) {
       "Suggestion votes must be created through SuggestionVoteRepository"
@@ -164,22 +166,27 @@ class VoteRepositoryFirestore(
   override suspend fun getVotes(tripId: String): List<Vote> =
       votes(tripId).get().await().documents.map { it.toVote(tripId) }
 
-  override fun observeVotes(tripId: String): Flow<List<Vote>> = callbackFlow {
+  override fun observeVotes(tripId: String): Flow<List<Vote>> =
+      observeVoteSnapshots(tripId).map { it.votes }.distinctUntilChanged()
+
+  override fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> = callbackFlow {
     val registration =
-        votes(tripId).addSnapshotListener { snapshot, error ->
+        votes(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
           if (error != null) {
             close(error)
-          } else {
-            val updates =
-                try {
-                  requireNotNull(snapshot) { "Missing votes snapshot" }
-                      .documents
-                      .map { it.toVote(tripId) }
-                } catch (error: Exception) {
-                  close(error)
-                  return@addSnapshotListener
+            return@addSnapshotListener
+          }
+          try {
+            val query = requireNotNull(snapshot) { "Missing votes snapshot" }
+            val source =
+                when {
+                  query.metadata.hasPendingWrites() -> VoteSnapshotSource.PENDING_WRITES
+                  query.metadata.isFromCache -> VoteSnapshotSource.CACHED
+                  else -> VoteSnapshotSource.SERVER_CONFIRMED
                 }
-            trySend(updates)
+            trySend(VoteSnapshot(query.documents.map { it.toVote(tripId) }, source))
+          } catch (mappingError: Exception) {
+            close(mappingError)
           }
         }
     awaitClose { registration.remove() }

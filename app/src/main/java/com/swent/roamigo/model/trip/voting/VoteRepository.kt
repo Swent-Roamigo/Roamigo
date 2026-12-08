@@ -3,6 +3,7 @@ package com.swent.roamigo.model.trip.voting
 
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Data access for trip votes and live ballots backed by Firestore. One-shot operations suspend
@@ -114,4 +115,26 @@ interface VoteRepository {
    */
   fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
       observeBallots(tripId, voteId)
+}
+
+/** Optional vote collection capability for repositories that can establish provenance. */
+interface VoteSnapshotRepository {
+  /** Observes complete vote collections, including metadata-only changes. */
+  fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot>
+}
+
+/** Observes provenance when available. Payload-only sources report [VoteSnapshotSource.UNKNOWN]. */
+fun VoteRepository.observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
+    if (this is VoteSnapshotRepository) observeVoteSnapshots(tripId)
+    else observeVotes(tripId).map { VoteSnapshot(it, VoteSnapshotSource.UNKNOWN) }
+
+/** A collection emission whose provenance applies to every vote and to an empty list. */
+data class VoteSnapshot(val votes: List<Vote>, val source: VoteSnapshotSource)
+
+/** Pending writes take precedence over cache status. Only [SERVER_CONFIRMED] confirms absence. */
+enum class VoteSnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }
