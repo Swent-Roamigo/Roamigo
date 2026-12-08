@@ -29,6 +29,7 @@ import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.observeActivitySnapshots
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -402,6 +405,14 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
+  fun metadataReadFailureDoesNotConfirmAnEmptyQuery() = runBlocking {
+    val store = TestPreferenceStore().apply { failReads = true }
+    val cache = TripQueryCache(store)
+
+    assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Trips))
+  }
+
+  @Test
   fun obsoleteServerReadCannotRestoreClearedMetadata() = runBlocking {
     val store = TestPreferenceStore()
     val cache = TripQueryCache(store)
@@ -670,7 +681,12 @@ class TripRepositoryFirestoreReadTest {
   private class TestPreferenceStore : DataStore<Preferences> {
     private val mutex = Mutex()
     private val preferences = MutableStateFlow<Preferences>(emptyPreferences())
-    override val data = preferences
+    var failReads = false
+
+    override val data = flow {
+      if (failReads) throw IOException("Could not read preferences")
+      emitAll(preferences)
+    }
 
     override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
         mutex.withLock {
