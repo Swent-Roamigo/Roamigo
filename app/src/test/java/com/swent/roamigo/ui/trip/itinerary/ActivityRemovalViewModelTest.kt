@@ -26,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -436,6 +437,106 @@ class ActivityRemovalViewModelTest {
 
     assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
     assertEquals(0, held.deletions)
+  }
+
+  @Test
+  fun theDeadlineIsSavedBeforeTheUndoWindowStarts() = runTest {
+    val saving = CompletableDeferred<Unit>()
+    val held = Recording(repository, saving = { saving.await() })
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch, undoWindowMillis = 1_000)
+    // While the removal is being saved, the window does not run and nothing is removed.
+    advanceTimeBy(10_000)
+    runCurrent()
+    assertEquals(0, held.deletions)
+    assertEquals(listOf(lunch), removals.uiState.value.pending)
+
+    saving.complete(Unit)
+    runCurrent()
+    assertEquals(
+        listOf(HeldActivityRemoval("trip-1", "lunch", "Lunch", now.plusSeconds(1))),
+        held.saved,
+    )
+    advanceTimeBy(999)
+    runCurrent()
+    assertEquals(0, held.deletions)
+    advanceTimeBy(1)
+    runCurrent()
+    assertEquals(1, held.deletions)
+    assertEquals(listOf(lunch), removals.uiState.value.removed)
+  }
+
+  @Test
+  fun aRemovalThatCannotBeSavedShowsTheActivityAgainWithTheFailure() = runTest {
+    val held = Recording(repository, saving = { throw ActivityChangeException.PermissionDenied() })
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch)
+    advanceUntilIdle()
+
+    assertEquals(0, held.deletions)
+    assertTrue(removals.uiState.value.hiddenActivityIds("trip-1").isEmpty())
+    assertEquals(RemovalMessage.Failed(lunch), removals.uiState.value.messageFor("trip-1"))
+  }
+
+  @Test
+  fun aRestoredRemovalCanBeUndoneAndIsNotStartedTwice() = runTest {
+    val held =
+        Recording(
+            repository,
+            listOf(HeldActivityRemoval("trip-1", "lunch", "Lunch", now.plusSeconds(3))),
+        )
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+    runCurrent()
+
+    // Removing it again does not save it again or restart its window.
+    removals.remove(lunch)
+    runCurrent()
+    assertTrue(held.saved.isEmpty())
+    assertEquals(listOf(lunch), removals.uiState.value.pending)
+
+    removals.undo(lunch)
+    advanceUntilIdle()
+    assertEquals(listOf("lunch"), held.undone)
+    assertEquals(0, held.deletions)
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+  }
+
+  @Test
+  fun unreadableSavedRemovalsRestoreNothing() = runTest {
+    val failing =
+        object : ActivityRepository by repository {
+          override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flow {
+            throw IllegalStateException("unreadable")
+          }
+        }
+    val removals = ActivityRemovalViewModel(failing, clock = clock)
+    advanceUntilIdle()
+
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    // Removing still works afterwards.
+    removals.remove(lunch)
+    assertEquals(listOf(lunch), removals.uiState.value.pending)
+  }
+
+  @Test
+  fun anUndoThatFailsToReachTheSavedRemovalShowsTheActivityAgain() = runTest {
+    addLunch()
+    val failing =
+        object : ActivityRepository by repository {
+          override suspend fun undoRemoval(tripId: String, activityId: String): Boolean =
+              throw IllegalStateException("unreadable")
+        }
+    val removals = ActivityRemovalViewModel(failing, clock = clock)
+    removals.remove(lunch)
+    runCurrent()
+
+    removals.undo(lunch)
+    advanceUntilIdle()
+
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    assertEquals(listOf("lunch"), storedIds())
   }
 
   private val now = Instant.parse("2026-12-08T14:30:00Z")
