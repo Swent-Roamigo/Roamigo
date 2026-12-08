@@ -301,6 +301,7 @@ internal fun TripRoute(
               }
             },
         onVote = onCreateVote,
+        tripName = trip.name,
     )
   }
 }
