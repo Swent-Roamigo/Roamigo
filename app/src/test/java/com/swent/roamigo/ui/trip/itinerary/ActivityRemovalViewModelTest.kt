@@ -485,6 +485,25 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
+  fun undoIsSavedEvenWhenTheAppClosesRightAfterIt() = runTest {
+    val saving = CompletableDeferred<Unit>()
+    val held = Recording(repository, saving = { saving.await() })
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+    removals.remove(lunch)
+    runCurrent()
+
+    removals.undo(lunch)
+    runCurrent()
+    removals.viewModelScope.cancel()
+    saving.complete(Unit)
+    runCurrent()
+
+    assertEquals(listOf("lunch"), held.undone)
+    assertTrue(held.observeHeldRemovals().first().isEmpty())
+    assertEquals(0, held.deletions)
+  }
+
+  @Test
   fun aRemovalThatCannotBeSavedShowsTheActivityAgainWithTheFailure() = runTest {
     val held = Recording(repository, saving = { throw ActivityChangeException.PermissionDenied() })
     val removals = ActivityRemovalViewModel(held, clock = clock)
