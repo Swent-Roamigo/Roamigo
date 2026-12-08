@@ -105,18 +105,25 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
   fun observeChanges(userId: String): Flow<List<QueuedActivityChange>> =
       store.data.map { changesOf(it, userId) }.distinctUntilChanged()
 
+  /**
+   * The first change saved with an operation ID wins, so saving it again keeps its place in the
+   * order and any outcome it already received.
+   */
   suspend fun enqueueChange(
       key: QueuedActivityKey,
       operationId: String,
       change: ActivityChange,
   ): QueuedActivityChange {
-    lateinit var saved: QueuedActivityChange
-    store.edit { preferences ->
-      val sequence = (changesOf(preferences, key.userId).maxOfOrNull { it.sequence } ?: 0) + 1
-      saved = QueuedActivityChange(key, operationId, sequence, change)
-      preferences[changeKey(key.userId, key.tripId, operationId)] = encodeChange(saved)
+    val preferenceKey = changeKey(key.userId, key.tripId, operationId)
+    val saved = store.edit { preferences ->
+      // A record that can no longer be read is replaced rather than kept forever.
+      if (decodeChange(preferences[preferenceKey], key.userId) == null) {
+        val sequence = (changesOf(preferences, key.userId).maxOfOrNull { it.sequence } ?: 0) + 1
+        preferences[preferenceKey] =
+            encodeChange(QueuedActivityChange(key, operationId, sequence, change))
+      }
     }
-    return saved
+    return checkNotNull(decodeChange(saved[preferenceKey], key.userId))
   }
 
   suspend fun setChangeStatus(change: QueuedActivityChange, status: ActivityCreationStatus) {
