@@ -44,6 +44,18 @@ class FakeTripRepository(
     return membersByTripId[tripId].orEmpty()
   }
 
+  override suspend fun readTrips() = confirmedRead { getTrips() }
+
+  override suspend fun readTrip(tripId: String) = confirmedRead { getTrip(tripId) }
+
+  override suspend fun readActivitiesForTrip(tripId: String) = confirmedRead {
+    getActivitiesForTrip(tripId)
+  }
+
+  override suspend fun readMembersForTrip(tripId: String) = confirmedRead {
+    getMembersForTrip(tripId)
+  }
+
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
     throwIfNeeded()
     val ownerId = currentUserId ?: throw TripCreationException.NotAuthenticated()
@@ -82,4 +94,8 @@ class FakeTripRepository(
   private fun throwIfNeeded() {
     failure?.let { throw it }
   }
+
+  private inline fun <T> confirmedRead(read: () -> T): TripReadResult<T> =
+      if (currentUserId == null) TripReadResult.SignedOut
+      else TripReadResult.ServerConfirmed(read())
 }

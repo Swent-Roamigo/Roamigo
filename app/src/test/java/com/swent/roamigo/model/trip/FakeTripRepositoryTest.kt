@@ -70,6 +70,27 @@ class FakeTripRepositoryTest {
   }
 
   @Test
+  fun sourceAwareReadsRespectAuthentication() = runBlocking {
+    val repository = FakeTripRepository(trips = listOf(trip))
+    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), repository.readTrips())
+    assertEquals(TripReadResult.ServerConfirmed(trip), repository.readTrip(trip.uid))
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        repository.readActivitiesForTrip(trip.uid),
+    )
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<TripMember>()),
+        repository.readMembersForTrip(trip.uid),
+    )
+
+    val signedOut = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrips())
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readActivitiesForTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readMembersForTrip(trip.uid))
+  }
+
+  @Test
   fun currentTripIsAvailableOnlyWhenItExistsAndTheCallerIsAMember() = runBlocking {
     val member = FakeTripRepository(trips = listOf(trip), currentUserId = trip.ownerId)
     val nonmember = FakeTripRepository(trips = listOf(trip), currentUserId = "nonmember")
