@@ -29,31 +29,36 @@ import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirest
 import com.swent.roamigo.model.trip.voting.toVote
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
- * Firestore implementation of [ActivityRepository] and [SuggestionVoteRepository], following
+ * Firestore activity, snapshot, and suggestion repository, following
  * `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
  * @param queryCache remembers server-confirmed empty activity queries for offline reads.
+ * @param observationDispatcher decodes activity snapshots off the UI thread.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class ActivityRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val queryCache: TripQueryCache? = null,
+    private val observationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val currentUserId: () -> String?,
-) : ActivityRepository, SuggestionVoteRepository {
+) : ActivityRepository, ActivitySnapshotRepository, SuggestionVoteRepository {
 
   override suspend fun createActivity(
       tripId: String,
@@ -329,47 +334,86 @@ class ActivityRepositoryFirestore(
       }
 
   override fun observeActivities(tripId: String): Flow<List<Activity>> =
-      activitySnapshots(tripId).map { snapshot -> snapshot.documents.map { it.toActivity(tripId) } }
+      observeActivitySnapshots(tripId).map { it.activities }.distinctUntilChanged()
 
-  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> = flow {
-    val userId = currentUserId()
-    if (userId == null) {
-      emit(TripReadResult.SignedOut)
-      return@flow
-    }
-    val query = TripReadQuery.Activities(tripId)
-    emitAll(
-        activitySnapshots(tripId, includeMetadata = true)
-            .transformWhile { snapshot ->
-              if (currentUserId() != userId) {
-                emit(TripReadResult.SignedOut)
-                return@transformWhile false
-              }
-              val result =
-                  snapshot.toTripReadResult(db, userId, query, queryCache) {
-                    documents.map { it.toActivity(tripId) }
-                  }
-              val sessionMatches = currentUserId() == userId
-              emit(if (sessionMatches) result else TripReadResult.SignedOut)
-              sessionMatches
+  override fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> =
+      observeClassifiedActivities(tripId).transform { result ->
+        when (result) {
+          is TripReadResult.ServerConfirmed -> emit(result.value)
+          is TripReadResult.Cached -> emit(result.value)
+          // Keep listening for a usable result instead of publishing an uncertain empty list.
+          TripReadResult.UnavailableOffline,
+          TripReadResult.SignedOut -> Unit
+          TripReadResult.PermissionDenied ->
+              throw FirebaseFirestoreException(
+                  "Trip membership is required to read cached activities",
+                  FirebaseFirestoreException.Code.PERMISSION_DENIED,
+              )
+        }
+      }
+
+  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeClassifiedActivities(tripId)
+          .map { result ->
+            when (result) {
+              is TripReadResult.ServerConfirmed ->
+                  TripReadResult.ServerConfirmed(result.value.activities)
+              is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
+              TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+              TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+              TripReadResult.SignedOut -> TripReadResult.SignedOut
             }
-            .catch { error ->
-              when {
-                currentUserId() != userId -> emit(TripReadResult.SignedOut)
+          }
+          .catch { error ->
+            if (
                 error is FirebaseFirestoreException &&
-                    error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                    emit(TripReadResult.PermissionDenied)
-                else -> throw error
-              }
+                    error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            ) {
+              emit(TripReadResult.PermissionDenied)
+            } else {
+              throw error
             }
-    )
-  }
-      .flowOn(Dispatchers.Default)
+          }
 
-  private fun activitySnapshots(
-      tripId: String,
-      includeMetadata: Boolean = false,
-  ): Flow<QuerySnapshot> = callbackFlow {
+  private fun observeClassifiedActivities(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      flow {
+        val userId = currentUserId()
+        if (userId == null) {
+          emit(TripReadResult.SignedOut)
+          return@flow
+        }
+        val query = TripReadQuery.Activities(tripId)
+        val isCurrentAccount = { currentUserId() == userId }
+        emitAll(
+            activitySnapshots(tripId)
+                .transformWhile { snapshot ->
+                  if (!isCurrentAccount()) {
+                    emit(TripReadResult.SignedOut)
+                    return@transformWhile false
+                  }
+                  val result =
+                      withContext(observationDispatcher) {
+                        snapshot.toTripReadResult(db, userId, query, queryCache, isCurrentAccount) {
+                          val source =
+                              when {
+                                metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
+                                metadata.isFromCache -> ActivitySnapshotSource.CACHED
+                                else -> ActivitySnapshotSource.SERVER_CONFIRMED
+                              }
+                          ActivitySnapshot(documents.map { it.toActivity(tripId) }, source)
+                        }
+                      }
+                  val sessionMatches = isCurrentAccount()
+                  emit(if (sessionMatches) result else TripReadResult.SignedOut)
+                  sessionMatches
+                }
+                .catch { error ->
+                  if (isCurrentAccount()) throw error else emit(TripReadResult.SignedOut)
+                }
+        )
+      }
+
+  private fun activitySnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
     val listener =
         EventListener<QuerySnapshot> { snapshot, error ->
           when {
@@ -378,10 +422,7 @@ class ActivityRepositoryFirestore(
             else -> close(IllegalArgumentException("Missing activities snapshot"))
           }
         }
-    val query = activities(tripId)
-    val registration =
-        if (includeMetadata) query.addSnapshotListener(MetadataChanges.INCLUDE, listener)
-        else query.addSnapshotListener(listener)
+    val registration = activities(tripId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
     awaitClose { registration.remove() }
   }
 

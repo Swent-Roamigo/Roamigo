@@ -12,7 +12,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
@@ -31,6 +33,7 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -43,6 +46,7 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyMap
+import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -77,6 +81,7 @@ class ActivityRepositoryFirestoreTest {
   // The writes of the running transaction, stored once it commits.
   private val pendingWrites = mutableListOf<Pair<DocumentReference, Map<String, Any?>>>()
   private val serverTime = Timestamp(1_800_000_000, 123_000)
+  private val observationDispatcher = UnconfinedTestDispatcher()
 
   private val draft =
       ActivityDraft(
@@ -87,7 +92,8 @@ class ActivityRepositoryFirestoreTest {
           endTime = Instant.ofEpochSecond(1_900_003_600),
       )
 
-  private val repository = ActivityRepositoryFirestore(db) { userId }
+  private val repository =
+      ActivityRepositoryFirestore(db, observationDispatcher = observationDispatcher) { userId }
 
   @Before
   fun setUp() {
@@ -111,11 +117,11 @@ class ActivityRepositoryFirestoreTest {
         .`when`(transaction)
         .set(any(DocumentReference::class.java), anyMap<String, Any?>())
     doAnswer {
-          listener = it.getArgument(0)
+          listener = it.getArgument(1)
           registration
         }
         .`when`(activities)
-        .addSnapshotListener(any<EventListener<QuerySnapshot>>())
+        .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
     doAnswer {
           // The transaction function runs here, as Firestore would run it.
           val function = it.getArgument<Transaction.Function<Any?>>(0)
@@ -805,76 +811,114 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
-  fun observe_emitsEveryListSnapshotMappedFromItsDocuments() = runTest {
-    val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-    val suggestion =
-        draft
-            .copy(startTime = null, endTime = null)
-            .toActivity(
-                "suggestion-1",
-                "trip-1",
-                "alice",
-                Timestamp(900, 0),
-                ActivityType.SUGGESTION,
-            )
-            .copy(linkedVoteId = "suggestion-suggestion-1")
-    val emitted = mutableListOf<List<Activity>>()
-    val job =
-        launch(UnconfinedTestDispatcher(testScheduler)) {
-          repository.observeActivities("trip-1").toList(emitted)
+  fun observe_emitsEveryListSnapshotMappedFromItsDocuments() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val suggestion =
+            draft
+                .copy(startTime = null, endTime = null)
+                .toActivity(
+                    "suggestion-1",
+                    "trip-1",
+                    "alice",
+                    Timestamp(900, 0),
+                    ActivityType.SUGGESTION,
+                )
+                .copy(linkedVoteId = "suggestion-suggestion-1")
+        val emitted = mutableListOf<List<Activity>>()
+        val job =
+            launch(observationDispatcher) { repository.observeActivities("trip-1").toList(emitted) }
+
+        listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
+        listener!!.onEvent(querySnapshotOf(listOf(activity, suggestion)), null)
+        listener!!.onEvent(querySnapshotOf(emptyList()), null)
+
+        assertEquals(listOf(listOf(activity), listOf(activity, suggestion), emptyList()), emitted)
+        job.cancel()
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observeSnapshotsKeepsMetadataOnlyUpdatesOnTheSameListener() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val cachedTrip = mock(DocumentSnapshot::class.java)
+        `when`(cachedTrip.exists()).thenReturn(true)
+        `when`(cachedTrip.get("memberIds")).thenReturn(listOf("alice"))
+        val cachedTripTask = successfulTask(cachedTrip)
+        `when`(tripDocument.get(Source.CACHE)).thenReturn(cachedTripTask)
+        val unconfirmedEmpty = querySnapshotOf(emptyList())
+        `when`(unconfirmedEmpty.metadata.isFromCache).thenReturn(true)
+        val pending = querySnapshotOf(listOf(activity))
+        `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
+        val emitted = mutableListOf<ActivitySnapshot>()
+        launch(observationDispatcher) {
+          repository.observeActivitySnapshots("trip-1").take(2).toList(emitted)
         }
 
-    listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
-    listener!!.onEvent(querySnapshotOf(listOf(activity, suggestion)), null)
-    listener!!.onEvent(querySnapshotOf(emptyList()), null)
+        listener!!.onEvent(unconfirmedEmpty, null)
+        assertTrue(emitted.isEmpty())
+        listener!!.onEvent(pending, null)
+        listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
 
-    assertEquals(listOf(listOf(activity), listOf(activity, suggestion), emptyList()), emitted)
-    job.cancel()
-    verify(registration).remove()
-  }
-
-  @Test
-  fun observe_failsWhenFirestoreReportsAnError() = runTest {
-    val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
-    val result = launchObserver()
-
-    listener!!.onEvent(null, failure)
-
-    assertEquals(failure, result())
-    verify(registration).remove()
-  }
+        assertEquals(
+            listOf(
+                ActivitySnapshot(listOf(activity), ActivitySnapshotSource.PENDING_WRITES),
+                ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED),
+            ),
+            emitted,
+        )
+        verify(activities)
+            .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
+        verify(registration).remove()
+      }
 
   @Test
-  fun observe_failsWhenAStoredActivityIsMalformed() = runTest {
-    val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-    val result = launchObserver()
-    val malformed = snapshot(activity, data = activity.toFirestoreData() - "name")
+  fun observe_failsWhenFirestoreReportsAnError() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
+        val result = launchObserver()
 
-    listener!!.onEvent(querySnapshot(listOf(malformed)), null)
+        listener!!.onEvent(null, failure)
 
-    assertTrue(result() is IllegalArgumentException)
-  }
-
-  @Test
-  fun observe_failsWhenTheSnapshotIsMissing() = runTest {
-    val result = launchObserver()
-
-    listener!!.onEvent(null, null)
-
-    assertTrue(result() is IllegalArgumentException)
-  }
+        assertEquals(failure, result())
+        verify(registration).remove()
+      }
 
   @Test
-  fun observe_withAnInvalidTripIdFailsOnCollection() = runTest {
-    val error = runCatching { repository.observeActivities(" ").first() }
+  fun observe_failsWhenAStoredActivityIsMalformed() =
+      runTest(observationDispatcher) {
+        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val result = launchObserver()
+        val malformed = snapshot(activity, data = activity.toFirestoreData() - "name")
 
-    assertTrue(error.exceptionOrNull() is IllegalArgumentException)
-  }
+        listener!!.onEvent(querySnapshot(listOf(malformed)), null)
+
+        assertTrue(result() is IllegalArgumentException)
+      }
+
+  @Test
+  fun observe_failsWhenTheSnapshotIsMissing() =
+      runTest(observationDispatcher) {
+        val result = launchObserver()
+
+        listener!!.onEvent(null, null)
+
+        assertTrue(result() is IllegalArgumentException)
+      }
+
+  @Test
+  fun observe_withAnInvalidTripIdFailsOnCollection() =
+      runTest(observationDispatcher) {
+        val error = runCatching { repository.observeActivities(" ").first() }
+
+        assertTrue(error.exceptionOrNull() is IllegalArgumentException)
+      }
 
   /** Starts collecting and returns a function giving the error that ended the collection. */
   private fun kotlinx.coroutines.test.TestScope.launchObserver(): () -> Throwable? {
     var failure: Throwable? = null
-    launch(UnconfinedTestDispatcher(testScheduler)) {
+    launch(observationDispatcher) {
       try {
         repository.observeActivities("trip-1").collect {}
       } catch (error: Throwable) {
@@ -1027,7 +1071,8 @@ class ActivityRepositoryFirestoreTest {
     stored = accepted.copy(activityType = ActivityType.SUGGESTION, linkedVoteId = "vote")
     assertNull(repository.getAcceptedActivity("trip-1", "activity-1"))
 
-    verify(activities, never()).addSnapshotListener(any<EventListener<QuerySnapshot>>())
+    verify(activities, never())
+        .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
   }
 
   @Test
@@ -1117,7 +1162,12 @@ class ActivityRepositoryFirestoreTest {
       }
 
   private fun querySnapshot(documents: List<DocumentSnapshot>): QuerySnapshot =
-      mock(QuerySnapshot::class.java).also { `when`(it.documents).thenReturn(documents) }
+      mock(QuerySnapshot::class.java).also {
+        val metadata = mock(SnapshotMetadata::class.java)
+        `when`(it.documents).thenReturn(documents)
+        `when`(it.isEmpty).thenReturn(documents.isEmpty())
+        `when`(it.metadata).thenReturn(metadata)
+      }
 
   private fun querySnapshotOf(activities: List<Activity>): QuerySnapshot =
       querySnapshot(activities.map { snapshot(it) })

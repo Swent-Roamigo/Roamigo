@@ -108,7 +108,27 @@ interface ActivityRepository {
 
   /** Observes activity and suggestion data together with its server or cache status. */
   fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-      observeActivities(tripId).map { TripReadResult.ServerConfirmed(it) }
+      observeActivities(tripId).map { TripReadResult.Cached(it) }
+}
+
+/** Optional activity observation capability for repositories that can establish provenance. */
+interface ActivitySnapshotRepository {
+  /** Emits available lists, including provenance changes without content changes. */
+  fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot>
+}
+
+/** List-only repositories expose their payload with unknown provenance. */
+fun ActivityRepository.observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> =
+    if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
+    else observeActivities(tripId).map { ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN) }
+
+data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
+
+enum class ActivitySnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
