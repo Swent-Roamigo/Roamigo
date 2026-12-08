@@ -101,6 +101,7 @@ class TripRepositoryFirestoreEmulatorTest {
   @Test
   fun offlineReadsReturnCachedTripAndMembers() = runBlocking {
     val trip = alice.repository.createTrip(tripId, draft)
+    assertEquals(TripReadResult.ServerConfirmed(trip), alice.repository.readTrip(tripId))
     val members = alice.repository.getMembersForTrip(tripId)
     assertEquals(1, members.size)
 
