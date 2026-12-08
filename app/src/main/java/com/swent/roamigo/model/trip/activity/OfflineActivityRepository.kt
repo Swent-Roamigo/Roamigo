@@ -110,7 +110,7 @@ internal class OfflineActivityRepository(
         // The connection may be lost although the device reports it: the local version is shown.
       }
     }
-    return localActivity(tripId, activityId)
+    return localActivity(tripId, activityId)?.takeIf { it.activityType == ActivityType.ACCEPTED }
   }
 
   override fun observeSyncState(tripId: String): Flow<ActivitySyncState> =
@@ -248,7 +248,7 @@ internal class OfflineActivityRepository(
   private suspend fun hasWaitingWork(key: QueuedActivityKey): Boolean =
       waitingCreation(key) || waitingChanges(key).isNotEmpty()
 
-  /** The accepted activity as this device shows it, with the changes still waiting applied. */
+  /** The activity as this device shows it, with the changes still waiting applied. */
   private suspend fun localActivity(tripId: String, activityId: String): Activity? {
     val activities =
         when (val read = observeActivityReads(tripId).first()) {
@@ -258,7 +258,7 @@ internal class OfflineActivityRepository(
           TripReadResult.PermissionDenied -> throw ActivityChangeException.PermissionDenied()
           TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
         }
-    return activities.find { it.uid == activityId && it.activityType == ActivityType.ACCEPTED }
+    return activities.find { it.uid == activityId }
   }
 
   private suspend fun requireCachedMember(userId: String, tripId: String) {
