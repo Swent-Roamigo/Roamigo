@@ -81,6 +81,18 @@ class TripScreenTest {
   }
 
   @Test
+  fun sameDaySyncShowsTheTimeWithoutTheDate() {
+    val context = composeRule.activity
+    Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+    val zone = ZoneId.systemDefault()
+    lastConfirmedAt = LocalDate.now(zone).atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    show()
+
+    composeRule.onNodeWithText("Last: 09:15").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Trip plan last updated at 09:15").assertIsDisplayed()
+  }
+
+  @Test
   @Config(qualifiers = "en-rUS-w320dp-h480dp", fontScale = 1.5f)
   fun offlineStatusAndOlderTimeStayVisibleAcrossTabsOnANarrowScreen() {
     val context = composeRule.activity

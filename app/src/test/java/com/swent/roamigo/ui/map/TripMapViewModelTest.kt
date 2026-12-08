@@ -142,6 +142,15 @@ class TripMapViewModelTest {
   }
 
   @Test
+  fun signedOutPlanDoesNotRenderTripDetailsOrAFreshnessTime() = runTest {
+    val viewModel = createViewModel(FakeTripRepository(currentUserId = null))
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value is TripMapUiState.Error)
+    assertEquals(null, viewModel.lastConfirmedAt.value)
+  }
+
+  @Test
   fun missingTrip_showsNotFoundError() = runTest {
     val viewModel = createViewModel(FakeTripRepository(trips = listOf(trip(OTHER_TRIP_ID))))
 
