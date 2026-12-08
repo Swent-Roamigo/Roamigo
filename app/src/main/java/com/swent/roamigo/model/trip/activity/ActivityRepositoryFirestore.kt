@@ -5,26 +5,40 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.EventListener
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripQueryCache
+import com.swent.roamigo.model.trip.TripReadQuery
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.readBackOr
 import com.swent.roamigo.model.trip.requireData
 import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
+import com.swent.roamigo.model.trip.toTripReadResult
 import com.swent.roamigo.model.trip.validDocumentId
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toVote
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -32,10 +46,12 @@ import kotlinx.coroutines.tasks.await
  * `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
+ * @param queryCache remembers server-confirmed empty activity queries for offline reads.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class ActivityRepositoryFirestore(
     private val db: FirebaseFirestore,
+    private val queryCache: TripQueryCache? = null,
     private val currentUserId: () -> String?,
 ) : ActivityRepository, SuggestionVoteRepository {
 
@@ -312,26 +328,65 @@ class ActivityRepositoryFirestore(
         PairCreationOutcome(Result.failure(ActivityCreationException.PairConflict(error)))
       }
 
-  override fun observeActivities(tripId: String): Flow<List<Activity>> = callbackFlow {
-    val registration =
-        activities(tripId).addSnapshotListener { snapshot, error ->
-          if (error != null) {
-            close(error)
-            return@addSnapshotListener
-          }
-          val updates =
-              try {
-                requireNotNull(snapshot) { "Missing activities snapshot" }
-                    .documents
-                    .map { activityFromFirestore(it.id, tripId, it.requireData()) }
-              } catch (mappingError: Exception) {
-                close(mappingError)
-                return@addSnapshotListener
+  override fun observeActivities(tripId: String): Flow<List<Activity>> =
+      activitySnapshots(tripId).map { snapshot -> snapshot.documents.map { it.toActivity(tripId) } }
+
+  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> = flow {
+    val userId = currentUserId()
+    if (userId == null) {
+      emit(TripReadResult.SignedOut)
+      return@flow
+    }
+    val query = TripReadQuery.Activities(tripId)
+    emitAll(
+        activitySnapshots(tripId, includeMetadata = true)
+            .transformWhile { snapshot ->
+              if (currentUserId() != userId) {
+                emit(TripReadResult.SignedOut)
+                return@transformWhile false
               }
-          trySend(updates)
+              val result =
+                  snapshot.toTripReadResult(db, userId, query, queryCache) {
+                    documents.map { it.toActivity(tripId) }
+                  }
+              val sessionMatches = currentUserId() == userId
+              emit(if (sessionMatches) result else TripReadResult.SignedOut)
+              sessionMatches
+            }
+            .catch { error ->
+              when {
+                currentUserId() != userId -> emit(TripReadResult.SignedOut)
+                error is FirebaseFirestoreException &&
+                    error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    emit(TripReadResult.PermissionDenied)
+                else -> throw error
+              }
+            }
+    )
+  }
+      .flowOn(Dispatchers.Default)
+
+  private fun activitySnapshots(
+      tripId: String,
+      includeMetadata: Boolean = false,
+  ): Flow<QuerySnapshot> = callbackFlow {
+    val listener =
+        EventListener<QuerySnapshot> { snapshot, error ->
+          when {
+            error != null -> close(error)
+            snapshot != null -> trySend(snapshot)
+            else -> close(IllegalArgumentException("Missing activities snapshot"))
+          }
         }
+    val query = activities(tripId)
+    val registration =
+        if (includeMetadata) query.addSnapshotListener(MetadataChanges.INCLUDE, listener)
+        else query.addSnapshotListener(listener)
     awaitClose { registration.remove() }
   }
+
+  private fun DocumentSnapshot.toActivity(tripId: String): Activity =
+      activityFromFirestore(id, tripId, requireData())
 
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")
