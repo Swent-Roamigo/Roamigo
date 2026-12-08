@@ -14,7 +14,12 @@ import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 
-/** Stores offline query metadata and the last server-confirmed plan refresh. */
+/**
+ * Stores offline query metadata and the last server-confirmed plan refresh.
+ *
+ * @param canRecord returns whether an account is still active before its metadata is written,
+ *   preventing late reads from saving data after sign-out.
+ */
 class TripQueryCache(
     private val store: DataStore<Preferences>,
     private val canRecord: (String) -> Boolean = { true },
@@ -98,6 +103,7 @@ class TripQueryCache(
 
   private fun emptyQueriesKey(userId: String) = stringSetPreferencesKey("empty_$userId")
 
+  // The length prefix prevents ambiguous userId/tripId pairs from sharing a key.
   private fun planRefreshKey(userId: String, tripId: String) =
       longPreferencesKey("plan_refresh_${userId.length}:$userId/$tripId")
 
