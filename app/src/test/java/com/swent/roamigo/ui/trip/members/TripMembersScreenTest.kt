@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.members
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -259,5 +260,55 @@ class TripMembersScreenTest {
         .assertIsDisplayed()
     composeRule.onNodeWithText("Dismiss").performClick()
     assertEquals(1, failureShown)
+  }
+
+  @Test
+  fun aMemberWithoutANameIsAskedAboutAsAnUnknownTraveler() {
+    val unnamed = TripMemberUiModel("kim", "", isOrganiser = false)
+    show(TripMembersUiState.Loaded(listOf(unnamed), canRemove = true))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "kim").performClick()
+    composeRule.onNodeWithText("Remove Unknown traveler?").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_confirm).performClick()
+    assertEquals(listOf("kim"), removed)
+  }
+
+  @Test
+  fun theQuestionSurvivesUpdatesAndFollowsAMemberWhoIsRenamedWhileItIsOpen() {
+    val state =
+        mutableStateOf<TripMembersUiState>(TripMembersUiState.Loaded(team, canRemove = true))
+    composeRule.setContent {
+      RoamigoTheme {
+        TripMembersScreen(
+            state.value,
+            currentUserId = "alex",
+            onBack = {},
+            onRetry = {},
+            onInviteClick = {},
+            onRemoveMember = { removed += it },
+            onRemovalFailureShown = {},
+        )
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").performClick()
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
+
+    // Another removal fails while the question is open: the question stays and still names Sam.
+    composeRule.runOnIdle {
+      state.value = TripMembersUiState.Loaded(team, canRemove = true, removalFailed = true)
+    }
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
+
+    // The profile loads a fuller name while the question is open; confirming still removes Sam.
+    composeRule.runOnIdle {
+      state.value =
+          TripMembersUiState.Loaded(
+              team.map { if (it.userId == "sam") it.copy(name = "Samuel") else it },
+              canRemove = true,
+          )
+    }
+    composeRule.onNodeWithText("Remove Samuel?").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_confirm).performClick()
+    assertEquals(listOf("sam"), removed)
   }
 }

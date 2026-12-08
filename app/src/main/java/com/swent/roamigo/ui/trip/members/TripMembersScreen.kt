@@ -201,9 +201,9 @@ fun TripMembersScreen(
 private fun MemberRow(
     member: TripMemberUiModel,
     isYou: Boolean,
-    onRemove: (() -> Unit)? = null,
-    removing: Boolean = false,
-    enabled: Boolean = true,
+    onRemove: (() -> Unit)?,
+    removing: Boolean,
+    enabled: Boolean,
 ) {
   val name = member.name.ifBlank { stringResource(R.string.trip_members_unknown) }
   Row(

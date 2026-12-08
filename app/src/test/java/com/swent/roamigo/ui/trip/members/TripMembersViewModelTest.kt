@@ -7,12 +7,14 @@ import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripMember
 import com.swent.roamigo.model.trip.TripMemberRole
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.InvitationException
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -61,13 +63,15 @@ class TripMembersViewModelTest {
       failure: Exception? = null,
       currentUserId: String? = null,
       loadedTrip: Trip = trip,
-  ) =
-      TripMembersViewModel(
-          "trip",
+      tripRepository: TripRepository =
           FakeTripRepository(
               trips = listOf(loadedTrip),
               membersByTripId = mapOf("trip" to members),
           ),
+  ) =
+      TripMembersViewModel(
+          "trip",
+          tripRepository,
           FakeUserRepository(
               User("alex", "Alex", null),
               listOf(User("sam", "Sam", null)),
@@ -309,5 +313,64 @@ class TripMembersViewModelTest {
         val loaded = model.uiState.value as TripMembersUiState.Loaded
         assertEquals(false, loaded.removalFailed)
         assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+      }
+
+  @Test
+  fun removingOrDismissingBeforeTheMembersAreKnownDoesNothing() =
+      runTest(dispatcher) {
+        // Still loading: no member list exists yet, so nothing can be removed or dismissed.
+        val loading = viewModel(currentUserId = "alex")
+        loading.removeMember("sam")
+        loading.dismissRemovalFailure()
+        assertEquals(TripMembersUiState.Loading, loading.uiState.value)
+        advanceUntilIdle()
+        assertEquals(emptyList<Pair<String, String>>(), service.removedMembers)
+
+        // A failed load has no members either.
+        val failed = viewModel(failure = IOException("offline"), currentUserId = "alex")
+        advanceUntilIdle()
+        failed.removeMember("sam")
+        failed.dismissRemovalFailure()
+        advanceUntilIdle()
+        assertEquals(TripMembersUiState.Error, failed.uiState.value)
+        assertEquals(emptyList<Pair<String, String>>(), service.removedMembers)
+      }
+
+  @Test
+  fun aRemovalThatEndsWhileTheListIsReloadingLeavesTheReloadAlone() =
+      runTest(dispatcher) {
+        val delegate =
+            FakeTripRepository(trips = listOf(trip), membersByTripId = mapOf("trip" to members))
+        var reloadGate: CompletableDeferred<Unit>? = null
+        val repository =
+            object : TripRepository by delegate {
+              override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
+                reloadGate?.await()
+                return delegate.getMembersForTrip(tripId)
+              }
+            }
+        val model = viewModel(currentUserId = "alex", tripRepository = repository)
+        advanceUntilIdle()
+        service.gate = CompletableDeferred()
+        model.removeMember("sam")
+        advanceUntilIdle()
+
+        // The user retries while the removal is still running, and the reload is slow.
+        reloadGate = CompletableDeferred()
+        model.retry()
+        advanceUntilIdle()
+        assertEquals(TripMembersUiState.Loading, model.uiState.value)
+
+        // The removal answers meanwhile: it must not turn the reloading screen into a list.
+        service.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(TripMembersUiState.Loading, model.uiState.value)
+
+        // The reload then shows what the server now says.
+        reloadGate.complete(Unit)
+        advanceUntilIdle()
+        val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+        assertEquals(null, loaded.removingUserId)
       }
 }
