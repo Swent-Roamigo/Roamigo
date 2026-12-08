@@ -13,15 +13,20 @@ import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.HeldActivityRemoval
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -364,5 +369,108 @@ class ActivityRemovalViewModelTest {
     )
     // Another trip's failure waits for that trip's plan.
     assertNull(ActivityRemovalUiState(failedRemoval = otherTrip).messageFor("trip-1"))
+  }
+
+  @Test
+  fun aRemovalIsSavedWithItsDeadlineAndUndoForgetsItAfterItIsSaved() = runTest {
+    val saving = CompletableDeferred<Unit>()
+    val held = Recording(repository, saving = { saving.await() })
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch, undoWindowMillis = 5_000)
+    runCurrent()
+    removals.undo(lunch)
+    runCurrent()
+    // Undo waits for the removal being saved, so it cannot be left saved.
+    assertTrue(held.undone.isEmpty())
+
+    saving.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals(
+        listOf(HeldActivityRemoval("trip-1", "lunch", "Lunch", now.plusSeconds(5))),
+        held.saved,
+    )
+    assertEquals(listOf("lunch"), held.undone)
+    assertEquals(0, held.deletions)
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+  }
+
+  @Test
+  fun aRemovalSavedBeforeARestartCanStillBeUndoneUntilItsDeadline() = runTest {
+    val dinner = lunch.copy(activityId = "dinner", name = "Dinner")
+    val held =
+        Recording(
+            repository,
+            listOf(
+                HeldActivityRemoval("trip-1", "lunch", "Lunch", now.plusSeconds(3)),
+                // Its deadline has passed: the background sync completes it.
+                HeldActivityRemoval("trip-1", "dinner", "Dinner", now),
+            ),
+        )
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+    runCurrent()
+
+    assertEquals(listOf(lunch), removals.uiState.value.pending)
+    assertEquals(RemovalMessage.Undoable(lunch), removals.uiState.value.messageFor("trip-1"))
+    assertTrue(dinner !in removals.uiState.value.pending)
+    advanceTimeBy(2_999)
+    runCurrent()
+    assertEquals(0, held.deletions)
+
+    advanceTimeBy(1)
+    runCurrent()
+    assertEquals(1, held.deletions)
+    assertEquals(listOf(lunch), removals.uiState.value.removed)
+  }
+
+  @Test
+  fun anUndoRefusedAfterTheSavedDeadlineKeepsTheActivityHidden() = runTest {
+    val held = Recording(repository, undoAccepted = false)
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch)
+    runCurrent()
+    removals.undo(lunch)
+    advanceUntilIdle()
+
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
+    assertEquals(0, held.deletions)
+  }
+
+  private val now = Instant.parse("2026-12-08T14:30:00Z")
+  private val clock = Clock.fixed(now, ZoneOffset.UTC)
+
+  /** Records the saved removals, and starts with [restored] as if saved before a restart. */
+  private class Recording(
+      repository: ActivityRepository,
+      private val restored: List<HeldActivityRemoval> = emptyList(),
+      private val undoAccepted: Boolean = true,
+      private val saving: suspend () -> Unit = {},
+  ) : ActivityRepository by repository {
+    val saved = mutableListOf<HeldActivityRemoval>()
+    val undone = mutableListOf<String>()
+    var deletions = 0
+
+    override suspend fun holdRemoval(
+        tripId: String,
+        activityId: String,
+        name: String,
+        deadline: Instant,
+    ) {
+      saving()
+      saved += HeldActivityRemoval(tripId, activityId, name, deadline)
+    }
+
+    override suspend fun undoRemoval(tripId: String, activityId: String): Boolean {
+      undone += activityId
+      return undoAccepted
+    }
+
+    override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flowOf(restored)
+
+    override suspend fun deleteActivity(tripId: String, activityId: String) {
+      deletions++
+    }
   }
 }

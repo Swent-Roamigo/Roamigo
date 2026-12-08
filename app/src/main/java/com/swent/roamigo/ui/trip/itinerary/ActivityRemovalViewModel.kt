@@ -8,8 +8,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import java.time.Clock
+import java.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -17,10 +20,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * An activity the user removed, still restorable with Undo.
@@ -79,12 +84,14 @@ sealed interface RemovalMessage {
  * Holds removed activities for a short time before removing them for good, so the user can Undo.
  *
  * It outlives the activity form and the trip screen, so it is created once for the whole app:
- * leaving the trip during the Undo window still removes the activity. When the app is closed during
- * the window, nothing is removed.
+ * leaving the trip during the Undo window still removes the activity. The repository saves each
+ * removal with its deadline, so a removal held when the app closes can still be undone after a
+ * restart, and is completed by the background sync once its deadline has passed.
  */
 class ActivityRemovalViewModel(
     private val repository: ActivityRepository,
     private val auth: AuthRepository? = null,
+    private val clock: Clock = Clock.systemUTC(),
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(ActivityRemovalUiState())
   /** The removals the plan hides and offers to undo. */
@@ -115,6 +122,26 @@ class ActivityRemovalViewModel(
     return userId == _accountId.value
   }
 
+  init {
+    viewModelScope.launch {
+      val held =
+          try {
+            repository.observeHeldRemovals().first()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            emptyList()
+          }
+      // Removals whose deadline has passed can no longer be undone: the sync completes them.
+      held
+          .filter { clock.instant() < it.deadline }
+          .forEach {
+            val remaining = Duration.between(clock.instant(), it.deadline).toMillis()
+            start(PendingActivityRemoval(it.tripId, it.activityId, it.name), remaining)
+          }
+    }
+  }
+
   /**
    * The activities of [tripId] the plan must not show, updated as soon as a removal starts, even
    * while the plan is not on screen.
@@ -127,14 +154,27 @@ class ActivityRemovalViewModel(
    * [undo] is called first. Removing an activity already pending does nothing.
    */
   fun remove(removal: PendingActivityRemoval, undoWindowMillis: Long = UNDO_WINDOW_MILLIS) {
+    val deadline = clock.instant().plusMillis(undoWindowMillis)
+    start(removal, undoWindowMillis) {
+      repository.holdRemoval(removal.tripId, removal.activityId, removal.name, deadline)
+    }
+  }
+
+  private fun start(
+      removal: PendingActivityRemoval,
+      undoWindowMillis: Long,
+      hold: suspend () -> Unit = {},
+  ) {
     val key = removal.key()
     if (!isCurrentAccount() || key in timers) return
     _uiState.update { it.copy(pending = it.pending + removal) }
     timers[key] = viewModelScope.launch {
-      delay(undoWindowMillis)
-      if (!isCurrentAccount()) return@launch
-      _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
       try {
+        // Undo waits for the saved removal, so it cannot be saved after being undone.
+        withContext(NonCancellable) { hold() }
+        delay(undoWindowMillis)
+        if (!isCurrentAccount()) return@launch
+        _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
         repository.deleteActivity(removal.tripId, removal.activityId)
         if (currentCoroutineContext().isActive && isCurrentAccount())
             finish(removal, failed = false)
@@ -152,8 +192,24 @@ class ActivityRemovalViewModel(
    */
   fun undo(removal: PendingActivityRemoval) {
     if (!isCurrentAccount() || removal !in _uiState.value.pending) return
-    timers.remove(removal.key())?.cancel()
+    val timer = timers.remove(removal.key())
+    timer?.cancel()
     _uiState.update { it.copy(pending = it.pending - removal) }
+    viewModelScope.launch {
+      timer?.join()
+      val restored =
+          try {
+            repository.undoRemoval(removal.tripId, removal.activityId)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            true
+          }
+      // Undo reached the saved removal after its deadline, so the sync still removes it.
+      if (!restored && isCurrentAccount()) {
+        _uiState.update { it.copy(removed = it.removed + removal) }
+      }
+    }
   }
 
   /**
@@ -168,6 +224,7 @@ class ActivityRemovalViewModel(
     timers.remove(removal.key())
     _uiState.update {
       it.copy(
+          pending = it.pending - removal,
           storing = it.storing - removal,
           removed = if (failed) it.removed else it.removed + removal,
           failedRemoval = if (failed) removal else it.failedRemoval,
