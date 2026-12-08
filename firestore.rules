@@ -70,11 +70,35 @@ service cloud.firestore {
           && (destinations.size() <= 9 || isValidDestination(destinations[9]));
     }
 
-    function isValidNewTrip(trip) {
-      return hasExactly(trip, [
+    // Optional: the id of each destination's city, one per destination (MAX_DESTINATION_ID_LENGTH in
+    // model/trip/Trip.kt). Stored beside the destinations, not in them, because every destination is
+    // already checked against the request's expression limit. join() denies an entry that is a map,
+    // a list or a timestamp, and bounds the total size: at most 10 ids of MAX_DESTINATION_ID_LENGTH
+    // (128) characters plus 9 separators, so 10 * 128 + 9 = 1289. It does NOT deny a number, a
+    // boolean or null, which it converts to text; checking each entry with `is string` costs more
+    // expressions than a trip with nine destinations has left, so the entries are not checked one by
+    // one. The app ignores anything that is not a string of at most 128 characters when it reads.
+    function hasValidDestinationIds(trip) {
+      return trip.destinationIds is list
+          && trip.destinationIds.size() == trip.destinations.size()
+          && trip.destinationIds.join('|').size() <= 1289;
+    }
+
+    function hasNewTripFields(trip) {
+      return trip.keys().hasAll([
             'name', 'description', 'destinations', 'startDate', 'endDate', 'flexibleDates',
             'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status', 'createdAt'
           ])
+          && trip.keys().hasOnly([
+            'name', 'description', 'destinations', 'destinationIds', 'startDate', 'endDate',
+            'flexibleDates', 'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status',
+            'createdAt'
+          ])
+          && (!('destinationIds' in trip) || hasValidDestinationIds(trip));
+    }
+
+    function isValidNewTrip(trip) {
+      return hasNewTripFields(trip)
           && trip.name is string
           && (trip.description == null || trip.description is string)
           && hasValidDestinations(trip.destinations)

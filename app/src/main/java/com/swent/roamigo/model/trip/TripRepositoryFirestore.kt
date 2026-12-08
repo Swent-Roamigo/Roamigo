@@ -7,21 +7,28 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.validCountryCodeOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * Firestore implementation of [TripRepository], following `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
+ * @param decodingDispatcher the dispatcher used to decode source-aware Firestore reads.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class TripRepositoryFirestore(
     private val db: FirebaseFirestore,
+    private val decodingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val currentUserId: () -> String?,
 ) : TripRepository {
 
@@ -34,7 +41,7 @@ class TripRepositoryFirestore(
     val userId = currentUserId() ?: return null
     val snapshot =
         try {
-          trips().document(validDocumentId(tripId)).get(source).await()
+          tripDocument(tripId).get(source).await()
         } catch (error: FirebaseFirestoreException) {
           if (
               source == Source.SERVER &&
@@ -54,22 +61,95 @@ class TripRepositoryFirestore(
 
   override suspend fun getTrips(): List<Trip> {
     val userId = currentUserId() ?: return emptyList()
-    return trips().whereArrayContains("memberIds", userId).get().await().documents.map {
-      it.toTrip()
-    }
+    return tripsForMember(userId).get().await().documents.map { it.toTrip() }
   }
 
   override suspend fun getActivitiesForTrip(tripId: String): List<Activity> =
-      trips()
-          .document(validDocumentId(tripId))
-          .collection("activities")
-          .get()
-          .await()
-          .documents
-          .map { activityFromFirestore(it.id, tripId, it.requireData()) }
+      activities(tripId).get().await().documents.map { it.toActivity(tripId) }
 
   override suspend fun getMembersForTrip(tripId: String): List<TripMember> =
-      members(tripId).get().await().documents.map { tripMemberFromFirestore(it.requireData()) }
+      members(tripId).get().await().documents.map { it.toMember() }
+
+  override suspend fun readTrips(): TripReadResult<List<Trip>> = readForCurrentUser { userId ->
+    readQuery(tripsForMember(userId), userId) { it.toTrip() }
+  }
+
+  override suspend fun readTrip(tripId: String): TripReadResult<Trip?> =
+      readForCurrentUser { userId ->
+        val snapshot =
+            readTripDocument(tripId) ?: return@readForCurrentUser TripReadResult.UnavailableOffline
+        if (!snapshot.exists()) {
+          return@readForCurrentUser if (snapshot.metadata.isFromCache) {
+            TripReadResult.UnavailableOffline
+          } else {
+            TripReadResult.ServerConfirmed(null)
+          }
+        }
+        val trip = withContext(decodingDispatcher) { snapshot.toTrip() }
+        if (userId in trip.memberIds) {
+          snapshot.metadata.withValue(trip)
+        } else {
+          TripReadResult.PermissionDenied
+        }
+      }
+
+  override suspend fun readActivitiesForTrip(tripId: String): TripReadResult<List<Activity>> =
+      readForCurrentUser { userId ->
+        readQuery(activities(tripId), userId, tripId) { it.toActivity(tripId) }
+      }
+
+  override suspend fun readMembersForTrip(tripId: String): TripReadResult<List<TripMember>> =
+      readForCurrentUser { userId ->
+        readQuery(members(tripId), userId, tripId) { it.toMember() }
+      }
+
+  private suspend fun <T> readForCurrentUser(
+      read: suspend (String) -> TripReadResult<T>
+  ): TripReadResult<T> {
+    val userId = currentUserId() ?: return TripReadResult.SignedOut
+    val result =
+        try {
+          read(userId)
+        } catch (error: FirebaseFirestoreException) {
+          if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+          TripReadResult.PermissionDenied
+        }
+    return if (currentUserId() == userId) result else TripReadResult.SignedOut
+  }
+
+  private suspend fun readTripDocument(
+      tripId: String,
+      source: Source = Source.DEFAULT,
+  ): DocumentSnapshot? =
+      try {
+        tripDocument(tripId).get(source).await()
+      } catch (error: FirebaseFirestoreException) {
+        // Firestore's document get reports an unavailable server and cache as UNAVAILABLE.
+        if (error.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw error
+        null
+      }
+
+  private suspend fun <T> readQuery(
+      query: Query,
+      userId: String,
+      tripId: String? = null,
+      decode: (DocumentSnapshot) -> T,
+  ): TripReadResult<List<T>> {
+    val snapshot = query.get().await()
+    val metadata = snapshot.metadata
+    if (metadata.isFromCache && tripId != null) {
+      // Cached subcollections can be served locally without reevaluating the server's rules.
+      val trip = readTripDocument(tripId, Source.CACHE)
+      if (trip == null || !trip.exists()) return TripReadResult.UnavailableOffline
+      val memberIds = trip.get("memberIds") as? List<*>
+      if (memberIds?.contains(userId) != true) return TripReadResult.PermissionDenied
+    }
+    // An empty cache snapshot alone does not establish that the query was ever loaded.
+    if (metadata.isFromCache && snapshot.isEmpty) {
+      return TripReadResult.UnavailableOffline
+    }
+    return metadata.withValue(withContext(decodingDispatcher) { snapshot.documents.map(decode) })
+  }
 
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
     val ownerId = currentUserId() ?: throw TripCreationException.NotAuthenticated()
@@ -78,7 +158,7 @@ class TripRepositoryFirestore(
 
     val trip =
         try {
-          val tripDocument = trips().document(validDocumentId(tripId))
+          val tripDocument = tripDocument(tripId)
           val memberDocument = members(tripId).document(validDocumentId(ownerId))
           val created = draft.toTrip(tripId, ownerId, Timestamp.now())
           val existing =
@@ -113,9 +193,26 @@ class TripRepositoryFirestore(
 
   private fun trips(): CollectionReference = db.collection("trips")
 
+  private fun tripsForMember(userId: String): Query =
+      trips().whereArrayContains("memberIds", userId)
+
+  private fun tripDocument(tripId: String) = trips().document(validDocumentId(tripId))
+
+  private fun activities(tripId: String): CollectionReference =
+      tripDocument(tripId).collection("activities")
+
   private fun members(tripId: String): CollectionReference =
-      trips().document(validDocumentId(tripId)).collection("members")
+      tripDocument(tripId).collection("members")
 }
+
+private fun <T> SnapshotMetadata.withValue(value: T): TripReadResult<T> =
+    if (isFromCache || hasPendingWrites()) TripReadResult.Cached(value)
+    else TripReadResult.ServerConfirmed(value)
+
+private fun DocumentSnapshot.toActivity(tripId: String): Activity =
+    activityFromFirestore(id, tripId, requireData())
+
+private fun DocumentSnapshot.toMember(): TripMember = tripMemberFromFirestore(requireData())
 
 private fun FirebaseFirestoreException.toTripCreationException(): TripCreationException =
     when (code) {
@@ -173,21 +270,25 @@ private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timesta
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.
 // IDs come from the document path, so they are not stored as fields.
 
-internal fun Trip.toFirestoreData(): Map<String, Any?> =
-    mapOf(
-        "name" to name,
-        "description" to description,
-        "destinations" to destinations.map { it.toFirestoreData() },
-        "startDate" to startDate,
-        "endDate" to endDate,
-        "flexibleDates" to flexibleDates,
-        "travelMode" to travelMode.name,
-        "travelerCount" to travelerCount,
-        "ownerId" to ownerId,
-        "memberIds" to memberIds,
-        "status" to status.name,
-        "createdAt" to createdAt,
-    )
+internal fun Trip.toFirestoreData(): Map<String, Any?> = buildMap {
+  put("name", name)
+  put("description", description)
+  put("destinations", destinations.map { it.toFirestoreData() })
+  // The ids of the destinations' cities, one per destination, kept apart from them because the
+  // rules check each destination against a limit that a longer destination no longer fits.
+  if (destinations.any { it.destinationId != null }) {
+    put("destinationIds", destinations.map { it.destinationId.orEmpty() })
+  }
+  put("startDate", startDate)
+  put("endDate", endDate)
+  put("flexibleDates", flexibleDates)
+  put("travelMode", travelMode.name)
+  put("travelerCount", travelerCount)
+  put("ownerId", ownerId)
+  put("memberIds", memberIds)
+  put("status", status.name)
+  put("createdAt", createdAt)
+}
 
 /**
  * The data of a trip being created. The server sets `createdAt` when the write commits, which
@@ -201,7 +302,7 @@ internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
         uid = id,
         name = data.requiredString("name"),
         description = data.optionalString("description"),
-        destinations = data.requiredList("destinations").map { tripLocationFromFirestore(it) },
+        destinations = destinationsFromFirestore(data),
         startDate = data.requiredTimestamp("startDate"),
         endDate = data.requiredTimestamp("endDate"),
         flexibleDates = data.requiredBoolean("flexibleDates"),
@@ -215,6 +316,17 @@ internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
         status = data.requiredEnum<TripStatus>("status"),
         createdAt = data.requiredTimestamp("createdAt"),
     )
+
+/** The destinations, each with the id of its city when the trip has one stored for it. */
+private fun destinationsFromFirestore(data: Map<String, Any?>): List<TripLocation> {
+  val ids = data["destinationIds"] as? List<*>
+  return data.requiredList("destinations").mapIndexed { index, value ->
+    // A missing, empty or oversized id is ignored, so it can never stop a trip from loading.
+    val id =
+        (ids?.getOrNull(index) as? String)?.takeIf { it.length in 1..MAX_DESTINATION_ID_LENGTH }
+    tripLocationFromFirestore(value).copy(destinationId = id)
+  }
+}
 
 internal fun TripMember.toFirestoreData(): Map<String, Any?> =
     mapOf("userId" to userId, "role" to role.name, "joinTime" to joinTime)
