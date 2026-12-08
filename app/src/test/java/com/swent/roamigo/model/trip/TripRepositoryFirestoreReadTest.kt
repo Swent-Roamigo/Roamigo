@@ -656,6 +656,19 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
+  fun signedOutPlanDoesNotTouchFirestore() = runBlocking {
+    userId = null
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), repository.readTripPlan(trip.uid))
+    verifyNoInteractions(db)
+  }
+
+  @Test
+  fun cachedTripWithoutDetailsDoesNotQualifyForAnItineraryRead() {
+    val cached: TripReadResult<Trip?> = TripReadResult.Cached(null)
+    assertEquals(false, cached.hasTrip())
+  }
+
+  @Test
   fun planWorksWithoutMetadataStorage() = runBlocking {
     val server = document(trip.uid, trip.toFirestoreData())
     `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(server))
