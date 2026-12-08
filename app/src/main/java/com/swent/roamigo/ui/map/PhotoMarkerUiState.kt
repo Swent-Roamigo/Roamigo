@@ -1,7 +1,6 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.map
 
-import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 
 /**
@@ -26,9 +25,7 @@ data class PhotoMarkerUiState(
 fun List<TripPhoto>.toPhotoMarkerUiStates(): List<PhotoMarkerUiState> {
   val groups = linkedMapOf<MapCoordinate, MutableList<TripPhoto>>()
   for (photo in this) {
-    val latitude = photo.latitude ?: continue
-    val longitude = photo.longitude ?: continue
-    val coordinates = PhotoCoordinates.orNull(latitude, longitude) ?: continue
+    val coordinates = photo.position ?: continue
     val coordinate =
         MapCoordinate(
             latitude = canonicalZero(coordinates.latitude),

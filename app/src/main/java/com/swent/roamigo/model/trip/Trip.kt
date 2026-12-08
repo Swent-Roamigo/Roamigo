@@ -24,6 +24,12 @@ data class Trip(
 fun Trip.isOrganizer(userId: String?): Boolean =
     !userId.isNullOrBlank() && ownerId == userId && userId in memberIds
 
+/**
+ * Orders trips chronologically by start date, as the Trips home screen and the all-trips map list
+ * them. Trips that start at the same time keep their relative order.
+ */
+fun Iterable<Trip>.sortedByStartDate(): List<Trip> = sortedBy { trip -> trip.startDate }
+
 // Placeholder
 enum class TripStatus {
   PLANNED,
