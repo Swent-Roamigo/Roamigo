@@ -16,6 +16,7 @@ import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.HeldActivityRemoval
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
@@ -23,11 +24,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -77,7 +79,7 @@ class ActivityRemovalViewModelTest {
   @Test
   fun aRemovalIsHiddenAtOnceAndStoredOnlyAfterTheUndoWindow() = runTest {
     addLunch()
-    val removals = ActivityRemovalViewModel(repository)
+    val removals = ActivityRemovalViewModel(repository, clock = clock)
 
     removals.remove(lunch, undoWindowMillis = 1_000)
     assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
@@ -97,7 +99,7 @@ class ActivityRemovalViewModelTest {
 
   @Test
   fun eachTripsPlanIsGivenItsHiddenActivitiesAsSoonAsARemovalStarts() = runTest {
-    val removals = ActivityRemovalViewModel(repository)
+    val removals = ActivityRemovalViewModel(repository, clock = clock)
 
     removals.remove(lunch)
 
@@ -108,7 +110,7 @@ class ActivityRemovalViewModelTest {
   @Test
   fun undoBeforeTheWindowEndsKeepsTheActivity() = runTest {
     addLunch()
-    val removals = ActivityRemovalViewModel(repository)
+    val removals = ActivityRemovalViewModel(repository, clock = clock)
     removals.remove(lunch)
 
     removals.undo(lunch)
@@ -247,7 +249,7 @@ class ActivityRemovalViewModelTest {
             repository.deleteActivity(tripId, activityId)
           }
         }
-    val removals = ActivityRemovalViewModel(counting)
+    val removals = ActivityRemovalViewModel(counting, clock = clock)
 
     removals.remove(lunch)
     removals.remove(lunch)
@@ -261,7 +263,8 @@ class ActivityRemovalViewModelTest {
   fun aFailedRemovalShowsTheActivityAgainAndIsReportedOnce() = runTest {
     val removals =
         ActivityRemovalViewModel(
-            FakeActivityRepository(failure = ActivityChangeException.Network())
+            FakeActivityRepository(failure = ActivityChangeException.Network()),
+            clock = clock,
         )
 
     removals.remove(lunch)
@@ -279,7 +282,8 @@ class ActivityRemovalViewModelTest {
   fun consumingAnotherRemovalsFailureKeepsThisOne() = runTest {
     val removals =
         ActivityRemovalViewModel(
-            FakeActivityRepository(failure = ActivityChangeException.Network())
+            FakeActivityRepository(failure = ActivityChangeException.Network()),
+            clock = clock,
         )
     removals.remove(lunch)
     advanceUntilIdle()
@@ -292,7 +296,7 @@ class ActivityRemovalViewModelTest {
   @Test
   fun undoAfterTheWindowChangesNothing() = runTest {
     addLunch()
-    val removals = ActivityRemovalViewModel(repository)
+    val removals = ActivityRemovalViewModel(repository, clock = clock)
     removals.remove(lunch)
     advanceUntilIdle()
     val stored = removals.uiState.value
@@ -310,7 +314,7 @@ class ActivityRemovalViewModelTest {
         object : ActivityRepository by repository {
           override suspend fun deleteActivity(tripId: String, activityId: String) = gate.await()
         }
-    val removals = ActivityRemovalViewModel(slow)
+    val removals = ActivityRemovalViewModel(slow, clock = clock)
     removals.remove(lunch, undoWindowMillis = 0)
     runCurrent()
 
@@ -332,7 +336,7 @@ class ActivityRemovalViewModelTest {
             repository.deleteActivity(tripId, activityId)
           }
         }
-    val removals = ActivityRemovalViewModel(slow)
+    val removals = ActivityRemovalViewModel(slow, clock = clock)
     removals.remove(lunch, undoWindowMillis = 0)
     runCurrent()
     // The window ended: the plan keeps hiding the activity but no longer offers Undo.
@@ -446,7 +450,7 @@ class ActivityRemovalViewModelTest {
     val removals = ActivityRemovalViewModel(held, clock = clock)
 
     removals.remove(lunch, undoWindowMillis = 1_000)
-    // While the removal is being saved, the window does not run and nothing is removed.
+    // Nothing is removed before the removal is saved, even past its deadline.
     advanceTimeBy(10_000)
     runCurrent()
     assertEquals(0, held.deletions)
@@ -458,13 +462,26 @@ class ActivityRemovalViewModelTest {
         listOf(HeldActivityRemoval("trip-1", "lunch", "Lunch", now.plusSeconds(1))),
         held.saved,
     )
-    advanceTimeBy(999)
-    runCurrent()
-    assertEquals(0, held.deletions)
-    advanceTimeBy(1)
-    runCurrent()
     assertEquals(1, held.deletions)
     assertEquals(listOf(lunch), removals.uiState.value.removed)
+  }
+
+  @Test
+  fun theUndoWindowEndsAtTheSavedDeadlineHoweverLongSavingTakes() = runTest {
+    val held = Recording(repository, saving = { delay(2_000) })
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch, undoWindowMillis = 5_000)
+    advanceTimeBy(4_999)
+    runCurrent()
+    assertEquals(RemovalMessage.Undoable(lunch), removals.uiState.value.messageFor("trip-1"))
+    assertEquals(0, held.deletions)
+
+    // Undo is no longer offered once the repository would refuse it.
+    advanceTimeBy(1)
+    runCurrent()
+    assertNull(removals.uiState.value.messageFor("trip-1"))
+    assertEquals(1, held.deletions)
   }
 
   @Test
@@ -540,15 +557,28 @@ class ActivityRemovalViewModelTest {
   }
 
   private val now = Instant.parse("2026-12-08T14:30:00Z")
-  private val clock = Clock.fixed(now, ZoneOffset.UTC)
+  // Follows the test scheduler, so the saved deadlines and the Undo timers use the same time.
+  private val clock =
+      object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
 
-  /** Records the saved removals, and starts with [restored] as if saved before a restart. */
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = now.plusMillis(dispatcher.scheduler.currentTime)
+      }
+
+  /**
+   * Records the saved removals, and starts with [restored] as if saved before a restart. A removal
+   * stays saved after [deleteActivity] unless [sends], as when it waits for the connection.
+   */
   private class Recording(
       repository: ActivityRepository,
-      private val restored: List<HeldActivityRemoval> = emptyList(),
+      restored: List<HeldActivityRemoval> = emptyList(),
       private val undoAccepted: Boolean = true,
       private val saving: suspend () -> Unit = {},
+      private val sends: Boolean = true,
   ) : ActivityRepository by repository {
+    private val held = MutableStateFlow(restored)
     val saved = mutableListOf<HeldActivityRemoval>()
     val undone = mutableListOf<String>()
     var deletions = 0
@@ -560,18 +590,26 @@ class ActivityRemovalViewModelTest {
         deadline: Instant,
     ) {
       saving()
-      saved += HeldActivityRemoval(tripId, activityId, name, deadline)
+      val removal = HeldActivityRemoval(tripId, activityId, name, deadline)
+      saved += removal
+      held.update { it + removal }
     }
 
     override suspend fun undoRemoval(tripId: String, activityId: String): Boolean {
       undone += activityId
+      if (undoAccepted) forget(activityId)
       return undoAccepted
     }
 
-    override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flowOf(restored)
+    override fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = held
 
     override suspend fun deleteActivity(tripId: String, activityId: String) {
       deletions++
+      if (sends) forget(activityId)
+    }
+
+    private fun forget(activityId: String) = held.update { all ->
+      all.filterNot { it.activityId == activityId }
     }
   }
 }

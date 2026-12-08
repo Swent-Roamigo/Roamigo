@@ -10,6 +10,7 @@ import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -135,10 +136,7 @@ class ActivityRemovalViewModel(
       // Removals whose deadline has passed can no longer be undone: the sync completes them.
       held
           .filter { clock.instant() < it.deadline }
-          .forEach {
-            val remaining = Duration.between(clock.instant(), it.deadline).toMillis()
-            start(PendingActivityRemoval(it.tripId, it.activityId, it.name), remaining)
-          }
+          .forEach { start(PendingActivityRemoval(it.tripId, it.activityId, it.name), it.deadline) }
     }
   }
 
@@ -155,14 +153,14 @@ class ActivityRemovalViewModel(
    */
   fun remove(removal: PendingActivityRemoval, undoWindowMillis: Long = UNDO_WINDOW_MILLIS) {
     val deadline = clock.instant().plusMillis(undoWindowMillis)
-    start(removal, undoWindowMillis) {
+    start(removal, deadline) {
       repository.holdRemoval(removal.tripId, removal.activityId, removal.name, deadline)
     }
   }
 
   private fun start(
       removal: PendingActivityRemoval,
-      undoWindowMillis: Long,
+      deadline: Instant,
       hold: suspend () -> Unit = {},
   ) {
     val key = removal.key()
@@ -172,7 +170,9 @@ class ActivityRemovalViewModel(
       try {
         // Undo waits for the saved removal, so it cannot be saved after being undone.
         withContext(NonCancellable) { hold() }
-        delay(undoWindowMillis)
+        // The window ends at the saved deadline however long saving took, so Undo is not offered
+        // once the repository refuses it.
+        delay(Duration.between(clock.instant(), deadline).toMillis())
         if (!isCurrentAccount()) return@launch
         _uiState.update { it.copy(pending = it.pending - removal, storing = it.storing + removal) }
         repository.deleteActivity(removal.tripId, removal.activityId)
