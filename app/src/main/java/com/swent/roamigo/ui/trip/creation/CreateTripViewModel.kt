@@ -196,6 +196,7 @@ class CreateTripViewModel(
                     longitude = destination.longitude,
                     name = destination.name,
                     countryCode = destination.countryCode.validCountryCodeOrNull(),
+                    destinationId = destination.stableId,
                 )
               },
           startDate = startDate.atStartOfDay(zone).toInstant(),

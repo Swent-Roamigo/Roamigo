@@ -3,8 +3,10 @@ package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Defines the activity data operations required by the presentation layer.
@@ -103,6 +105,41 @@ interface ActivityRepository {
    * @param tripId the trip whose activities are observed.
    */
   fun observeActivities(tripId: String): Flow<List<Activity>>
+
+  /** Observes activity and suggestion data together with its server or cache status. */
+  fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeActivities(tripId).map { TripReadResult.Cached(it) }
+}
+
+/** Optional activity observation capability for repositories that can establish provenance. */
+interface ActivitySnapshotRepository {
+  /**
+   * Emits provenance and availability, including changes without a new payload.
+   *
+   * [TripReadResult.UnavailableOffline] keeps the subscription open. Collectors may retain the
+   * previous list for display, but must clear its confirmation. [TripReadResult.SignedOut] ends the
+   * observation and requires clearing any retained data.
+   */
+  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>>
+}
+
+/** List-only repositories expose their payload with unknown provenance. */
+fun ActivityRepository.observeActivitySnapshots(
+    tripId: String
+): Flow<TripReadResult<ActivitySnapshot>> =
+    if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
+    else
+        observeActivities(tripId).map {
+          TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+        }
+
+data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
+
+enum class ActivitySnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {

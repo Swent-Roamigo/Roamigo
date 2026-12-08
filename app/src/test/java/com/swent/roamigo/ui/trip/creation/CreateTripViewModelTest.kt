@@ -196,12 +196,14 @@ class CreateTripViewModelTest {
     val (id, draft) = repository.requests.single()
     assertEquals("Prague → Lisbon → Barcelona → Porto", draft.name)
     assertEquals(
+        // Each destination keeps the id of the city it was picked from.
         listOf(
-            TripLocation(50.0755, 14.4378, "Prague", "CZ"),
-            TripLocation(38.7223, -9.1393, "Lisbon", "PT"),
-            TripLocation(41.3874, 2.1686, "Barcelona", "ES"),
-            TripLocation(41.1579, -8.6291, "Porto", "PT"),
-        ),
+                TripLocation(50.0755, 14.4378, "Prague", "CZ"),
+                TripLocation(38.7223, -9.1393, "Lisbon", "PT"),
+                TripLocation(41.3874, 2.1686, "Barcelona", "ES"),
+                TripLocation(41.1579, -8.6291, "Porto", "PT"),
+            )
+            .map { it.copy(destinationId = sampleDestination(it.name).stableId) },
         draft.destinations,
     )
     assertEquals(start.atStartOfDay(zone).toInstant(), draft.startDate)

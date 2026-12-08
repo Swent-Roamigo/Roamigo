@@ -18,10 +18,9 @@ import java.util.concurrent.TimeUnit
  *
  * Failed searches are never kept: their exception goes to the caller as before.
  *
- * Limitation: a trip only keeps a name and coordinates, so Trips home finds a city's photo by
- * searching for that name. That only works offline when the city was typed in the last week: a city
- * chosen from the popular cards has no stored search, and an expired one is searched again over the
- * network. Storing the destination id with the trip (#281) removes this dependency.
+ * Trips home reads a trip's photo by its stored destination id with [findCachedPhoto]. Trips
+ * created before ids were stored, and ids whose photo is no longer kept, still find the city by
+ * searching its name, which only works offline when the city was searched in the last week.
  *
  * @param delegate the source of truth, normally the online repository.
  * @param photoStore where found photos are kept between runs.
@@ -92,6 +91,19 @@ class CachingDestinationRepository(
       photoStore.write(id, CachedDestinationPhoto(photo, clock()))
     }
     return photo
+  }
+
+  override suspend fun findCachedPhoto(destinationId: String): DestinationPhoto? {
+    synchronized(photos) {
+      photos[destinationId]?.let {
+        return it
+      }
+    }
+    return photoStore
+        .read(destinationId)
+        ?.takeIf { clock() - it.savedAtMillis < PHOTO_TTL_MILLIS }
+        ?.also { stored -> synchronized(photos) { photos[destinationId] = stored.photo } }
+        ?.photo
   }
 
   private companion object {
