@@ -60,7 +60,7 @@ jobs:
           restore-keys: robolectric-
 
       - name: Run formatting, debug, and JVM checks
-        run: ./gradlew ktfmtCheck assembleDebug lintDebug check --build-cache
+        run: ./gradlew ktfmtCheck assembleDebug assembleRelease lintDebug check --build-cache
 
       # The report job reads these, but it does not recompile or rerun the unit tests.
       - name: Collect unit test coverage inputs

@@ -63,17 +63,25 @@ private constructor(
       val app = FirebaseEmulators.newApp(context, "$label-${UUID.randomUUID()}")
       val auth = FirebaseEmulators.auth(app)
       val db = FirebaseEmulators.firestore(app)
-      val uid = requireNotNull(auth.signInAnonymously().await().user).uid
-      withContext(Dispatchers.IO) {
-        FirebaseEmulators.updateAsAdmin(
-            "users/$uid",
-            JSONObject()
-                .put("uid", JSONObject().put("stringValue", uid))
-                .put("displayName", JSONObject().put("stringValue", displayName))
-                .put("nameKey", JSONObject().put("stringValue", displayName.lowercase())),
-        )
+      // Nobody can close a member that was never returned, so a failed set-up releases the app
+      // here.
+      try {
+        val uid = requireNotNull(auth.signInAnonymously().await().user).uid
+        withContext(Dispatchers.IO) {
+          FirebaseEmulators.updateAsAdmin(
+              "users/$uid",
+              JSONObject()
+                  .put("uid", JSONObject().put("stringValue", uid))
+                  .put("displayName", JSONObject().put("stringValue", displayName))
+                  .put("nameKey", JSONObject().put("stringValue", displayName.lowercase())),
+          )
+        }
+        return EmulatorMember(app, auth, db, uid, displayName)
+      } catch (failure: Throwable) {
+        runCatching { withTimeout(10_000.milliseconds) { db.terminate().await() } }
+        app.delete()
+        throw failure
       }
-      return EmulatorMember(app, auth, db, uid, displayName)
     }
   }
 }

@@ -46,6 +46,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -80,6 +81,7 @@ class PhotoSharingEndToEndTest {
   private lateinit var repository: DefaultPhotoRepository
   private val tripId = "photos-e2e-${UUID.randomUUID()}"
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private var photoDirectory: File? = null
   private val lausanne = PhotoCoordinates(46.5197, 6.6323)
 
   @Before
@@ -109,6 +111,7 @@ class PhotoSharingEndToEndTest {
   @After
   fun tearDown() {
     scope.cancel()
+    photoDirectory?.deleteRecursively()
     if (::outsider.isInitialized) outsider.close()
     if (::teammate.isInitialized) teammate.close()
     if (::traveller.isInitialized) traveller.close()
@@ -152,7 +155,10 @@ class PhotoSharingEndToEndTest {
 
     // Nothing waits on the device any more, and the file it came from is gone.
     assertTrue(runBlocking { repository.pendingPhotos(tripId).first() }.isEmpty())
-    assertTrue(!photo.exists())
+    // The queue entry is removed before the file is deleted, so wait for the file to go.
+    runBlocking {
+      withTimeout(10_000.milliseconds) { while (photo.exists()) delay(50.milliseconds) }
+    }
 
     // The teammate reads the same photo from their own account.
     val seenByTeammate = runBlocking {
@@ -225,6 +231,7 @@ class PhotoSharingEndToEndTest {
   private fun photoRepository(): DefaultPhotoRepository {
     val context = composeRule.activity
     val directory = File(context.cacheDir, "photo-e2e-${UUID.randomUUID()}")
+    photoDirectory = directory
     val files = PhotoFileStore(File(directory, "files"))
     val queue =
         DataStorePhotoQueue(

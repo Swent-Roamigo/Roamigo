@@ -48,7 +48,12 @@ internal class EmulatorCallableInvoker(private val auth: FirebaseAuth) : Callabl
                   ?.bufferedReader()
                   ?.use { it.readText() }
                   .orEmpty()
-          val envelope = JSONObject(response)
+          // An empty or non-JSON answer (a missing function, a stopped emulator) must report its
+          // HTTP status, not a parse error.
+          val envelope = runCatching {
+            JSONObject(response)
+          }
+              .getOrElse { JSONObject().put("httpStatus", status).put("body", response) }
           if (status !in 200..299) throw failure(name, envelope)
           check(envelope.has("result") && !envelope.has("error")) {
             "$name returned an invalid callable response: $response"
@@ -64,7 +69,7 @@ internal class EmulatorCallableInvoker(private val auth: FirebaseAuth) : Callabl
     val error = envelope.optJSONObject("error")
     val code =
         error?.optString("status")?.let { status ->
-          FirebaseFunctionsException.Code.values().firstOrNull { it.name == status }
+          FirebaseFunctionsException.Code.entries.firstOrNull { it.name == status }
         } ?: FirebaseFunctionsException.Code.UNKNOWN
     return invitationExceptionFor(code, IllegalStateException("$name failed: $envelope"))
   }
