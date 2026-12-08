@@ -364,6 +364,7 @@
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
     <string name="vote_ballot_submission_error">Unable to submit your vote. Please try again.</string>
+    <string name="vote_saved">Vote saved</string>
     <string name="vote_retry">Retry</string>
     <string name="vote_back">Back</string>
     <plurals name="vote_count">

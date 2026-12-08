@@ -94,6 +94,7 @@ class ActivityFormNavigationTest {
             destinationRepository = sampleDestinationRepository(),
             tripRepository = tripRepository(FakeTripRepository(trips = listOf(trip))),
             activityRepository = activities,
+            suggestionVoteRepository = activities,
             authRepository = auth,
             navController = navController,
             locationRepository = FakeLocationRepository(),
