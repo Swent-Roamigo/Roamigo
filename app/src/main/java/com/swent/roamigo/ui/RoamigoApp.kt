@@ -97,6 +97,7 @@ import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
+import com.swent.roamigo.ui.trip.inviting.IncomingInvitationsRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -477,6 +478,10 @@ private fun RoamigoNavigation(
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
+          onIncomingInvitationsClick =
+              dropUnlessResumed {
+                navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+              },
       )
     }
 
@@ -489,7 +494,47 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
-              openVoteNotification(navController, authRepository, userId, notification)
+              when (notification.event) {
+                is NotificationEvent.TripVoteCreated ->
+                    openVoteNotification(navController, authRepository, userId, notification)
+
+                is NotificationEvent.TripInvitationReceived -> {
+                  if (
+                      authRepository.getCurrentUser()?.uid == userId &&
+                          navController.currentDestination?.route == Route.NOTIFICATIONS
+                  ) {
+                    navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+                  }
+                }
+              }
+            },
+        )
+      }
+    }
+
+    composable(Route.INCOMING_INVITATIONS) { entry ->
+      SignedIn(authRepository, navController) { userId ->
+        IncomingInvitationsRoute(
+            service = invitationService,
+            authRepository = authRepository,
+            currentUserId = userId,
+            onBack = dropUnlessResumed { navController.popBackStack() },
+            onSessionEnded = {
+              if (navController.currentBackStackEntry == entry) {
+                redirectToAuthentication(navController)
+              }
+            },
+            onAccepted = { tripId ->
+              if (
+                  authRepository.getCurrentUser()?.uid == userId &&
+                      navController.currentBackStackEntry == entry
+              ) {
+                requestTripsRefresh(navController)
+                navController.navigate(Route.tripDetails(tripId)) {
+                  popUpTo(Route.TRIPS)
+                  launchSingleTop = true
+                }
+              }
             },
         )
       }

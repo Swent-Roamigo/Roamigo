@@ -90,6 +90,7 @@ fun ProfileRoute(
     onEditNameClick: (() -> Unit)? = null,
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
+    onIncomingInvitationsClick: (() -> Unit)? = null,
 ) {
   val viewModel =
       viewModel(
@@ -111,6 +112,7 @@ fun ProfileRoute(
       onChangePictureClick = onChangePictureClick,
       unreadCount = unreadCount,
       onNotificationsClick = onNotificationsClick,
+      onIncomingInvitationsClick = onIncomingInvitationsClick,
   )
 }
 
@@ -135,6 +137,7 @@ fun ProfileScreen(
     onChangePictureClick: (() -> Unit)? = null,
     unreadCount: Int = 0,
     onNotificationsClick: (() -> Unit)? = null,
+    onIncomingInvitationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
   val canLeave = !state.signingOut
@@ -226,6 +229,19 @@ fun ProfileScreen(
         )
         if (onNotificationsClick != null && !state.signedOut && canLeave) {
           ProfileNotificationsRow(unreadCount, onNotificationsClick)
+        }
+        if (onIncomingInvitationsClick != null && !state.signedOut && canLeave) {
+          InfoRow(
+              R.drawable.ic_users,
+              stringResource(R.string.incoming_invites_title),
+              stringResource(R.string.incoming_invites_profile_description),
+              Modifier.testTag(C.Tag.incoming_invites_profile),
+          ) {
+            RowAction(
+                label = stringResource(R.string.profile_view),
+                onClick = onIncomingInvitationsClick,
+            )
+          }
         }
         InfoRow(
             R.drawable.ic_users,
