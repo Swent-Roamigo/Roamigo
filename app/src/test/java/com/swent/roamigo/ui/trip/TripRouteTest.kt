@@ -10,6 +10,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -676,9 +677,12 @@ class TripRouteTest {
   private fun showRoute(
       fromHistory: Boolean,
       ended: Boolean = fromHistory,
+      historyMode: () -> Boolean = { fromHistory },
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+      onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
+      suggestionAction: () -> ((ActivityFormTrip, String) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
       voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
       authRepository: FakeAuthRepository = signedInAuth(),
@@ -700,7 +704,7 @@ class TripRouteTest {
       RoamigoTheme {
         TripRoute(
             tripId = trip.uid,
-            fromHistory = fromHistory,
+            fromHistory = historyMode(),
             openMap = false,
             authRepository = authRepository,
             tripRepository = FakeTripRepository(trips = listOfNotNull(trip.takeIf { tripStored })),
@@ -716,6 +720,7 @@ class TripRouteTest {
             onOpenVote = { _, _ -> },
             onCreateVote = onCreateVote,
             onCreateActivity = onCreateActivity,
+            onCreateSuggestion = suggestionAction(),
             onEditActivity = onEditActivity,
             onMembersClick = {},
             onTripsClick = {},
@@ -804,9 +809,52 @@ class TripRouteTest {
               hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(activityId))))
 
   @Test
+  fun anOpenAddSheetClosesWhenTheTripBecomesReadOnly() {
+    val historyMode = mutableStateOf(false)
+    showRoute(
+        fromHistory = false,
+        historyMode = { historyMode.value },
+        onCreateSuggestion = { _, _ -> error("A read-only trip cannot open suggestion creation") },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText("Suggest a place").assertIsDisplayed()
+
+    composeRule.runOnIdle { historyMode.value = true }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).assertDoesNotExist()
+
+    composeRule.runOnIdle { historyMode.value = false }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertIsDisplayed()
+  }
+
+  @Test
+  fun openAddSheetUsesTheUpdatedSuggestionAction() {
+    val calls = mutableListOf<String>()
+    val action =
+        mutableStateOf<(ActivityFormTrip, String) -> Unit>({ _, _ -> calls.add("initial") })
+    showRoute(fromHistory = false, suggestionAction = { action.value })
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val suggest = composeRule.onNodeWithText("Suggest a place")
+    suggest.assertIsDisplayed()
+
+    composeRule.runOnIdle { action.value = { _, author -> calls.add("updated by $author") } }
+    suggest.performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf("updated by member"), calls) }
+  }
+
+  @Test
   fun addSheetOffersThreeActionsAndStartsAVote() {
     var createVoteClicks = 0
-    showRoute(fromHistory = false, onCreateVote = { createVoteClicks++ })
+    showRoute(
+        fromHistory = false,
+        onCreateVote = { createVoteClicks++ },
+        onCreateSuggestion = { _, _ -> },
+    )
 
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
     addActivityInSheet().assertIsDisplayed()

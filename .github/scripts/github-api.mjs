@@ -24,9 +24,13 @@ export function graphqlClient(token, fetchImpl = fetch) {
       },
       body: JSON.stringify({ query, variables }),
     });
-    const body = await response.json();
-    if (!response.ok || body.errors?.length) {
-      throw new Error(`GitHub GraphQL request failed: ${JSON.stringify(body.errors ?? body)}`);
+    // Gateway and rate-limit errors can answer with HTML or plain text, so the status is
+    // checked before the body is parsed to keep the real failure in the error message.
+    const text = await response.text();
+    if (!response.ok) throw new Error(`GitHub GraphQL request failed: ${response.status} ${text}`);
+    const body = JSON.parse(text);
+    if (body.errors?.length) {
+      throw new Error(`GitHub GraphQL request failed: ${JSON.stringify(body.errors)}`);
     }
     return body.data;
   };

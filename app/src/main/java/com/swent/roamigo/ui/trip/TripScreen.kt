@@ -101,7 +101,7 @@ internal fun TripScreen(
             onClick = onMembersClick,
         )
       }
-      if (selectedTab == TripSection.Detail && onAddClick != null) {
+      if (onAddClick != null) {
         IconButton(onClick = onAddClick, modifier = Modifier.testTag(C.Tag.trip_add_button)) {
           Icon(Icons.Default.Add, contentDescription = stringResource(R.string.trip_add_menu))
         }
