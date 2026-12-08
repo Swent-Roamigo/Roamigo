@@ -196,14 +196,12 @@ class ActivityRemovalViewModel(
     timer?.cancel()
     _uiState.update { it.copy(pending = it.pending - removal) }
     viewModelScope.launch {
-      timer?.join()
+      // Leaving the app right after Undo must not leave the removal saved.
       val restored =
-          try {
-            repository.undoRemoval(removal.tripId, removal.activityId)
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (_: Exception) {
-            true
+          withContext(NonCancellable) {
+            timer?.join()
+            runCatching { repository.undoRemoval(removal.tripId, removal.activityId) }
+                .getOrDefault(true)
           }
       // Undo reached the saved removal after its deadline, so the sync still removes it.
       if (!restored && isCurrentAccount()) {
