@@ -58,7 +58,8 @@ internal class OfflineActivityRepository(
       ActivityCreationStatus.AccessRejected -> throw ActivityCreationException.PermissionDenied()
       ActivityCreationStatus.ReplayFailed,
       ActivityCreationStatus.DraftRejected,
-      ActivityCreationStatus.Conflict -> throw ActivityCreationException.Unknown(null)
+      ActivityCreationStatus.Conflict,
+      ActivityCreationStatus.NotFound -> throw ActivityCreationException.Unknown(null)
     }
     return saved.toActivity()
   }
