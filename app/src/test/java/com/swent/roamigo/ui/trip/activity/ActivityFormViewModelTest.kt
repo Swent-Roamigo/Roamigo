@@ -1174,6 +1174,8 @@ private class FlakyActivityRepository(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
     updateCalls++
     gate?.await()
@@ -1181,7 +1183,7 @@ private class FlakyActivityRepository(
       updateFailures--
       throw updateError()
     }
-    return delegate.updateActivity(tripId, activityId, draft)
+    return delegate.updateActivity(tripId, activityId, draft, original, operationId)
   }
 
   override suspend fun createActivity(

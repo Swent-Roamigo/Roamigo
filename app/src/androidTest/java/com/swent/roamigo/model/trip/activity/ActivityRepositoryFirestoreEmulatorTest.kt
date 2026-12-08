@@ -624,6 +624,34 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun concurrentPatchesOfDifferentFieldsAreKeptAndAReplayedOperationIsAppliedOnce() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    val renamed = draft.copy(name = "Renamed")
+
+    raceMembers { user ->
+      if (user == alice) {
+        user.repository.updateActivity(tripId, original.uid, renamed, draft, "alice-edit")
+      } else {
+        user.repository.updateActivity(
+            tripId,
+            original.uid,
+            draft.copy(description = "Moved"),
+            draft,
+        )
+      }
+    }
+    val merged = alice.tripRepository.getActivitiesForTrip(tripId).single()
+    assertEquals("Renamed", merged.name)
+    assertEquals("Moved", merged.description)
+
+    // The same field: the last committed edit wins, and a replay of the first edit changes nothing.
+    bob.repository.updateActivity(tripId, original.uid, draft.copy(name = "Bob's"), renamed)
+    alice.repository.updateActivity(tripId, original.uid, renamed, draft, "alice-edit")
+    assertEquals("Bob's", alice.tripRepository.getActivitiesForTrip(tripId).single().name)
+  }
+
+  @Test
   fun anotherMemberRemovesAnActivityAndTheSuggestionsStay() = runBlocking {
     addBobToTrip()
     alice.repository.createActivity(tripId, "activity-1", draft)

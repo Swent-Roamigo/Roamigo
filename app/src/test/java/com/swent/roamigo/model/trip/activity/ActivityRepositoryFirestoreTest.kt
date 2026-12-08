@@ -66,6 +66,9 @@ class ActivityRepositoryFirestoreTest {
   private val votes = mock(CollectionReference::class.java)
   private val voteDocument = mock(DocumentReference::class.java)
   private val transaction = mock(Transaction::class.java)
+  private val changes = mock(CollectionReference::class.java)
+  private val marker = mock(DocumentReference::class.java)
+  private var markerStored = false
   private val registration = mock(ListenerRegistration::class.java)
   private var userId: String? = "alice"
   private var stored: Activity? = null
@@ -108,6 +111,19 @@ class ActivityRepositoryFirestoreTest {
       voteSnapshot(vote?.uid.orEmpty(), vote?.toVoteFirestoreData())
     }
     `when`(transaction.get(document)).thenAnswer { snapshot(stored) }
+    `when`(tripDocument.collection("activityChanges")).thenReturn(changes)
+    `when`(changes.document("operation-1")).thenReturn(marker)
+    `when`(transaction.get(marker)).thenAnswer {
+      mock(DocumentSnapshot::class.java).also { `when`(it.exists()).thenReturn(markerStored) }
+    }
+    doAnswer {
+          val patch = it.getArgument<Map<String, Any?>>(1)
+          stagedWrites += patch
+          pendingWrites += document to stored!!.toFirestoreData() + patch
+          transaction
+        }
+        .`when`(transaction)
+        .update(any(DocumentReference::class.java), anyMap<String, Any?>())
     `when`(document.get(Source.SERVER)).thenAnswer { successfulTask(snapshot(stored)) }
     doAnswer {
           stagedWrites += it.getArgument<Map<String, Any?>>(1)
@@ -1065,7 +1081,47 @@ class ActivityRepositoryFirestoreTest {
 
     val expected = stored!!.copy(name = "Lunch", description = null, endTime = null)
     assertEquals(expected, updated)
-    assertEquals(listOf(expected.toFirestoreData()), stagedWrites)
+    assertEquals(
+        listOf(mapOf("name" to "Lunch", "description" to null, "endTime" to null)),
+        stagedWrites,
+    )
+  }
+
+  @Test
+  fun update_sendsOnlyTheChangedFieldsSoConcurrentEditsOfOtherFieldsStay() = runTest {
+    val concurrent = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    stored = concurrent.copy(description = "Changed by Bob", name = "Bob's name")
+
+    val updated =
+        repository.updateActivity(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "Lunch"),
+            original = draft,
+        )
+
+    // The name was changed by both: the last committed edit wins. Bob's description stays.
+    assertEquals(stored!!.copy(name = "Lunch"), updated)
+    assertEquals("Changed by Bob", stored!!.description)
+    assertEquals(listOf(mapOf<String, Any?>("name" to "Lunch")), stagedWrites)
+  }
+
+  @Test
+  fun update_withAnAppliedOperationIdIsNotAppliedAgain() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    val edit = draft.copy(name = "Lunch")
+
+    repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    assertTrue(markerStored)
+    assertEquals(mapOf("activityId" to "activity-1", "userId" to "alice"), stagedWrites.last())
+    // Another member renames it after the first answer was lost.
+    stored = stored!!.copy(name = "Dinner")
+    stagedWrites.clear()
+
+    val retried = repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+
+    assertEquals("Dinner", retried.name)
+    assertTrue(stagedWrites.isEmpty())
   }
 
   @Test
@@ -1263,6 +1319,7 @@ class ActivityRepositoryFirestoreTest {
       }
       when (reference) {
         document -> stored = activityFromFirestore("activity-1", "trip-1", committed)
+        marker -> markerStored = true
         voteDocument -> {
           storedVote = voteSnapshot("suggestion-activity-1", committed).toVote("trip-1")
         }
