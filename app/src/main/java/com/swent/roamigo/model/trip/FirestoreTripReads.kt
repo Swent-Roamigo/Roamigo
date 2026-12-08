@@ -29,6 +29,7 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     userId: String,
     query: TripReadQuery,
     cache: TripQueryCache?,
+    recordConfirmation: Boolean = true,
     decode: suspend QuerySnapshot.() -> List<T>,
 ): TripReadResult<List<T>> {
   val tripId = query.tripId
@@ -46,7 +47,7 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     }
     return TripReadResult.Cached(decode())
   }
-  cache?.recordServerResult(userId, query, empty = isEmpty)
+  if (recordConfirmation) cache?.recordServerResult(userId, query, empty = isEmpty)
   return TripReadResult.ServerConfirmed(decode())
 }
 

@@ -4,16 +4,25 @@ package com.swent.roamigo.model.trip
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.flow.first
 
-/** Remembers which queries most recently returned an empty result from the server. */
-class TripQueryCache(private val store: DataStore<Preferences>) {
-  constructor(context: Context) : this(context.applicationContext.tripQueryDataStore)
+/** Stores offline query metadata and the last server-confirmed plan refresh. */
+class TripQueryCache(
+    private val store: DataStore<Preferences>,
+    private val canRecord: (String) -> Boolean = { true },
+) {
+  constructor(
+      context: Context,
+      canRecord: (String) -> Boolean = { true },
+  ) : this(context.applicationContext.tripQueryDataStore, canRecord)
 
   internal suspend fun wasConfirmedEmpty(userId: String, query: TripReadQuery): Boolean =
       try {
@@ -24,19 +33,65 @@ class TripQueryCache(private val store: DataStore<Preferences>) {
       }
 
   internal suspend fun recordServerResult(userId: String, query: TripReadQuery, empty: Boolean) {
-    val key = emptyQueriesKey(userId)
     try {
       store.edit { preferences ->
-        val previous = preferences[key].orEmpty()
-        val next = if (empty) previous + query.cacheKey else previous - query.cacheKey
-        if (next.isEmpty()) preferences.remove(key) else preferences[key] = next
+        if (canRecord(userId)) preferences.recordEmptyResult(userId, query, empty)
       }
     } catch (error: IOException) {
       Log.w(TAG, "Could not save offline trip query metadata", error)
     }
   }
 
+  internal suspend fun lastConfirmedPlanRefresh(userId: String, tripId: String): Instant? =
+      try {
+        store.data.first()[planRefreshKey(userId, tripId)]?.let(Instant::ofEpochMilli)
+      } catch (error: IOException) {
+        Log.w(TAG, "Could not read the last confirmed plan refresh", error)
+        null
+      }
+
+  internal suspend fun recordPlanRefresh(
+      userId: String,
+      tripId: String,
+      confirmedAt: Instant,
+      itineraryEmpty: Boolean,
+  ): Instant? {
+    val key = planRefreshKey(userId, tripId)
+    val confirmedMillis = confirmedAt.toEpochMilli()
+    return try {
+      val updated = store.edit { preferences ->
+        if (!canRecord(userId)) return@edit
+        // Use the store's serialized write order so clock corrections can move the time back.
+        preferences[key] = confirmedMillis
+        preferences.recordEmptyResult(userId, TripReadQuery.Activities(tripId), itineraryEmpty)
+      }
+      updated[key]?.let(Instant::ofEpochMilli)
+    } catch (error: IOException) {
+      Log.w(TAG, "Could not save the last confirmed plan refresh", error)
+      lastConfirmedPlanRefresh(userId, tripId)
+    }
+  }
+
+  /** Clears downloaded trip metadata, leaving account-scoped upload queues in their own stores. */
+  internal suspend fun clear() {
+    store.edit { it.clear() }
+  }
+
+  private fun MutablePreferences.recordEmptyResult(
+      userId: String,
+      query: TripReadQuery,
+      empty: Boolean,
+  ) {
+    val key = emptyQueriesKey(userId)
+    val previous = this[key].orEmpty()
+    val next = if (empty) previous + query.cacheKey else previous - query.cacheKey
+    if (next.isEmpty()) remove(key) else this[key] = next
+  }
+
   private fun emptyQueriesKey(userId: String) = stringSetPreferencesKey("empty_$userId")
+
+  private fun planRefreshKey(userId: String, tripId: String) =
+      longPreferencesKey("plan_refresh_${userId.length}:$userId/$tripId")
 
   private companion object {
     const val TAG = "TripQueryCache"
