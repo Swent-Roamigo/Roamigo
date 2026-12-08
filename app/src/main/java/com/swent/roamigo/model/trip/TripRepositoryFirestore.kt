@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
  * Firestore implementation of [TripRepository], following `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
+ * @param decodingDispatcher the dispatcher used to decode source-aware Firestore reads.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class TripRepositoryFirestore(
@@ -144,7 +145,7 @@ class TripRepositoryFirestore(
       if (memberIds?.contains(userId) != true) return TripReadResult.PermissionDenied
     }
     // An empty cache snapshot alone does not establish that the query was ever loaded.
-    if (metadata.isFromCache && snapshot.isEmpty && !metadata.hasPendingWrites()) {
+    if (metadata.isFromCache && snapshot.isEmpty) {
       return TripReadResult.UnavailableOffline
     }
     return metadata.withValue(withContext(decodingDispatcher) { snapshot.documents.map(decode) })

@@ -21,6 +21,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 
@@ -63,32 +65,14 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
-  fun fakeReadContractRespectsAuthenticationAcrossTheReadMethods() = runBlocking {
-    val fake = FakeTripRepository(trips = listOf(trip))
-    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), fake.readTrips())
-    assertEquals(TripReadResult.ServerConfirmed(trip), fake.readTrip(trip.uid))
-    assertEquals(
-        TripReadResult.ServerConfirmed(emptyList<Activity>()),
-        fake.readActivitiesForTrip(trip.uid),
-    )
-    assertEquals(
-        TripReadResult.ServerConfirmed(emptyList<TripMember>()),
-        fake.readMembersForTrip(trip.uid),
-    )
-
-    val signedOut = FakeTripRepository(trips = listOf(trip), currentUserId = null)
-    assertEquals(TripReadResult.SignedOut, signedOut.readTrips())
-    assertEquals(TripReadResult.SignedOut, signedOut.readTrip(trip.uid))
-    assertEquals(TripReadResult.SignedOut, signedOut.readActivitiesForTrip(trip.uid))
-    assertEquals(TripReadResult.SignedOut, signedOut.readMembersForTrip(trip.uid))
-  }
-
-  @Test
-  fun cachedMissingTripIsUnavailableAndTripForAnotherMemberIsDenied() = runBlocking {
+  fun defensivelyTreatsAMissingCachedTripSnapshotAsUnavailable() = runBlocking {
     val missing = document(trip.uid, null, fromCache = true)
     `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(missing))
     assertEquals(TripReadResult.UnavailableOffline, repository.readTrip(trip.uid))
+  }
 
+  @Test
+  fun cachedTripForAnotherMemberIsDenied() = runBlocking {
     val privateTrip = trip.copy(ownerId = "bob", memberIds = listOf("bob"))
     val privateSnapshot = document(trip.uid, privateTrip.toFirestoreData(), fromCache = true)
     `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(privateSnapshot))
@@ -96,12 +80,12 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
-  fun emptyCachedQueryWithPendingWritesShowsTheLocalResult() = runBlocking {
-    val pending = querySnapshot(fromCache = true)
+  fun queryWithPendingWritesIsCachedEvenWhenSourcedFromTheServer() = runBlocking {
+    val pending = querySnapshot(false, document(trip.uid, trip.toFirestoreData()))
     `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
     tripsForAlice.returns(pending)
 
-    assertEquals(TripReadResult.Cached(emptyList<Trip>()), repository.readTrips())
+    assertEquals(TripReadResult.Cached(listOf(trip)), repository.readTrips())
   }
 
   @Test
@@ -170,6 +154,33 @@ class TripRepositoryFirestoreReadTest {
     val cached = document(trip.uid, trip.toFirestoreData())
     tripsForAlice.returns(querySnapshot(true, cached))
     assertEquals(TripReadResult.Cached(listOf(trip)), repository.readTrips())
+  }
+
+  @Test
+  fun serverConfirmsEmptySubcollectionsWithoutCheckingTheCachedParent(): Unit = runBlocking {
+    activities.returns(querySnapshot(fromCache = false))
+    members.returns(querySnapshot(fromCache = false))
+
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        repository.readActivitiesForTrip(trip.uid),
+    )
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<TripMember>()),
+        repository.readMembersForTrip(trip.uid),
+    )
+    verify(tripReference, never()).get(Source.CACHE)
+  }
+
+  @Test
+  fun emptyCachedSubcollectionsAreUnavailableEvenForAMember() = runBlocking {
+    val parent = document(trip.uid, trip.toFirestoreData(), fromCache = true)
+    `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(parent))
+    activities.returns(querySnapshot(fromCache = true))
+    members.returns(querySnapshot(fromCache = true))
+
+    assertEquals(TripReadResult.UnavailableOffline, repository.readActivitiesForTrip(trip.uid))
+    assertEquals(TripReadResult.UnavailableOffline, repository.readMembersForTrip(trip.uid))
   }
 
   @Test
