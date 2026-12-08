@@ -264,6 +264,32 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun aRemovalUndoneWhileTheSyncSendsEarlierChangesIsNeverSent() = runBlocking {
+    seed("museum", "park")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "park", renamed(), draft)
+      val deadline = clock.instant().plusSeconds(5)
+      repository.holdRemoval("trip", "museum", "Museum", deadline)
+      // The sync already read the removal when the user undoes it, just before its deadline.
+      failure = {
+        if (it == "edit:park") {
+          assertTrue(repository.undoRemoval("trip", "museum"))
+          clock.now = deadline
+        }
+        null
+      }
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+
+      assertEquals(listOf("edit:park"), attempts)
+      assertEquals(setOf("museum", "park"), storedActivities().map { it.uid }.toSet())
+      assertTrue(repository.observeHeldRemovals().first().isEmpty())
+    }
+  }
+
+  @Test
   fun replayKeepsTheOrderOfEachActivityIncludingAnOfflineCreation() = runBlocking {
     seed("museum")
     withQueue { queue ->

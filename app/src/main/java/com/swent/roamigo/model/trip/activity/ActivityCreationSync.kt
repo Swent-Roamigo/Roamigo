@@ -87,6 +87,8 @@ internal class ActivityCreationSync(
     val change = entry.change
     // A removal is never sent while the user can still undo it.
     if (change is ActivityChange.Removal && clock.instant() < change.deadline) return true
+    // The list was read before: the removal may have been undone since.
+    if (change is ActivityChange.Removal && !queue.isStillWaiting(entry)) return false
     val status =
         try {
           send(userId, entry)

@@ -163,21 +163,36 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
 
   /**
    * Forgets the waiting removal of [key] if its deadline is after [now]; returns whether it did.
+   *
+   * [now] is read while no other edit runs, so a removal [isStillWaiting] found past its deadline
+   * cannot be undone afterwards.
    */
-  suspend fun undoRemoval(key: QueuedActivityKey, now: Instant): Boolean {
+  suspend fun undoRemoval(key: QueuedActivityKey, now: () -> Instant): Boolean {
     var undone = false
     store.edit { preferences ->
       changesOf(preferences, key.userId)
           .filter { it.key == key && it.status == ActivityCreationStatus.Waiting }
           .forEach {
             val removal = it.change as? ActivityChange.Removal ?: return@forEach
-            if (now < removal.deadline) {
+            if (now() < removal.deadline) {
               preferences.remove(changeKey(key.userId, key.tripId, it.operationId))
               undone = true
             }
           }
     }
     return undone
+  }
+
+  /** Whether [change] is still waiting, read after every edit already started has finished. */
+  suspend fun isStillWaiting(change: QueuedActivityChange): Boolean {
+    var waiting = false
+    store.edit { preferences ->
+      val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
+      waiting =
+          decodeChange(preferences[preferenceKey], change.key.userId)?.status ==
+              ActivityCreationStatus.Waiting
+    }
+    return waiting
   }
 
   private fun changesOf(preferences: Preferences, userId: String): List<QueuedActivityChange> {
