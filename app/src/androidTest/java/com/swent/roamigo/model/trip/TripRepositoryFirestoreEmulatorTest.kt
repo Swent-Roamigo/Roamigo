@@ -10,6 +10,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.LocalCacheSettings
+import com.google.firebase.firestore.PersistentCacheSettings
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.FirebaseEmulators.FIRESTORE_PORT
 import com.swent.roamigo.FirebaseEmulators.HOST
@@ -95,6 +98,92 @@ class TripRepositoryFirestoreEmulatorTest {
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
     assertEquals(created.createdAt, members.single().joinTime)
+  }
+
+  @Test
+  fun offlineReadsReturnCachedTripAndMembers() = runBlocking {
+    val traveler = signInUser(PersistentCacheSettings.newBuilder().build())
+    val db = traveler.db
+    val repository = traveler.repository
+    try {
+      val trip = repository.createTrip(tripId, draft)
+      assertEquals(TripReadResult.ServerConfirmed(trip), repository.readTrip(tripId))
+      val members = repository.getMembersForTrip(tripId)
+      assertEquals(1, members.size)
+
+      db.disableNetwork().await()
+
+      assertEquals(TripReadResult.Cached(trip), repository.readTrip(tripId))
+      assertEquals(TripReadResult.Cached(members), repository.readMembersForTrip(tripId))
+    } finally {
+      db.terminate().await()
+      db.clearPersistence().await()
+    }
+  }
+
+  @Test
+  fun offlineDefaultReadOfAnUncachedTripReturnsUnavailable() = runBlocking {
+    alice.repository.createTrip(tripId, draft)
+    bob.db.disableNetwork().await()
+
+    val reference = bob.db.collection("trips").document(tripId)
+    val error = runCatching { reference.get(Source.DEFAULT).await() }.exceptionOrNull()
+    assertEquals(
+        FirebaseFirestoreException.Code.UNAVAILABLE,
+        (error as? FirebaseFirestoreException)?.code,
+    )
+    assertEquals(TripReadResult.UnavailableOffline, bob.repository.readTrip(tripId))
+  }
+
+  @Test
+  fun emptyItineraryIsServerConfirmedOnlineAndUnavailableOffline() = runBlocking {
+    alice.repository.createTrip(tripId, draft)
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        alice.repository.readActivitiesForTrip(tripId),
+    )
+
+    alice.db.disableNetwork().await()
+
+    assertEquals(TripReadResult.UnavailableOffline, alice.repository.readActivitiesForTrip(tripId))
+  }
+
+  @Test
+  fun deletingTheLastActivityOfflineLeavesNoPendingWritesFlagOnTheEmptyQuery() = runBlocking {
+    val trip = alice.repository.createTrip(tripId, draft)
+    val activity =
+        Activity(
+            uid = "walk",
+            tripId = tripId,
+            activityType = ActivityType.ACCEPTED,
+            name = "City walk",
+            description = null,
+            location = trip.destinations.first(),
+            startTime = trip.startDate,
+            endTime = null,
+            createdByUserId = alice.userId,
+            creationTime = Timestamp.now(),
+        )
+    val activities = alice.db.collection("trips").document(tripId).collection("activities")
+    val reference = activities.document(activity.uid)
+    reference
+        .set(activity.toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp()))
+        .await()
+    assertEquals(1, activities.get(Source.SERVER).await().size())
+    alice.db.disableNetwork().await()
+
+    val deletion = reference.delete()
+    val snapshot = activities.get(Source.DEFAULT).await()
+
+    assertFalse(deletion.isComplete)
+    assertTrue(snapshot.isEmpty)
+    assertTrue(snapshot.metadata.isFromCache)
+    assertFalse(snapshot.metadata.hasPendingWrites())
+    assertEquals(TripReadResult.UnavailableOffline, alice.repository.readActivitiesForTrip(tripId))
+
+    alice.db.enableNetwork().await()
+    deletion.await()
+    assertTrue(activities.get(Source.SERVER).await().isEmpty)
   }
 
   @Test
@@ -704,12 +793,14 @@ class TripRepositoryFirestoreEmulatorTest {
     val voteRepository = VoteRepositoryFirestore(db)
   }
 
-  private suspend fun signInUser(): User {
+  private suspend fun signInUser(cache: LocalCacheSettings? = null): User {
     val appName = "trip-test-${UUID.randomUUID()}"
     val app = FirebaseEmulators.newApp(context, appName)
     apps += app
     val auth = FirebaseEmulators.auth(app)
-    val db = FirebaseEmulators.firestore(app)
+    val db =
+        if (cache == null) FirebaseEmulators.firestore(app)
+        else FirebaseEmulators.firestore(app, cache)
     val userId = auth.signInAnonymously().await().user!!.uid
     return User(userId, db, TripRepositoryFirestore(db) { auth.currentUser?.uid }, auth)
   }
