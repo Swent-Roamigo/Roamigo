@@ -260,7 +260,6 @@ internal fun TripRoute(
         TripSection.Votes ->
             TripVotes(
                 tripId,
-                loaded?.trip?.name.orEmpty(),
                 authRepository,
                 readOnly,
                 voteRepository,
@@ -282,7 +281,6 @@ internal fun TripRoute(
               tripId = tripId,
               currentUserId = userId,
               onOpenMap = showMapTab,
-              tripName = loaded?.trip?.name.orEmpty(),
               summary =
                   photosCount?.let { count ->
                     val memberCount = loaded?.trip?.memberIds?.distinct()?.size ?: 0
@@ -375,7 +373,6 @@ internal fun rememberLocalDate(zone: ZoneId) =
 @Composable
 private fun TripVotes(
     tripId: String,
-    tripName: String,
     auth: AuthRepository,
     readOnly: Boolean,
     repository: VoteRepository,
@@ -399,7 +396,6 @@ private fun TripVotes(
       tripRepository = tripRepository,
       tripId = tripId,
       currentUserId = userId.orEmpty(),
-      tripName = tripName,
       onOpenVote = { voteId ->
         if (auth.getCurrentUser() == null) onAuthenticationRequired()
         else onOpenVote(voteId, readOnly)

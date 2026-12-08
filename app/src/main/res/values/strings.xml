@@ -44,7 +44,6 @@
         <item quantity="one">Continue · %1$d stop</item>
         <item quantity="other">Continue · %1$d stops</item>
     </plurals>
-    <string name="create_trip_popular_destinations">Popular with students</string>
     <string name="destination_search_hint">Search cities</string>
     <string name="destination_search_description">Search cities</string>
     <string name="destination_popular_title">Popular destinations</string>
@@ -452,11 +451,6 @@
 
     <!-- Trip Votes tab -->
     <string name="votes_title">Votes</string>
-    <string name="votes_trip_summary">%1$s · %2$s</string>
-    <plurals name="votes_open_count">
-        <item quantity="one">%d open</item>
-        <item quantity="other">%d open</item>
-    </plurals>
     <string name="votes_decided">Decided</string>
     <string name="votes_live_vote">Live vote</string>
     <string name="vote_from_notification">Vote from notification</string>
@@ -573,14 +567,7 @@
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
-    <string name="trip_details_unavailable">Not available yet</string>
-    <string name="trip_details_unavailable_count">—</string>
     <string name="trip_details_back">Back</string>
-    <string name="trip_details_subtitle">%1$s · %2$s</string>
-    <plurals name="trip_details_travelers">
-        <item quantity="one">%1$d traveler</item>
-        <item quantity="other">%1$d travelers</item>
-    </plurals>
     <plurals name="trip_details_member_count">
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>

@@ -67,7 +67,6 @@ fun VotesRoute(
     voteRepository: VoteRepository,
     tripId: String,
     currentUserId: String,
-    tripName: String,
     onOpenVote: (String) -> Unit,
     onOpenLiveVote: (String) -> Unit,
     onCreateVote: () -> Unit,
@@ -147,7 +146,6 @@ fun VotesRoute(
   )
   VotesScreen(
       state = state,
-      tripName = tripName,
       onOpenVote = { id ->
         viewModel.selectVote(id)?.let { voteId ->
           val ready = viewModel.uiState.value as? VotesUiState.Ready
@@ -200,7 +198,6 @@ private fun ReportHighlightedVoteVisibility(
 @Composable
 fun VotesScreen(
     state: VotesUiState,
-    tripName: String,
     onOpenVote: (String) -> Unit,
     onCreateVote: () -> Unit,
     onRetry: () -> Unit,
