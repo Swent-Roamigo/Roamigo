@@ -32,6 +32,7 @@ import com.swent.roamigo.model.notification.NotificationRepositoryFirestore
 import com.swent.roamigo.model.trip.TripDeletionServiceFunctions
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
+import com.swent.roamigo.model.trip.activity.OfflineActivityRepository
 import com.swent.roamigo.model.trip.inviting.TripInvitationServiceFunctions
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
 import com.swent.roamigo.model.users.UserRepositoryFirestore
@@ -59,9 +60,12 @@ class MainActivity : ComponentActivity() {
                   .observeCurrentUser()
                   .map { it?.uid }
                   .distinctUntilChanged()
-                  .collect {
-                    // Retry photos still on the device when their owner starts a session.
-                    if (it != null) app.photos.scheduler.schedule()
+                  .collect { owner ->
+                    if (owner != null) {
+                      // Resume saved writes when their owner starts a session.
+                      app.photos.scheduler.schedule()
+                      app.activityCreationWork.schedule(owner)
+                    }
                   }
             }
             RoamigoSession(app, database)
@@ -108,11 +112,20 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
   val tripRepository = remember {
     TripRepositoryFirestore(database, tripQueryCache) { authRepository.getCurrentUser()?.uid }
   }
+  val remoteActivities =
+      remember(database) {
+        ActivityRepositoryFirestore(database, tripQueryCache, currentUserId = app::activeUserId)
+      }
   val activityRepository =
-      remember(authRepository) {
-        ActivityRepositoryFirestore(database, tripQueryCache) {
-          authRepository.getCurrentUser()?.uid
-        }
+      remember(remoteActivities, tripRepository) {
+        OfflineActivityRepository(
+            remote = remoteActivities,
+            trips = tripRepository,
+            queue = app.activityCreationQueue,
+            connectivity = app.connectivityRepository,
+            currentUserId = app::activeUserId,
+            scheduleSync = app.activityCreationWork::schedule,
+        )
       }
   val voteRepository = remember { VoteRepositoryFirestore(database) }
   val friendRepository = remember { FriendRepositoryFirestore(database, auth) }
@@ -152,7 +165,7 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
           },
       tripRepository = tripRepository,
       activityRepository = activityRepository,
-      suggestionVoteRepository = activityRepository,
+      suggestionVoteRepository = remoteActivities,
       authRepository = authRepository,
       voteRepository = voteRepository,
       destinationRepository = app.destinationRepository,
@@ -167,5 +180,6 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
       invitationService = remember { TripInvitationServiceFunctions() },
       tripDeletionService = remember { TripDeletionServiceFunctions() },
       accountSignOut = app.accountSignOut,
+      connectivityRepository = app.connectivityRepository,
   )
 }
