@@ -14,12 +14,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/** The sizes the tile is drawn at, so the screens that show it agree. */
+object IconTileDefaults {
+  /** Beside a row of text, such as an option in the Add menu. */
+  val Size = 40.dp
+
+  /** Above the text of an empty screen. */
+  val EmptyStateSize = 64.dp
+}
+
 /**
  * A round tile with a decorative [icon]. It carries no content description because the text next to
  * it already says what it means.
  */
 @Composable
-fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, tileSize: Dp = 40.dp) {
+fun IconTile(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    tileSize: Dp = IconTileDefaults.Size,
+) {
   Surface(
       modifier = modifier.size(tileSize),
       shape = CircleShape,

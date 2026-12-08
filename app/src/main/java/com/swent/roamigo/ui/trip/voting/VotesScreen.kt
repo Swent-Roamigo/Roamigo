@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CheckBox
@@ -53,6 +55,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.IconTile
+import com.swent.roamigo.ui.components.IconTileDefaults
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.rememberLocalDate
@@ -265,11 +268,13 @@ fun VotesScreen(
               if (highlightedVoteId != null) {
                 VoteErrorContent(R.string.vote_not_found)
               } else {
+                // Scrolls so the text stays readable on a small display or in landscape.
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Spacing.small),
                 ) {
-                  IconTile(Icons.Outlined.CheckBox, tileSize = 64.dp)
+                  IconTile(Icons.Outlined.CheckBox, tileSize = IconTileDefaults.EmptyStateSize)
                   Text(
                       stringResource(R.string.votes_empty_title),
                       style = MaterialTheme.typography.titleLarge,
