@@ -18,7 +18,7 @@ import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
-import com.swent.roamigo.model.trip.activity.testActivity
+import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -101,7 +101,7 @@ class ItineraryRouteTest {
   fun theRoutePassesEachRowsPlaceAndCoordinatesToThePhotoRepository() {
     val start = LocalDate.of(2030, 7, 10)
     val dinner =
-        testActivity(
+        sampleActivity(
             id = "dinner",
             tripId = "trip-id",
             name = "Dinner",

@@ -12,7 +12,7 @@ import java.time.Instant
  * only what it depends on. [name] defaults to [id]; the activity has no end and was created at the
  * epoch. [tripId] is required so that an activity never lands in a trip by accident.
  */
-fun testActivity(
+fun sampleActivity(
     id: String,
     tripId: String,
     name: String = id,

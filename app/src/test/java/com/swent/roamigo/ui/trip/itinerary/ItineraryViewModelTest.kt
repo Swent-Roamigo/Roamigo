@@ -2,7 +2,6 @@
 package com.swent.roamigo.ui.trip.itinerary
 
 import androidx.lifecycle.ViewModelStore
-import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
@@ -12,7 +11,7 @@ import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
-import com.swent.roamigo.model.trip.activity.testActivity
+import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import java.time.Clock
@@ -355,7 +354,7 @@ class ItineraryViewModelTest {
         // 23:30 UTC on day 1 is already 00:30 on day 2 in Lisbon summer time (UTC+1).
         val lateUtc = DAY_1.atTime(23, 30).toInstant(ZoneOffset.UTC)
         repository.activities.value =
-            listOf(activity("night", DAY_1.atTime(0, 0)).copy(startTime = timestamp(lateUtc)))
+            listOf(sampleActivity("night", tripId = TRIP_ID, startTime = lateUtc))
         createViewModel()
         viewModel.setTripDates(DAY_1, DAY_2)
         viewModel.selectDay(DAY_2)
@@ -542,7 +541,7 @@ class ItineraryViewModelTest {
       id: String,
       start: LocalDateTime,
       type: ActivityType = ActivityType.ACCEPTED,
-  ) = testActivity(id, tripId = TRIP_ID, startTime = start.atZone(ZONE).toInstant(), type = type)
+  ) = sampleActivity(id, tripId = TRIP_ID, startTime = start.atZone(ZONE).toInstant(), type = type)
 
   /** A suggestion and its initial vote, built exactly as suggestion creation stores them. */
   private fun suggestionPair(id: String) =
@@ -567,8 +566,6 @@ class ItineraryViewModelTest {
               round = 2,
               suggestionId = null,
           )
-
-  private fun timestamp(instant: java.time.Instant) = Timestamp(instant.epochSecond, instant.nano)
 
   /** Emits [activities] live, and can fail the first observation or an ongoing one on demand. */
   private class ControlledActivityRepository : ActivityRepository {
