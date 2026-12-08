@@ -90,6 +90,35 @@ Before requesting review:
 - use isolated emulators for relevant Firebase integrations and distinguish emulator, device, and live-service verification,
 - reuse the existing test-tag convention and report checks actually run and their limitations.
 
+## Build and test commands
+
+- `./gradlew check` runs formatting, lint and the unit tests; run it before requesting review.
+- `./gradlew ktfmtFormat` formats the code; `./gradlew ktfmtCheck` only checks it.
+- `./gradlew :app:testDebugUnitTest --tests '*SomeTest'` runs one test class.
+- Instrumented, emulator and backend tests run inside `firebase emulators:exec`; see
+  [docs/testing.md](docs/testing.md) for the commands and the ports.
+
+## Documentation
+
+Keep documentation in step with the code. A change that alters the architecture, a data layout, a
+Cloud Function, a command or a team rule updates [docs/architecture.md](docs/architecture.md),
+[docs/testing.md](docs/testing.md) or this file in the same pull request.
+
+- [docs/architecture.md](docs/architecture.md): layers, data stores, Cloud Functions, security
+  boundaries.
+- [docs/testing.md](docs/testing.md): test layers, commands, Firebase emulators, coverage.
+- [docs/agentic-workflow.md](docs/agentic-workflow.md): how work moves from issue to merge, for
+  people and agents.
+- [docs/review-checklist.md](docs/review-checklist.md): the checklist for self-review and review.
+- `CLAUDE.md`, `.claude/skills`, `.claude/agents` and `.claude/hooks` hold the agent tooling:
+  skills for implementing, self-review, opening a pull request, reviewing a teammate's pull request
+  and adding a Cloud Function, a read-only `code-reviewer` agent, and a guard hook that refuses the
+  rules above that must never be broken. Change them in the same pull request as the practice.
+- A nested `AGENTS.md` applies to its directory in addition to this file (trip data in
+  `app/src/main/java/com/swent/roamigo/model/trip`, trip creation in
+  `app/src/main/java/com/swent/roamigo/ui/trip/creation`). Add one when a rule holds for a single
+  area only.
+
 ## Git workflow
 
 Develop each Sprint task on its own branch.

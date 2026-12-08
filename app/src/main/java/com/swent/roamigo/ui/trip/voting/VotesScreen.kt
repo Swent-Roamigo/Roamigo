@@ -19,16 +19,24 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.IconTile
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
@@ -50,11 +59,16 @@ import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
-import java.time.ZoneId
+import java.time.Clock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
-/** Connects [voteRepository] state and actions to [VotesScreen]. */
+/**
+ * Connects [voteRepository] state and actions to [VotesScreen].
+ *
+ * @param clock tells today's date, which decides whether the trip has ended and ties can still be
+ *   resolved.
+ */
 @Composable
 fun VotesRoute(
     voteRepository: VoteRepository,
@@ -68,7 +82,9 @@ fun VotesRoute(
     onCloseVote: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
     hintStore: VotesHintStore = NoVotesHint,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     tripRepository: TripRepository,
+    clock: Clock = Clock.systemDefaultZone(),
     votesViewModelFactory: ViewModelProvider.Factory =
         VotesViewModel.factory(voteRepository, tripId, currentUserId, hintStore),
     resolutionViewModelFactory: ViewModelProvider.Factory =
@@ -78,6 +94,7 @@ fun VotesRoute(
             tripId,
             currentUserId,
             readOnly,
+            clock,
         ),
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
@@ -100,7 +117,7 @@ fun VotesRoute(
   if (highlightedVoteId != null && onHighlightedVoteVisible != null) {
     ReportHighlightedVoteVisibility(listState, highlightedVoteId, onHighlightedVoteVisible)
   }
-  val today by rememberLocalDate(ZoneId.systemDefault())
+  val today by rememberLocalDate(clock)
   LaunchedEffect(today) { resolution.refreshEligibility() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     resolution.refreshEligibility()
@@ -166,6 +183,7 @@ fun VotesRoute(
       highlightedVoteId = highlightedVoteId,
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
+      snackbarHostState = snackbarHostState,
   )
 }
 
@@ -205,8 +223,11 @@ fun VotesScreen(
     listState: LazyListState = rememberLazyListState(),
     eligibility: ResolutionEligibility? = null,
     onRetryEligibility: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     highlightedVoteId: String? = null,
 ) {
+  var snackbarHeight by remember { mutableIntStateOf(0) }
+  val density = LocalDensity.current
   Scaffold(
       modifier = modifier,
       containerColor = MaterialTheme.colorScheme.background,
@@ -271,9 +292,19 @@ fun VotesScreen(
                   onRevote = onRevote.takeUnless { readOnly },
                   onOwnerDecides = onOwnerDecides.takeUnless { readOnly },
                   listState = listState,
+                  extraBottomPadding = with(density) { snackbarHeight.toDp() },
                   highlightedVoteId = highlightedVoteId,
               )
         }
+        // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
+        // never covers New vote below it. Its measured height (0 when nothing is shown) lets the
+        // list scroll its last card above it.
+        SnackbarHost(
+            snackbarHostState,
+            Modifier.align(Alignment.BottomCenter)
+                .onSizeChanged { snackbarHeight = it.height }
+                .testTag(C.Tag.votes_snackbar),
+        )
       }
       if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
         TripActionButton(onClick = onCreateVote) {

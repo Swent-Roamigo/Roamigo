@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -31,16 +32,24 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 
-/** A fresh ballot interaction scope per opening. Dismissal discards the draft. */
+/**
+ * A fresh ballot interaction scope per opening. Dismissal discards the draft. [onVoteSaved] is
+ * called once the ballot is saved; a failed save keeps the dialog open with its error.
+ */
 @Composable
 fun VoteDialog(
     voteId: String,
     createViewModel: (String) -> VoteViewModel,
     onDismiss: () -> Unit,
+    onVoteSaved: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   val viewModel = rememberVoteViewModel(voteId, createViewModel)
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val currentOnVoteSaved by rememberUpdatedState(onVoteSaved)
+  // Keyed on the flag, not the whole state, so later ballot snapshots do not call it again.
+  val saved = (state as? VoteUiState.Ready)?.submissionState == VoteSubmissionState.Saved
+  LaunchedEffect(saved) { if (saved) currentOnVoteSaved() }
   VoteDialogContent(
       state,
       viewModel::selectOption,
