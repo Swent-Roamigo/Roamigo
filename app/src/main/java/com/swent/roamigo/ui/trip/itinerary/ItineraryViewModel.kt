@@ -77,37 +77,33 @@ class ItineraryViewModel(
   private val votes = attempts.observeKeepingLast { voteRepository.observeVotes(tripId) }
 
   private val plan =
-      combine(activities, votes) { activities, votes ->
+      combine(activities, votes) { latestActivities, latestVotes ->
         // Cached data can populate this browsing hint. Actions and confirmed absence require
         // independent freshness and eligibility checks.
         val openSuggestionIds =
-            votes.value
-                ?.takeUnless { votes.failed }
+            latestVotes.value
+                ?.takeUnless { latestVotes.failed }
                 ?.let {
-                  resolveSuggestionVoteLineages(tripId, activities.value.orEmpty(), it)
+                  resolveSuggestionVoteLineages(tripId, latestActivities.value.orEmpty(), it)
                       .currentRoundsByActivityId
                       .filterValues { vote -> vote.status == VoteStatus.OPEN }
                       .keys
                 }
                 .orEmpty()
-        activities to openSuggestionIds
+        PlanInputs(latestActivities, openSuggestionIds)
       }
 
   val uiState: StateFlow<ItineraryUiState> =
-      combine(plan, tripDays, chosenDay, hiddenActivityIds) {
-              (activities, openIds),
-              days,
-              chosen,
-              hidden ->
-            val loaded = activities.value?.filterNot { it.uid in hidden }
+      combine(plan, tripDays, chosenDay, hiddenActivityIds) { inputs, days, chosen, hidden ->
+            val loaded = inputs.activities.value?.filterNot { it.uid in hidden }
             when {
               loaded != null -> {
                 val waiting = loaded.count {
-                  it.activityType == ActivityType.SUGGESTION && it.uid in openIds
+                  it.activityType == ActivityType.SUGGESTION && it.uid in inputs.openSuggestionIds
                 }
-                readyState(loaded, waiting, days, chosen, activities.failed)
+                readyState(loaded, waiting, days, chosen, inputs.activities.failed)
               }
-              activities.failed -> ItineraryUiState.Error
+              inputs.activities.failed -> ItineraryUiState.Error
               else -> ItineraryUiState.Loading
             }
           }
@@ -220,6 +216,11 @@ class ItineraryViewModel(
 
   private val ItineraryActivity.photoQuery: PhotoQuery
     get() = PhotoQuery(location.name, name, location.latitude, location.longitude)
+
+  private data class PlanInputs(
+      val activities: LiveValue<List<Activity>>,
+      val openSuggestionIds: Set<String>,
+  )
 
   private data class PlanEntry(val activity: Activity, val start: ZonedDateTime)
 

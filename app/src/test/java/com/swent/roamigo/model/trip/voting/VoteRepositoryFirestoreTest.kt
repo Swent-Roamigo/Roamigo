@@ -22,7 +22,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -951,6 +953,7 @@ class VoteRepositoryFirestoreTest {
         listOf(emptyList(), listOf(vote), listOf(vote, second), listOf(updated), emptyList()),
         changes,
     )
+    verifyNoMoreInteractions(votes)
     verify(trips).document("trip-1")
     verify(trip).collection("votes")
     verify(registration).remove()
@@ -967,7 +970,12 @@ class VoteRepositoryFirestoreTest {
         )
         .thenReturn(registration)
     val changes = mutableListOf<VoteSnapshot>()
-    val repositoryInterface: VoteRepository = repository
+    val repositoryInterface: VoteRepository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
     val collection = launch {
       repositoryInterface.observeVoteSnapshots("trip-1").collect { changes += it }
     }
@@ -975,7 +983,9 @@ class VoteRepositoryFirestoreTest {
     val listener = capturedListener(votes, includeMetadata = true)
     val document = document(vote.uid, voteData)
 
-    listener.onEvent(voteQuery(document, cached = true), null)
+    val cached = voteQuery(document, cached = true)
+    listener.onEvent(cached, null)
+    verify(cached, never()).documents
     listener.onEvent(voteQuery(document, cached = true, pending = true), null)
     listener.onEvent(voteQuery(document), null)
     listener.onEvent(voteQuery(document, cached = true), null)
@@ -994,6 +1004,7 @@ class VoteRepositoryFirestoreTest {
         ),
         changes,
     )
+    verifyNoMoreInteractions(votes)
     collection.cancel()
     collection.join()
     verify(registration).remove()
@@ -1002,10 +1013,21 @@ class VoteRepositoryFirestoreTest {
   @Test
   fun payloadOnlyRepositoriesDoNotClaimFreshness() = runTest {
     val payloads = InMemoryVoteRepository()
+    val repository: VoteRepository = payloads
+    val snapshots = async { repository.observeVoteSnapshots("trip-1").take(2).toList() }
+    runCurrent()
+
+    payloads.snapshots.value = Result.success(listOf(vote))
+
     assertEquals(
-        VoteSnapshot(emptyList(), VoteSnapshotSource.UNKNOWN),
-        payloads.observeVoteSnapshots("trip-1").first(),
+        listOf(
+            VoteSnapshot(emptyList(), VoteSnapshotSource.UNKNOWN),
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.UNKNOWN),
+        ),
+        snapshots.await(),
     )
+    assertEquals(1, payloads.maximumObservers)
+    assertEquals(0, payloads.activeObservers)
   }
 
   @Test
@@ -1030,6 +1052,12 @@ class VoteRepositoryFirestoreTest {
             )
         )
         .thenReturn(otherRegistration)
+    val repository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
     val current = mutableListOf<List<Vote>>()
     val other = mutableListOf<List<Vote>>()
     val firstCollection = launch { repository.observeVotes("trip-1").collect { current.add(it) } }

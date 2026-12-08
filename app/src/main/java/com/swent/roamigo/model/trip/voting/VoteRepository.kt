@@ -83,6 +83,23 @@ interface VoteRepository {
   fun observeVotes(tripId: String): Flow<List<Vote>>
 
   /**
+   * Observes complete vote collections and their provenance, including the initial empty list. Each
+   * collector owns an observation that is released when collection ends. Implementations with
+   * snapshot metadata also emit metadata-only updates when the votes are unchanged.
+   *
+   * Pending local writes take precedence over cache status. Only server-confirmed snapshots confirm
+   * absence. Payload-only implementations wrap each [observeVotes] emission as UNKNOWN. Listener or
+   * decoding errors terminate collection without emitting partial data.
+   *
+   * @param tripId ID of the trip whose vote subcollection is observed.
+   * @return A cold flow of complete vote snapshots with votes in unspecified order.
+   * @throws IllegalArgumentException During collection if the trip ID or stored data is invalid.
+   * @throws FirebaseFirestoreException During collection if registration or observation fails.
+   */
+  fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
+      observeVotes(tripId).map { VoteSnapshot(it, VoteSnapshotSource.UNKNOWN) }
+
+  /**
    * Creates or replaces the user's ballot, preserving the caller-supplied update timestamp. The
    * caller must supply an existing trip/vote and a choice from that vote's options.
    *
@@ -116,17 +133,6 @@ interface VoteRepository {
   fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
       observeBallots(tripId, voteId)
 }
-
-/** Optional vote collection capability for repositories that can establish provenance. */
-interface VoteSnapshotRepository {
-  /** Observes complete vote collections, including metadata-only changes. */
-  fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot>
-}
-
-/** Observes provenance when available. Payload-only sources report [VoteSnapshotSource.UNKNOWN]. */
-fun VoteRepository.observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
-    if (this is VoteSnapshotRepository) observeVoteSnapshots(tripId)
-    else observeVotes(tripId).map { VoteSnapshot(it, VoteSnapshotSource.UNKNOWN) }
 
 /** A collection emission whose provenance applies to every vote and to an empty list. */
 data class VoteSnapshot(val votes: List<Vote>, val source: VoteSnapshotSource)

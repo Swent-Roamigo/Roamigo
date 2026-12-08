@@ -15,21 +15,27 @@ import com.swent.roamigo.model.trip.activity.SUGGESTION_VOTE_PREFIX
 import com.swent.roamigo.model.trip.isBeforeLocalDate
 import java.time.Clock
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /** Firestore implementation of [VoteRepository], using the existing trip subcollections. */
 class VoteRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val resolutionService: VoteResolutionService = VoteResolutionServiceFunctions(),
     private val clock: Clock = Clock.systemDefaultZone(),
-) : VoteRepository, VoteSnapshotRepository {
+    private val collectionDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : VoteRepository {
   override suspend fun createVote(vote: Vote) {
     require(vote.suggestionId == null && !vote.uid.startsWith(SUGGESTION_VOTE_PREFIX)) {
       "Suggestion votes must be created through SuggestionVoteRepository"
@@ -163,34 +169,42 @@ class VoteRepositoryFirestore(
         .await()
   }
 
-  override suspend fun getVotes(tripId: String): List<Vote> =
-      votes(tripId).get().await().documents.map { it.toVote(tripId) }
+  override suspend fun getVotes(tripId: String): List<Vote> {
+    val snapshot = votes(tripId).get().await()
+    return withContext(collectionDispatcher) { snapshot.documents.map { it.toVote(tripId) } }
+  }
 
   override fun observeVotes(tripId: String): Flow<List<Vote>> =
       observeVoteSnapshots(tripId).map { it.votes }.distinctUntilChanged()
 
-  override fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> = callbackFlow {
-    val registration =
-        votes(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-          if (error != null) {
-            close(error)
-            return@addSnapshotListener
-          }
-          try {
-            val query = requireNotNull(snapshot) { "Missing votes snapshot" }
-            val source =
-                when {
-                  query.metadata.hasPendingWrites() -> VoteSnapshotSource.PENDING_WRITES
-                  query.metadata.isFromCache -> VoteSnapshotSource.CACHED
-                  else -> VoteSnapshotSource.SERVER_CONFIRMED
-                }
-            trySend(VoteSnapshot(query.documents.map { it.toVote(tripId) }, source))
-          } catch (mappingError: Exception) {
-            close(mappingError)
+  override fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
+      voteSnapshots(tripId).map { snapshot ->
+        withContext(collectionDispatcher) {
+          val metadata = snapshot.metadata
+          val source =
+              when {
+                metadata.hasPendingWrites() -> VoteSnapshotSource.PENDING_WRITES
+                metadata.isFromCache -> VoteSnapshotSource.CACHED
+                else -> VoteSnapshotSource.SERVER_CONFIRMED
+              }
+          VoteSnapshot(snapshot.documents.map { it.toVote(tripId) }, source)
+        }
+      }
+
+  private fun voteSnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
+    val listener =
+        EventListener<QuerySnapshot> { snapshot, error ->
+          when {
+            error != null -> close(error)
+            snapshot != null -> trySend(snapshot)
+            else -> close(IllegalArgumentException("Missing votes snapshot"))
           }
         }
+    val registration = votes(tripId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
     awaitClose { registration.remove() }
   }
+      // Firestore callbacks cannot suspend. Keep transitions in order while decoding catches up.
+      .buffer(Channel.UNLIMITED)
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
     requireDocumentId(ballot.userId)

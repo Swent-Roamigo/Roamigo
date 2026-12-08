@@ -460,6 +460,17 @@ class ItineraryViewModelTest {
         runCurrent()
         assertEquals(2, ready().waitingSuggestions)
 
+        viewModel.selectDay(DAY_2)
+        runCurrent()
+        assertEquals(DAY_2, ready().selectedDay)
+        assertEquals(2, ready().waitingSuggestions)
+        assertEquals(1, repository.observations)
+        assertEquals(1, votes.activeObservers)
+        assertEquals(1, votes.maximumObservers)
+
+        viewModel.selectDay(DAY_1)
+        runCurrent()
+
         // Closing the second round settles the revoted suggestion.
         votes.snapshots.value =
             Result.success(

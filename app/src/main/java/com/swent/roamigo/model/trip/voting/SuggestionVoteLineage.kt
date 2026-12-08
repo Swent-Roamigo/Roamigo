@@ -33,27 +33,6 @@ internal fun resolveSuggestionVoteLineages(
   val activitiesById = activities.groupBy { it.uid }
   val activitiesByRoot = activities.groupBy { it.linkedVoteId }
 
-  // Follow either direction of a claimed edge from known roots toward descendants, even when
-  // only one of the two records is present. A child with an unknown ordinary-looking parent
-  // has no positive suggestion evidence.
-  val pending = ArrayDeque(activities.mapNotNull { it.linkedVoteId })
-  for (vote in votes) {
-    if (
-        vote.suggestionId != null ||
-            vote.uid.startsWith(SUGGESTION_VOTE_PREFIX) ||
-            vote.parentVoteId?.startsWith(SUGGESTION_VOTE_PREFIX) == true
-    ) {
-      pending.addLast(vote.uid)
-    }
-  }
-  val classified = mutableSetOf<String>()
-  while (pending.isNotEmpty()) {
-    val id = pending.removeFirst()
-    if (!classified.add(id)) continue
-    byId[id].orEmpty().mapNotNullTo(pending) { it.nextRoundVoteId }
-    children[id].orEmpty().mapTo(pending) { it.uid }
-  }
-
   val currentRounds = buildMap {
     for (activity in activities) {
       val rootId = activity.linkedVoteId ?: continue
@@ -74,7 +53,39 @@ internal fun resolveSuggestionVoteLineages(
       if (current != null) put(activity.uid, current)
     }
   }
-  return SuggestionVoteLineage(classified.intersect(byId.keys), currentRounds)
+  return SuggestionVoteLineage(
+      classifySuggestionVoteIds(activities, votes, byId, children),
+      currentRounds,
+  )
+}
+
+private fun classifySuggestionVoteIds(
+    activities: List<Activity>,
+    votes: List<Vote>,
+    byId: Map<String, List<Vote>>,
+    children: Map<String?, List<Vote>>,
+): Set<String> {
+  // Follow either direction of a claimed edge from known roots toward descendants, even when
+  // only one of the two records is present. A child with an unknown ordinary-looking parent
+  // has no positive suggestion evidence.
+  val pending = ArrayDeque(activities.mapNotNull { it.linkedVoteId })
+  for (vote in votes) {
+    if (
+        vote.suggestionId != null ||
+            vote.uid.startsWith(SUGGESTION_VOTE_PREFIX) ||
+            vote.parentVoteId?.startsWith(SUGGESTION_VOTE_PREFIX) == true
+    ) {
+      pending.addLast(vote.uid)
+    }
+  }
+  val classified = mutableSetOf<String>()
+  while (pending.isNotEmpty()) {
+    val id = pending.removeFirst()
+    if (!classified.add(id)) continue
+    byId[id].orEmpty().mapNotNullTo(pending) { it.nextRoundVoteId }
+    children[id].orEmpty().mapTo(pending) { it.uid }
+  }
+  return classified.intersect(byId.keys)
 }
 
 private fun currentRound(
