@@ -21,9 +21,41 @@ env:
   MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
 
 jobs:
+  # Decides whether the pull request changes anything the app or its backend depends on. When it
+  # only changes documentation or agent tooling, the emulator tests, the coverage report and the
+  # Gradle build are skipped (about ten minutes). Anything uncertain counts as a code change, and a
+  # push to main always runs everything. The rules and their tests are in changed-code.sh.
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Decide whether code changed
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ] && files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"; then
+            code="$(printf '%s\n' "$files" | bash .github/scripts/changed-code.sh)"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "A code change: $code"
+
   # Fast checks that need neither Node, Firebase, KVM, nor an Android emulator.
   checks:
     name: Checks
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -39,6 +71,9 @@ jobs:
 
       - name: Test the pull request gate script
         run: bash .github/scripts/pr-gate.test.sh
+
+      - name: Test the code-change detection
+        run: bash .github/scripts/changed-code.test.sh
 
       - name: Test the agent guard hook
         run: python3 -m unittest discover -s .claude/hooks
@@ -60,11 +95,12 @@ jobs:
           restore-keys: robolectric-
 
       - name: Run formatting, debug, and JVM checks
+        if: needs.changes.outputs.code == 'true'
         run: ./gradlew ktfmtCheck assembleDebug lintDebug check --build-cache
 
       # The report job reads these, but it does not recompile or rerun the unit tests.
       - name: Collect unit test coverage inputs
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           tar czf checks-outputs.tgz --ignore-failed-read \
             app/build/outputs/unit_test_code_coverage \
@@ -74,7 +110,7 @@ jobs:
             app/build/tmp/kotlin-classes/debug
 
       - name: Upload checks outputs
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: checks-outputs
@@ -86,6 +122,8 @@ jobs:
   # job below aggregates them, so renaming these jobs does not affect branch protection.
   connected-tests:
     name: Connected tests (shard ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     env:
       VOTE_FUNCTIONS_URL: http://127.0.0.1:5001/demo-roamigo/europe-west1
     runs-on: ubuntu-latest
@@ -286,7 +324,8 @@ jobs:
   # Merges both coverage sources and sends them to SonarCloud once both jobs have passed.
   report:
     name: Coverage report
-    needs: [checks, connected-tests]
+    needs: [changes, checks, connected-tests]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -328,17 +367,28 @@ jobs:
   # Branch protection requires a status check named "CI", which was the single job before the
   # split. This job keeps that name and passes only if every job above succeeded. It must run
   # even when a needed job fails or is skipped: a skipped required check would count as passing.
+  # The emulator tests and the report may be skipped ONLY when the change job found no code change;
+  # a job skipped because an earlier one failed still fails this check.
   ci:
     name: CI
-    needs: [checks, connected-tests, report]
+    needs: [changes, checks, connected-tests, report]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to succeed
         env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
           CHECKS: ${{ needs.checks.result }}
           CONNECTED: ${{ needs.connected-tests.result }}
           REPORT: ${{ needs.report.result }}
         run: |
-          echo "checks=$CHECKS connected-tests=$CONNECTED report=$REPORT"
-          [ "$CHECKS" = success ] && [ "$CONNECTED" = success ] && [ "$REPORT" = success ]
+          echo "changes=$CHANGES code=$CODE checks=$CHECKS connected-tests=$CONNECTED report=$REPORT"
+          [ "$CHANGES" = success ] && [ "$CHECKS" = success ] || exit 1
+          if [ "$CODE" = true ]; then
+            [ "$CONNECTED" = success ] && [ "$REPORT" = success ]
+          elif [ "$CODE" = false ]; then
+            [ "$CONNECTED" = skipped ] && [ "$REPORT" = skipped ]
+          else
+            exit 1
+          fi
