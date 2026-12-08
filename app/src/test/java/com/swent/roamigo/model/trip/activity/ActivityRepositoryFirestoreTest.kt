@@ -930,7 +930,8 @@ class ActivityRepositoryFirestoreTest {
         val cachedTrip = mock(DocumentSnapshot::class.java)
         `when`(cachedTrip.exists()).thenReturn(true)
         `when`(cachedTrip.get("memberIds")).thenReturn(listOf("alice"))
-        `when`(tripDocument.get(Source.CACHE)).thenReturn(successfulTask(cachedTrip))
+        val cachedTripTask = successfulTask(cachedTrip)
+        `when`(tripDocument.get(Source.CACHE)).thenReturn(cachedTripTask)
         val cached =
             querySnapshotOf(listOf(activity)).also {
               `when`(it.metadata.isFromCache).thenReturn(true)
