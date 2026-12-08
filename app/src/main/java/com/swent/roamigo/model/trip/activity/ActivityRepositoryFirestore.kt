@@ -334,46 +334,46 @@ class ActivityRepositoryFirestore(
       }
 
   override fun observeActivities(tripId: String): Flow<List<Activity>> =
-      observeActivitySnapshots(tripId).map { it.activities }.distinctUntilChanged()
+      observeClassifiedActivities(tripId)
+          .transform { result ->
+            when (result) {
+              is TripReadResult.ServerConfirmed -> emit(result.value.activities)
+              is TripReadResult.Cached -> emit(result.value.activities)
+              // Keep listening for a usable result instead of publishing an uncertain empty list.
+              TripReadResult.UnavailableOffline,
+              TripReadResult.SignedOut -> Unit
+              TripReadResult.PermissionDenied ->
+                  throw FirebaseFirestoreException(
+                      "Trip membership is required to read cached activities",
+                      FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                  )
+            }
+          }
+          .distinctUntilChanged()
 
-  override fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> =
-      observeClassifiedActivities(tripId).transform { result ->
-        when (result) {
-          is TripReadResult.ServerConfirmed -> emit(result.value)
-          is TripReadResult.Cached -> emit(result.value)
-          // Keep listening for a usable result instead of publishing an uncertain empty list.
-          TripReadResult.UnavailableOffline,
-          TripReadResult.SignedOut -> Unit
-          TripReadResult.PermissionDenied ->
-              throw FirebaseFirestoreException(
-                  "Trip membership is required to read cached activities",
-                  FirebaseFirestoreException.Code.PERMISSION_DENIED,
-              )
+  override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      observeClassifiedActivities(tripId).catch { error ->
+        if (
+            error is FirebaseFirestoreException &&
+                error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        ) {
+          emit(TripReadResult.PermissionDenied)
+        } else {
+          throw error
         }
       }
 
   override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-      observeClassifiedActivities(tripId)
-          .map { result ->
-            when (result) {
-              is TripReadResult.ServerConfirmed ->
-                  TripReadResult.ServerConfirmed(result.value.activities)
-              is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
-              TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
-              TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
-              TripReadResult.SignedOut -> TripReadResult.SignedOut
-            }
-          }
-          .catch { error ->
-            if (
-                error is FirebaseFirestoreException &&
-                    error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
-            ) {
-              emit(TripReadResult.PermissionDenied)
-            } else {
-              throw error
-            }
-          }
+      observeActivitySnapshots(tripId).map { result ->
+        when (result) {
+          is TripReadResult.ServerConfirmed ->
+              TripReadResult.ServerConfirmed(result.value.activities)
+          is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
+          TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+          TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+          TripReadResult.SignedOut -> TripReadResult.SignedOut
+        }
+      }
 
   private fun observeClassifiedActivities(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
       flow {

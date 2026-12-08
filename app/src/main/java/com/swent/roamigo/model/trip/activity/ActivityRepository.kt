@@ -113,14 +113,25 @@ interface ActivityRepository {
 
 /** Optional activity observation capability for repositories that can establish provenance. */
 interface ActivitySnapshotRepository {
-  /** Emits available lists, including provenance changes without content changes. */
-  fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot>
+  /**
+   * Emits provenance and availability, including changes without a new payload.
+   *
+   * [TripReadResult.UnavailableOffline] keeps the subscription open. Collectors may retain the
+   * previous list for display, but must clear its confirmation. [TripReadResult.SignedOut] ends the
+   * observation and requires clearing any retained data.
+   */
+  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>>
 }
 
 /** List-only repositories expose their payload with unknown provenance. */
-fun ActivityRepository.observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> =
+fun ActivityRepository.observeActivitySnapshots(
+    tripId: String
+): Flow<TripReadResult<ActivitySnapshot>> =
     if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
-    else observeActivities(tripId).map { ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN) }
+    else
+        observeActivities(tripId).map {
+          TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+        }
 
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
 
