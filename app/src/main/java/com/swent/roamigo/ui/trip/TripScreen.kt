@@ -20,6 +20,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -49,7 +50,12 @@ internal enum class TripSection(val label: Int) {
   Photos(R.string.trips_nav_photos),
 }
 
-/** Renders the shared trip header and navigation around the selected tab's [content]. */
+/**
+ * Renders the shared trip header and navigation around the selected tab's [content].
+ *
+ * @param onRetryStopSharing tries again to stop sharing the location with an ended trip. When not
+ *   null, the last attempt failed and the screen says so.
+ */
 @Composable
 internal fun TripScreen(
     trip: TripHeaderUiState?,
@@ -65,6 +71,7 @@ internal fun TripScreen(
     modifier: Modifier = Modifier,
     onAddClick: (() -> Unit)? = null,
     showEndedBanner: Boolean = false,
+    onRetryStopSharing: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
   Column(modifier.fillMaxSize().safeDrawingPadding()) {
@@ -110,6 +117,7 @@ internal fun TripScreen(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
       )
     }
+    if (onRetryStopSharing != null) SharingStopError(onRetryStopSharing)
     // The same background as the header above it, not the white of a surface.
     SecondaryTabRow(
         selectedTabIndex = selectedTab.ordinal,
@@ -132,5 +140,24 @@ internal fun TripScreen(
         onFriendsClick = onFriendsClick,
         tripsSelected = true,
     )
+  }
+}
+
+/** Says that stopping the location sharing with the ended trip was not confirmed, with a retry. */
+@Composable
+private fun SharingStopError(onRetry: () -> Unit) {
+  Row(
+      Modifier.fillMaxWidth().padding(horizontal = Spacing.screenPadding),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        stringResource(R.string.trip_sharing_stop_failed),
+        modifier = Modifier.weight(1f).testTag(C.Tag.trip_sharing_stop_error),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+    )
+    TextButton(onClick = onRetry, modifier = Modifier.testTag(C.Tag.trip_sharing_stop_retry)) {
+      Text(stringResource(R.string.trip_sharing_stop_retry))
+    }
   }
 }

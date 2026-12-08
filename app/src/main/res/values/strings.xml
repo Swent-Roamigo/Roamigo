@@ -544,6 +544,8 @@
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
+    <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
+    <string name="trip_sharing_stop_retry">Retry</string>
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>

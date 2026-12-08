@@ -69,7 +69,11 @@ data class PhotosUiState(
     val saving: Boolean = false,
     val saveFailed: Boolean = false,
     val previewLocation: PhotoLocationStatus? = null,
-)
+) {
+  /** How many photos the trip has, or null while they are being read or could not be read. */
+  val photoCount: Int?
+    get() = uploaded.size.takeUnless { galleryLoading || galleryFailed }
+}
 
 /** One-off requests to the screen, which owns the Android parts: permission, camera, settings. */
 sealed interface PhotosEffect {
