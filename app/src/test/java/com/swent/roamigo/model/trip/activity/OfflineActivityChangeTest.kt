@@ -26,7 +26,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -81,10 +84,12 @@ class OfflineActivityChangeTest {
     TripReadResult.Cached(it)
   }
   private var tripRead: TripReadResult<Trip?> = TripReadResult.Cached(trip)
+  // The server copy as a listener receives it, which a test updates itself when set.
+  private var liveRead: MutableStateFlow<TripReadResult<List<Activity>>>? = null
   private val remote =
       object : ActivityRepository by upstream {
         override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-            MutableStateFlow(serverRead(storedActivities(tripId)))
+            liveRead ?: MutableStateFlow(serverRead(storedActivities(tripId)))
 
         override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
           attempts += "read:$activityId"
@@ -657,7 +662,52 @@ class OfflineActivityChangeTest {
     }
   }
 
+  @Test
+  fun aConfirmedEditStaysShownUntilTheServerCopyArrives() = runBlocking {
+    seed("museum")
+    val server = MutableStateFlow<TripReadResult<List<Activity>>>(serverConfirmed())
+    liveRead = server
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      val reads = MutableStateFlow<List<TripReadResult<List<Activity>>>>(emptyList())
+      val collector =
+          launch(Dispatchers.Default) {
+            repository.observeActivityReads("trip").collect { read -> reads.update { it + read } }
+          }
+      fun shownName() = (reads.value.last() as? TripReadResult.Cached)?.value?.single()?.name
+      withTimeout(5_000) { reads.first { it.isNotEmpty() && shownName() == "Renamed" } }
+      val beforeReplay = reads.value.size
+      val museumBeforeReplay = storedActivities()
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      // The server applied the edit, but its new version has not reached the listener yet.
+      val afterReplay = withTimeout(5_000) { reads.first { it.size > beforeReplay } }
+      assertEquals("Renamed", shownName())
+      assertEquals(beforeReplay + 1, afterReplay.size)
+      // Only the metadata of the old copy changes, for example once it is read from the cache.
+      server.value = TripReadResult.Cached(museumBeforeReplay)
+      withTimeout(5_000) { reads.first { it.size > afterReplay.size } }
+      assertEquals("Renamed", shownName())
+
+      server.value = serverConfirmed()
+      withTimeout(5_000) { reads.first { it.last() == serverConfirmed() } }
+      // A later server version is shown as is: the confirmed edit is not applied again.
+      upstream.updateActivity("trip", "museum", draft.copy(name = "Theirs"), renamed())
+      server.value = serverConfirmed()
+      withTimeout(5_000) {
+        reads.first {
+          (it.last() as? TripReadResult.ServerConfirmed)?.value?.single()?.name == "Theirs"
+        }
+      }
+      collector.cancelAndJoin()
+    }
+  }
+
   private fun renamed() = draft.copy(name = "Renamed")
+
+  private fun serverConfirmed() = TripReadResult.ServerConfirmed(storedActivities())
 
   private suspend fun seed(vararg ids: String) {
     for (id in ids) upstream.createActivity("trip", id, draft)

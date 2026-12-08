@@ -166,6 +166,10 @@ internal class OfflineActivityRepository(
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
       ownedFlow(TripReadResult.SignedOut) { userId ->
+        // A confirmed edit reaches the server read only when the server sends its new version, so
+        // an edit seen waiting stays applied while the read still shows what it was confirmed on.
+        val seenWaiting = mutableSetOf<String>()
+        val confirmedOn = mutableMapOf<String, List<Activity>?>()
         combine(
             remote.observeActivitySnapshots(tripId),
             queue.observe(userId),
@@ -174,16 +178,31 @@ internal class OfflineActivityRepository(
           if (currentUserId() != userId) {
             TripReadResult.SignedOut
           } else {
-            read.withLocalWork(tripId, creations, changes)
+            val shown = read.activitiesOrNull()
+            val tripChanges = changes.filter { it.key.tripId == tripId }
+            for (change in tripChanges) {
+              val id = change.operationId
+              when (change.status) {
+                ActivityCreationStatus.Waiting -> seenWaiting += id
+                ActivityCreationStatus.Confirmed ->
+                    if (id in seenWaiting && id !in confirmedOn) confirmedOn[id] = shown
+                else -> Unit
+              }
+            }
+            val pending = tripChanges.filter {
+              it.status == ActivityCreationStatus.Waiting ||
+                  (it.operationId in confirmedOn && confirmedOn[it.operationId] == shown)
+            }
+            read.withLocalWork(tripId, creations, pending)
           }
         }
       }
 
-  /** Adds the waiting creations and applies the waiting changes to an available snapshot. */
+  /** Adds the waiting creations and applies the [pending] changes to an available snapshot. */
   private fun TripReadResult<ActivitySnapshot>.withLocalWork(
       tripId: String,
       creations: List<QueuedActivityCreation>,
-      changes: List<QueuedActivityChange>,
+      pending: List<QueuedActivityChange>,
   ): TripReadResult<ActivitySnapshot> {
     val snapshot =
         when (this) {
@@ -202,8 +221,6 @@ internal class OfflineActivityRepository(
                   it.key.activityId !in storedIds
             }
             .map { it.toActivity() }
-    val pending =
-        changes.filter { it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting }
     val projected = (snapshot.activities + additions).withChanges(pending)
     return if (projected == snapshot.activities) this
     else TripReadResult.Cached(ActivitySnapshot(projected, ActivitySnapshotSource.PENDING_WRITES))
@@ -301,6 +318,13 @@ private fun List<Activity>.withChanges(changes: List<QueuedActivityChange>): Lis
                       .getOrDefault(activity)
             }
       }
+    }
+
+private fun TripReadResult<ActivitySnapshot>.activitiesOrNull(): List<Activity>? =
+    when (this) {
+      is TripReadResult.ServerConfirmed -> value.activities
+      is TripReadResult.Cached -> value.activities
+      else -> null
     }
 
 /** Why the server rejected an operation in this status, or `null` if it did not. */
