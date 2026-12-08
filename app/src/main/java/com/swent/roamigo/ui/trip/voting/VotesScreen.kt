@@ -7,16 +7,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -178,6 +183,7 @@ fun VotesRoute(
       readOnly = readOnly,
       showHint = hintVisible && highlightedVoteId == null,
       onDismissHint = viewModel::dismissHint,
+      onShowHint = viewModel::showHint,
       modifier = modifier,
       listState = listState,
       highlightedVoteId = highlightedVoteId,
@@ -218,6 +224,7 @@ fun VotesScreen(
     readOnly: Boolean = false,
     showHint: Boolean = false,
     onDismissHint: () -> Unit = {},
+    onShowHint: () -> Unit = {},
     onRevote: ((VoteUiState.Closed) -> Unit)? = null,
     onOwnerDecides: ((VoteUiState.Closed) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
@@ -250,6 +257,17 @@ fun VotesScreen(
       }
       if (showHint && !readOnly && state is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
+      } else if (!readOnly && state is VotesUiState.Ready && highlightedVoteId == null) {
+        // Anyone who dismissed the hint can read it again. Not offered while a vote from a
+        // notification is highlighted, where the hint is deliberately kept away.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+          IconButton(onClick = onShowHint, modifier = Modifier.testTag(C.Tag.votes_hint_show)) {
+            Icon(
+                Icons.AutoMirrored.Outlined.HelpOutline,
+                contentDescription = stringResource(R.string.votes_hint_show),
+            )
+          }
+        }
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         when (state) {
@@ -265,7 +283,9 @@ fun VotesScreen(
               if (highlightedVoteId != null) {
                 VoteErrorContent(R.string.vote_not_found)
               } else {
+                // Scrolls so the button stays reachable on a small display or in landscape.
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Spacing.small),
                 ) {
@@ -280,6 +300,13 @@ fun VotesScreen(
                       textAlign = TextAlign.Center,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                  if (!readOnly) {
+                    // Right under the explanation, so nobody has to look for it.
+                    Spacer(Modifier.height(Spacing.small))
+                    TripActionButton(onClick = onCreateVote) {
+                      Text(stringResource(R.string.votes_empty_start))
+                    }
+                  }
                 }
               }
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
@@ -306,15 +333,11 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+      if (!readOnly && state is VotesUiState.Ready) {
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
-          Text(
-              stringResource(
-                  if (state is VotesUiState.Empty) R.string.votes_empty_start else R.string.vote_new
-              )
-          )
+          Text(stringResource(R.string.vote_new))
         }
       }
     }

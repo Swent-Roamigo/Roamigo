@@ -471,6 +471,7 @@
     <string name="votes_hint_title">How the group decides</string>
     <string name="votes_hint_steps">1 Someone suggests a place · 2 Everyone votes · 3 The winner joins the plan</string>
     <string name="votes_hint_got_it">Got it</string>
+    <string name="votes_hint_show">How voting works</string>
     <string name="votes_load_error">Unable to load votes. Please try again.</string>
     <string name="votes_sync_error">Unable to update votes. Showing the last available votes.</string>
     <string name="trip_ready_title">Your trip is ready!</string>
