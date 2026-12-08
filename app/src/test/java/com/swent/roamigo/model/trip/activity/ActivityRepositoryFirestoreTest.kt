@@ -962,6 +962,18 @@ class ActivityRepositoryFirestoreTest {
       }
 
   @Test
+  fun observeActivityReadsMapsPermissionDenial() =
+      runTest(observationDispatcher) {
+        val emitted = mutableListOf<TripReadResult<List<Activity>>>()
+        launch(observationDispatcher) { repository.observeActivityReads("trip-1").toList(emitted) }
+
+        listener!!.onEvent(null, FirebaseFirestoreException("denied", Code.PERMISSION_DENIED))
+
+        assertEquals(listOf(TripReadResult.PermissionDenied), emitted)
+        verify(registration).remove()
+      }
+
+  @Test
   fun observe_failsWhenFirestoreReportsAnError() =
       runTest(observationDispatcher) {
         val failure = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
