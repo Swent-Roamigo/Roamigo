@@ -12,6 +12,7 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
@@ -853,9 +854,9 @@ class TripMapViewModelTest {
     val observedTripIds = mutableListOf<String>()
     val trips =
         object : TripRepository by FakeTripRepository() {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             tripRequests++
-            return listOf(trip(TRIP_ID, listOf(PARIS)))
+            return TripPlanRead(TripReadResult.ServerConfirmed(trip(TRIP_ID, listOf(PARIS))))
           }
 
           override suspend fun getActivitiesForTrip(tripId: String): List<Activity> =
@@ -1302,7 +1303,8 @@ class TripMapViewModelTest {
 
   private fun repository(load: suspend () -> List<Trip>): TripRepository =
       object : TripRepository by FakeTripRepository() {
-        override suspend fun getTrips(): List<Trip> = load()
+        override suspend fun readTripPlan(tripId: String): TripPlanRead =
+            TripPlanRead(TripReadResult.ServerConfirmed(load().singleOrNull { it.uid == tripId }))
       }
 
   private fun activityRepository(load: suspend (String) -> List<Activity>): ActivityRepository =

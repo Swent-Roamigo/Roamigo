@@ -60,6 +60,7 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -487,9 +488,9 @@ class TripRouteTest {
     var failLoads = true
     val repository =
         object : TripRepository by delegate {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (failLoads) throw IOException("temporary failure")
-            return delegate.getTrips()
+            return delegate.readTripPlan(tripId)
           }
         }
     composeRule.setContent {

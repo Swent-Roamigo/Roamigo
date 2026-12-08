@@ -561,6 +561,7 @@
     <string name="trip_sync_synced">Synced</string>
     <string name="trip_sync_offline">Offline</string>
     <string name="trip_sync_last">Last: %1$s</string>
+    <string name="trip_sync_date_and_time">%1$s, %2$s</string>
     <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
     <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
