@@ -19,6 +19,7 @@ import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
@@ -98,6 +99,40 @@ class TripRepositoryFirestoreEmulatorTest {
     assertEquals(alice.userId, members.single().userId)
     assertEquals(TripMemberRole.OWNER, members.single().role)
     assertEquals(created.createdAt, members.single().joinTime)
+  }
+
+  @Test
+  fun emptyItineraryRequiresServerConfirmationBeforeItCanBeReadOffline() = runBlocking {
+    val traveler = signInUser(PersistentCacheSettings.newBuilder().build())
+    val db = traveler.db
+    val cache = TripQueryCache(context)
+    val trips = TripRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    val activities = ActivityRepositoryFirestore(db, cache) { traveler.auth.currentUser?.uid }
+    try {
+      val trip = traveler.repository.createTrip(tripId, draft)
+      assertEquals(TripReadResult.ServerConfirmed(trip), trips.readTrip(tripId))
+
+      db.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), trips.readTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, trips.readActivitiesForTrip(tripId))
+
+      db.enableNetwork().await()
+      val confirmed =
+          withTimeout(10_000) {
+            activities.observeActivityReads(tripId).first { it is TripReadResult.ServerConfirmed }
+          }
+      assertEquals(TripReadResult.ServerConfirmed(emptyList<Activity>()), confirmed)
+
+      db.disableNetwork().await()
+      assertEquals(
+          TripReadResult.Cached(emptyList<Activity>()),
+          trips.readActivitiesForTrip(tripId),
+      )
+      assertEquals(TripReadResult.UnavailableOffline, trips.readTrip("$tripId-uncached"))
+    } finally {
+      db.terminate().await()
+      db.clearPersistence().await()
+    }
   }
 
   @Test
