@@ -63,6 +63,69 @@ class TripRepositoryFirestoreReadTest {
   }
 
   @Test
+  fun fakeReadContractRespectsAuthenticationAcrossTheReadMethods() = runBlocking {
+    val fake = FakeTripRepository(trips = listOf(trip))
+    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), fake.readTrips())
+    assertEquals(TripReadResult.ServerConfirmed(trip), fake.readTrip(trip.uid))
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        fake.readActivitiesForTrip(trip.uid),
+    )
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<TripMember>()),
+        fake.readMembersForTrip(trip.uid),
+    )
+
+    val signedOut = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrips())
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readActivitiesForTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readMembersForTrip(trip.uid))
+  }
+
+  @Test
+  fun cachedMissingTripIsUnavailableAndTripForAnotherMemberIsDenied() = runBlocking {
+    val missing = document(trip.uid, null, fromCache = true)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(missing))
+    assertEquals(TripReadResult.UnavailableOffline, repository.readTrip(trip.uid))
+
+    val privateTrip = trip.copy(ownerId = "bob", memberIds = listOf("bob"))
+    val privateSnapshot = document(trip.uid, privateTrip.toFirestoreData(), fromCache = true)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(privateSnapshot))
+    assertEquals(TripReadResult.PermissionDenied, repository.readTrip(trip.uid))
+  }
+
+  @Test
+  fun emptyCachedQueryWithPendingWritesShowsTheLocalResult() = runBlocking {
+    val pending = querySnapshot(fromCache = true)
+    `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
+    tripsForAlice.returns(pending)
+
+    assertEquals(TripReadResult.Cached(emptyList<Trip>()), repository.readTrips())
+  }
+
+  @Test
+  fun cachedSubcollectionWithAnExplicitlyMissingParentIsUnavailable() = runBlocking {
+    members.returns(querySnapshot(fromCache = true))
+    val missing = document(trip.uid, null, fromCache = true)
+    `when`(tripReference.get(Source.CACHE)).thenReturn(Tasks.forResult(missing))
+
+    assertEquals(TripReadResult.UnavailableOffline, repository.readMembersForTrip(trip.uid))
+  }
+
+  @Test
+  fun unexpectedFirestoreFailuresReachTheCaller() = runBlocking {
+    val failure = FirebaseFirestoreException("Unexpected failure", Code.INTERNAL)
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forException(failure))
+    try {
+      repository.readTrip(trip.uid)
+      error("The repository must propagate the Firestore failure")
+    } catch (error: FirebaseFirestoreException) {
+      assertSame(failure, error)
+    }
+  }
+
+  @Test
   fun readTripDistinguishesServerConfirmationCacheAndPendingData() = runBlocking {
     val server = document(trip.uid, trip.toFirestoreData())
     `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(server))
