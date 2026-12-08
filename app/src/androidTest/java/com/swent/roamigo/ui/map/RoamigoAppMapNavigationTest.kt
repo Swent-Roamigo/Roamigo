@@ -107,8 +107,9 @@ class RoamigoAppMapNavigationTest {
 
   private val locationRepository = TestLocationRepository()
   private val activityUpdates = MutableStateFlow(emptyList<Activity>())
+  private val activities = FakeActivityRepository()
   private val activityRepository =
-      object : ActivityRepository by FakeActivityRepository() {
+      object : ActivityRepository by activities {
         override fun observeActivities(tripId: String): Flow<List<Activity>> =
             activityUpdates.map { activities ->
               activities.filter { it.tripId == tripId }
@@ -132,6 +133,7 @@ class RoamigoAppMapNavigationTest {
             voteRepository = InMemoryVoteRepository(),
             tripRepository = tripRepository,
             activityRepository = activityRepository,
+            suggestionVoteRepository = activities,
             authRepository = authRepository,
             destinationRepository = destinationRepository,
             navController = navController,

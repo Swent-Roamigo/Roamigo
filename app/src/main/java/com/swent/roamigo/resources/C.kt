@@ -9,6 +9,7 @@ object C {
     const val vote_dialog = "vote_dialog"
     const val votes_hint = "votes_hint"
     const val votes_hint_dismiss = "votes_hint_dismiss"
+    const val votes_snackbar = "votes_snackbar"
     const val trip_ended_banner = "trip_ended_banner"
     const val vote_close_dialog = "vote_close_dialog"
     const val vote_close_confirm = "vote_close_confirm"
@@ -70,6 +71,8 @@ object C {
     const val trips_navigation_photos = "trips_navigation_photos"
     const val trips_navigation_friends = "trips_navigation_friends"
     const val trips_profile_avatar = "trips_profile_avatar"
+    const val trips_today = "trips_today"
+    const val trips_countdown = "trips_countdown"
     const val trips_profile_photo = "trips_profile_photo"
 
     const val friends_screen = "friends_screen"

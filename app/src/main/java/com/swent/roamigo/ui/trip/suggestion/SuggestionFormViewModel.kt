@@ -8,11 +8,14 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.toDomainInstant
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.activity.SuggestionWithVote
+import com.swent.roamigo.model.trip.isCompletedOn
 import com.swent.roamigo.ui.trip.activity.ActivityFormError
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.activity.NO_PLACE
@@ -21,17 +24,33 @@ import com.swent.roamigo.ui.trip.activity.proposedStart
 import com.swent.roamigo.ui.trip.activity.restoreDraft
 import com.swent.roamigo.ui.trip.activity.storeDraft
 import com.swent.roamigo.ui.trip.activity.toFormErrors
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * Binds a form instance to its opening account and any explicit read-only restriction.
+ *
+ * A restored navigation entry may lack [userId]. The form invalidates immediately so the current
+ * account cannot inherit a draft whose origin is unknown.
+ */
+internal class SuggestionFormSession(
+    val auth: AuthRepository,
+    val trips: TripRepository,
+    val userId: String?,
+    val readOnly: Boolean = false,
+)
 
 private fun SuggestionFields.draft(zone: ZoneId): ActivityDraft =
     formDraft(name, description, place ?: NO_PLACE, proposedStart(date, time, zone))
@@ -44,17 +63,70 @@ internal class SuggestionFormViewModel(
     private val tripId: String,
     trip: ActivityFormTrip,
     private val savedState: SavedStateHandle,
+    private val session: SuggestionFormSession,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    private val today: () -> LocalDate = { LocalDate.now(zone) },
 ) : ViewModel() {
   private val id =
       savedState.get<String>("id") ?: UUID.randomUUID().toString().also { savedState["id"] = it }
   private val state = MutableStateFlow(restore(trip))
   val uiState = state.asStateFlow()
+  private var submissionJob: Job? = null
+
+  init {
+    if (ensureOriginatingAccount()) {
+      viewModelScope.launch {
+        session.auth.observeCurrentUser().first { it?.uid != session.userId }
+        invalidateAccount()
+      }
+    }
+  }
+
+  /** Verifies the opening account and invalidates the form if it has changed or is missing. */
+  @MainThread
+  fun ensureOriginatingAccount(): Boolean {
+    if (state.value.accountInvalidated) return false
+    if (isOriginatingAccountCurrent()) return true
+    invalidateAccount()
+    return false
+  }
+
+  /** Checks the opening account without changing form state. */
+  fun isOriginatingAccountCurrent(): Boolean =
+      session.userId != null && session.auth.getCurrentUser()?.uid == session.userId
+
+  private fun invalidateAccount() {
+    // Latch invalidation so returning to the original account cannot restore this draft or result.
+    savedState["completion"] = SuggestionSubmission.ACCOUNT_INVALIDATED.name
+    state.value =
+        SuggestionFormUiState(
+            state.value.trip,
+            submission = SuggestionSubmission.ACCOUNT_INVALIDATED,
+        )
+    submissionJob?.cancel()
+  }
+
+  private suspend fun tripWriteBlocker(): SuggestionSubmission? {
+    if (session.readOnly) return SuggestionSubmission.TRIP_UNWRITABLE
+    val trip =
+        try {
+          session.trips.getCurrentTrip(tripId)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          return SuggestionSubmission.TRIP_CHECK_FAILED
+        }
+    return if (trip == null || trip.isCompletedOn(today(), zone)) {
+      SuggestionSubmission.TRIP_UNWRITABLE
+    } else {
+      null
+    }
+  }
 
   @MainThread
   fun edit(change: (SuggestionFields) -> SuggestionFields) {
     val current = state.value
-    if (!current.canSubmit) return
+    if (!ensureOriginatingAccount() || !current.canSubmit) return
     val fields = change(current.fields)
     savedState.storeDraft(fields)
     state.value =
@@ -72,6 +144,7 @@ internal class SuggestionFormViewModel(
    */
   @MainThread
   fun consumeSaved(): String? {
+    if (!ensureOriginatingAccount()) return null
     val current = state.value
     val result = current.pendingResult as? SuggestionFormResult.Saved ?: return null
     savedState["completion"] = SuggestionSubmission.FINISHED.name
@@ -82,7 +155,7 @@ internal class SuggestionFormViewModel(
   @MainThread
   fun submit() {
     val current = state.value
-    if (!current.canSubmit) return
+    if (!ensureOriginatingAccount() || !current.canSubmit) return
     savedState["attempted"] = true
     val draft = current.fields.draft(zone)
     val errors = validate(current.fields, draft)
@@ -90,51 +163,72 @@ internal class SuggestionFormViewModel(
       state.value = current.copy(errors = errors, submission = SuggestionSubmission.EDITING)
       return
     }
-    state.value = current.copy(errors = emptyList(), submission = SuggestionSubmission.SAVING)
-    viewModelScope.launch {
-      try {
-        val pair = repository.createSuggestionWithVote(tripId, id, draft)
-        currentCoroutineContext().ensureActive()
-        if (pair.matches(draft)) {
-          savedState["completion"] = SuggestionSubmission.SAVED.name
-          state.value =
-              state.value.copy(
-                  submission = SuggestionSubmission.SAVED,
-                  pendingResult = SuggestionFormResult.Saved(id),
-              )
-        } else {
-          fail(SuggestionSubmission.ALREADY_SAVED)
-        }
-      } catch (cancelled: CancellationException) {
-        if (!currentCoroutineContext().isActive) {
-          state.value = current.copy(submission = SuggestionSubmission.EDITING)
-          throw cancelled
-        }
-        fail(
-            if (cancelled is TimeoutCancellationException) SuggestionSubmission.NETWORK
-            else SuggestionSubmission.UNKNOWN
-        )
-      } catch (invalid: ActivityCreationException.Validation) {
-        state.value =
-            current.copy(
+    val saving = current.copy(errors = emptyList(), submission = SuggestionSubmission.SAVING)
+    state.value = saving
+    submissionJob = viewModelScope.launch {
+      if (!ensureOriginatingAccount()) return@launch
+      val outcome =
+          try {
+            val blocker = tripWriteBlocker()
+            currentCoroutineContext().ensureActive()
+            if (blocker != null) {
+              saving.copy(submission = blocker)
+            } else {
+              // The auth observer may lag behind a suspended lookup or write.
+              if (!ensureOriginatingAccount()) return@launch
+              val pair =
+                  repository.createSuggestionWithVote(
+                      tripId,
+                      id,
+                      draft,
+                      checkNotNull(session.userId),
+                  )
+              currentCoroutineContext().ensureActive()
+              if (pair.matches(draft)) {
+                saving.copy(
+                    submission = SuggestionSubmission.SAVED,
+                    pendingResult = SuggestionFormResult.Saved(id),
+                )
+              } else {
+                saving.copy(submission = SuggestionSubmission.ALREADY_SAVED)
+              }
+            }
+          } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) {
+              if (ensureOriginatingAccount()) {
+                state.value = current.copy(submission = SuggestionSubmission.EDITING)
+              }
+              throw cancelled
+            }
+            saving.copy(
+                submission =
+                    if (cancelled is TimeoutCancellationException) SuggestionSubmission.NETWORK
+                    else SuggestionSubmission.UNKNOWN
+            )
+          } catch (invalid: ActivityCreationException.Validation) {
+            saving.copy(
                 submission = SuggestionSubmission.EDITING,
                 errors = invalid.errors.toFormErrors(placeChosen = true),
             )
-      } catch (failure: Exception) {
-        fail(
-            when (failure) {
-              is ActivityCreationException.NotAuthenticated -> SuggestionSubmission.SIGN_IN
-              is ActivityCreationException.PermissionDenied -> SuggestionSubmission.PERMISSION
-              is ActivityCreationException.PairConflict,
-              is ActivityCreationException.TypeConflict -> SuggestionSubmission.CONFLICT
-              is ActivityCreationException.Network -> SuggestionSubmission.NETWORK
-              is IllegalArgumentException -> SuggestionSubmission.INVALID_REQUEST
-              else -> SuggestionSubmission.UNKNOWN
-            }
-        )
-      }
+          } catch (failure: Exception) {
+            saving.copy(submission = failure.toSubmission())
+          }
+      if (!ensureOriginatingAccount()) return@launch
+      if (!outcome.canSubmit) savedState["completion"] = outcome.submission.name
+      state.value = outcome
     }
   }
+
+  private fun Exception.toSubmission(): SuggestionSubmission =
+      when (this) {
+        is ActivityCreationException.NotAuthenticated -> SuggestionSubmission.SIGN_IN
+        is ActivityCreationException.PermissionDenied -> SuggestionSubmission.PERMISSION
+        is ActivityCreationException.PairConflict,
+        is ActivityCreationException.TypeConflict -> SuggestionSubmission.CONFLICT
+        is ActivityCreationException.Network -> SuggestionSubmission.NETWORK
+        is IllegalArgumentException -> SuggestionSubmission.INVALID_REQUEST
+        else -> SuggestionSubmission.UNKNOWN
+      }
 
   // As in the activity form, reveal field errors after the first submission attempt.
   private fun visibleErrors(fields: SuggestionFields): List<ActivityFormError> =
@@ -149,11 +243,6 @@ internal class SuggestionFormViewModel(
             else -> emptyList()
           }
 
-  private fun fail(reason: SuggestionSubmission) {
-    if (!reason.retryable) savedState["completion"] = reason.name
-    state.value = state.value.copy(submission = reason)
-  }
-
   // An idempotent retry can return the original draft. Compare only submitted values, using
   // Firestore's timestamp precision and ignoring metadata and the current vote outcome.
   private fun SuggestionWithVote.matches(draft: ActivityDraft): Boolean =
@@ -165,13 +254,16 @@ internal class SuggestionFormViewModel(
               draft.startTime?.truncatedTo(ChronoUnit.MICROS)
 
   private fun restore(trip: ActivityFormTrip): SuggestionFormUiState {
-    val fields = savedState.restoreDraft() ?: SuggestionFields()
     // Early builds stored sign-in failures as terminal. Keep their draft and ID retryable.
     val completion = savedState.get<String>("completion")
     if (completion == SuggestionSubmission.SIGN_IN.name) savedState.remove<String>("completion")
     val submission =
         savedState.get<String>("completion")?.let(SuggestionSubmission::valueOf)
             ?: SuggestionSubmission.EDITING
+    if (submission == SuggestionSubmission.ACCOUNT_INVALIDATED) {
+      return SuggestionFormUiState(trip, submission = submission)
+    }
+    val fields = savedState.restoreDraft() ?: SuggestionFields()
     return SuggestionFormUiState(
         trip,
         fields,
@@ -184,11 +276,21 @@ internal class SuggestionFormViewModel(
 
   companion object {
     /** Supplies a navigation-scoped saved-state handle and the atomic creation repository. */
-    fun factory(repository: SuggestionVoteRepository, tripId: String, trip: ActivityFormTrip) =
-        viewModelFactory {
-          initializer {
-            SuggestionFormViewModel(repository, tripId, trip, createSavedStateHandle())
-          }
-        }
+    fun factory(
+        repository: SuggestionVoteRepository,
+        tripId: String,
+        trip: ActivityFormTrip,
+        session: SuggestionFormSession,
+    ) = viewModelFactory {
+      initializer {
+        SuggestionFormViewModel(
+            repository,
+            tripId,
+            trip,
+            createSavedStateHandle(),
+            session = session,
+        )
+      }
+    }
   }
 }

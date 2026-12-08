@@ -14,6 +14,8 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
   val observedTrips = mutableListOf<String>()
   val lookups = mutableListOf<Pair<String, String>>()
   val submissions = mutableListOf<Triple<String, String, VoteBallot>>()
+  /** When set, ballot writes fail with this exception instead of being saved. */
+  var submitFailure: Exception? = null
   var activeObservers = 0
     private set
   var maximumObservers = 0
@@ -102,6 +104,7 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
     check(getVotes(tripId).firstOrNull { it.uid == voteId }?.status == VoteStatus.OPEN)
+    submitFailure?.let { throw it }
     submissions += Triple(tripId, voteId, ballot)
     val stream = ballotStream(tripId, voteId)
     stream.value = stream.value.filterNot { it.userId == ballot.userId } + ballot

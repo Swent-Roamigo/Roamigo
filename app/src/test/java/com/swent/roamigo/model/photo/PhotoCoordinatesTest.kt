@@ -55,4 +55,16 @@ class PhotoCoordinatesTest {
       )
     }
   }
+
+  @Test
+  fun aStoredPairIsAPositionOnlyWhenBothValuesAreThereAndValid() {
+    assertEquals(
+        PhotoCoordinates(46.5, 6.6),
+        PhotoCoordinates.fromStored(46.5, 6.6),
+    )
+    assertNull(PhotoCoordinates.fromStored(null, null))
+    assertNull(PhotoCoordinates.fromStored(46.5, null))
+    assertNull(PhotoCoordinates.fromStored(null, 6.6))
+    assertNull(PhotoCoordinates.fromStored(91.0, 6.6))
+  }
 }
