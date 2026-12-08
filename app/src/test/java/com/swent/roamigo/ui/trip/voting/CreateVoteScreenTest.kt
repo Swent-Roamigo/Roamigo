@@ -152,6 +152,7 @@ class CreateVoteScreenTest {
     composeRule.onNodeWithText("Creating vote…").assertIsDisplayed()
 
     composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+    // Let the back press and any recomposition finish before checking that nothing happened.
     composeRule.waitForIdle()
 
     composeRule.runOnIdle {

@@ -136,6 +136,32 @@ class CreateVoteViewModelTest {
   }
 
   @Test
+  fun anEmptyOrBlankFormHasNothingToLose() {
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateQuestion(" \n ")
+    viewModel.updateOption(0, " \t ")
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+  }
+
+  @Test
+  fun aTypedQuestionOrOptionIsAnUnsavedDraft() {
+    viewModel.updateQuestion("Dinner?")
+    assertTrue(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateQuestion("")
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateOption(1, "Market")
+    assertTrue(viewModel.uiState.value.hasUnsavedDraft)
+  }
+
+  @Test
+  fun aRevoteOrACreatedVoteHasNothingToLose() {
+    val revote =
+        CreateVoteUiState(isRevote = true, question = "Dinner?", options = listOf("A", "B"))
+    assertFalse(revote.hasUnsavedDraft)
+    assertFalse(CreateVoteUiState(question = "Dinner?", createdVoteId = "vote").hasUnsavedDraft)
+  }
+
+  @Test
   fun validDraftEnablesSubmission() {
     validDraft()
     assertTrue(viewModel.uiState.value.canSubmit)

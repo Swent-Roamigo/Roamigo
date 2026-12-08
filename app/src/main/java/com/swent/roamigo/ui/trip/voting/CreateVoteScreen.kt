@@ -32,8 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,14 +76,11 @@ fun CreateVoteRoute(
         )
       }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
-  // A revote starts from the old vote's options, so only a new vote has something typed to lose.
-  val hasTypedDraft =
-      !state.isRevote &&
-          state.createdVoteId == null &&
-          (state.question.isNotBlank() || state.options.any { it.isNotBlank() })
-  val close = { if (hasTypedDraft) confirmingDiscard = true else onBack() }
-  BackHandler(enabled = state.isSubmitting || revoteSource != null || hasTypedDraft) {
+  // Not saved across process death: the draft itself is not either, so a restored prompt would
+  // ask about an empty form.
+  var confirmingDiscard by remember { mutableStateOf(false) }
+  val close = { if (state.hasUnsavedDraft) confirmingDiscard = true else onBack() }
+  BackHandler(enabled = state.isSubmitting || revoteSource != null || state.hasUnsavedDraft) {
     if (!state.isSubmitting) close()
   }
   if (confirmingDiscard) {

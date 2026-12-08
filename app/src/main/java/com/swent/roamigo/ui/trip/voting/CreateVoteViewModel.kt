@@ -40,6 +40,16 @@ data class CreateVoteUiState(
 
   val canSubmit: Boolean
     get() = isValid && !isSubmitting && createdVoteId == null
+
+  /**
+   * True when closing would lose text the member typed into a new vote. A revote starts from the
+   * old vote's options, so there is nothing of the member's own to lose until a vote is created.
+   */
+  val hasUnsavedDraft: Boolean
+    get() =
+        !isRevote &&
+            createdVoteId == null &&
+            (question.isNotBlank() || options.any { it.isNotBlank() })
 }
 
 enum class CreateVoteError {
