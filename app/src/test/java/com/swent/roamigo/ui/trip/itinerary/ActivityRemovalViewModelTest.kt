@@ -504,6 +504,20 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
+  fun aRemovalStillWaitingToBeSentIsLeftForTheRepositoryToHide() = runTest {
+    // Offline, the repository keeps the removal until the sync sends it or the server rejects it.
+    val held = Recording(repository, sends = false)
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(lunch)
+    advanceUntilIdle()
+
+    assertEquals(1, held.deletions)
+    assertEquals(1, held.observeHeldRemovals().first().size)
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+  }
+
+  @Test
   fun aRemovalThatCannotBeSavedShowsTheActivityAgainWithTheFailure() = runTest {
     val held = Recording(repository, saving = { throw ActivityChangeException.PermissionDenied() })
     val removals = ActivityRemovalViewModel(held, clock = clock)
