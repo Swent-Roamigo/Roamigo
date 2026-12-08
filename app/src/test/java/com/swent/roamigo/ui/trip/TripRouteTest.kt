@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip
 
 import android.Manifest
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -102,7 +103,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,14 +131,6 @@ private class RecordingRegistry : ActivityResultRegistry() {
 @RunWith(AndroidJUnit4::class)
 class TripRouteTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
-
-  /** FileProvider keeps the first test's data directory otherwise, and rejects the next one's. */
-  @Before
-  fun forgetCachedFileProviderRoots() {
-    val cache = FileProvider::class.java.getDeclaredField("sCache")
-    cache.isAccessible = true
-    (cache.get(null) as MutableMap<*, *>).clear()
-  }
 
   @Test
   fun staysReadOnlyAcrossTabsUntilTripLoadSucceeds() {
@@ -451,6 +443,7 @@ class TripRouteTest {
               userRepository = FakeUserRepository(User("member", "Member", null)),
               voteRepository = InMemoryVoteRepository(),
               photoRepository = photos,
+              photoUri = Uri::fromFile,
               connectivityRepository = connectivity,
               locationRepository = locations,
               onBack = {},
@@ -470,8 +463,7 @@ class TripRouteTest {
     composeRule
         .onNodeWithText(composeRule.activity.getString(R.string.trips_nav_photos))
         .performClick()
-    composeRule.onNodeWithTag(C.Tag.photos_take_photo).performClick()
-    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.photos_take_photo).assertIsDisplayed().performClick()
     composeRule.waitUntil(5_000) {
       runCatching {
         composeRule
@@ -480,6 +472,7 @@ class TripRouteTest {
       }
           .isSuccess
     }
+    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
   }
 
   @Test

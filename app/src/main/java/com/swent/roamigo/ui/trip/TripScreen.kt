@@ -1,6 +1,7 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip
 
+import android.content.res.Configuration
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +87,9 @@ internal fun TripScreen(
     onRetryStopSharing: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+  val configuration = LocalConfiguration.current
+  val inlineSyncStatus =
+      configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && trip != null
   Column(modifier.fillMaxSize().safeDrawingPadding()) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       IconButton(onClick = onBack) {
@@ -97,13 +101,19 @@ internal fun TripScreen(
       Column(Modifier.weight(1f)) {
         if (trip != null) {
           Text(trip.name, style = MaterialTheme.typography.headlineMedium)
-          val locale = LocalConfiguration.current.locales[0]
+          val locale = configuration.locales[0]
           val formatter = DateTimeFormatter.ofPattern("EEE d MMM", locale)
           // The header is identical on every tab so switching tabs never changes it.
-          Text(
-              "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
-              style = MaterialTheme.typography.bodyMedium,
-          )
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            Text(
+                "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
+                modifier = Modifier.align(Alignment.CenterVertically),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (inlineSyncStatus) {
+              TripSyncStatus(isOnline, lastConfirmedAt, Modifier.align(Alignment.CenterVertically))
+            }
+          }
         }
       }
       if (trip != null) {
@@ -130,7 +140,14 @@ internal fun TripScreen(
       )
     }
     if (onRetryStopSharing != null) SharingStopError(onRetryStopSharing)
-    TripSyncStatus(isOnline, lastConfirmedAt)
+    if (!inlineSyncStatus) {
+      TripSyncStatus(
+          isOnline,
+          lastConfirmedAt,
+          Modifier.fillMaxWidth()
+              .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
+      )
+    }
     // The same background as the header above it, not the white of a surface.
     SecondaryTabRow(
         selectedTabIndex = selectedTab.ordinal,
@@ -176,7 +193,7 @@ private fun SharingStopError(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
+private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?, modifier: Modifier) {
   val context = LocalContext.current
   val time = lastConfirmedAt?.let { confirmed ->
     val date = Date.from(confirmed)
@@ -192,9 +209,7 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?) {
     }
   }
   FlowRow(
-      modifier =
-          Modifier.fillMaxWidth()
-              .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
+      modifier = modifier,
       horizontalArrangement = Arrangement.spacedBy(Spacing.small),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {

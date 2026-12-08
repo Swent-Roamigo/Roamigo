@@ -4,6 +4,8 @@
 package com.swent.roamigo.ui.trip
 
 import android.content.Context
+import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +55,7 @@ import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
 import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.photos.PhotosRoute
+import com.swent.roamigo.ui.photos.rememberPhotoUri
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
@@ -66,6 +69,7 @@ import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import java.time.Clock
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -114,6 +118,7 @@ internal fun TripRoute(
     clock: Clock = Clock.systemDefaultZone(),
     onVotesTabSelected: () -> Unit = {},
     entryOwner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
+    photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
   val scopeStore =
       viewModel(TripScopeStore::class, entryOwner, factory = TripScopeStore.factory(authRepository))
@@ -294,6 +299,7 @@ internal fun TripRoute(
               tripName = loaded?.trip?.name.orEmpty(),
               memberCount = header?.memberCount,
               readOnly = readOnly,
+              photoUri = photoUri,
           )
         }
       }
