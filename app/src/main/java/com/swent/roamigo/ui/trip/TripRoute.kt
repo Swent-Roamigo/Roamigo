@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -29,6 +31,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
@@ -114,7 +118,10 @@ internal fun TripRoute(
         }
     )
   }
-  val userId = authRepository.getCurrentUser()?.uid
+  val account by
+      remember(authRepository) { authRepository.observeCurrentUser() }
+          .collectAsStateWithLifecycle(initialValue = authRepository.getCurrentUser())
+  val userId = account?.uid
   if (userId == null) {
     LaunchedEffect(Unit) { onAuthenticationRequired() }
     return
@@ -129,7 +136,10 @@ internal fun TripRoute(
             photoRepository = photoRepository,
         )
       }
-  val tripModel: TripMapViewModel = viewModel(key = "trip_map_$tripId", factory = tripMapFactory)
+  // One owner for the trip data and its consumers, regardless of which tab is visible.
+  val tripDataOwner = key(tripId, userId) { rememberViewModelStoreOwner() }
+  val tripModel: TripMapViewModel =
+      viewModel(tripDataOwner, key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
   val loaded = tripState as? TripMapUiState.Loaded
   val zone = ZoneId.systemDefault()
@@ -224,30 +234,33 @@ internal fun TripRoute(
       }
       when (tab) {
         TripSection.Detail ->
-            ItineraryRoute(
-                tripId = tripId,
-                activityRepository = activityRepository,
-                voteRepository = voteRepository,
-                tripStartDate = header?.startDate,
-                tripEndDate = header?.endDate,
-                onAddActivity = if (readOnly) null else openActivityForm,
-                onOpenActivity = editActivity,
-                activityRemovals = activityRemovals,
-                onOpenVotes = { openTab(TripSection.Votes) },
-                placePhotos = placePhotoRepository,
-                tripError =
-                    (tripState as? TripMapUiState.Error)?.let {
-                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
-                    },
-                onRetryTrip = tripModel::retryTrip,
-                forecast =
-                    rememberTripForecast(
-                        loaded?.trip?.destinations?.firstOrNull(),
-                        header?.startDate,
-                        header?.endDate,
-                        weatherRepository,
-                    ),
-            )
+            CompositionLocalProvider(LocalViewModelStoreOwner provides tripDataOwner) {
+              ItineraryRoute(
+                  tripId = tripId,
+                  activityRepository = activityRepository,
+                  activityObservation = tripModel,
+                  voteRepository = voteRepository,
+                  tripStartDate = header?.startDate,
+                  tripEndDate = header?.endDate,
+                  onAddActivity = if (readOnly) null else openActivityForm,
+                  onOpenActivity = editActivity,
+                  activityRemovals = activityRemovals,
+                  onOpenVotes = { openTab(TripSection.Votes) },
+                  placePhotos = placePhotoRepository,
+                  tripError =
+                      (tripState as? TripMapUiState.Error)?.let {
+                        if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                      },
+                  onRetryTrip = tripModel::retryTrip,
+                  forecast =
+                      rememberTripForecast(
+                          loaded?.trip?.destinations?.firstOrNull(),
+                          header?.startDate,
+                          header?.endDate,
+                          weatherRepository,
+                      ),
+              )
+            }
         // Keep the map and its camera state when trip loading changes action availability.
         TripSection.Map ->
             TripMapRoute(
@@ -256,6 +269,7 @@ internal fun TripRoute(
                 locationViewModelFactory = locationFactory,
                 readOnly = readOnly,
                 currentUserId = userId,
+                sharedTripModel = tripModel,
             )
         TripSection.Votes ->
             TripVotes(

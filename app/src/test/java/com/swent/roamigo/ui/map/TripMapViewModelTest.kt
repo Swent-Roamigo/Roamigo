@@ -15,13 +15,19 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.ui.trip.TripActivityState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -33,8 +39,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -581,6 +589,8 @@ class TripMapViewModelTest {
         )
     advanceUntilIdle()
     val before = viewModel.uiState.value as TripMapUiState.Loaded
+    val retained = ActivitySnapshot(activities, ActivitySnapshotSource.UNKNOWN)
+    assertEquals(TripActivityState.Current(retained), viewModel.activityState.value)
 
     failActivities = true
     viewModel.retryActivities()
@@ -590,6 +600,8 @@ class TripMapViewModelTest {
         before.copy(activitiesLoadState = ActivitiesLoadState.ERROR),
         viewModel.uiState.value,
     )
+
+    assertEquals(TripActivityState.Failed(retained), viewModel.activityState.value)
 
     failActivities = false
     activities = emptyList()
@@ -644,6 +656,80 @@ class TripMapViewModelTest {
     val state = viewModel.uiState.value as TripMapUiState.Loaded
     assertEquals(listOf(latest.toTripMarkerUiState()), state.activityMarkers)
     assertEquals(ActivitiesLoadState.LOADED, state.activitiesLoadState)
+  }
+
+  @Test
+  fun metadataChangesReachSharedStateWithoutRebuildingMapMarkers() = runTest {
+    val original = activity("cached")
+    val cached = ActivitySnapshot(listOf(original), ActivitySnapshotSource.CACHED)
+    val updates = MutableStateFlow(cached)
+    val repository =
+        object : ActivityRepository by FakeActivityRepository(), ActivitySnapshotRepository {
+          override fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> = updates
+        }
+    val model =
+        createViewModel(repository { listOf(trip(TRIP_ID)) }, activityRepository = repository)
+    runCurrent()
+
+    assertEquals(TripActivityState.Current(cached), model.activityState.value)
+    val map = model.uiState.value as TripMapUiState.Loaded
+    model.selectActivity(original.uid)
+    val selected = model.uiState.value
+
+    val confirmed = cached.copy(source = ActivitySnapshotSource.SERVER_CONFIRMED)
+    updates.value = confirmed
+    runCurrent()
+
+    assertEquals(TripActivityState.Current(confirmed), model.activityState.value)
+    assertSame(selected, model.uiState.value)
+    assertSame(map.activityMarkers, (selected as TripMapUiState.Loaded).activityMarkers)
+  }
+
+  @Test
+  fun rapidRetryWaitsForCleanupAndRetainsTheDisplayedSnapshot() = runTest {
+    val cleanup = CompletableDeferred<Unit>()
+    val cached = ActivitySnapshot(listOf(activity("retained")), ActivitySnapshotSource.CACHED)
+    val replacement = ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+    var requests = 0
+    var active = 0
+    val repository =
+        object : ActivityRepository by FakeActivityRepository(), ActivitySnapshotRepository {
+          override fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> = flow {
+            active++
+            assertEquals(1, active)
+            try {
+              if (++requests == 1) {
+                emit(cached)
+                awaitCancellation()
+              } else {
+                emit(replacement)
+              }
+            } finally {
+              if (requests == 1) withContext(NonCancellable) { cleanup.await() }
+              active--
+            }
+          }
+        }
+    val model =
+        createViewModel(repository { listOf(trip(TRIP_ID)) }, activityRepository = repository)
+    runCurrent()
+    try {
+      model.retryActivities()
+      runCurrent()
+      model.retryActivities()
+      runCurrent()
+
+      assertEquals(1, requests)
+      assertEquals(TripActivityState.Retrying(cached), model.activityState.value)
+      assertEquals(1, (model.uiState.value as TripMapUiState.Loaded).activityMarkers.size)
+    } finally {
+      cleanup.complete(Unit)
+    }
+    runCurrent()
+    assertEquals(2, requests)
+    assertEquals(0, active)
+    assertEquals(TripActivityState.Current(replacement), model.activityState.value)
+    assertTrue((model.uiState.value as TripMapUiState.Loaded).activityMarkers.isEmpty())
   }
 
   @Test

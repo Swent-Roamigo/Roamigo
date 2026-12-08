@@ -124,6 +124,7 @@ import com.swent.roamigo.ui.theme.WarningSurface
  *   the user when the device has no screen for it.
  * @param readOnly whether location sharing controls and permission requests are disabled.
  * @param currentUserId the signed-in user, for the photo viewer's fallback photographer name.
+ * @param sharedTripModel uses the trip host’s activity observer when the map is a tab.
  * @param uriNavigator opens directions to an activity in another app. A toast tells the user when
  *   no app can.
  */
@@ -138,9 +139,10 @@ fun TripMapRoute(
     readOnly: Boolean = false,
     currentUserId: String? = null,
     uriNavigator: UriNavigator = rememberUriNavigator(),
+    sharedTripModel: TripMapViewModel? = null,
 ) {
   val tripMapViewModel: TripMapViewModel =
-      viewModel(key = "trip_map_$tripId", factory = tripMapViewModelFactory)
+      sharedTripModel ?: viewModel(key = "trip_map_$tripId", factory = tripMapViewModelFactory)
   val locationViewModel: LocationViewModel? = locationViewModelFactory?.let {
     viewModel(key = "trip_map_location_$tripId", factory = it)
   }

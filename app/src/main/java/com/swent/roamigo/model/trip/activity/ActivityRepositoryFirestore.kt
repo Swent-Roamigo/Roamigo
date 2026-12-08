@@ -7,6 +7,7 @@ import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.toFirebaseTimestamp
@@ -25,11 +26,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /**
- * Firestore implementation of [ActivityRepository] and [SuggestionVoteRepository], following
- * `model/database_structure.txt`.
+ * Firestore implementation of [ActivityRepository], [ActivitySnapshotRepository] and
+ * [SuggestionVoteRepository], following `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
@@ -37,7 +40,7 @@ import kotlinx.coroutines.tasks.await
 class ActivityRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val currentUserId: () -> String?,
-) : ActivityRepository, SuggestionVoteRepository {
+) : ActivityRepository, ActivitySnapshotRepository, SuggestionVoteRepository {
 
   override suspend fun createActivity(
       tripId: String,
@@ -312,23 +315,30 @@ class ActivityRepositoryFirestore(
         PairCreationOutcome(Result.failure(ActivityCreationException.PairConflict(error)))
       }
 
-  override fun observeActivities(tripId: String): Flow<List<Activity>> = callbackFlow {
+  override fun observeActivities(tripId: String): Flow<List<Activity>> =
+      observeActivitySnapshots(tripId).map { it.activities }.distinctUntilChanged()
+
+  override fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> = callbackFlow {
     val registration =
-        activities(tripId).addSnapshotListener { snapshot, error ->
+        activities(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
           if (error != null) {
             close(error)
             return@addSnapshotListener
           }
-          val updates =
-              try {
-                requireNotNull(snapshot) { "Missing activities snapshot" }
-                    .documents
-                    .map { activityFromFirestore(it.id, tripId, it.requireData()) }
-              } catch (mappingError: Exception) {
-                close(mappingError)
-                return@addSnapshotListener
-              }
-          trySend(updates)
+          try {
+            val query = requireNotNull(snapshot) { "Missing activities snapshot" }
+            val source =
+                when {
+                  query.metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
+                  query.metadata.isFromCache -> ActivitySnapshotSource.CACHED
+                  else -> ActivitySnapshotSource.SERVER_CONFIRMED
+                }
+            val activities =
+                query.documents.map { activityFromFirestore(it.id, tripId, it.requireData()) }
+            trySend(ActivitySnapshot(activities, source))
+          } catch (mappingError: Exception) {
+            close(mappingError)
+          }
         }
     awaitClose { registration.remove() }
   }

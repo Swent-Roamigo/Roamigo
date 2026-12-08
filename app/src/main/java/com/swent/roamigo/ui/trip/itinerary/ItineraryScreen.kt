@@ -66,6 +66,7 @@ import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.details.ForecastUiState
 import com.swent.roamigo.ui.trip.details.TripForecastCard
 import com.swent.roamigo.ui.trip.details.TripForecastUi
@@ -88,6 +89,7 @@ import kotlinx.coroutines.flow.flowOf
  *   offers to undo the latest one, or `null` when nothing can be removed.
  * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
  * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
+ * @param activityObservation the shared trip activity source when hosted in the trip tabs.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
  *   none to show.
  */
@@ -107,6 +109,7 @@ fun ItineraryRoute(
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
     placePhotos: PlacePhotoRepository? = null,
+    activityObservation: TripActivityObservation? = null,
 ) {
   val model: ItineraryViewModel =
       viewModel(
@@ -120,6 +123,7 @@ fun ItineraryRoute(
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
                   placePhotos,
+                  activityObservation,
               ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
