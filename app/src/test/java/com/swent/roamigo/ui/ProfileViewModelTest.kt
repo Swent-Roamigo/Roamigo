@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui
 
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
@@ -128,6 +129,43 @@ class ProfileViewModelTest {
         assertTrue(viewModel.uiState.value.signedOut)
         assertFalse(viewModel.uiState.value.signingOut)
         assertNull(viewModel.uiState.value.errorMessageRes)
+        assertNull(repository.getCurrentUser())
+
+        viewModel.signOut()
+        runCurrent()
+        assertEquals(1, locations.stopAllSharingCalls)
+        assertTrue(viewModel.uiState.value.signedOut)
+      }
+
+  @Test
+  fun factoryDefaultsToSigningOutThroughTheSuppliedAuthRepository() =
+      runTest(dispatcher) {
+        val factory = ProfileViewModel.factory(repository, FakeNotificationRepository(), locations)
+        val model = factory.create(ProfileViewModel::class.java, CreationExtras.Empty)
+        models.add(model)
+
+        model.signOut()
+        runCurrent()
+
+        assertTrue(model.uiState.value.signedOut)
+        assertNull(repository.getCurrentUser())
+      }
+
+  @Test
+  fun signOutWorksWithoutLocationSharingConfigured() =
+      runTest(dispatcher) {
+        val model =
+            ProfileViewModel(
+                repository,
+                FakeNotificationRepository(),
+                endSession = { repository.signOut() },
+            )
+        models.add(model)
+
+        model.signOut()
+        runCurrent()
+
+        assertTrue(model.uiState.value.signedOut)
         assertNull(repository.getCurrentUser())
       }
 
