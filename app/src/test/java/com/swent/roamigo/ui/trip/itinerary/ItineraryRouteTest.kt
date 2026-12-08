@@ -79,6 +79,51 @@ class ItineraryRouteTest {
   }
 
   @Test
+  fun offlinePlanShowsRetryAndDisplaysAnEmptyPlanOnlyAfterRecovery() {
+    val start = LocalDate.of(2030, 7, 10)
+    val votes = InMemoryVoteRepository()
+    var tripRetries = 0
+    var activityRetries = 0
+    val observation =
+        object : TripActivityObservation {
+          override val activityState =
+              MutableStateFlow<TripActivityState>(TripActivityState.Unavailable(null))
+
+          override fun retryActivities() {
+            activityRetries++
+            activityState.value =
+                TripActivityState.Current(
+                    ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                )
+          }
+        }
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryRoute(
+            tripId = "trip-id",
+            activityObservation = observation,
+            voteRepository = votes,
+            tripStartDate = start,
+            tripEndDate = start,
+            onAddActivity = {},
+            onOpenVotes = {},
+            onRetryTrip = { tripRetries++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("The itinerary is unavailable offline.").assertIsDisplayed()
+    composeRule.onNodeWithText(EMPTY_TRIP).assertDoesNotExist()
+
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+
+    composeRule.onNodeWithText(EMPTY_TRIP).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(1, activityRetries)
+      assertEquals(0, tripRetries)
+    }
+  }
+
+  @Test
   fun retryingThePlanAloneLeavesTheTripLoaded() {
     var tripRetries = 0
     showRoute(

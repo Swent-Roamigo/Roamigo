@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.authentication.AuthRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +57,12 @@ internal class TripScopeStore(auth: AuthRepository) : ViewModel() {
   }
 
   override fun onCleared() = clearScope()
+
+  companion object {
+    fun factory(authRepository: AuthRepository) = viewModelFactory {
+      initializer { TripScopeStore(authRepository) }
+    }
+  }
 }
 
 internal class TripScopeOwner(

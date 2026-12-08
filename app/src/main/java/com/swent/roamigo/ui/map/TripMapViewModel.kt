@@ -76,9 +76,9 @@ class TripMapViewModel(
   fun retryTrip() {
     tripLoadJob?.cancel()
     activitiesObserveJob?.cancel()
-    _activityState.value = TripActivityState.Loading
     photosObserveJob?.cancel()
     _uiState.value = TripMapUiState.Loading
+    publishActivities(TripActivityState.Loading)
     tripLoadJob = viewModelScope.launch {
       try {
         val trip = tripRepository.getTrips().find { it.uid == tripId }

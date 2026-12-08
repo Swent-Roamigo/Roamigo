@@ -109,8 +109,11 @@ class ActivityRemovalViewModel(
     }
   }
 
-  private fun isCurrentAccount(): Boolean =
-      auth == null || auth.getCurrentUser()?.uid?.let { it == _accountId.value } == true
+  private fun isCurrentAccount(): Boolean {
+    if (auth == null) return true
+    val userId = auth.getCurrentUser()?.uid ?: return false
+    return userId == _accountId.value
+  }
 
   /**
    * The activities of [tripId] the plan must not show, updated as soon as a removal starts, even
@@ -181,7 +184,7 @@ class ActivityRemovalViewModel(
     /** Creates the app's removal holder, backed by [repository]. */
     fun factory(
         repository: ActivityRepository,
-        auth: AuthRepository? = null,
+        auth: AuthRepository,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer { ActivityRemovalViewModel(repository, auth) }
     }

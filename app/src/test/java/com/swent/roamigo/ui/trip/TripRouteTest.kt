@@ -93,6 +93,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -953,6 +954,7 @@ class TripRouteTest {
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+      onMembersClick: () -> Unit = {},
       onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
       suggestionAction: () -> ((ActivityFormTrip, String) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
@@ -1011,7 +1013,7 @@ class TripRouteTest {
                 onCreateActivity = onCreateActivity,
                 onCreateSuggestion = suggestionAction(),
                 onEditActivity = onEditActivity,
-                onMembersClick = {},
+                onMembersClick = onMembersClick,
                 onTripsClick = {},
                 onMapClick = {},
                 onFriendsClick = {},
@@ -1146,6 +1148,122 @@ class TripRouteTest {
     suggest.performClick()
 
     composeRule.runOnIdle { assertEquals(listOf("updated by member"), calls) }
+  }
+
+  @Test
+  fun accountChangeBeforeTheObserverUpdatesBlocksOldPlanActionsAndRendering() {
+    val auth = signedInAuth()
+    val reported = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = reported
+        }
+    val activities = ControlledTripActivities()
+    val history = mutableStateOf(false)
+    var editClicks = 0
+    var memberClicks = 0
+    showRoute(
+        fromHistory = false,
+        historyMode = { history.value },
+        authRepository = delayedAuth,
+        activityRepository = activities,
+        onEditActivity = { _, _ -> editClicks++ },
+        onMembersClick = { memberClicks++ },
+    )
+    composeRule.runOnIdle { activities.emit(0, listOf(activities.activity("old"))) }
+    val edit = composeRule.onNode(clickableInRow("old"))
+    val members = composeRule.onNodeWithTag(C.Tag.trip_member_avatars)
+    edit.performClick()
+    members.performClick()
+
+    val next = AuthenticatedUser("second", "Second", null, null)
+    composeRule.runOnIdle { auth.setCurrentAccount(next) }
+    edit.performClick()
+    members.performClick()
+    composeRule.runOnIdle {
+      assertEquals(1, editClicks)
+      assertEquals(1, memberClicks)
+      history.value = true
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+
+    composeRule.runOnIdle { reported.value = next }
+    composeRule.runOnIdle {
+      assertEquals(2, activities.requests.size)
+      activities.emit(1, listOf(activities.activity("current")))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("current")).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+  }
+
+  @Test
+  fun addMenuChecksAuthenticationAgainWhenStartingAVote() {
+    val auth = signedInAuth()
+    var votesStarted = 0
+    var signInRequests = 0
+    showRoute(
+        fromHistory = false,
+        authRepository = authBeforeObserverUpdate(auth),
+        onCreateVote = { votesStarted++ },
+        onAuthenticationRequired = { signInRequests++ },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val vote = composeRule.onNodeWithText("Start a vote")
+    vote.assertIsDisplayed()
+    auth.signOut()
+
+    vote.performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(0, votesStarted)
+      assertTrue(signInRequests > 0)
+    }
+  }
+
+  @Test
+  fun aSuggestionChoiceFromTheOldAccountCannotOpenTheForm() {
+    val auth = signedInAuth()
+    var formsOpened = 0
+    showRoute(
+        fromHistory = false,
+        authRepository = authBeforeObserverUpdate(auth),
+        onCreateSuggestion = { _, _ -> formsOpened++ },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val suggest = composeRule.onNodeWithText("Suggest a place")
+    suggest.assertIsDisplayed()
+    auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+
+    suggest.performClick()
+
+    composeRule.runOnIdle { assertEquals(0, formsOpened) }
+  }
+
+  @Test
+  fun addMenuOmitsSuggestionsForAnAccountOutsideTheTrip() {
+    val auth =
+        FakeAuthRepository(
+            AuthenticatedUser("visitor", "Visitor", null, null),
+            initiallySignedIn = true,
+        )
+    showRoute(fromHistory = false, authRepository = auth, onCreateSuggestion = { _, _ -> })
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    addActivityInSheet().assertIsDisplayed()
+    composeRule.onNodeWithText("Suggest a place").assertDoesNotExist()
+  }
+
+  @Test
+  fun pausingSharingFromThePlanStopsTheMapSession() {
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing("trip-id") }
+    showRoute(fromHistory = false, inspectMap = true, locationRepository = locations)
+    openMapTab()
+    openPlanTab()
+
+    composeRule.onNodeWithText("Pause sharing").performClick()
+
+    composeRule.onNodeWithText("Pause sharing").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf("trip-id"), locations.stopSharingCalls) }
   }
 
   @Test

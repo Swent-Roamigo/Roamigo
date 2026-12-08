@@ -442,6 +442,31 @@ class ItineraryViewModelTest {
       }
 
   @Test
+  fun offlineRetainedRowsWarnButAnEmptyRetainedPayloadStaysUnavailable() =
+      runTest(dispatcher) {
+        createViewModel()
+        runCurrent()
+        assertTrue(ready().activities.isEmpty())
+        observation.activityState.value =
+            TripActivityState.Unavailable(observation.activityState.value.snapshot)
+        runCurrent()
+        assertEquals(ItineraryUiState.Unavailable, viewModel.uiState.value)
+
+        observation.activities = listOf(activity("lunch", DAY_1.atTime(9, 0)))
+        runCurrent()
+        observation.activityState.value =
+            TripActivityState.Unavailable(observation.activityState.value.snapshot)
+        runCurrent()
+        assertEquals(listOf("lunch"), ready().activities.map { it.id })
+        assertTrue(ready().refreshFailed)
+
+        observation.activities = listOf(activity("dinner", DAY_1.atTime(18, 0)))
+        runCurrent()
+        assertEquals(listOf("dinner"), ready().activities.map { it.id })
+        assertFalse(ready().refreshFailed)
+      }
+
+  @Test
   fun stopsObservingWhenNobodyIsSubscribed() =
       runTest(dispatcher) {
         createViewModel()

@@ -110,7 +110,8 @@ internal fun TripRoute(
     onVotesTabSelected: () -> Unit = {},
     entryOwner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
 ) {
-  val scopeStore: TripScopeStore = viewModel(entryOwner) { TripScopeStore(authRepository) }
+  val scopeStore =
+      viewModel(TripScopeStore::class, entryOwner, factory = TripScopeStore.factory(authRepository))
   val session by scopeStore.session.collectAsStateWithLifecycle()
   val currentUserId = authRepository.getCurrentUser()?.uid
   if (currentUserId == null) {
@@ -166,10 +167,15 @@ internal fun TripRoute(
   val locationModel: LocationViewModel? = locationFactory?.let {
     viewModel(tripDataOwner, key = "trip_map_location_$tripId", factory = it)
   }
-  val endedSharing: EndedTripSharingViewModel =
-      viewModel(tripDataOwner, key = "ended_trip_sharing_$tripId") {
-        EndedTripSharingViewModel(tripId, resolveLocationRepository(locationRepository, context))
-      }
+  val endedSharing =
+      viewModel(
+          EndedTripSharingViewModel::class,
+          tripDataOwner,
+          factory =
+              EndedTripSharingViewModel.factory(tripId) {
+                resolveLocationRepository(locationRepository, context)
+              },
+      )
   val sharingStopFailed by endedSharing.stopFailed.collectAsStateWithLifecycle()
   LaunchedEffect(tripDataOwner, loaded?.trip?.endDate, readOnly) {
     if (loaded?.trip != null && readOnly) {
@@ -190,20 +196,16 @@ internal fun TripRoute(
       }
   val tabState = key(tripDataOwner.saveKey) { rememberSaveableStateHolder() }
   BackHandler(onBack = onBack)
-  // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
-  val formTrip = header?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
-  val canUseTrip = {
+  fun canUseTrip(): Boolean {
     val current = authRepository.getCurrentUser()?.uid
     if (current == null) onAuthenticationRequired()
-    current == currentUserId
+    return current == currentUserId
   }
-  val openActivityForm: (LocalDate?) -> Unit = { day ->
-    if (canUseTrip()) formTrip?.let { onCreateActivity(it, day) }
-  }
-  val editActivity: ((String) -> Unit)? =
-      if (readOnly || onEditActivity == null) null
-      else ({ activityId -> if (canUseTrip()) formTrip?.let { onEditActivity(it, activityId) } })
-  val writableTrip = formTrip.takeUnless { readOnly }
+
+  val writableTrip =
+      header?.takeUnless { readOnly }?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
+  val openActivityForm = onCreateActivity.forWritableTrip(writableTrip, ::canUseTrip)
+  val editActivity = onEditActivity?.forWritableTrip(writableTrip, ::canUseTrip)
   var showAdd by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
   val openAdd =
       writableTrip
@@ -226,7 +228,7 @@ internal fun TripRoute(
                 voteRepository = voteRepository,
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
-                onAddActivity = if (readOnly) null else openActivityForm,
+                onAddActivity = openActivityForm,
                 onOpenActivity = editActivity,
                 activityRemovals = scopedRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
@@ -298,7 +300,7 @@ internal fun TripRoute(
           tab = section
         }
       },
-      onPauseSharing = { locationModel?.stopSharing() },
+      onPauseSharing = locationModel?.let { it::stopSharing } ?: {},
       onMembersClick = { if (canUseTrip()) onMembersClick() },
       onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,
@@ -309,23 +311,31 @@ internal fun TripRoute(
   ) {
     CompositionLocalProvider(LocalViewModelStoreOwner provides tripDataOwner, content = renderTabs)
   }
+  val canSuggest = loaded != null && currentUserId in loaded.trip.memberIds
   val dismissAdd = { showAdd = false }
   TripAddSheet(showAdd, writableTrip, dismissAdd) { trip ->
-    val suggest = onCreateSuggestion?.takeIf { currentUserId in loaded?.trip?.memberIds.orEmpty() }
+    val suggest = onCreateSuggestion?.takeIf { canSuggest }
     AddToTripSheet(
         onDismiss = dismissAdd,
-        onActivity = { openActivityForm(null) },
+        onActivity = { openActivityForm?.invoke(null) },
         onSuggestion =
             suggest?.let { create ->
               {
-                create
-                    .takeIf { authRepository.getCurrentUser()?.uid == currentUserId }
-                    ?.invoke(trip, currentUserId)
+                if (authRepository.getCurrentUser()?.uid == currentUserId)
+                    create(trip, currentUserId)
               }
             },
         onVote = { if (canUseTrip()) onCreateVote() },
     )
   }
+}
+
+private fun <T> ((ActivityFormTrip, T) -> Unit).forWritableTrip(
+    trip: ActivityFormTrip?,
+    canUseTrip: () -> Boolean,
+): ((T) -> Unit)? {
+  if (trip == null) return null
+  return { input -> if (canUseTrip()) this(trip, input) }
 }
 
 @Composable
