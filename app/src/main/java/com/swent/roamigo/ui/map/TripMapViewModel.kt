@@ -8,8 +8,11 @@ import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.observeActivitySnapshots
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Loads a trip and independently observes its activities and gallery photos.
@@ -39,9 +44,13 @@ class TripMapViewModel(
     private val activityRepository: ActivityRepository,
     private val userRepository: UserRepository,
     private val photoRepository: PhotoRepository,
-) : ViewModel() {
+) : ViewModel(), TripActivityObservation {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
+
+  private val _activityState = MutableStateFlow<TripActivityState>(TripActivityState.Loading)
+  override val activityState: StateFlow<TripActivityState> = _activityState.asStateFlow()
+  private val activityListener = Mutex()
 
   private var tripLoadJob: Job? = null
   private var activitiesObserveJob: Job? = null
@@ -62,6 +71,7 @@ class TripMapViewModel(
   fun retryTrip() {
     tripLoadJob?.cancel()
     activitiesObserveJob?.cancel()
+    _activityState.value = TripActivityState.Loading
     photosObserveJob?.cancel()
     _uiState.value = TripMapUiState.Loading
     tripLoadJob = viewModelScope.launch {
@@ -83,7 +93,7 @@ class TripMapViewModel(
                     trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, null) },
             )
         _uiState.value = loaded
-        observeActivities(loaded)
+        observeActivities()
         if (photosRequested) observePhotos()
 
         val profiles = loadProfiles(trip.memberIds)
@@ -112,51 +122,51 @@ class TripMapViewModel(
    * Cancels the previous observer and preserves the trip, members and existing markers while
    * loading or on failure. Calls made before the trip is loaded have no effect.
    */
-  fun retryActivities() {
-    val state = _uiState.value as? TripMapUiState.Loaded ?: return
-    observeActivities(state)
+  override fun retryActivities() {
+    if (_uiState.value !is TripMapUiState.Loaded) return
+    _activityState.value = TripActivityState.Retrying(_activityState.value.snapshot)
+    observeActivities()
   }
 
-  private fun observeActivities(initialState: TripMapUiState.Loaded) {
+  private fun observeActivities() {
     activitiesObserveJob?.cancel()
     activitiesObserveJob = viewModelScope.launch {
-      _uiState.update { state ->
-        if (state is TripMapUiState.Loaded && state.trip.uid == tripId) {
-          state.copy(activitiesLoadState = ActivitiesLoadState.LOADING)
-        } else {
-          state
-        }
-      }
-      try {
-        activityRepository.observeActivities(tripId).collect { activities ->
-          currentCoroutineContext().ensureActive()
-          val activityMarkers = activities.toTripMarkerUiStates()
-          _uiState.update { state ->
-            val loaded = state as? TripMapUiState.Loaded ?: initialState
-            val coordinates =
-                (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
-                        activityMarkers.map { MapCoordinate(it.latitude, it.longitude) })
-                    .distinct()
-            loaded.copy(
-                activityMarkers = activityMarkers,
-                viewport = tripMapViewportOf(coordinates),
-                activitiesLoadState = ActivitiesLoadState.LOADED,
-                // The popup closes when its activity is removed from the trip.
-                selectedActivityId =
-                    loaded.selectedActivityId?.takeIf { selected ->
-                      activityMarkers.any { it.id == selected }
-                    },
-            )
+      // Wait for listener cleanup even if several retries cancel waiting jobs in quick succession.
+      activityListener.withLock {
+        updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.LOADING) }
+        try {
+          activityRepository.observeActivitySnapshots(tripId).collect { snapshot ->
+            currentCoroutineContext().ensureActive()
+            if (snapshot.activities != _activityState.value.snapshot?.activities) {
+              val markers = snapshot.activities.toTripMarkerUiStates()
+              updateLoaded { loaded ->
+                val coordinates =
+                    (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
+                            markers.map { MapCoordinate(it.latitude, it.longitude) })
+                        .distinct()
+                loaded.copy(
+                    activityMarkers = markers,
+                    viewport = tripMapViewportOf(coordinates),
+                    // The popup closes when its activity is removed from the trip.
+                    selectedActivityId =
+                        loaded.selectedActivityId?.takeIf { selected ->
+                          markers.any { it.id == selected }
+                        },
+                    activitiesLoadState = ActivitiesLoadState.LOADED,
+                )
+              }
+            } else {
+              updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.LOADED) }
+            }
+            _activityState.value = TripActivityState.Current(snapshot)
           }
-        }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        currentCoroutineContext().ensureActive()
-        Log.w(TAG, "Could not load activities for trip $tripId", e)
-        _uiState.update { state ->
-          val loaded = state as? TripMapUiState.Loaded ?: initialState
-          loaded.copy(activitiesLoadState = ActivitiesLoadState.ERROR)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          currentCoroutineContext().ensureActive()
+          Log.w(TAG, "Could not load activities for trip $tripId", e)
+          _activityState.value = TripActivityState.Failed(_activityState.value.snapshot)
+          updateLoaded { it.copy(activitiesLoadState = ActivitiesLoadState.ERROR) }
         }
       }
     }

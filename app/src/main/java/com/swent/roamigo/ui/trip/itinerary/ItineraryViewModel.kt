@@ -15,6 +15,8 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -54,6 +57,7 @@ class ItineraryViewModel(
     private val clock: Clock = Clock.systemDefaultZone(),
     private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
     private val placePhotos: PlacePhotoRepository? = null,
+    private val activityObservation: TripActivityObservation? = null,
 ) : ViewModel() {
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
@@ -67,9 +71,12 @@ class ItineraryViewModel(
   // so that adding or removing an activity elsewhere does not move the selection.
   private var shownDay: LocalDate? = null
 
-  private val activities = attempts.observeKeepingLast {
-    activityRepository.observeActivities(tripId)
-  }
+  private val activities =
+      activityObservation
+          ?.activityState
+          ?.map { LiveValue(it.snapshot?.activities, it is TripActivityState.Failed) }
+          ?.distinctUntilChanged()
+          ?: attempts.observeKeepingLast { activityRepository.observeActivities(tripId) }
 
   // Votes only feed the suggestion count. Their listener stops on any unreadable vote of the trip,
   // which Retry cannot fix, so a failure hides the count instead of warning about a plan that is
@@ -129,6 +136,7 @@ class ItineraryViewModel(
   /** Restarts observation after a failure, and asks again for the photos that were not found. */
   fun retry() {
     requestedPhotos.removeAll(photos.value.filterValues { it == null }.keys)
+    activityObservation?.retryActivities()
     attempts.value++
   }
 
@@ -234,6 +242,7 @@ class ItineraryViewModel(
         voteRepository: VoteRepository,
         hiddenActivityIds: Flow<Set<String>>,
         placePhotos: PlacePhotoRepository? = null,
+        activityObservation: TripActivityObservation? = null,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         ItineraryViewModel(
@@ -242,6 +251,7 @@ class ItineraryViewModel(
             voteRepository,
             hiddenActivityIds = hiddenActivityIds,
             placePhotos = placePhotos,
+            activityObservation = activityObservation,
         )
       }
     }

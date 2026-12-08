@@ -5,6 +5,7 @@ import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Defines the activity data operations required by the presentation layer.
@@ -103,6 +104,34 @@ interface ActivityRepository {
    * @param tripId the trip whose activities are observed.
    */
   fun observeActivities(tripId: String): Flow<List<Activity>>
+}
+
+/** Optional activity observation capability for repositories that can establish provenance. */
+interface ActivitySnapshotRepository {
+  /** Emits the full list, including provenance changes without content changes. */
+  fun observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot>
+}
+
+/**
+ * Observes provenance where available. List-only repositories report
+ * [ActivitySnapshotSource.UNKNOWN].
+ */
+fun ActivityRepository.observeActivitySnapshots(tripId: String): Flow<ActivitySnapshot> =
+    if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
+    else observeActivities(tripId).map { ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN) }
+
+/** A complete observed list. An empty list has the same freshness guarantees as a populated one. */
+data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
+
+/**
+ * Provenance of an emitted payload. Pending local writes take precedence over cache status. Only
+ * [SERVER_CONFIRMED] establishes that this emission came from the server without local writes.
+ */
+enum class ActivitySnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
