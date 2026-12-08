@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -461,6 +462,23 @@ class OfflineActivityChangeTest {
 
       assertTrue(queue.observeChanges("owner").first().isEmpty())
       assertTrue(schedules.isEmpty())
+    }
+  }
+
+  @Test
+  fun aSuggestionCannotBeEditedOrOpenedAsAnAcceptedActivity() = runBlocking {
+    upstream.createSuggestionWithVote("trip", "idea", draft.copy(name = "Idea"), "owner")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val offline = runCatching { repository.updateActivity("trip", "idea", renamed(), draft) }
+      assertTrue(offline.exceptionOrNull() is ActivityChangeException.NotAccepted)
+      assertNull(repository.getAcceptedActivity("trip", "idea"))
+
+      online.value = true
+      val sent = runCatching { repository.updateActivity("trip", "idea", renamed(), draft) }
+      assertTrue(sent.exceptionOrNull() is ActivityChangeException.NotAccepted)
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+      assertEquals("Idea", storedActivities().single().name)
     }
   }
 
