@@ -433,6 +433,10 @@ class TripRepositoryFirestoreReadTest {
         listOf(TripReadResult.SignedOut),
         repository.observeActivityReads(trip.uid).toList(),
     )
+    assertEquals(
+        listOf(TripReadResult.SignedOut),
+        repository.observeActivitySnapshots(trip.uid).toList(),
+    )
     verifyNoInteractions(activities)
   }
 
@@ -445,7 +449,7 @@ class TripRepositoryFirestoreReadTest {
         repository.observeActivityReads(trip.uid).first(),
     )
     assertEquals(
-        ActivitySnapshot(emptyList(), ActivitySnapshotSource.UNKNOWN),
+        TripReadResult.Cached(ActivitySnapshot(emptyList(), ActivitySnapshotSource.UNKNOWN)),
         repository.observeActivitySnapshots(trip.uid).first(),
     )
   }

@@ -20,6 +20,7 @@ import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
@@ -33,7 +34,6 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -839,7 +839,7 @@ class ActivityRepositoryFirestoreTest {
       }
 
   @Test
-  fun observeSnapshotsKeepsMetadataOnlyUpdatesOnTheSameListener() =
+  fun observeSnapshotsReportsLossOfConfirmationAndRecoversOnTheSameListener() =
       runTest(observationDispatcher) {
         val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
         val cachedTrip = mock(DocumentSnapshot::class.java)
@@ -851,25 +851,54 @@ class ActivityRepositoryFirestoreTest {
         `when`(unconfirmedEmpty.metadata.isFromCache).thenReturn(true)
         val pending = querySnapshotOf(listOf(activity))
         `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
-        val emitted = mutableListOf<ActivitySnapshot>()
+        val confirmed = querySnapshotOf(listOf(activity))
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
         launch(observationDispatcher) {
-          repository.observeActivitySnapshots("trip-1").take(2).toList(emitted)
+          repository.observeActivitySnapshots("trip-1").toList(emitted)
         }
 
         listener!!.onEvent(unconfirmedEmpty, null)
-        assertTrue(emitted.isEmpty())
+        assertEquals(listOf(TripReadResult.UnavailableOffline), emitted)
         listener!!.onEvent(pending, null)
-        listener!!.onEvent(querySnapshotOf(listOf(activity)), null)
+        listener!!.onEvent(confirmed, null)
+        listener!!.onEvent(unconfirmedEmpty, null)
+        listener!!.onEvent(confirmed, null)
+        userId = null
+        listener!!.onEvent(confirmed, null)
 
         assertEquals(
             listOf(
-                ActivitySnapshot(listOf(activity), ActivitySnapshotSource.PENDING_WRITES),
-                ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED),
+                TripReadResult.UnavailableOffline,
+                TripReadResult.Cached(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.PENDING_WRITES)
+                ),
+                TripReadResult.ServerConfirmed(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED)
+                ),
+                TripReadResult.UnavailableOffline,
+                TripReadResult.ServerConfirmed(
+                    ActivitySnapshot(listOf(activity), ActivitySnapshotSource.SERVER_CONFIRMED)
+                ),
+                TripReadResult.SignedOut,
             ),
             emitted,
         )
         verify(activities)
             .addSnapshotListener(eq(MetadataChanges.INCLUDE), any<EventListener<QuerySnapshot>>())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun observeSnapshotsReportsPermissionDenialBeforeClosing() =
+      runTest(observationDispatcher) {
+        val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
+        launch(observationDispatcher) {
+          repository.observeActivitySnapshots("trip-1").toList(emitted)
+        }
+
+        listener!!.onEvent(null, FirebaseFirestoreException("denied", Code.PERMISSION_DENIED))
+
+        assertEquals(listOf(TripReadResult.PermissionDenied), emitted)
         verify(registration).remove()
       }
 
