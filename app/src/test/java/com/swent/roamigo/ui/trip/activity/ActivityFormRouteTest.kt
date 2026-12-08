@@ -40,6 +40,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.place.londonProximity
@@ -62,6 +63,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
 import java.time.LocalTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -94,6 +96,7 @@ class ActivityFormRouteTest {
       lifecycleOwner: LifecycleOwner? = null,
       onDelete: () -> (() -> Unit)? = { null },
       restoration: StateRestorationTester? = null,
+      connectivity: ConnectivityRepository? = null,
   ) {
     val content: @Composable () -> Unit = {
       CompositionLocalProvider(
@@ -111,6 +114,7 @@ class ActivityFormRouteTest {
               tripRepository = tripRepository,
               viewModelFactory = viewModelFactory,
               onDelete = onDelete(),
+              connectivityRepository = connectivity,
           )
         }
       }
@@ -170,6 +174,26 @@ class ActivityFormRouteTest {
   }
 
   private fun ActivityFormViewModel.factory() = viewModelFactory { initializer { this@factory } }
+
+  @Test
+  fun offlinePlacePickerUsesTheTripDestinations() {
+    tripRepository =
+        FakeTripRepository(
+            trips = listOf(navigationTestTrip(TRIP_ID, "Trip").copy(destinations = listOf(place)))
+        )
+    show(
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            }
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertDoesNotExist()
+    compose.onNodeWithText(place.name).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.onNodeWithText(place.name).assertIsDisplayed()
+  }
 
   private fun pressBack() {
     compose.waitForIdle()
