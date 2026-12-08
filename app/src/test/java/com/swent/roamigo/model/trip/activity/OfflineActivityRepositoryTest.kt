@@ -9,6 +9,7 @@ import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
@@ -39,11 +40,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -174,6 +177,10 @@ class OfflineActivityRepositoryTest {
   fun unavailableTripsAndInvalidDraftsAreNeverEnqueued() = runBlocking {
     withQueue { queue ->
       val repository = repository(queue)
+      user = null
+      val signedOut = runCatching { repository.createActivity("trip", "museum", draft) }
+      assertTrue(signedOut.exceptionOrNull() is ActivityCreationException.NotAuthenticated)
+      user = "owner"
       val cases =
           listOf(
               TripReadResult.UnavailableOffline to ActivityCreationException.Network::class,
@@ -232,10 +239,12 @@ class OfflineActivityRepositoryTest {
       val repository = repository(queue)
       repository.createActivity("trip", "invalid", draft)
       repository.createActivity("trip", "conflict", draft)
+      repository.createActivity("trip", "pair-conflict", draft)
       remoteCreate = { _, id, _ ->
         if (id == "invalid") {
           throw ActivityCreationException.Validation(listOf(ActivityDraftError.MissingStartTime))
         }
+        if (id == "pair-conflict") throw ActivityCreationException.PairConflict()
         throw ActivityCreationException.TypeConflict(
             ActivityType.ACCEPTED,
             ActivityType.SUGGESTION,
@@ -245,7 +254,20 @@ class OfflineActivityRepositoryTest {
       val outcomes = queue.observe("owner").first().associate { it.key.activityId to it.status }
       assertEquals(ActivityCreationStatus.DraftRejected, outcomes["invalid"])
       assertEquals(ActivityCreationStatus.Conflict, outcomes["conflict"])
+      assertEquals(ActivityCreationStatus.Conflict, outcomes["pair-conflict"])
     }
+  }
+
+  @Test
+  fun activityWorkerFactoryLeavesOtherWorkerTypesToTheDelegates() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val factory = ActivityCreationWorkerFactory {
+      error("An unrelated worker must not load the queue")
+    }
+
+    assertNull(
+        factory.createWorker(context, "example.OtherWorker", mock(WorkerParameters::class.java))
+    )
   }
 
   @Test
@@ -346,13 +368,32 @@ class OfflineActivityRepositoryTest {
               endTime = draft.startTime?.plusSeconds(3_600),
           )
       val key = QueuedActivityKey("owner", "trip", "museum")
-      queue.enqueue(QueuedActivityCreation(key, optional, now))
+      val original = queue.enqueue(QueuedActivityCreation(key, optional, now))
+      val duplicate = queue.enqueue(QueuedActivityCreation(key, draft, now.plusSeconds(1)))
+      assertEquals(original, duplicate)
       queue.setStatus(key, ActivityCreationStatus.AccessRejected)
       queue.setStatus(key, ActivityCreationStatus.Confirmed)
       queue.setStatus(key.copy(activityId = "missing"), ActivityCreationStatus.Confirmed)
       val saved = queue.observe("owner").first().single()
       assertEquals(optional, saved.draft)
       assertEquals(ActivityCreationStatus.AccessRejected, saved.status)
+    }
+  }
+
+  @Test
+  fun anotherTripsPendingActivityNeverAppearsInThePlan() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "museum", draft)
+      serverReads.value = TripReadResult.ServerConfirmed(emptyList())
+
+      assertEquals(emptyList<Activity>(), repository.observeActivities("another-trip").first())
+      assertEquals(listOf("museum"), repository.observeActivities("trip").first().map { it.uid })
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "museum"),
+          ActivityCreationStatus.AccessRejected,
+      )
+      assertEquals(emptyList<Activity>(), repository.observeActivities("trip").first())
     }
   }
 

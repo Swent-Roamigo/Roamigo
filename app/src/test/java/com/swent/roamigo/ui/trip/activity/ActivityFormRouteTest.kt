@@ -196,7 +196,8 @@ class ActivityFormRouteTest {
   }
 
   @Test
-  fun offlinePlacePickerExplainsWhenNoPlacesAreSaved() {
+  fun offlinePlacePickerExplainsWhenTripPlacesCannotBeLoaded() {
+    tripRepository = FakeTripRepository(failure = IllegalStateException("Trip unavailable"))
     show(
         connectivity =
             object : ConnectivityRepository {
@@ -208,6 +209,20 @@ class ActivityFormRouteTest {
     compose.onNodeWithText("No trip places are available offline.").assertIsDisplayed()
     compose.onNodeWithText("Cancel").performClick()
     compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+  }
+
+  @Test
+  fun editingKeepsTheExistingPlacePickerWhenConnectivityIsLost() {
+    show(
+        mode = ActivityFormMode.Edit(TRIP_ID, storedActivity()),
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            },
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertIsDisplayed()
   }
 
   private fun pressBack() {
