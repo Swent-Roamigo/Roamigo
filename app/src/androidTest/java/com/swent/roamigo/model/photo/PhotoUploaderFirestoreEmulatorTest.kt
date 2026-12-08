@@ -178,7 +178,7 @@ class PhotoUploaderFirestoreEmulatorTest {
         assertTrue(photoDocument(bob).get(Source.SERVER).await().exists())
         val photos = withTimeout(10_000) { gallery(bob).observe(tripId).first { it.isNotEmpty() } }
         assertEquals(listOf("photo-1"), photos.map { it.id })
-        assertEquals(41.5, photos.single().latitude)
+        assertEquals(41.5, photos.single().position?.latitude)
       }
 
   @Test
@@ -312,7 +312,7 @@ class PhotoUploaderFirestoreEmulatorTest {
 
         assertEquals(listOf("new", "old"), photos.map { it.id })
         assertEquals(alice.userId, photos.first().uploadedBy)
-        assertEquals(41.5, photos.first().latitude)
+        assertEquals(41.5, photos.first().position?.latitude)
         assertTrue(photos.first().image.isNotEmpty())
       }
 
@@ -330,7 +330,7 @@ class PhotoUploaderFirestoreEmulatorTest {
             }
 
         assertEquals(listOf("c", "b"), photos.map { it.id })
-        assertTrue(photos.all { it.latitude == null && it.longitude == null })
+        assertTrue(photos.all { it.position == null })
       }
 
   @Test
