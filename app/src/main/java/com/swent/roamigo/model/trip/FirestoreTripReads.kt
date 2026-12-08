@@ -29,8 +29,9 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     userId: String,
     query: TripReadQuery,
     cache: TripQueryCache?,
-    decode: suspend QuerySnapshot.() -> List<T>,
-): TripReadResult<List<T>> {
+    isCurrentAccount: () -> Boolean,
+    decode: suspend QuerySnapshot.() -> T,
+): TripReadResult<T> {
   val tripId = query.tripId
   if (metadata.isFromCache && tripId != null) {
     // Cached subcollections can be served locally without reevaluating the server's rules.
@@ -39,15 +40,16 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     val memberIds = trip.get("memberIds") as? List<*>
     if (memberIds?.contains(userId) != true) return TripReadResult.PermissionDenied
   }
-  if (metadata.hasPendingWrites()) return TripReadResult.Cached(decode())
-  if (metadata.isFromCache) {
+  if (metadata.isFromCache || metadata.hasPendingWrites()) {
+    // Local writes can change what is visible, but cannot establish that an empty list is known.
     if (isEmpty && cache?.wasConfirmedEmpty(userId, query) != true) {
       return TripReadResult.UnavailableOffline
     }
     return TripReadResult.Cached(decode())
   }
-  cache?.recordServerResult(userId, query, empty = isEmpty)
-  return TripReadResult.ServerConfirmed(decode())
+  val value = decode()
+  cache?.recordServerResult(userId, query, empty = isEmpty, isCurrentAccount = isCurrentAccount)
+  return TripReadResult.ServerConfirmed(value)
 }
 
 internal fun <T> SnapshotMetadata.withValue(value: T): TripReadResult<T> =

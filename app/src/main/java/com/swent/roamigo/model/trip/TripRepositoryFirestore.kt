@@ -127,7 +127,13 @@ class TripRepositoryFirestore(
       readQuery: TripReadQuery,
       decode: (DocumentSnapshot) -> T,
   ): TripReadResult<List<T>> =
-      query.get().await().toTripReadResult(db, userId, readQuery, queryCache) {
+      query.get().await().toTripReadResult(
+          db,
+          userId,
+          readQuery,
+          queryCache,
+          { currentUserId() == userId },
+      ) {
         withContext(decodingDispatcher) { documents.map(decode) }
       }
 

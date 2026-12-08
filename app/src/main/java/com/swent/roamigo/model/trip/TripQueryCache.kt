@@ -23,10 +23,16 @@ class TripQueryCache(private val store: DataStore<Preferences>) {
         false
       }
 
-  internal suspend fun recordServerResult(userId: String, query: TripReadQuery, empty: Boolean) {
+  internal suspend fun recordServerResult(
+      userId: String,
+      query: TripReadQuery,
+      empty: Boolean,
+      isCurrentAccount: () -> Boolean = { true },
+  ) {
     val key = emptyQueriesKey(userId)
     try {
       store.edit { preferences ->
+        if (!isCurrentAccount()) return@edit
         val previous = preferences[key].orEmpty()
         val next = if (empty) previous + query.cacheKey else previous - query.cacheKey
         if (next.isEmpty()) preferences.remove(key) else preferences[key] = next
