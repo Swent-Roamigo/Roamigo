@@ -1,6 +1,8 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip
 
+import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -17,7 +19,11 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +34,8 @@ import org.robolectric.annotation.Config
 class TripScreenTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private var selectedTab by mutableStateOf(TripSection.Detail)
+  private var online by mutableStateOf(true)
+  private var lastConfirmedAt by mutableStateOf<Instant?>(null)
   private var primaryClicks = 0
   private var tripsClicks = 0
   private var pauseClicks = 0
@@ -47,8 +55,8 @@ class TripScreenTest {
             trip = TripHeaderUiState(name, date, date.plusDays(3), memberCount),
             selectedTab = selectedTab,
             isSharing = isSharing,
-            isOnline = true,
-            lastConfirmedAt = null,
+            isOnline = online,
+            lastConfirmedAt = lastConfirmedAt,
             onBack = {},
             onTabSelected = { selectedTab = it },
             onPauseSharing = { pauseClicks++ },
@@ -61,6 +69,40 @@ class TripScreenTest {
           Button(onClick = { primaryClicks++ }) { Text("Primary action") }
         }
       }
+    }
+  }
+
+  @Test
+  fun showsSyncedButHidesTheTimeUntilAPlanHasBeenConfirmed() {
+    show()
+
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertDoesNotExist()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp", fontScale = 1.5f)
+  fun offlineStatusAndOlderTimeStayVisibleAcrossTabsOnANarrowScreen() {
+    val context = composeRule.activity
+    Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+    val zone = ZoneId.systemDefault()
+    val earlier =
+        LocalDate.now(zone).minusDays(1).atTime(LocalTime.of(17, 5)).atZone(zone).toInstant()
+    val date = DateFormat.getMediumDateFormat(context).format(Date.from(earlier))
+    show()
+    composeRule.runOnIdle {
+      online = false
+      lastConfirmedAt = earlier
+    }
+
+    TripSection.entries.forEach { section ->
+      composeRule.runOnIdle { selectedTab = section }
+      composeRule.onNodeWithText("Offline").assertIsDisplayed()
+      composeRule.onNodeWithText("Last: $date, 17:05").assertIsDisplayed()
+      composeRule
+          .onNodeWithContentDescription("Trip plan last updated at $date, 17:05")
+          .assertIsDisplayed()
+      composeRule.onNodeWithText("Primary action").assertIsDisplayed()
     }
   }
 
