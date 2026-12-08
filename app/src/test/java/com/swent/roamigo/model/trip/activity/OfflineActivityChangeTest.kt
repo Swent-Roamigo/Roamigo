@@ -226,6 +226,7 @@ class OfflineActivityChangeTest {
       }
       repository.holdRemoval("trip", "museum", "Museum", clock.instant())
       repository.holdRemoval("trip", "park", "Park", clock.instant())
+      schedules.clear()
 
       repository.deleteActivity("trip", "museum")
       val denied = runCatching { repository.deleteActivity("trip", "park") }
@@ -237,6 +238,28 @@ class OfflineActivityChangeTest {
       assertEquals(ActivitySyncFailure.PermissionDenied, state.outcomes.single().failure)
       // The rejected removal shows the park again; the museum stays hidden until it is sent.
       assertEquals(listOf("park"), repository.observeActivities("trip").first().map { it.uid })
+    }
+  }
+
+  @Test
+  fun aHeldRemovalIsHiddenFromServerReadsOnlineAndSchedulesTheSync() = runBlocking {
+    seed("museum", "zoo")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      serverRead = { TripReadResult.ServerConfirmed(it) }
+      val deadline = clock.instant().plusSeconds(5)
+
+      repository.holdRemoval("trip", "museum", "Museum", deadline)
+
+      // The itinerary and the map read the server copy without the removed activity.
+      val read = repository.observeActivityReads("trip").first()
+      assertEquals(listOf("zoo"), (read as TripReadResult.Cached).value.map { it.uid })
+      assertEquals(listOf("zoo"), repository.observeActivities("trip").first().map { it.uid })
+      // Scheduled now, so the removal is completed even if the app is closed before its deadline.
+      assertEquals(listOf("owner"), schedules)
+      assertTrue(attempts.isEmpty())
+      assertEquals(ActivitySyncState(1, emptyList()), repository.observeSyncState("trip").first())
     }
   }
 

@@ -163,6 +163,8 @@ internal class OfflineActivityRepository(
       queue.enqueueChange(key, UUID.randomUUID().toString(), ActivityChange.Removal(name, deadline))
     }
     requireChangeOwner(key.userId)
+    // The sync completes the removal after its deadline if the app is closed before then.
+    scheduleSync(key.userId)
   }
 
   override suspend fun undoRemoval(tripId: String, activityId: String): Boolean {
