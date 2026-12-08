@@ -25,7 +25,7 @@ class PhotosScreenTest {
 
   private val taps = mutableListOf<String>()
 
-  private fun show(state: PhotosUiState, readOnly: Boolean = false) {
+  private fun show(state: PhotosUiState, readOnly: Boolean = false, memberCount: Int? = null) {
     composeRule.setContent {
       RoamigoTheme {
         PhotosScreen(
@@ -38,6 +38,7 @@ class PhotosScreenTest {
             onPendingRetryClick = { taps += "pending retry" },
             onPhotoClick = { taps += "photo $it" },
             onGalleryRetryClick = { taps += "gallery retry" },
+            memberCount = memberCount,
             readOnly = readOnly,
         )
       }
@@ -341,17 +342,9 @@ class PhotosScreenTest {
   }
 
   @Test
-  fun readOnlyKeepsUploadedPhotosBrowsableAndHidesDeviceMutations() {
-    show(
-        PhotosUiState(
-            photos = waiting(1),
-            uploaded = listOf(tripPhoto("archive")),
-        ),
-        readOnly = true,
-    )
+  fun readOnlyKeepsUploadedPhotosBrowsableAndHidesTheCamera() {
+    show(PhotosUiState(uploaded = listOf(tripPhoto("archive"))), readOnly = true)
 
-    noBanner()
-    composeRule.onNodeWithTag(C.Tag.photos_item_prefix + "p0").assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.photos_take_photo).assertDoesNotExist()
     composeRule
         .onNodeWithTag(C.Tag.photos_uploaded_prefix + "archive")
@@ -359,6 +352,49 @@ class PhotosScreenTest {
         .performClick()
 
     assertEquals(listOf("photo archive"), taps)
+  }
+
+  @Test
+  fun readOnlyKeepsWaitingAndFailedUploadsWithTheirRetry() {
+    show(
+        PhotosUiState(
+            photos = waiting(1) + pendingPhoto("broken", status = PhotoUploadStatus.FAILED)
+        ),
+        readOnly = true,
+    )
+
+    composeRule.onNodeWithTag(C.Tag.photos_item_prefix + "p0").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.photos_banner).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.photos_retry_prefix + "broken").performClick()
+    composeRule.onNodeWithTag(C.Tag.photos_retry_all).performClick()
+
+    assertEquals(listOf("retry broken", "retry all"), taps)
+  }
+
+  @Test
+  fun readOnlyDoesNotOfferToSaveNewPhotosWhileOffline() {
+    show(PhotosUiState(isOnline = false), readOnly = true)
+
+    noBanner()
+  }
+
+  @Test
+  fun showsThePhotoAndMemberCountsOnceThePhotosAreRead() {
+    show(PhotosUiState(uploaded = listOf(tripPhoto("a"), tripPhoto("b"))), memberCount = 1)
+
+    composeRule.onNodeWithTag(C.Tag.photos_summary).assertTextContains("2 photos · 1 person")
+  }
+
+  @Test
+  fun hidesTheCountsWhileThePhotosAreUnknown() {
+    show(PhotosUiState(galleryLoading = true), memberCount = 3)
+    composeRule.onNodeWithTag(C.Tag.photos_summary).assertDoesNotExist()
+  }
+
+  @Test
+  fun hidesTheCountsWhenThePhotosCouldNotBeRead() {
+    show(PhotosUiState(uploaded = listOf(tripPhoto("a")), galleryFailed = true), memberCount = 3)
+    composeRule.onNodeWithTag(C.Tag.photos_summary).assertDoesNotExist()
   }
 
   @Test
