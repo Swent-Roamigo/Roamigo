@@ -193,7 +193,7 @@ class VoteViewModel(
         voteRepository.submitBallot(tripId, voteId, ballot)
         // The listener, not this write's completion, confirms the persisted selection. It may
         // already have emitted the echo, or emit it later; neither ordering discards the draft.
-        updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
+        updateReady { it.copy(submissionState = VoteSubmissionState.Saved) }
       } catch (cancelled: CancellationException) {
         updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
         throw cancelled
