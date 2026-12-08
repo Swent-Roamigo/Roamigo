@@ -46,6 +46,8 @@ expect() {
 run() { echo "{\"__typename\":\"CheckRun\",\"name\":\"$1\",\"status\":\"$2\",\"conclusion\":\"$3\"}"; }
 pr() { echo "{\"headRefOid\":\"0123456789abcdef\",\"isDraft\":false,\"statusCheckRollup\":[$1]}"; }
 
+status_context() { echo "{\"__typename\":\"StatusContext\",\"context\":\"$1\",\"state\":\"$2\"}"; }
+
 # The three checks every pull request must have. Extra checks are allowed alongside them.
 required() { echo "$(run CI COMPLETED SUCCESS),$(run 'Priority label' COMPLETED SUCCESS),$(run 'SonarCloud Code Analysis' COMPLETED SUCCESS)"; }
 
@@ -54,6 +56,19 @@ expect "all required checks passed is ready" 0 "READY: every required check pass
 
 run_gate "$(pr "$(required),$(run lint COMPLETED NEUTRAL),$(run optional COMPLETED SKIPPED)")" 7
 expect "neutral and skipped extra checks do not block" 0 "READY"
+
+# Regression: a skipped or neutral REQUIRED check must not satisfy the gate (only optional ones may).
+run_gate "$(pr "$(run CI COMPLETED SKIPPED),$(run 'Priority label' COMPLETED SUCCESS),$(run 'SonarCloud Code Analysis' COMPLETED SUCCESS)")" 7
+expect "a skipped required check is not ready" 1 "failing: CI (SKIPPED)"
+
+run_gate "$(pr "$(run CI COMPLETED SUCCESS),$(run 'Priority label' COMPLETED SUCCESS),$(run 'SonarCloud Code Analysis' COMPLETED NEUTRAL)")" 7
+expect "a neutral required check is not ready" 1 "failing: SonarCloud Code Analysis (NEUTRAL)"
+
+run_gate "$(pr "$(run CI COMPLETED SUCCESS),$(run 'Priority label' COMPLETED SUCCESS),$(status_context 'SonarCloud Code Analysis' SUCCESS)")" 7
+expect "a required check reported as a commit status counts" 0 "READY"
+
+PR_GATE_REQUIRED="build" run_gate "$(pr "$(run build COMPLETED SUCCESS),$(run lint COMPLETED SKIPPED)")" 7
+expect "an overridden required list still lets optional checks be skipped" 0 "READY"
 
 # Regression: a rollup with only the check that registered first must not read as ready.
 run_gate "$(pr "$(run 'Priority label' COMPLETED SUCCESS)")" 7
@@ -89,10 +104,6 @@ expect "no checks yet is not ready" 1 "no checks have reported on this head yet"
 
 run_gate '{"headRefOid":"0123456789abcdef","isDraft":true,"statusCheckRollup":null}' 7
 expect "a missing check rollup is treated as no checks" 1 "no checks have reported"
-
-status_context() { echo "{\"__typename\":\"StatusContext\",\"context\":\"$1\",\"state\":\"$2\"}"; }
-run_gate "$(pr "$(run CI COMPLETED SUCCESS),$(run 'Priority label' COMPLETED SUCCESS),$(status_context 'SonarCloud Code Analysis' SUCCESS)")" 7
-expect "a required check reported as a commit status counts" 0 "READY"
 
 run_gate "$(pr "$(required),$(status_context ci/legacy PENDING)")" 7
 expect "a pending commit status is not ready" 1 "still running: ci/legacy"

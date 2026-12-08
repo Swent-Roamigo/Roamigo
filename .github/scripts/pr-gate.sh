@@ -10,8 +10,9 @@
 # Usage: pr-gate.sh <pr-number | url | branch | --current> [owner/repo]
 #   --current   the pull request of the checked-out branch
 #
-# Environment: PR_GATE_REQUIRED, a comma-separated list of check names that must be present
-# (default: CI,Priority label,SonarCloud Code Analysis). The "CI" job in ci.yml fails when any of
+# Environment: PR_GATE_REQUIRED, a comma-separated list of check names that must be present and
+# conclude SUCCESS (default: CI,Priority label,SonarCloud Code Analysis). Other checks may also be
+# neutral or skipped. The "CI" job in ci.yml fails when any of
 # the build, test and coverage jobs fails, so requiring it covers them.
 set -euo pipefail
 
@@ -31,8 +32,11 @@ head = data["headRefOid"]
 rollup = data.get("statusCheckRollup") or []
 required = [name.strip() for name in os.environ["PR_GATE_REQUIRED"].split(",") if name.strip()]
 
-# A check run reports a status and a conclusion; a commit status reports a state.
+# A check run reports a status and a conclusion; a commit status reports a state. A required check
+# must be SUCCESS: a skipped or neutral required check proves nothing, so it cannot open the gate.
+# Optional checks may also be neutral or skipped.
 GOOD = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+PASSED = {"SUCCESS"}
 bad, pending, reported = [], [], set()
 for item in rollup:
     name = item.get("name") or item.get("context") or "?"
@@ -45,7 +49,7 @@ for item in rollup:
         done = item.get("status") == "COMPLETED"
     if not done:
         pending.append(name)
-    elif outcome not in GOOD:
+    elif outcome not in (PASSED if name in required else GOOD):
         bad.append(f"{name} ({outcome})")
 
 missing = [name for name in required if name not in reported]
