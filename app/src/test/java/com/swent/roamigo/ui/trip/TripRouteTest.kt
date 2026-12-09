@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip
 
 import android.Manifest
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -33,7 +34,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -46,6 +46,7 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.location.LocationSharingException
@@ -60,6 +61,8 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
@@ -100,7 +103,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -129,14 +131,6 @@ private class RecordingRegistry : ActivityResultRegistry() {
 @RunWith(AndroidJUnit4::class)
 class TripRouteTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
-
-  /** FileProvider keeps the first test's data directory otherwise, and rejects the next one's. */
-  @Before
-  fun forgetCachedFileProviderRoots() {
-    val cache = FileProvider::class.java.getDeclaredField("sCache")
-    cache.isAccessible = true
-    (cache.get(null) as MutableMap<*, *>).clear()
-  }
 
   @Test
   fun staysReadOnlyAcrossTabsUntilTripLoadSucceeds() {
@@ -449,6 +443,7 @@ class TripRouteTest {
               userRepository = FakeUserRepository(User("member", "Member", null)),
               voteRepository = InMemoryVoteRepository(),
               photoRepository = photos,
+              photoUri = Uri::fromFile,
               connectivityRepository = connectivity,
               locationRepository = locations,
               onBack = {},
@@ -468,8 +463,7 @@ class TripRouteTest {
     composeRule
         .onNodeWithText(composeRule.activity.getString(R.string.trips_nav_photos))
         .performClick()
-    composeRule.onNodeWithTag(C.Tag.photos_take_photo).performClick()
-    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.photos_take_photo).assertIsDisplayed().performClick()
     composeRule.waitUntil(5_000) {
       runCatching {
         composeRule
@@ -478,6 +472,7 @@ class TripRouteTest {
       }
           .isSuccess
     }
+    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
   }
 
   @Test
@@ -487,9 +482,9 @@ class TripRouteTest {
     var failLoads = true
     val repository =
         object : TripRepository by delegate {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (failLoads) throw IOException("temporary failure")
-            return delegate.getTrips()
+            return delegate.readTripPlan(tripId)
           }
         }
     composeRule.setContent {
@@ -967,8 +962,13 @@ class TripRouteTest {
       displayedTripId: () -> String = { "trip-id" },
       onTripFetch: () -> Unit = {},
       onNavReady: ((NavHostController) -> Unit)? = null,
+      highlightedVoteId: String? = null,
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+      connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
+      tripRepositoryFor: (Trip) -> TripRepository = {
+        FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
+      },
       locationRepository: FakeLocationRepository = FakeLocationRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
   ) {
@@ -979,13 +979,37 @@ class TripRouteTest {
                 else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
             destinations = destinations,
         )
+    val delegate = tripRepositoryFor(trip)
     val trips =
-        object :
-            TripRepository by FakeTripRepository(
-                trips = listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip")),
-            ) {
-          override suspend fun getTrips(): List<Trip> {
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             onTripFetch()
+            val result = delegate.readTripPlan(tripId)
+            val loadedTrip =
+                when (val read = result.trip) {
+                  is TripReadResult.ServerConfirmed -> read.value
+                  is TripReadResult.Cached -> read.value
+                  else -> null
+                }
+            if (loadedTrip != null) return result
+            if (
+                result.trip == TripReadResult.UnavailableOffline ||
+                    result.trip == TripReadResult.PermissionDenied ||
+                    result.trip == TripReadResult.SignedOut
+            )
+                return result
+            val fallbackTrip =
+                listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
+                    .firstOrNull { it.uid == tripId }
+            return fallbackTrip?.let {
+              TripPlanRead(
+                  TripReadResult.ServerConfirmed(it),
+                  TripReadResult.ServerConfirmed(emptyList()),
+              )
+            } ?: result
+          }
+
+          override suspend fun getTrips(): List<Trip> {
             return listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
           }
         }
@@ -1003,7 +1027,7 @@ class TripRouteTest {
                 userRepository = users,
                 voteRepository = voteRepository,
                 photoRepository = photoRepository,
-                connectivityRepository = FakeConnectivityRepository(),
+                connectivityRepository = connectivity,
                 locationRepository = locationRepository,
                 weatherRepository = weatherRepository,
                 onBack = {},
@@ -1017,6 +1041,7 @@ class TripRouteTest {
                 onTripsClick = {},
                 onMapClick = {},
                 onFriendsClick = {},
+                highlightedVoteId = highlightedVoteId,
             )
           }
         }
@@ -1032,6 +1057,166 @@ class TripRouteTest {
         }
       }
     }
+  }
+
+  @Test
+  fun reconnectRefreshesTheCachedPlanAndPublishesItsFirstConfirmedTime() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              assertEquals(trip.uid, tripId)
+              reads++
+              return if (connectivity.online.value) {
+                TripPlanRead(TripReadResult.ServerConfirmed(trip), lastConfirmedAt = Instant.EPOCH)
+              } else {
+                TripPlanRead(TripReadResult.Cached(trip))
+              }
+            }
+          }
+        },
+    )
+
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = true
+    }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(2, reads) }
+  }
+
+  @Test
+  fun reconnectRefreshFailureKeepsTheCachedPlanVisible() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    val activities = ControlledTripActivities()
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              if (reads > 1) throw IOException("Refresh failed")
+              return TripPlanRead(
+                  TripReadResult.Cached(trip),
+                  TripReadResult.Cached(emptyList()),
+              )
+            }
+          }
+        },
+    )
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+    composeRule.runOnIdle {
+      activities.emit(0, listOf(activities.activity("cached")))
+      connectivity.online.value = true
+    }
+    composeRule.waitUntil(timeoutMillis = 5_000) { reads == 2 }
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("cached")).assertExists()
+    composeRule.runOnIdle { assertEquals(1, activities.requests.size) }
+  }
+
+  @Test
+  fun tripUnavailableOfflineShowsDedicatedMessage() {
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = FakeConnectivityRepository(isOnlineInitially = false),
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.UnavailableOffline)
+            }
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { reads == 2 }
+  }
+
+  @Test
+  fun highlightedVoteShowsOfflineMessageWhenTripIsUnavailable() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
+        connectivity = FakeConnectivityRepository(isOnlineInitially = false),
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                TripPlanRead(TripReadResult.UnavailableOffline)
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun highlightedVoteShowsRetryableMessageWhenTripLoadFails() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                throw IOException("Trip load failed")
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText(composeRule.activity.getString(R.string.trip_map_trip_load_error))
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun defaultConnectivityRepositoryCanBeCreated() {
+    showRoute(fromHistory = false, connectivity = null)
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+  }
+
+  @Test
+  fun goingOfflineDoesNotRefreshTheTrip() {
+    val connectivity = FakeConnectivityRepository()
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.ServerConfirmed(trip))
+            }
+          }
+        },
+    )
+
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = false
+    }
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, reads) }
   }
 
   @Test

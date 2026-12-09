@@ -922,7 +922,11 @@ private fun TripStatusOverlay(uiState: TripMapUiState, onRetry: () -> Unit) {
                 }
         ) {
           Text(
-              text = stringResource(R.string.trip_map_trip_load_error),
+              text =
+                  stringResource(
+                      if (uiState.unavailableOffline) R.string.trip_unavailable_offline
+                      else R.string.trip_map_trip_load_error
+                  ),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.error,
               textAlign = TextAlign.Center,

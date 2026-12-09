@@ -215,7 +215,7 @@ private fun photosViewModelFactory(
 }
 
 @Composable
-private fun rememberPhotoUri(): (File) -> Uri {
+internal fun rememberPhotoUri(): (File) -> Uri {
   val context = LocalContext.current
   return remember(context) {
     { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) }
