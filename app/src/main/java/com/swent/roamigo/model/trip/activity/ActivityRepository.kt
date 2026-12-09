@@ -147,7 +147,9 @@ interface ActivityRepository {
    *
    * @param name the activity name, shown again by [observeHeldRemovals] after a restart.
    */
-  suspend fun holdRemoval(tripId: String, activityId: String, name: String, deadline: Instant) {}
+  suspend fun holdRemoval(tripId: String, activityId: String, name: String, deadline: Instant) {
+    // Nothing to save: without a saved removal, the caller holds it until deleteActivity.
+  }
 
   /**
    * Cancels the held removal of [activityId] before its deadline.
