@@ -130,6 +130,8 @@ class TripMapActivityPopupTest {
     waitForPopup(SOUTH.name)
 
     composeRule.onAllNodes(isNotImplemented).assertCountIs(0)
+    // Also catches a Details button brought back without the not-implemented marker.
+    composeRule.onAllNodesWithText("Details").assertCountIs(0)
   }
 
   @Test
