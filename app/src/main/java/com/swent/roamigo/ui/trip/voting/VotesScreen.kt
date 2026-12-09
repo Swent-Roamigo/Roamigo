@@ -189,7 +189,7 @@ fun VotesRoute(
       onOpenVote = { id ->
         viewModel.selectVote(id)?.let { voteId ->
           val ready = viewModel.uiState.value as? VotesUiState.Ready
-          if (!readOnly && ready?.liveVotes?.any { it.uid == voteId } == true)
+          if (!readOnly && ready?.allowsVoteAction(voteId, SuggestionOutcome.OPEN) == true)
               onOpenLiveVote(voteId)
           else onOpenVote(voteId)
         }
@@ -276,7 +276,14 @@ fun VotesScreen(
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
       val displayState =
-          if (state is VotesUiState.Ready && !state.hasVotes) VotesUiState.Empty else state
+          if (
+              state is VotesUiState.Ready &&
+                  !state.hasVotes &&
+                  highlightedVoteId == null &&
+                  state.syncState == VotesSyncState.SYNCED
+          )
+              VotesUiState.Empty
+          else state
       if (showHint && !readOnly && displayState is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
       }

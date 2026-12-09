@@ -903,4 +903,6 @@
     <string name="suggestion_submit">Submit suggestion</string>
     <string name="suggestion_saving">Submitting suggestion…</string>
     <string name="suggestion_retry">Retry submission</string>
+    <string name="suggestions_link_unavailable">Linked suggestion unavailable</string>
+    <string name="suggestions_link_invalid">Suggestion vote link is invalid</string>
 </resources>

@@ -459,8 +459,7 @@ private fun TripVotes(
       tripId = tripId,
       currentUserId = userId.orEmpty(),
       onOpenVote = { voteId ->
-        if (auth.getCurrentUser() == null) onAuthenticationRequired()
-        else onOpenVote(voteId, readOnly)
+        if (auth.getCurrentUser() == null) onAuthenticationRequired() else onOpenVote(voteId, true)
       },
       onOpenLiveVote = { voteId ->
         if (auth.getCurrentUser() == null) onAuthenticationRequired()

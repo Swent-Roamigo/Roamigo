@@ -67,12 +67,17 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
@@ -487,6 +492,20 @@ class TripRouteTest {
             return delegate.readTripPlan(tripId)
           }
         }
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(tripId: String) =
+              MutableStateFlow(
+                  TripReadResult.ServerConfirmed(
+                      ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                  )
+              )
+        }
+    val votes =
+        object : VoteRepository by InMemoryVoteRepository() {
+          override fun observeVoteSnapshots(tripId: String) =
+              MutableStateFlow(VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED))
+        }
     composeRule.setContent {
       RoamigoTheme {
         TripRoute(
@@ -495,9 +514,9 @@ class TripRouteTest {
             openMap = false,
             authRepository = signedInAuth(),
             tripRepository = repository,
-            activityRepository = FakeActivityRepository(),
+            activityRepository = activities,
             userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = InMemoryVoteRepository(),
+            voteRepository = votes,
             photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
             connectivityRepository = FakeConnectivityRepository(),
             locationRepository = FakeLocationRepository(),
