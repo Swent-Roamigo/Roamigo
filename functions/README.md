@@ -101,10 +101,11 @@ in [`docs/location-sharing-backend.md`](../docs/location-sharing-backend.md).
 `europe-west1` that requires the trip owner. In one transaction with the owner check it revokes the
 trip's pending link and direct invitations and marks their unread invitation notifications as read,
 so nobody can join while the trip is removed. It then deletes the trip with every sub-collection
-(`members`, `activities`, `photos`, `votes` and their `ballots`), the trip document last, so a
-failure part-way leaves the trip in place for a retry. Last, it removes the trip's `tripMembers` and
-`locations` entries in the Realtime Database. A trip that no longer exists answers
-`{deleted: false}`, so a retry after a lost answer succeeds.
+(`members`, `activities`, `photos`, `votes` and their `ballots`), then removes the trip's
+`tripMembers` and `locations` entries in the Realtime Database. Both steps always run, even when the
+trip document is already gone: `recursiveDelete` deletes the trip document even when some
+sub-collection deletes fail, so a retry must still remove what a part-way failure left behind. A
+retry, or a lost answer, therefore succeeds and leaves nothing behind.
 
 The Android side is `TripDeletionService`, used by the Members screen. The emulator test is
 `tests/firestore/trip-deletion-backend.test.mjs`. Deploy with

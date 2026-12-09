@@ -66,9 +66,9 @@ test('the owner deletes the trip, its sub-collections, invitations and live entr
 
   const response = await deleteTrip(trip.id, owner);
 
-  assert.deepEqual(response.result, {deleted: true}, JSON.stringify(response));
+  assert.deepEqual(response.result, {}, JSON.stringify(response));
   assert.equal((await trip.get()).exists, false);
-  assert.deepEqual(await trip.listCollections(), []);
+  assert.deepEqual((await trip.listCollections()).map((collection) => collection.id), []);
   assert.equal((await trip.collection('votes').doc('v1').collection('ballots').get()).size, 0);
   assert.equal((await link.get()).get('status'), 'REVOKED');
   assert.equal((await direct.get()).get('status'), 'REVOKED');
@@ -78,13 +78,29 @@ test('the owner deletes the trip, its sub-collections, invitations and live entr
   assert.equal(await value(`locations/${trip.id}`), null);
 });
 
-test('deleting an already deleted trip succeeds without changing anything', async () => {
+test('deleting an already deleted trip succeeds', async () => {
   const {trip} = await fullTrip();
   await deleteTrip(trip.id, owner);
 
   const response = await deleteTrip(trip.id, owner);
 
-  assert.deepEqual(response.result, {deleted: false}, JSON.stringify(response));
+  assert.deepEqual(response.result, {}, JSON.stringify(response));
+});
+
+// recursiveDelete removes the trip document even when some sub-collection deletes fail, so a
+// part-way failure leaves data without a trip. The owner's retry must remove it.
+test('a retry removes what a part-way deletion left behind', async () => {
+  const trip = db.collection('trips').doc();
+  await trip.collection('activities').doc('a1').set({name: 'Tram 28'});
+  await trip.collection('votes').doc('v1').collection('ballots').doc(owner.uid).set({optionId: 'yes'});
+  await rtdb.ref(`locations/${trip.id}/${owner.uid}`).set({latitude: 38.7, longitude: -9.1, updatedAt: Date.now()});
+
+  const response = await deleteTrip(trip.id, owner);
+
+  assert.deepEqual(response.result, {}, JSON.stringify(response));
+  assert.deepEqual((await trip.listCollections()).map((collection) => collection.id), []);
+  assert.equal((await trip.collection('votes').doc('v1').collection('ballots').get()).size, 0);
+  assert.equal(await value(`locations/${trip.id}`), null);
 });
 
 for (const [who, actor, status] of [

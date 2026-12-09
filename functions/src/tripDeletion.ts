@@ -16,10 +16,11 @@ export const deleteTrip = onCall(callableOptions, async (request) => {
 
   // Invitations are stopped first, in one transaction with the owner check, so nobody can join
   // the trip while it is being removed.
-  const deleted = await db.runTransaction(async (transaction) => {
+  await db.runTransaction(async (transaction) => {
     const trip = (await transaction.get(tripRef)).data();
-    // A retry after a lost answer finds nothing left to delete.
-    if (!trip) return false;
+    // Without a trip document there is no owner left to protect: this is a retry, and only what
+    // a previous attempt left behind remains to clean up.
+    if (!trip) return;
     requireOwner(trip, userId);
 
     const links = await transaction.get(db.collection("tripInvitations")
@@ -39,16 +40,15 @@ export const deleteTrip = onCall(callableOptions, async (request) => {
     notifications
       .filter((notification) => notification.exists && notification.get("isRead") !== true)
       .forEach((notification) => transaction.update(notification.ref, {isRead: true}));
-    return true;
   });
-  if (!deleted) return {deleted};
 
-  // The trip document goes last, after its sub-collections, so a failure part-way leaves it in
-  // place and the owner can retry.
+  // Both steps are idempotent, so they always run: a retry also removes what a part-way failure
+  // left behind, since recursiveDelete deletes the trip document even when some of its
+  // sub-collection documents could not be deleted.
   await db.recursiveDelete(tripRef);
   await getDatabase().ref().update({
     [`tripMembers/${tripId}`]: null,
     [`locations/${tripId}`]: null,
   });
-  return {deleted};
+  return {};
 });
