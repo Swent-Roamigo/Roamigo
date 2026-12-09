@@ -4,6 +4,10 @@ package com.swent.roamigo.model.trip.voting
 /**
  * Derived from complete ballot snapshots; never persisted alongside the vote. [currentUserOptionId]
  * is the requested member's persisted ballot choice, when available.
+ *
+ * @property hasInvalidBallots Whether the snapshot contains an unknown option, blank voter ID, or
+ *   repeated voter. Suggestion approval requires valid ballots. This flag leaves the ordinary
+ *   counts and winners intact.
  */
 data class VoteResult(
     val counts: Map<String, Int>,
@@ -36,7 +40,12 @@ data class VoteResult(
     get() = winningOptionIds.isEmpty()
 }
 
-/** Each ballot contributes once to its selected option. Unknown options are ignored. */
+/**
+ * Counts each ballot for a known option and excludes ballots for unknown options from the tally.
+ * Unknown options, blank voter IDs and repeated voters set [VoteResult.hasInvalidBallots]. Ballots
+ * for known options still contribute to counts and winners even when voter IDs are blank or
+ * repeated.
+ */
 fun calculateVoteResult(
     options: List<VoteOption>,
     ballots: List<VoteBallot>,

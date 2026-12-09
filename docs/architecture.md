@@ -85,7 +85,6 @@ upload against the closed client; the photo syncer reports that upload as failed
 persistence also discards Firestore's pending offline writes. Preserving queued offline edits is a
 separate concern tracked by issue #480.
 
-
 ## Where data lives
 
 ### Cloud Firestore (persistent data)
