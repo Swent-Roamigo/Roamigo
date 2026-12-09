@@ -296,8 +296,8 @@ class SuggestionVotingStateTest {
     assertOutcome(SuggestionOutcome.OPEN)
     assertEquals(successor, row().currentRound)
     assertEquals(setOf(open.uid, successor.uid), ready().suggestionVoting.suggestionVoteIds)
-    assertEquals(open.uid, model.selectVote(open.uid))
-    assertEquals(successor.uid, model.selectVote(successor.uid))
+    assertEquals(model.uiState.value, model.stateForVote(open.uid))
+    assertEquals(model.uiState.value, model.stateForVote(successor.uid))
 
     val closedSuccessor = successor.copy(status = VoteStatus.CLOSED)
     setVotes(delegated, closedSuccessor)
@@ -336,6 +336,7 @@ class SuggestionVotingStateTest {
     showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, converted)
     runCurrent()
     assertOutcome(SuggestionOutcome.CONVERTED)
+    assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
     assertEquals(closed, row().currentRound)
     for (source in listOf(ActivitySnapshotSource.CACHED, ActivitySnapshotSource.SERVER_CONFIRMED)) {
       showActivity(source)
@@ -464,11 +465,53 @@ class SuggestionVotingStateTest {
     runCurrent()
     assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
     assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
-    showActivity(ActivitySnapshotSource.CACHED)
+    val unlinked = activity.copy(uid = "unlinked", linkedVoteId = null)
+    showActivity(ActivitySnapshotSource.CACHED, unlinked)
     runCurrent()
     assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
     assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
     showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+  }
+
+  @Test
+  fun voteFailureWithoutRetainedDataOffersRetryAndRecoversSuggestionOnlyState() = runTest {
+    setVotes()
+    activityObservation.activityState.value = TripActivityState.Unavailable(null)
+    observe()
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+
+    backend.snapshots.value = Result.failure(IllegalStateException("offline"))
+    runCurrent()
+    assertEquals(VotesUiState.Error, model.uiState.value)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    setVotes()
+    model.retry()
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertEquals(activity.uid, row().activity.uid)
+  }
+
+  @Test
+  fun aRetainedOpenRoundIsBrowsableButCannotActUntilRetryRecovers() = runTest {
+    setVotes(open, ordinary)
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+
+    backend.snapshots.value = Result.failure(IllegalStateException("offline"))
+    runCurrent()
+    assertEquals(open.uid, row().currentRound?.uid)
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+
+    setVotes(open, ordinary)
+    model.retry()
     runCurrent()
     assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
   }

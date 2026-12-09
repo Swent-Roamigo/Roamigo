@@ -34,9 +34,11 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.TripActivityState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -322,6 +324,63 @@ class VotesScreenTest {
         .onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.vote_not_found))
         .assertIsDisplayed()
     composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
+  }
+
+  @Test
+  fun highlightedVoteWaitsForConfirmedAbsenceAndHidesHistoryAfterAuthorizationLoss() {
+    val opened = mutableListOf<String>()
+    val history =
+        SuggestionVotingState(
+            suggestionVoteIds = setOf(closed.uid),
+            votesWithoutLinkedActivity = setOf(closed.uid),
+        )
+    val initial =
+        VotesUiState.Ready(
+            emptyList(),
+            emptyList(),
+            activityState = TripActivityState.Loading,
+        )
+    var current by mutableStateOf(initial)
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state = current,
+            tripName = "Lisbon",
+            onOpenVote = opened::add,
+            onCreateVote = {},
+            onRetry = {},
+            highlightedVoteId = closed.uid,
+        )
+      }
+    }
+    val resources = RuntimeEnvironment.getApplication().resources
+    fun assertLabel(id: Int) =
+        composeRule.onNodeWithText(resources.getString(id)).assertIsDisplayed()
+    assertLabel(R.string.vote_loading)
+    composeRule.runOnIdle { current = initial.copy(activityState = null) }
+    assertLabel(R.string.vote_not_found)
+    composeRule.runOnIdle {
+      current = initial.copy(voteSource = VoteSnapshotSource.SERVER_CONFIRMED)
+    }
+    assertLabel(R.string.vote_not_found)
+    composeRule.runOnIdle {
+      current = initial.copy(closedVotes = listOf(closed), suggestionVoting = history)
+    }
+    assertLabel(R.string.suggestions_link_unavailable)
+    composeRule.runOnIdle {
+      current =
+          current.copy(
+              voteSource = VoteSnapshotSource.SERVER_CONFIRMED,
+              suggestionVoting = history.copy(linksConfirmed = true),
+          )
+    }
+    assertLabel(R.string.suggestions_link_invalid).performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf(closed.uid), opened)
+      current = current.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)
+    }
+    assertLabel(R.string.suggestions_link_unavailable).assertHasNoClickAction()
+    composeRule.onNodeWithText(closed.question).assertDoesNotExist()
   }
 
   @Test

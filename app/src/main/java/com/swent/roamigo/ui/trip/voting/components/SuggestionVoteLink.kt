@@ -22,13 +22,13 @@ import com.swent.roamigo.ui.theme.Spacing
 internal fun UnavailableSuggestionVote(
     vote: Vote,
     onOpenVote: (String) -> Unit,
-    highlighted: Boolean = false,
-    linkInvalid: Boolean = false,
+    linkInvalid: Boolean,
 ) {
+  val description = stringResource(R.string.vote_from_notification)
   Surface(
       onClick = { onOpenVote(vote.uid) },
-      modifier = Modifier.suggestionHighlight(highlighted),
-      border = if (highlighted) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+      modifier = Modifier.fillMaxWidth().semantics { stateDescription = description },
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
       shape = MaterialTheme.shapes.medium,
   ) {
     Column(Modifier.padding(Spacing.medium)) {
@@ -41,12 +41,4 @@ internal fun UnavailableSuggestionVote(
       )
     }
   }
-}
-
-@Composable
-internal fun Modifier.suggestionHighlight(highlighted: Boolean): Modifier {
-  val fullWidth = fillMaxWidth()
-  if (!highlighted) return fullWidth
-  val description = stringResource(R.string.vote_from_notification)
-  return fullWidth.semantics { stateDescription = description }
 }
