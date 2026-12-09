@@ -63,6 +63,22 @@ The trip navigation entry owns a ViewModel that clears its child store when the 
 
 `ActivityRepository.observeActivitySnapshots` returns the shared read result with payload provenance. Cached data carries its original cache, pending-write or unknown provenance. An offline cache miss can keep the previous payload visible and immediately revokes server confirmation while the listener stays open. Permission denial and sign-out discard the payload and its map and Plan presentation. A retry or unexpected failure can keep the last usable payload for browsing without confirming it.
 
+### Firestore session ownership and sign-out
+
+`RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`
+instance. Repositories and background workers obtain the current instance through the injected
+session provider; they must not capture `Firebase.firestore` in app-scoped objects. A new repository
+must receive an injected `FirebaseFirestore` instance or a provider such as
+`firestoreSession::requireDatabase`.
+
+Sign-out first stops location sharing and requests cancellation of photo work, then terminates the
+current Firestore client, clears its persistent cache and account-scoped query metadata, and finally
+signs out. It then opens a fresh Firestore instance for the next account. Firestore cancellation
+does not wait for an already-running photo worker to exit, so that worker may still attempt an
+upload against the closed client; the photo syncer reports that upload as failed. Clearing
+persistence also discards Firestore's pending offline writes. Preserving queued offline edits is a
+separate concern tracked by issue #480.
+
 ## Where data lives
 
 ### Cloud Firestore (persistent data)

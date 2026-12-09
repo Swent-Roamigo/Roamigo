@@ -28,6 +28,8 @@ import kotlinx.coroutines.tasks.await
  * @param auth The [FirebaseAuth] instance for Firebase authentication.
  * @param helper A [GoogleSignInHelper] to extract Google ID token credentials and convert them to
  *   Firebase credentials.
+ * @param canSignIn Returns false while the previous account's local data is being cleared; sign-in
+ *   then fails without contacting Firebase.
  */
 class AuthRepositoryFirebase(
     private val auth: FirebaseAuth = Firebase.auth,

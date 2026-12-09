@@ -60,7 +60,7 @@ class ProfileViewModelTest {
       notifications: NotificationRepository = FakeNotificationRepository(),
       endSession: suspend () -> Result<Unit> = { auth.signOut() },
   ): ProfileViewModel =
-      ProfileViewModel(auth, notifications, endSession, locations).also { models.add(it) }
+      ProfileViewModel(auth, notifications, locations, endSession).also { models.add(it) }
 
   @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -152,12 +152,13 @@ class ProfileViewModelTest {
       }
 
   @Test
-  fun signOutWorksWithoutLocationSharingConfigured() =
+  fun signOutUsesTheRequiredLocationRepository() =
       runTest(dispatcher) {
         val model =
             ProfileViewModel(
                 repository,
                 FakeNotificationRepository(),
+                locations,
                 endSession = { repository.signOut() },
             )
         models.add(model)

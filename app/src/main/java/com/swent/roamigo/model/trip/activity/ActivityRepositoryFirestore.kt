@@ -69,27 +69,28 @@ class ActivityRepositoryFirestore(
     val authorId = currentUserId() ?: throw ActivityCreationException.NotAuthenticated()
     // A malformed ID is a caller bug, so it is thrown as is instead of as an unknown failure.
     val document = activities(tripId).document(validDocumentId(activityId))
-    val created = draft.toActivity(activityId, tripId, authorId, Timestamp.now(), type)
 
+    // toNewFirestoreData replaces this device time with the server's.
+    val created = draft.toActivity(activityId, tripId, authorId, Timestamp.now(), type)
     val outcome = mapCreationFailures {
       // A transaction makes the existence check and the write atomic, so a retry after an
       // ambiguous failure cannot overwrite the first attempt.
-      val written =
-          db.runTransaction<CreationOutcome?> { transaction ->
-                val existing = transaction.get(document)
-                if (existing.exists()) {
-                  return@runTransaction CreationOutcome.Stored(
-                      activityFromFirestore(existing.id, tripId, existing.requireData())
-                  )
-                }
-                val errors = draft.validate(startRequired = true)
-                if (errors.isNotEmpty()) return@runTransaction CreationOutcome.InvalidDraft(errors)
+      // A null outcome means the activity was written.
+      db.runTransaction<CreationOutcome?> { transaction ->
+            val existing = transaction.get(document)
+            if (existing.exists()) {
+              return@runTransaction CreationOutcome.Stored(
+                  activityFromFirestore(existing.id, tripId, existing.requireData())
+              )
+            }
+            val errors = draft.validate(startRequired = true)
+            if (errors.isNotEmpty()) return@runTransaction CreationOutcome.InvalidDraft(errors)
 
-                transaction.set(document, created.toNewFirestoreData())
-                null
-              }
-              .await()
-      written
+            transaction.set(document, created.toNewFirestoreData())
+            null
+          }
+          .await()
+          // The creation time is only known once the server has stored the activity.
           ?: CreationOutcome.Stored(readBackOr(created) { readStoredActivity(document, tripId) })
     }
 
@@ -101,7 +102,10 @@ class ActivityRepositoryFirestore(
     }
   }
 
-  private suspend fun readStoredActivity(document: DocumentReference, tripId: String): Activity {
+  private suspend fun readStoredActivity(
+      document: DocumentReference,
+      tripId: String,
+  ): Activity {
     val snapshot = document.get(Source.SERVER).await()
     return activityFromFirestore(snapshot.id, tripId, snapshot.requireData())
   }
@@ -215,8 +219,10 @@ class ActivityRepositoryFirestore(
         readStoredPair(activity, vote, tripId, suggestionId, voteId, authorId)
     val readStoredPair = Transaction.Function { readPair(it.get(activityRef), it.get(voteRef)) }
 
+    // The pair staged by the latest attempt of the transaction, if it wrote one.
     val stagedPair = AtomicReference<SuggestionWithVote?>()
     val outcome = mapCreationFailures {
+      // A null outcome means the pair was written.
       val written =
           try {
             db.runTransaction<PairCreationOutcome?> { transaction ->
@@ -229,14 +235,16 @@ class ActivityRepositoryFirestore(
                   }
                   val activity = transaction.get(activityRef)
                   val vote = transaction.get(voteRef)
-                  if (activity.exists() || vote.exists())
-                      return@runTransaction readPair(activity, vote)
+                  if (activity.exists() || vote.exists()) {
+                    return@runTransaction readPair(activity, vote)
+                  }
                   val pair =
                       try {
                         draft.newSuggestionPair(tripId, suggestionId, voteId, authorId)
                       } catch (error: ActivityCreationException.Validation) {
                         return@runTransaction PairCreationOutcome(Result.failure(error))
                       }
+                  // Both creation times come from the same commit, so they stay equal.
                   transaction.set(activityRef, pair.activity.toNewFirestoreData())
                   transaction.set(voteRef, pair.vote.toNewVoteFirestoreData())
                   stagedPair.set(pair)
@@ -246,6 +254,8 @@ class ActivityRepositoryFirestore(
           } catch (error: FirebaseFirestoreException) {
             recoverPairAfterDenial(error, stagedPair.get() != null, authorId, readStoredPair)
           }
+      // The creation times are only known once the server has stored the pair. A read-only
+      // transaction reads both documents from the server.
       written
           ?: readBackOr(PairCreationOutcome(Result.success(checkNotNull(stagedPair.get())))) {
             db.runTransaction(readStoredPair).await()
