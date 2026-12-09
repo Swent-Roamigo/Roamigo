@@ -219,8 +219,9 @@ private fun RoamigoNavigation(
   // on the same activity. The navigation graph only follows it when it is told about it.
   val hostActivity = LocalActivity.current as? ComponentActivity
   // An invitation opened while signed out, or received while signing out, is kept and followed
-  // once the user has signed in. If that sign-out fails, the user stays signed in and the link
-  // waits for their next sign-in, because only Profile learns of the failure.
+  // once the user has signed in. If that sign-out fails, or the process dies during it, Profile
+  // settles back in the signed-in state and the invitation opens then, so it never waits for a
+  // sign-in that could be by another account.
   var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   DisposableEffect(navController, hostActivity) {
     val listener =
@@ -466,6 +467,13 @@ private fun RoamigoNavigation(
                 popUpTo(navController.graph.id)
                 launchSingleTop = true
               }
+            }
+          },
+          onStillSignedIn = {
+            val token = pendingJoinToken
+            if (token != null && authRepository.getCurrentUser() != null) {
+              pendingJoinToken = null
+              navController.navigate(Route.join(token)) { launchSingleTop = true }
             }
           },
           onTripsClick = onTripsClick,

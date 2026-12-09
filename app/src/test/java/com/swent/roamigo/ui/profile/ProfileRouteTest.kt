@@ -426,4 +426,40 @@ class ProfileRouteTest {
       composeRule.runOnUiThread { owner.viewModelStore.clear() }
     }
   }
+
+  @Test
+  fun stillSignedInIsReportedOnEntryAndAfterAFailedSignOutOnly() {
+    val removal = CompletableDeferred<Unit>()
+    locations.stopAllSharingGate = removal
+    auth.signOutFailure = IllegalStateException("offline")
+    var stillSignedInEvents = 0
+    var signOutEvents = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileRoute(
+            locationRepository = locations,
+            authRepository = auth,
+            notificationRepository = emptyInbox,
+            onSignedOut = { signOutEvents++ },
+            onStillSignedIn = { stillSignedInEvents++ },
+        )
+      }
+    }
+    composeRule.runOnIdle { assertEquals(1, stillSignedInEvents) }
+
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+    composeRule.runOnIdle { assertEquals(1, stillSignedInEvents) }
+
+    composeRule.runOnIdle { removal.complete(Unit) }
+    composeRule.waitUntil { stillSignedInEvents == 2 }
+    assertEquals(1, auth.signOutCalls)
+
+    auth.signOutFailure = null
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil { signOutEvents == 1 }
+    composeRule.runOnIdle { assertEquals(2, stillSignedInEvents) }
+  }
 }

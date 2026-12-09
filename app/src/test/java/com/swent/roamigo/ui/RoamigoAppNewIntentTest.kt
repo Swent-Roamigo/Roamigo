@@ -232,4 +232,48 @@ class RoamigoAppNewIntentTest {
     composeRule.waitUntil(5_000) { route() == Route.JOIN }
     composeRule.waitUntil(5_000) { service.previewed == listOf(token) }
   }
+
+  @Test
+  fun aLinkReceivedDuringAFailedSignOutOpensForTheAccountStillSignedIn() {
+    val auth = signedInAuth()
+    auth.signOutFailure = IllegalStateException("offline")
+    val locations = FakeLocationRepository()
+    val removal = CompletableDeferred<Unit>()
+    locations.stopAllSharingGate = removal
+    start(auth, locations)
+    openProfile()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil(5_000) { locations.stopAllSharingCalls == 1 }
+
+    deliverNewIntent("roamigo://invite/$token")
+    composeRule.waitForIdle()
+    assertEquals(emptyList<String>(), service.previewed)
+
+    removal.complete(Unit)
+    composeRule.waitUntil(5_000) { route() == Route.JOIN }
+    composeRule.waitUntil(5_000) { service.previewed == listOf(token) }
+    assertEquals(1, auth.signOutCalls)
+    assertEquals("alex", auth.getCurrentUser()?.uid)
+
+    // The invitation was consumed, so the next sign-in, possibly by another account, ignores it.
+    auth.signOutFailure = null
+    composeRule.runOnUiThread { navController.popBackStack() }
+    composeRule.waitUntil(5_000) { route() == Route.PROFILE }
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    composeRule.waitUntil(5_000) { route() == Route.AUTHENTICATION }
+    runBlocking { auth.signInWithGoogle(CustomCredential("test", Bundle())) }
+    composeRule.runOnUiThread {
+      navController.navigate(Route.PERMISSIONS) {
+        popUpTo(Route.AUTHENTICATION) { inclusive = true }
+      }
+    }
+    waitForTag(C.Tag.permissions_continue)
+    composeRule.onNodeWithTag(C.Tag.permissions_continue).performClick()
+    composeRule.waitUntil(5_000) { route() == Route.TRIPS }
+    composeRule.waitForIdle()
+    assertEquals(Route.TRIPS, route())
+    assertEquals(listOf(token), service.previewed)
+  }
 }

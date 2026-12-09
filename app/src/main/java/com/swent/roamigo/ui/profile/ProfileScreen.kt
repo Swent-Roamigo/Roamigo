@@ -75,6 +75,9 @@ import com.swent.roamigo.ui.theme.Sun
  *   because a signed-out user can no longer remove their published positions.
  * @param onEditNameClick Edits the display name; its button is hidden while it is null.
  * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
+ * @param onStillSignedIn Called when Profile is shown with no sign-out in progress or completed: on
+ *   first composition, and again when a sign-out fails and the user stays signed in. It is not
+ *   called while signing out, nor after a successful sign-out, which calls [onSignedOut] instead.
  *
  * Navigation away from Profile is blocked while signing out (see [ProfileScreen]), because leaving
  * clears the ViewModel and would cancel the sign-out after sharing had already been stopped.
@@ -92,6 +95,7 @@ fun ProfileRoute(
     onEditNameClick: (() -> Unit)? = null,
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
+    onStillSignedIn: () -> Unit = {},
 ) {
   val viewModel =
       viewModel(
@@ -103,6 +107,9 @@ fun ProfileRoute(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
   LaunchedEffect(state.signedOut) { if (state.signedOut) onSignedOut() }
+  LaunchedEffect(state.signingOut, state.signedOut) {
+    if (!state.signingOut && !state.signedOut) onStillSignedIn()
+  }
   ProfileScreen(
       state = state,
       modifier = modifier,
