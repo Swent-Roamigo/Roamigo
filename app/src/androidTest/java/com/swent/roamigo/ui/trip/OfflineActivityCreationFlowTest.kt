@@ -172,19 +172,18 @@ class OfflineActivityCreationFlowTest {
     waitFor("Saved trip places")
     compose.onNodeWithText(castle.name).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
-    waitFor("Explore the castle")
-    compose.onNodeWithText("Explore the castle").assertIsDisplayed()
-    runBlocking {
-      val saved = queue.observe("owner").first().single { it.key.tripId == trip.uid }
-      assertEquals(castle, saved.draft.location)
-      assertEquals(ActivityCreationStatus.Waiting, saved.status)
-      assertTrue(remote.observeActivities(trip.uid).first().isEmpty())
-    }
+    waitFor("Explore the castle", substring = true)
+    compose.onNodeWithText("Explore the castle", substring = true).assertIsDisplayed()
+    val saved = runBlocking { queue.observe("owner").first().single { it.key.tripId == trip.uid } }
+    compose.onNodeWithTag(C.Tag.itineraryActivity(saved.key.activityId)).assertIsDisplayed()
+    assertEquals(castle, saved.draft.location)
+    assertEquals(ActivityCreationStatus.Waiting, saved.status)
+    runBlocking { assertTrue(remote.observeActivities(trip.uid).first().isEmpty()) }
   }
 
-  private fun waitFor(text: String) {
+  private fun waitFor(text: String, substring: Boolean = false) {
     compose.waitUntil(timeoutMillis = 15_000) {
-      compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+      compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
     }
   }
 }
