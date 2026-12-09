@@ -50,7 +50,7 @@ import com.swent.roamigo.ui.theme.Spacing
 /**
  * Creates the Members screen state for [tripId] and shows it.
  *
- * @param deletionService lets the organiser delete the trip; `null` hides the action.
+ * @param deletionService lets the organiser delete the trip.
  * @param onTripDeleted leaves the screen once the trip is deleted.
  */
 @Composable
@@ -62,8 +62,8 @@ fun TripMembersRoute(
     onBack: () -> Unit,
     onInviteClick: () -> Unit,
     currentUserName: String? = null,
-    deletionService: TripDeletionService? = null,
-    onTripDeleted: () -> Unit = {},
+    deletionService: TripDeletionService,
+    onTripDeleted: () -> Unit,
 ) {
   val viewModel: TripMembersViewModel =
       viewModel(
