@@ -656,18 +656,20 @@ class OfflineActivityChangeTest {
   }
 
   @Test
-  fun anAccountChangeDuringAnOnlineEditHidesItsResult() = runBlocking {
+  fun anOnlineEditCommittedBeforeAnAccountChangeIsReturnedAsApplied() = runBlocking {
     seed("museum")
     withQueue { queue ->
       online.value = true
+      // The server commits the edit, then the account changes before the result is returned.
       failure = {
         user = "second"
         null
       }
-      val result = runCatching {
-        repository(queue).updateActivity("trip", "museum", renamed(), draft)
-      }
-      assertTrue(result.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+      val updated = repository(queue).updateActivity("trip", "museum", renamed(), draft)
+
+      assertEquals("Renamed", updated.name)
+      assertEquals(updated, storedActivities().single())
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
       assertTrue(queue.observeChanges("second").first().isEmpty())
     }
   }

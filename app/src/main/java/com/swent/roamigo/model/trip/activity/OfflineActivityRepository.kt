@@ -78,9 +78,8 @@ internal class OfflineActivityRepository(
     val operation = operationId ?: UUID.randomUUID().toString()
     if (!hasWaitingWork(key) && connectivity.isOnline.first()) {
       try {
-        val updated = remote.updateActivity(tripId, activityId, draft, original, operation)
-        requireChangeOwner(userId)
-        return updated
+        // Once committed, the edit is returned even if the account changed: the caller checks it.
+        return remote.updateActivity(tripId, activityId, draft, original, operation)
       } catch (_: ActivityChangeException.Network) {
         // The edit may have committed: replaying it with the same operation ID changes nothing.
       }
