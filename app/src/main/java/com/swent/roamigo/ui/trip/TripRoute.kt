@@ -4,6 +4,7 @@
 package com.swent.roamigo.ui.trip
 
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +54,7 @@ import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
 import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.photos.PhotosRoute
+import com.swent.roamigo.ui.photos.rememberPhotoUri
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
@@ -65,11 +67,14 @@ import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
+import java.io.File
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -110,6 +115,7 @@ internal fun TripRoute(
     clock: Clock = Clock.systemDefaultZone(),
     onVotesTabSelected: () -> Unit = {},
     entryOwner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
+    photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
   val scopeStore =
       viewModel(TripScopeStore::class, entryOwner, factory = TripScopeStore.factory(authRepository))
@@ -149,6 +155,15 @@ internal fun TripRoute(
   val tripModel: TripMapViewModel =
       viewModel(tripDataOwner, key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
+  val lastConfirmedAt by tripModel.lastConfirmedAt.collectAsStateWithLifecycle()
+  val connectivity =
+      remember(context, connectivityRepository) {
+        connectivityRepository ?: DefaultConnectivityRepository(context)
+      }
+  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = null)
+  LaunchedEffect(connectivity, tripModel) {
+    connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
+  }
   val loaded = tripState as? TripMapUiState.Loaded
   val zone = clock.zone
   val today by rememberLocalDate(clock)
@@ -159,8 +174,6 @@ internal fun TripRoute(
   val locationFactory =
       if ((tab == TripSection.Map || hasOpenedMap) && (!readOnly || hasOpenedMap)) {
         val location = resolveLocationRepository(locationRepository, context)
-        val connectivity =
-            connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
         remember(tripId, currentUserId, location, connectivity) {
           LocationViewModel.factory(tripId, currentUserId, location, connectivity)
         }
@@ -234,7 +247,11 @@ internal fun TripRoute(
                 placePhotos = placePhotoRepository,
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {
-                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                      when {
+                        it.unavailableOffline -> TripLoadError.UNAVAILABLE_OFFLINE
+                        it.notFound -> TripLoadError.NOT_FOUND
+                        else -> TripLoadError.FAILED
+                      }
                     },
                 onRetryTrip = tripModel::retryTrip,
                 forecast =
@@ -261,6 +278,7 @@ internal fun TripRoute(
                 readOnly,
                 voteRepository,
                 tripRepository,
+                tripModel,
                 onAuthenticationRequired,
                 onOpenVote,
                 createVote,
@@ -269,8 +287,6 @@ internal fun TripRoute(
                 clock,
             )
         TripSection.Photos -> {
-          val connectivity =
-              connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
           val location = resolveLocationRepository(locationRepository, context)
           PhotosRoute(
               photoRepository = photoRepository,
@@ -281,6 +297,7 @@ internal fun TripRoute(
               onOpenMap = showMapTab,
               memberCount = header?.memberCount,
               readOnly = readOnly,
+              photoUri = photoUri,
           )
         }
       }
@@ -290,6 +307,10 @@ internal fun TripRoute(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
+      isOnline = isOnline,
+      lastConfirmedAt = lastConfirmedAt,
+      today = today,
+      zone = zone,
       onBack = onBack,
       onTabSelected = { section ->
         if (canUseTrip()) {
@@ -382,6 +403,7 @@ private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> 
     when {
       error == null -> Text(stringResource(R.string.trip_map_trip_loading))
       error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      error.unavailableOffline -> VoteErrorContent(R.string.trip_unavailable_offline, onRetry)
       else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }
@@ -414,6 +436,7 @@ private fun TripVotes(
     readOnly: Boolean,
     repository: VoteRepository,
     tripRepository: TripRepository,
+    activityObservation: TripActivityObservation,
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
@@ -432,6 +455,7 @@ private fun TripVotes(
   VotesRoute(
       voteRepository = repository,
       tripRepository = tripRepository,
+      activityObservation = activityObservation,
       tripId = tripId,
       currentUserId = userId.orEmpty(),
       onOpenVote = { voteId ->

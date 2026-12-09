@@ -158,6 +158,7 @@
     <string name="trip_map_retry_activities">Retry loading activities</string>
     <string name="trip_map_show_all_locations">Show all locations</string>
     <string name="trip_map_trip_load_error">Unable to load this trip. Please try again.</string>
+    <string name="trip_unavailable_offline">This trip is unavailable offline. Reconnect and try again.</string>
     <string name="trip_map_sharing_off_title">Location off</string>
     <string name="trip_map_sharing_chip_turn_on">Turn on location sharing</string>
     <string name="trip_map_sharing_chip_pause">Pause location sharing</string>
@@ -552,6 +553,11 @@
     <string name="trip_ready_photo_credit">Photo credits</string>
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
+    <string name="trip_sync_synced">Synced</string>
+    <string name="trip_sync_offline">Offline</string>
+    <string name="trip_sync_last">Last: %1$s</string>
+    <string name="trip_sync_date_and_time">%1$s, %2$s</string>
+    <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
     <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
     <string name="trip_sharing_stop_retry">Retry</string>
@@ -708,6 +714,11 @@
     <string name="vote_resolution_read_only">This trip is read-only. Vote decisions are unavailable.</string>
     <string name="vote_resolution_not_member">Trip membership is required to resolve votes.</string>
     <string name="vote_resolution_ended">This trip has ended. Vote decisions are unavailable.</string>
+    <string name="vote_revote_result_unconfirmed">Final results need server confirmation. Try again once connected.</string>
+    <string name="vote_revote_result_changed">The tie changed. Return to Votes to check the latest results.</string>
+    <string name="vote_tie_action_unavailable">Tie actions are unavailable. Check the latest results.</string>
+    <string name="vote_final_results_cached">Final results need a server connection.</string>
+    <string name="vote_final_results_unconfirmed">Final results are awaiting server confirmation.</string>
     <string name="vote_resolution_waiting_results">Waiting for current results before confirming.</string>
 
     <!-- Place picker -->

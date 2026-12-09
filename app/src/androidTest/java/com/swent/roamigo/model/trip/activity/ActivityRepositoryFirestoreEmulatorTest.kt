@@ -27,6 +27,7 @@ import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
@@ -276,7 +277,12 @@ class ActivityRepositoryFirestoreEmulatorTest {
     voting.closeVote(tripId, vote.uid)
     assertEquals(
         listOf(ballot),
-        withTimeout(10_000) { voting.observeFinalBallots(tripId, vote.uid).first() },
+        withTimeout(10_000) {
+          voting
+              .observeFinalBallotSnapshots(tripId, vote.uid)
+              .first { it.source == VoteSnapshotSource.SERVER_CONFIRMED }
+              .ballots
+        },
     )
     assertEquals(
         SuggestionWithVote(suggestion, vote.copy(status = VoteStatus.CLOSED)),
