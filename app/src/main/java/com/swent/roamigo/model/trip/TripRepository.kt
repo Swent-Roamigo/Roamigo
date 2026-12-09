@@ -43,6 +43,9 @@ interface TripRepository {
   /** Reads the requested trip's members with their source. */
   suspend fun readMembersForTrip(tripId: String): TripReadResult<List<TripMember>>
 
+  /** Refreshes the trip and its itinerary and returns the most recent confirmed plan time. */
+  suspend fun readTripPlan(tripId: String): TripPlanRead
+
   /**
    * Creates a trip from [draft], owned by the currently authenticated user.
    *

@@ -11,10 +11,11 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
-import com.swent.roamigo.model.trip.activity.ActivityRepository
-import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.model.trip.voting.resolveSuggestionVoteLineages
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -39,9 +40,9 @@ import kotlinx.coroutines.launch
  * Observes a trip's accepted activities and groups them by local day for the Plan tab, and counts
  * the suggestions whose vote is still open.
  *
- * The repository listeners only run while the UI is subscribed. Dates use the [clock]'s zone, which
- * is also the zone used for the trip's start and end dates. The activities in [hiddenActivityIds],
- * whose removal is pending or stored, are left out.
+ * Activities come from [activityObservation]. The vote listener runs while the UI is subscribed.
+ * Dates use the [clock]'s zone, including the trip's start and end dates. The activities in
+ * [hiddenActivityIds], whose removal is pending or stored, are left out.
  *
  * With [placePhotos], each row of the plan gets the photo of its place as it is found. A lookup is
  * asked once per place and activity name, so scrolling a row back into view does not repeat it, and
@@ -49,7 +50,7 @@ import kotlinx.coroutines.launch
  */
 class ItineraryViewModel(
     private val tripId: String,
-    private val activityRepository: ActivityRepository,
+    private val activityObservation: TripActivityObservation,
     private val voteRepository: VoteRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
@@ -67,33 +68,50 @@ class ItineraryViewModel(
   // so that adding or removing an activity elsewhere does not move the selection.
   private var shownDay: LocalDate? = null
 
-  private val activities = attempts.observeKeepingLast {
-    activityRepository.observeActivities(tripId)
-  }
+  private val activities = activityObservation.activityState
 
   // Votes only feed the suggestion count. Their listener stops on any unreadable vote of the trip,
   // which Retry cannot fix, so a failure hides the count instead of warning about a plan that is
   // still up to date.
   private val votes = attempts.observeKeepingLast { voteRepository.observeVotes(tripId) }
 
+  private val plan =
+      combine(activities, votes) { latestActivities, latestVotes ->
+        // Cached data can populate this browsing hint. Actions and confirmed absence require
+        // independent freshness and eligibility checks.
+        val openSuggestionIds =
+            latestVotes.value
+                ?.takeUnless { latestVotes.failed }
+                ?.let {
+                  resolveSuggestionVoteLineages(
+                          tripId,
+                          latestActivities.snapshot?.activities.orEmpty(),
+                          it,
+                      )
+                      .currentRoundsByActivityId
+                      .filterValues { vote -> vote.status == VoteStatus.OPEN }
+                      .keys
+                }
+                .orEmpty()
+        PlanInputs(latestActivities, openSuggestionIds)
+      }
+
   val uiState: StateFlow<ItineraryUiState> =
-      combine(activities, votes, tripDays, chosenDay, hiddenActivityIds) {
-              activities,
-              votes,
-              days,
-              chosen,
-              hidden ->
-            val loaded = activities.value?.filterNot { it.uid in hidden }
+      combine(plan, tripDays, chosenDay, hiddenActivityIds) { inputs, days, chosen, hidden ->
+            val activityState = inputs.activities
+            val loaded = activityState.snapshot?.activities?.filterNot { it.uid in hidden }
+            val unavailable = activityState is TripActivityState.Unavailable
+            val failed = activityState is TripActivityState.Failed
             when {
-              loaded != null ->
-                  readyState(
-                      loaded,
-                      votes.value.takeUnless { votes.failed },
-                      days,
-                      chosen,
-                      activities.failed,
-                  )
-              activities.failed -> ItineraryUiState.Error
+              activityState is TripActivityState.Invalidated -> ItineraryUiState.TripNotFound
+              unavailable && loaded.isNullOrEmpty() -> ItineraryUiState.Unavailable
+              loaded != null -> {
+                val waiting = loaded.count {
+                  it.activityType == ActivityType.SUGGESTION && it.uid in inputs.openSuggestionIds
+                }
+                readyState(loaded, waiting, days, chosen, failed || unavailable)
+              }
+              failed -> ItineraryUiState.Error
               else -> ItineraryUiState.Loading
             }
           }
@@ -109,7 +127,7 @@ class ItineraryViewModel(
           }
           .stateIn(
               viewModelScope,
-              SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+              SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
               ItineraryUiState.Loading,
           )
 
@@ -129,6 +147,7 @@ class ItineraryViewModel(
   /** Restarts observation after a failure, and asks again for the photos that were not found. */
   fun retry() {
     requestedPhotos.removeAll(photos.value.filterValues { it == null }.keys)
+    activityObservation.retryActivities()
     attempts.value++
   }
 
@@ -156,14 +175,9 @@ class ItineraryViewModel(
     PlanEntry(activity, start.atZone(clock.zone))
   }
 
-  // Legacy suggestions without a linked vote have nothing to vote on.
-  private fun List<Activity>.suggestionVoteIds(): List<String> = mapNotNull {
-    if (it.activityType == ActivityType.SUGGESTION) it.linkedVoteId else null
-  }
-
   private fun readyState(
       activities: List<Activity>,
-      votes: List<Vote>?,
+      waitingSuggestions: Int,
       tripDays: List<LocalDate>,
       chosen: LocalDate?,
       failed: Boolean,
@@ -191,9 +205,6 @@ class ItineraryViewModel(
                   startTime = it.start.toLocalTime(),
               )
             }
-    // While the votes are unknown, no suggestion is known to be waiting.
-    val waitingSuggestions =
-        votes?.let { activities.suggestionVoteIds().countSuggestionsWithOpenRound(it) } ?: 0
     return ItineraryUiState.Ready(
         days,
         selected,
@@ -215,6 +226,11 @@ class ItineraryViewModel(
   private val ItineraryActivity.photoQuery: PhotoQuery
     get() = PhotoQuery(location.name, name, location.latitude, location.longitude)
 
+  private data class PlanInputs(
+      val activities: TripActivityState,
+      val openSuggestionIds: Set<String>,
+  )
+
   private data class PlanEntry(val activity: Activity, val start: ZonedDateTime)
 
   companion object {
@@ -225,12 +241,12 @@ class ItineraryViewModel(
     internal const val STOP_TIMEOUT_MILLIS = 5_000L
 
     /**
-     * Creates the ViewModel for [tripId] backed by [activityRepository] and [voteRepository],
-     * leaving out the activities in [hiddenActivityIds].
+     * Creates the ViewModel for [tripId] backed by the shared [activityObservation] and
+     * [voteRepository], leaving out the activities in [hiddenActivityIds].
      */
     fun factory(
         tripId: String,
-        activityRepository: ActivityRepository,
+        activityObservation: TripActivityObservation,
         voteRepository: VoteRepository,
         hiddenActivityIds: Flow<Set<String>>,
         placePhotos: PlacePhotoRepository? = null,
@@ -238,35 +254,13 @@ class ItineraryViewModel(
       initializer {
         ItineraryViewModel(
             tripId,
-            activityRepository,
+            activityObservation,
             voteRepository,
             hiddenActivityIds = hiddenActivityIds,
             placePhotos = placePhotos,
         )
       }
     }
-  }
-}
-
-/**
- * Counts the suggestions, given by the IDs of their initial votes, whose current round is still
- * open. A revote continues the suggestion's vote through [Vote.nextRoundVoteId].
- */
-private fun List<String>.countSuggestionsWithOpenRound(votes: List<Vote>): Int {
-  val votesById = votes.associateBy { it.uid }
-  return count { initialVoteId ->
-    currentRound(initialVoteId, votesById)?.status == VoteStatus.OPEN
-  }
-}
-
-private fun currentRound(initialVoteId: String, votesById: Map<String, Vote>): Vote? {
-  var vote = votesById[initialVoteId] ?: return null
-  val visited = mutableSetOf(vote.uid)
-  while (true) {
-    // A next round that has not arrived yet leaves the latest known round as the current one.
-    val next = vote.nextRoundVoteId?.let(votesById::get) ?: return vote
-    if (!visited.add(next.uid)) return vote
-    vote = next
   }
 }
 

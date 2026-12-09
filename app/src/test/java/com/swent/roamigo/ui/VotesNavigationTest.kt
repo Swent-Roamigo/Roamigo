@@ -71,6 +71,7 @@ import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,7 +137,7 @@ class VotesNavigationTest {
     }
   }
 
-  private fun openVotes(historical: Boolean = false) {
+  private fun openVotes(historical: Boolean = false, authRepository: AuthRepository = auth) {
     val now = Instant.now().epochSecond
     val trip = navigationTestTrip(tripId, tripName, ended = historical)
     val otherTrip =
@@ -147,7 +148,7 @@ class VotesNavigationTest {
             endDate = Timestamp(now + 172800, 0),
             status = TripStatus.PLANNED,
         )
-    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)))
+    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)), authRepository)
     if (historical) {
       composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
       val cardTag = C.Tag.trip_history_card_prefix + tripId
@@ -970,8 +971,27 @@ class VotesNavigationTest {
   }
 
   @Test
-  fun expiredSessionRedirectsOpeningVoteToAuthentication() {
+  fun signOutWhileViewingTripRedirectsToAuthenticationWithoutAnAction() {
     openVotes()
+    composeRule.runOnIdle { auth.signOut() }
+
+    composeRule
+        .onNodeWithTag(com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags.heading)
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+  }
+
+  // Keep the observed session unchanged to exercise authorization at click time.
+  private fun authBeforeObserverUpdate(): AuthRepository {
+    val account = auth.getCurrentUser()
+    return object : AuthRepository by auth {
+      override fun observeCurrentUser() = flowOf(account)
+    }
+  }
+
+  @Test
+  fun expiredSessionRedirectsOpeningVoteToAuthentication() {
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("Vote").performClick()
     composeRule
@@ -985,7 +1005,7 @@ class VotesNavigationTest {
 
   @Test
   fun expiredSessionRedirectsSwitchingTripTabsToAuthentication() {
-    openVotes()
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("Photos").performClick()
 
@@ -997,7 +1017,7 @@ class VotesNavigationTest {
 
   @Test
   fun expiredSessionRedirectsCreatingVoteToAuthentication() {
-    openVotes()
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("New vote").performClick()
     composeRule

@@ -3,8 +3,10 @@ package com.swent.roamigo.model.trip.activity
 
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Defines the activity data operations required by the presentation layer.
@@ -103,6 +105,33 @@ interface ActivityRepository {
    * @param tripId the trip whose activities are observed.
    */
   fun observeActivities(tripId: String): Flow<List<Activity>>
+
+  /** Observes activity and suggestion data together with its server or cache status. */
+  fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeActivities(tripId).map { TripReadResult.Cached(it) }
+
+  /**
+   * Observes complete activity snapshots and changes in provenance or availability.
+   *
+   * Unavailable offline results keep the subscription open. A previous payload can still be
+   * displayed, but its server confirmation no longer applies. Signed-out and permission-denied
+   * results invalidate previously retained data. Unexpected read failures can terminate the flow.
+   *
+   * Payload-only repositories report cached results with unknown provenance.
+   */
+  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      observeActivities(tripId).map {
+        TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+      }
+}
+
+data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
+
+enum class ActivitySnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {

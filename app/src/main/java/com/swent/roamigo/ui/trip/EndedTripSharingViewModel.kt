@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.trip
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.location.LocationSharingException
 import kotlinx.coroutines.Job
@@ -49,7 +51,12 @@ class EndedTripSharingViewModel(
     }
   }
 
-  private companion object {
-    const val TAG = "EndedTripSharing"
+  companion object {
+    private const val TAG = "EndedTripSharing"
+
+    internal fun factory(tripId: String, locationRepository: () -> LocationRepository) =
+        viewModelFactory {
+          initializer { EndedTripSharingViewModel(tripId, locationRepository()) }
+        }
   }
 }

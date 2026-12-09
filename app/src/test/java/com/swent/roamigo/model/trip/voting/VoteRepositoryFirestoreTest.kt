@@ -22,7 +22,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -921,6 +923,7 @@ class VoteRepositoryFirestoreTest {
     val registration = mock(ListenerRegistration::class.java)
     `when`(
             votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
@@ -930,26 +933,101 @@ class VoteRepositoryFirestoreTest {
     verifyNoInteractions(votes)
     val collection = launch { flow.take(5).collect { changes.add(it) } }
     runCurrent()
-    val listener = capturedListener(votes)
+    val listener = capturedListener(votes, includeMetadata = true)
     val second = vote.copy(uid = "vote-2")
     val updated = vote.copy(question = "Updated?", status = VoteStatus.CLOSED)
-    listener.onEvent(query(), null)
-    listener.onEvent(query(document(vote.uid, voteData)), null)
-    listener.onEvent(query(document(vote.uid, voteData), document(second.uid, voteData)), null)
+    listener.onEvent(voteQuery(), null)
+    listener.onEvent(voteQuery(document(vote.uid, voteData), cached = true), null)
+    listener.onEvent(voteQuery(document(vote.uid, voteData)), null)
+    listener.onEvent(voteQuery(document(vote.uid, voteData), document(second.uid, voteData)), null)
     listener.onEvent(
-        query(document(vote.uid, voteData + mapOf("question" to "Updated?", "status" to "CLOSED"))),
+        voteQuery(
+            document(vote.uid, voteData + mapOf("question" to "Updated?", "status" to "CLOSED"))
+        ),
         null,
     )
-    listener.onEvent(query(), null)
+    listener.onEvent(voteQuery(), null)
     collection.join()
 
     assertEquals(
         listOf(emptyList(), listOf(vote), listOf(vote, second), listOf(updated), emptyList()),
         changes,
     )
+    verifyNoMoreInteractions(votes)
     verify(trips).document("trip-1")
     verify(trip).collection("votes")
     verify(registration).remove()
+  }
+
+  @Test
+  fun observeVoteSnapshotsKeepsProvenanceWhenThePayloadDoesNotChange() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
+            )
+        )
+        .thenReturn(registration)
+    val changes = mutableListOf<VoteSnapshot>()
+    val repositoryInterface: VoteRepository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
+    val collection = launch {
+      repositoryInterface.observeVoteSnapshots("trip-1").collect { changes += it }
+    }
+    runCurrent()
+    val listener = capturedListener(votes, includeMetadata = true)
+    val document = document(vote.uid, voteData)
+
+    val cached = voteQuery(document, cached = true)
+    listener.onEvent(cached, null)
+    verify(cached, never()).documents
+    listener.onEvent(voteQuery(document, cached = true, pending = true), null)
+    listener.onEvent(voteQuery(document), null)
+    listener.onEvent(voteQuery(document, cached = true), null)
+    listener.onEvent(voteQuery(cached = true), null)
+    listener.onEvent(voteQuery(), null)
+    runCurrent()
+
+    assertEquals(
+        listOf(
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.CACHED),
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.PENDING_WRITES),
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.SERVER_CONFIRMED),
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.CACHED),
+            VoteSnapshot(emptyList(), VoteSnapshotSource.CACHED),
+            VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED),
+        ),
+        changes,
+    )
+    verifyNoMoreInteractions(votes)
+    collection.cancel()
+    collection.join()
+    verify(registration).remove()
+  }
+
+  @Test
+  fun payloadOnlyRepositoriesDoNotClaimFreshness() = runTest {
+    val payloads = InMemoryVoteRepository()
+    val repository: VoteRepository = payloads
+    val snapshots = async { repository.observeVoteSnapshots("trip-1").take(2).toList() }
+    runCurrent()
+
+    payloads.snapshots.value = Result.success(listOf(vote))
+
+    assertEquals(
+        listOf(
+            VoteSnapshot(emptyList(), VoteSnapshotSource.UNKNOWN),
+            VoteSnapshot(listOf(vote), VoteSnapshotSource.UNKNOWN),
+        ),
+        snapshots.await(),
+    )
+    assertEquals(1, payloads.maximumObservers)
+    assertEquals(0, payloads.activeObservers)
   }
 
   @Test
@@ -962,30 +1040,38 @@ class VoteRepositoryFirestoreTest {
     val otherRegistration = mock(ListenerRegistration::class.java)
     `when`(
             votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
         .thenReturn(registration)
     `when`(
             otherVotes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
         .thenReturn(otherRegistration)
+    val repository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
     val current = mutableListOf<List<Vote>>()
     val other = mutableListOf<List<Vote>>()
     val firstCollection = launch { repository.observeVotes("trip-1").collect { current.add(it) } }
     val secondCollection = launch { repository.observeVotes("trip-2").collect { other.add(it) } }
     runCurrent()
-    val listener = capturedListener(votes)
-    val otherListener = capturedListener(otherVotes)
-    listener.onEvent(query(), null)
-    otherListener.onEvent(query(document("other-vote", voteData)), null)
+    val listener = capturedListener(votes, includeMetadata = true)
+    val otherListener = capturedListener(otherVotes, includeMetadata = true)
+    listener.onEvent(voteQuery(), null)
+    otherListener.onEvent(voteQuery(document("other-vote", voteData)), null)
     runCurrent()
     assertEquals(listOf(emptyList<Vote>()), current)
     assertEquals(listOf(listOf(vote.copy(uid = "other-vote", tripId = "trip-2"))), other)
     listener.onEvent(
-        query(document(vote.uid, voteData + mapOf("tripId" to "trip-2", "uid" to "wrong"))),
+        voteQuery(document(vote.uid, voteData + mapOf("tripId" to "trip-2", "uid" to "wrong"))),
         null,
     )
     runCurrent()
@@ -1003,11 +1089,12 @@ class VoteRepositoryFirestoreTest {
     val registration = mock(ListenerRegistration::class.java)
     `when`(
             votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
         .thenReturn(registration)
-    val collection = launch { repository.observeVotes("trip-1").collect() }
+    val collection = launch { repository.observeVoteSnapshots("trip-1").collect() }
     runCurrent()
     collection.cancel()
     collection.join()
@@ -1019,15 +1106,16 @@ class VoteRepositoryFirestoreTest {
     val registration = mock(ListenerRegistration::class.java)
     `when`(
             votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
         .thenReturn(registration)
     val error =
         FirebaseFirestoreException("Unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
-    val result = async { runCatching { repository.observeVotes("trip-1").first() } }
+    val result = async { runCatching { repository.observeVoteSnapshots("trip-1").first() } }
     runCurrent()
-    capturedListener(votes).onEvent(null, error)
+    capturedListener(votes, includeMetadata = true).onEvent(null, error)
     assertSame(error, result.await().exceptionOrNull())
     verify(registration).remove()
   }
@@ -1035,18 +1123,22 @@ class VoteRepositoryFirestoreTest {
   @Test
   fun observeVotesRejectsMalformedSnapshotsWithoutEmittingPartialLists() = runTest {
     for (snapshot in
-        listOf(query(document(vote.uid, voteData), document("bad", voteData - "question")), null)) {
+        listOf(
+            voteQuery(document(vote.uid, voteData), document("bad", voteData - "question")),
+            null,
+        )) {
       reset(votes)
       val registration = mock(ListenerRegistration::class.java)
       `when`(
               votes.addSnapshotListener(
+                  eq(MetadataChanges.INCLUDE),
                   any<EventListener<QuerySnapshot>>(),
               )
           )
           .thenReturn(registration)
       val result = async { runCatching { repository.observeVotes("trip-1").first() } }
       runCurrent()
-      capturedListener(votes).onEvent(snapshot, null)
+      capturedListener(votes, includeMetadata = true).onEvent(snapshot, null)
       assertTrue(result.await().exceptionOrNull() is IllegalArgumentException)
       verify(registration).remove()
     }
@@ -1057,6 +1149,7 @@ class VoteRepositoryFirestoreTest {
     val error = IllegalStateException("Unable to register")
     `when`(
             votes.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
                 any<EventListener<QuerySnapshot>>(),
             )
         )
@@ -1167,7 +1260,7 @@ class VoteRepositoryFirestoreTest {
           repository.observeFinalBallots("trip-1", "vote-1").collect { changes += it }
         }
         runCurrent()
-        val listener = capturedListener(serverOnly = true)
+        val listener = capturedListener(includeMetadata = true)
         val ballot = VoteBallot("user-1", "option-2", timestamp)
         val document = document("user-1", ballotData(ballot))
         fun snapshot(cached: Boolean, pending: Boolean, withBallot: Boolean = true): QuerySnapshot {
@@ -1213,7 +1306,7 @@ class VoteRepositoryFirestoreTest {
       runCatching { repository.observeFinalBallots("trip-1", "vote-1").first() }
     }
     runCurrent()
-    capturedListener(serverOnly = true).onEvent(null, failure)
+    capturedListener(includeMetadata = true).onEvent(null, failure)
     assertSame(failure, result.await().exceptionOrNull())
     verify(registration).remove()
   }
@@ -1235,6 +1328,17 @@ class VoteRepositoryFirestoreTest {
   private fun query(vararg documents: DocumentSnapshot): QuerySnapshot =
       mock(QuerySnapshot::class.java).also { `when`(it.documents).thenReturn(documents.toList()) }
 
+  private fun voteQuery(
+      vararg documents: DocumentSnapshot,
+      cached: Boolean = false,
+      pending: Boolean = false,
+  ): QuerySnapshot {
+    val metadata = mock(SnapshotMetadata::class.java)
+    `when`(metadata.isFromCache).thenReturn(cached)
+    `when`(metadata.hasPendingWrites()).thenReturn(pending)
+    return query(*documents).also { `when`(it.metadata).thenReturn(metadata) }
+  }
+
   private fun stubTransaction(transaction: Transaction) {
     doAnswer {
           try {
@@ -1250,12 +1354,12 @@ class VoteRepositoryFirestoreTest {
   @Suppress("UNCHECKED_CAST")
   private fun capturedListener(
       collection: CollectionReference = ballots,
-      serverOnly: Boolean = false,
+      includeMetadata: Boolean = false,
   ): EventListener<QuerySnapshot> {
     val captor =
         ArgumentCaptor.forClass(EventListener::class.java)
             as ArgumentCaptor<EventListener<QuerySnapshot>>
-    if (serverOnly)
+    if (includeMetadata)
         verify(collection).addSnapshotListener(eq(MetadataChanges.INCLUDE), captor.capture())
     else verify(collection).addSnapshotListener(captor.capture())
     return captor.value

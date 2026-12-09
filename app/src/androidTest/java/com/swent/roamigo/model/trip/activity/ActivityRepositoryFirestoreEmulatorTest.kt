@@ -837,7 +837,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
         userId,
         db,
         TripRepositoryFirestore(db, currentUserId = currentUserId),
-        ActivityRepositoryFirestore(db, currentUserId),
+        ActivityRepositoryFirestore(db, currentUserId = currentUserId),
     )
   }
 
