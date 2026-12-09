@@ -172,10 +172,7 @@ class ActivityRemovalViewModel(
         repository.deleteActivity(removal.tripId, removal.activityId)
         // A removal still waiting to be sent is hidden by the repository, which shows the
         // activity again if the server rejects it.
-        val waiting =
-            heldRemovals().any {
-              it.tripId == removal.tripId && it.activityId == removal.activityId
-            }
+        val waiting = isStillHeld(removal)
         if (currentCoroutineContext().isActive && isCurrentAccount())
             finish(removal, failed = false, hide = !waiting)
       } catch (cancelled: CancellationException) {
@@ -221,6 +218,10 @@ class ActivityRemovalViewModel(
   /** The removals saved by the repository, or none when they cannot be read. */
   private suspend fun heldRemovals(): List<HeldActivityRemoval> =
       repository.observeHeldRemovals().catch { emit(emptyList()) }.first()
+
+  /** Whether the repository still holds [removal], for example until it can be sent. */
+  private suspend fun isStillHeld(removal: PendingActivityRemoval): Boolean =
+      heldRemovals().any { it.tripId == removal.tripId && it.activityId == removal.activityId }
 
   private fun finish(removal: PendingActivityRemoval, failed: Boolean, hide: Boolean = !failed) {
     timers.remove(removal.key())
