@@ -3,6 +3,8 @@ package com.swent.roamigo.ui.trip.voting
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.viewmodel.initializer
@@ -38,6 +40,8 @@ class TieResolutionRouteTest {
           )
   private val backend =
       InMemoryVoteRepository(listOf(original)).also {
+        it.finalBallotSource("trip", "vote").value =
+            Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
         it.emitBallots(
             "trip",
             "vote",
@@ -172,6 +176,29 @@ class TieResolutionRouteTest {
     }
     composeRule.onNodeWithText("Cancel").performClick()
     composeRule.onNodeWithText("Confirm decision").assertDoesNotExist()
+  }
+
+  @Test
+  fun confirmClickFromPreviousFrameRechecksCurrentBallotResult() {
+    val state = controlledList()
+    val initial = state.value as VotesUiState.Ready
+    composeRule.onNodeWithText("Owner decides").performClick()
+    composeRule.onNode(hasText("Market") and isSelectable()).performClick()
+    val click =
+        checkNotNull(
+            composeRule
+                .onNodeWithText("Confirm decision")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.OnClick)
+                ?.action
+        )
+    composeRule.runOnIdle {
+      state.value = initial.copy(finalSummaries = emptyMap())
+      click()
+      assertFalse(resolutionModel.state.value.submitting)
+    }
+    composeRule.onNodeWithText("Confirm decision").assertIsNotEnabled()
   }
 
   @Test
@@ -429,8 +456,72 @@ class TieResolutionRouteTest {
   }
 
   @Test
+  fun revoteDraftRequiresCurrentBallotsAndStillRetriesTheSameCommittedRound() {
+    val calls = mutableListOf<Vote>()
+    val opened = mutableListOf<String>()
+    var failEligibility = false
+    val controlledTrips =
+        object : TripRepository by trips {
+          override suspend fun getTrip(tripId: String): Trip? {
+            if (failEligibility) throw IllegalStateException("Permissions unavailable")
+            return trips.getTrip(tripId)
+          }
+        }
+    val repository =
+        object : VoteRepository by backend {
+          override suspend fun createRevote(vote: Vote) {
+            calls += vote
+            backend.createRevote(vote)
+            if (calls.size == 1) throw IllegalStateException("Response lost")
+          }
+        }
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            repository,
+            "trip",
+            "member",
+            "Lisbon",
+            {},
+            opened::add,
+            {},
+            tripRepository = controlledTrips,
+        )
+      }
+    }
+    composeRule.onNodeWithText("Revote").performClick()
+    composeRule.runOnIdle { failEligibility = true }
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule
+        .onNodeWithText("Unable to check vote-resolution permissions. Please retry.")
+        .assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertTrue(calls.isEmpty())
+      failEligibility = false
+    }
+    composeRule.onNodeWithText("Retry").performClick()
+    val source = backend.finalBallotSource("trip", "vote")
+    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.CACHED) }
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(calls.isEmpty()) }
+
+    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED) }
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, calls.size) }
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.runOnIdle {
+      assertEquals(2, calls.size)
+      assertEquals(calls[0], calls[1])
+      assertEquals(listOf(calls[0].uid), opened)
+    }
+  }
+
+  @Test
   fun ownerSelectsTiedOptionAndConfirmsWithoutChangingBallotCounts() {
     val calls = mutableListOf<String>()
+    val serverDecision = CompletableDeferred<Unit>()
     val repository =
         object : VoteRepository by backend {
           override suspend fun resolveByOwner(
@@ -440,6 +531,7 @@ class TieResolutionRouteTest {
               userId: String,
           ) {
             calls += optionId
+            serverDecision.await()
             backend.snapshots.value =
                 Result.success(
                     listOf(original.copy(resolvedOptionId = optionId, resolvedByUserId = userId))
@@ -458,7 +550,15 @@ class TieResolutionRouteTest {
     // The modal shows only tied choices; selecting does not write.
     composeRule.onNode(hasText("Market") and isSelectable()).performClick()
     composeRule.runOnIdle { assertTrue(calls.isEmpty()) }
+    val source = backend.finalBallotSource("trip", "vote")
+    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.PENDING_WRITES) }
+    composeRule.onNodeWithText("Confirm decision").assertIsNotEnabled()
+    composeRule.onNode(hasText("Market") and isSelectable()).assertIsSelected()
+    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED) }
     composeRule.onNodeWithText("Confirm decision").assertIsEnabled().performClick()
+    composeRule.onNodeWithText("Confirm decision").assertIsNotEnabled()
+    composeRule.onNodeWithText("Revote").assertDoesNotExist()
+    composeRule.runOnIdle { serverDecision.complete(Unit) }
     composeRule.onNodeWithText("Owner decided").assertIsDisplayed()
     composeRule.onNodeWithText("Decided · Market").assertIsDisplayed()
     composeRule.onNodeWithText("Revote").assertDoesNotExist()

@@ -58,7 +58,7 @@ fun CreateVoteRoute(
     revoteSource: Vote? = null,
     eligibility: ResolutionEligibility? = null,
     onRetryEligibility: () -> Unit = {},
-    beforeSubmit: suspend () -> Boolean = { true },
+    beforeSubmit: suspend (String?) -> Boolean = { true },
 ) {
   val viewModel =
       viewModel(key = revoteSource?.let { "create-${it.uid}" }) {

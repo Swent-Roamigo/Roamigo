@@ -117,8 +117,9 @@ internal fun VoteCloseDialogContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  LaunchedEffect(state) { if (state is VoteUiState.Closed) onDismiss() }
-  if (state is VoteUiState.Closed) return
+  val closed = state is VoteUiState.Final
+  LaunchedEffect(closed) { if (closed) onDismiss() }
+  if (closed) return
   VoteCloseConfirmation(state, onConfirm, onRetry, onDismiss, modifier)
 }
 
@@ -150,7 +151,7 @@ internal fun VoteCloseConfirmation(
               CircularProgressIndicator()
               Text(stringResource(R.string.vote_loading))
             }
-            is VoteUiState.Closed -> Text(stringResource(R.string.vote_closed))
+            is VoteUiState.Final -> Text(stringResource(R.string.vote_closed))
             is VoteUiState.LoadError ->
                 VoteErrorContent(
                     if (state.reason == VoteLoadError.NOT_FOUND) R.string.vote_not_found
