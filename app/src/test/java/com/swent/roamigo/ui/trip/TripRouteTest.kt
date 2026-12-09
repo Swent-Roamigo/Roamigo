@@ -46,6 +46,7 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.location.LocationSharingException
@@ -961,9 +962,10 @@ class TripRouteTest {
       displayedTripId: () -> String = { "trip-id" },
       onTripFetch: () -> Unit = {},
       onNavReady: ((NavHostController) -> Unit)? = null,
+      highlightedVoteId: String? = null,
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
-      connectivity: FakeConnectivityRepository = FakeConnectivityRepository(),
+      connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
       tripRepositoryFor: (Trip) -> TripRepository = {
         FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
       },
@@ -1039,6 +1041,7 @@ class TripRouteTest {
                 onTripsClick = {},
                 onMapClick = {},
                 onFriendsClick = {},
+                highlightedVoteId = highlightedVoteId,
             )
           }
         }
@@ -1126,8 +1129,32 @@ class TripRouteTest {
 
   @Test
   fun tripUnavailableOfflineShowsDedicatedMessage() {
+    var reads = 0
     showRoute(
         fromHistory = false,
+        connectivity = FakeConnectivityRepository(isOnlineInitially = false),
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.UnavailableOffline)
+            }
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { reads == 2 }
+  }
+
+  @Test
+  fun highlightedVoteShowsOfflineMessageWhenTripIsUnavailable() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
         connectivity = FakeConnectivityRepository(isOnlineInitially = false),
         tripRepositoryFor = {
           object : TripRepository by FakeTripRepository() {
@@ -1140,6 +1167,56 @@ class TripRouteTest {
     composeRule
         .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
         .assertIsDisplayed()
+  }
+
+  @Test
+  fun highlightedVoteShowsRetryableMessageWhenTripLoadFails() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                throw IOException("Trip load failed")
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText(composeRule.activity.getString(R.string.trip_map_trip_load_error))
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun defaultConnectivityRepositoryCanBeCreated() {
+    showRoute(fromHistory = false, connectivity = null)
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+  }
+
+  @Test
+  fun goingOfflineDoesNotRefreshTheTrip() {
+    val connectivity = FakeConnectivityRepository()
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.ServerConfirmed(trip))
+            }
+          }
+        },
+    )
+
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = false
+    }
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, reads) }
   }
 
   @Test

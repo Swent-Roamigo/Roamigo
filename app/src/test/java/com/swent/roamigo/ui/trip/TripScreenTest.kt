@@ -53,12 +53,15 @@ class TripScreenTest {
       name: String = "Lisbon & Porto",
       memberCount: Int = 2,
       withAddButton: Boolean = false,
+      withoutTrip: Boolean = false,
   ) {
     val date = LocalDate.of(2026, 11, 5)
     composeRule.setContent {
       RoamigoTheme {
         TripScreen(
-            trip = TripHeaderUiState(name, date, date.plusDays(3), memberCount),
+            trip =
+                if (withoutTrip) null
+                else TripHeaderUiState(name, date, date.plusDays(3), memberCount),
             selectedTab = selectedTab,
             isSharing = isSharing,
             isOnline = online,
@@ -243,6 +246,14 @@ class TripScreenTest {
       assertEquals(1, pauseClicks)
       assertEquals(1, primaryClicks)
     }
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun landscapeWithoutLoadedTripStillShowsSyncStatus() {
+    show(withoutTrip = true)
+
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
 
   @Test
