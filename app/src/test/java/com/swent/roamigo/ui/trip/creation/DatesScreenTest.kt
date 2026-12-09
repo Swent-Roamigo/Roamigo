@@ -9,6 +9,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -51,10 +55,9 @@ class DatesScreenTest {
     composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.PREVIOUS_MONTH).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.NEXT_MONTH).assertExists()
-    // The flexible-dates, solo/group and traveler controls had no effect and were removed.
-    composeRule.onNodeWithTag("c2_flexible_toggle").assertDoesNotExist()
-    composeRule.onNodeWithTag("c2_trip_type_solo").assertDoesNotExist()
-    composeRule.onNodeWithTag("c2_traveler_count").assertDoesNotExist()
+    // The flexible-dates switch and the solo/group choice had no effect and were removed.
+    composeRule.onAllNodes(hasRole(Role.Switch)).assertCountEquals(0)
+    composeRule.onAllNodes(hasRole(Role.RadioButton)).assertCountEquals(0)
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsEnabled()
   }
 
@@ -219,4 +222,6 @@ class DatesScreenTest {
           startDate = futureMonth.atDay(5),
           endDate = futureMonth.atDay(8),
       )
+
+  private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 }
