@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.trip.details
 import android.content.res.Configuration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.weather.DailyForecast
 import com.swent.roamigo.model.weather.WeatherCondition
@@ -239,10 +243,24 @@ class TripForecastCardTest {
     composeRule.onNodeWithText("Rain likely on Sat, Nov 28 and Sun, Dec 6.").assertIsDisplayed()
   }
 
-  private fun showWith(state: ForecastUiState, adjust: Configuration.() -> Unit) {
+  private fun showWith(
+      state: ForecastUiState,
+      windowWidthDp: Int? = null,
+      adjust: Configuration.() -> Unit = {},
+  ) {
     composeRule.setContent {
       val configuration = Configuration(LocalConfiguration.current).apply(adjust)
-      CompositionLocalProvider(LocalConfiguration provides configuration) {
+      val windowInfo = LocalWindowInfo.current
+      val window =
+          object : WindowInfo by windowInfo {
+            override val containerDpSize: DpSize =
+                windowWidthDp?.let { DpSize(it.dp, windowInfo.containerDpSize.height) }
+                    ?: windowInfo.containerDpSize
+          }
+      CompositionLocalProvider(
+          LocalConfiguration provides configuration,
+          LocalWindowInfo provides window,
+      ) {
         RoamigoTheme { TripForecastCard(state, city = "Lisbon", onRetry = {}, now = now) }
       }
     }
@@ -250,7 +268,7 @@ class TripForecastCardTest {
 
   @Test
   fun fiveDaysScrollOnANarrowScreenSoEveryDayCanBeReached() {
-    showWith(ForecastUiState.Ready(days.take(5), fetchedAt, false)) { screenWidthDp = 320 }
+    showWith(ForecastUiState.Ready(days.take(5), fetchedAt, false), windowWidthDp = 320)
 
     composeRule
         .onNodeWithTag(C.Tag.weather_day_prefix + "2026-12-02")

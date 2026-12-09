@@ -92,7 +92,8 @@ class WikipediaPopularPlaceRepository(
       }
       if (now() < blockedUntil) return@withLock emptyList()
       try {
-        val lookup = withContext(ioDispatcher) { lookUp(name, near) }
+        val lookup =
+            withContext(ioDispatcher) { lookUp(name, near) } // NOSONAR: parses and ranks off main
         if (lookup.complete) answers[key] = lookup.places
         lookup.places
       } catch (throttled: WikipediaThrottled) {
