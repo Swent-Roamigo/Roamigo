@@ -9,6 +9,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,6 +21,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -23,13 +29,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.destination.sampleDestination
-import com.swent.roamigo.model.trip.TravelMode
+import com.swent.roamigo.model.trip.TripCreationException
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffoldTestTags
+import com.swent.roamigo.ui.trip.creation.components.DateSummary
 import com.swent.roamigo.ui.trip.creation.components.DateSummaryTestTags
-import com.swent.roamigo.ui.trip.creation.components.TravelersCounterTestTags
 import com.swent.roamigo.ui.trip.creation.components.TripCalendarTestTags
-import com.swent.roamigo.ui.trip.creation.components.TripTypeSelectorTestTags
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -42,27 +47,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class DatesTravelersScreenTest {
+class DatesScreenTest {
   @get:Rule val composeRule = createComposeRule()
 
   private val futureMonth = YearMonth.now().plusMonths(1)
 
   @Test
-  fun validDraftShowsDateAndTravelerControlsAndEnablesCreation() {
+  fun validDraftShowsOnlyDateControlsAndEnablesCreation() {
     showScreen()
 
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertExists()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.PREVIOUS_MONTH).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.NEXT_MONTH).assertExists()
-    composeRule.onNodeWithTag(DateSummaryTestTags.FLEXIBLE_TOGGLE).assertExists()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).assertExists()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.GROUP).assertExists()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("3")
+    // The flexible-dates switch and the solo/group choice had no effect and were removed.
+    composeRule.onAllNodes(hasRole(Role.Switch)).assertCountEquals(0)
+    composeRule.onAllNodes(hasRole(Role.RadioButton)).assertCountEquals(0)
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsEnabled()
   }
 
   @Test
-  fun shortScreenCanScrollToTravelerControlsWhileKeepingCreateActionVisible() {
+  fun shortScreenCanScrollToTheDateSummaryWhileKeepingCreateActionVisible() {
     showScreen(modifier = Modifier.size(width = 390.dp, height = 480.dp))
 
     composeRule
@@ -70,9 +74,9 @@ class DatesTravelersScreenTest {
         .assertIsDisplayed()
         .assertIsEnabled()
     composeRule
-        .onNodeWithTag(DatesTravelersScreenTestTags.SCREEN)
-        .performScrollToNode(hasTestTag(TravelersCounterTestTags.COUNT))
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertIsDisplayed()
+        .onNodeWithTag(DatesScreenTestTags.SCREEN)
+        .performScrollToNode(hasTestTag(DateSummaryTestTags.DURATION_SUMMARY))
+    composeRule.onNodeWithTag(DateSummaryTestTags.DURATION_SUMMARY).assertIsDisplayed()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsDisplayed()
   }
 
@@ -143,75 +147,20 @@ class DatesTravelersScreenTest {
   }
 
   @Test
-  fun dateAndFlexiblePreferenceSelectionsAreForwardedWhileRangeIsIncomplete() {
+  fun dateSelectionsAreForwardedWhileRangeIsIncomplete() {
     val selectedDates = mutableListOf<LocalDate>()
-    val flexiblePreferences = mutableListOf<Boolean>()
     val start = futureMonth.atDay(8)
     val state = validDraft().copy(startDate = start, endDate = start, isSelectingEndDate = true)
-    showScreen(
-        state = { state },
-        onSelectDate = selectedDates::add,
-        onFlexibleDatesChange = flexiblePreferences::add,
-    )
+    showScreen(state = { state }, onSelectDate = selectedDates::add)
 
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(start)).performClick()
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(futureMonth.atDay(12))).performClick()
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(futureMonth.atDay(4))).performClick()
-    composeRule.onNodeWithTag(DateSummaryTestTags.FLEXIBLE_TOGGLE).performClick()
 
     composeRule.runOnIdle {
       assertEquals(listOf(start, futureMonth.atDay(12), futureMonth.atDay(4)), selectedDates)
-      assertEquals(listOf(true), flexiblePreferences)
     }
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsNotEnabled()
-  }
-
-  @Test
-  fun travelerAndModeActionsAreForwardedAndControlsReflectBounds() {
-    var state by mutableStateOf(validDraft())
-    val selectedModes = mutableListOf<TravelMode>()
-    var incrementRequests = 0
-    var decrementRequests = 0
-    showScreen(
-        state = { state },
-        onTravelModeChange = selectedModes::add,
-        onIncrementTravelers = { incrementRequests++ },
-        onDecrementTravelers = { decrementRequests++ },
-    )
-
-    composeRule.onNodeWithTag(TravelersCounterTestTags.INCREMENT).performClick()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.DECREMENT).performClick()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).performClick()
-    composeRule.runOnIdle {
-      assertEquals(1, incrementRequests)
-      assertEquals(1, decrementRequests)
-      assertEquals(listOf(TravelMode.SOLO), selectedModes)
-      state = state.copy(travelMode = TravelMode.SOLO, travelerCount = 1)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertDoesNotExist()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.DECREMENT).assertDoesNotExist()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.INCREMENT).assertDoesNotExist()
-
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.GROUP).performClick()
-    composeRule.runOnIdle {
-      assertEquals(listOf(TravelMode.SOLO, TravelMode.GROUP), selectedModes)
-      state = state.copy(travelMode = TravelMode.GROUP, travelerCount = 10)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("10")
-    composeRule
-        .onNodeWithTag(TravelersCounterTestTags.INCREMENT)
-        .assertIsNotEnabled()
-        .performClick()
-    composeRule.runOnIdle {
-      assertEquals(1, incrementRequests)
-      state = state.copy(travelerCount = 2)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("2")
-    composeRule
-        .onNodeWithTag(TravelersCounterTestTags.DECREMENT)
-        .assertIsNotEnabled()
-        .performClick()
-    composeRule.runOnIdle { assertEquals(1, decrementRequests) }
   }
 
   @Test
@@ -245,6 +194,45 @@ class DatesTravelersScreenTest {
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsEnabled()
   }
 
+  @Test
+  fun eachCreationErrorShowsItsMessageAndTheMatchingAction() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    var error by mutableStateOf<TripCreationException?>(null)
+    showScreen(state = { validDraft().copy(creationError = error) })
+
+    val cases =
+        listOf(
+            TripCreationException.NotAuthenticated() to
+                (R.string.create_trip_auth_error to R.string.create_trip_sign_in),
+            TripCreationException.PermissionDenied() to
+                (R.string.create_trip_permission_error to R.string.c2_create_trip),
+            TripCreationException.Validation(emptyList()) to
+                (R.string.create_trip_validation_error to R.string.c2_create_trip),
+            TripCreationException.Network() to
+                (R.string.create_trip_network_error to R.string.create_trip_retry),
+            TripCreationException.Unknown(null) to
+                (R.string.create_trip_unknown_error to R.string.create_trip_retry),
+        )
+    cases.forEach { (exception, expected) ->
+      val (message, action) = expected
+      composeRule.runOnIdle { error = exception }
+      composeRule.onNodeWithText(context.getString(message)).assertIsDisplayed()
+      composeRule
+          .onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION)
+          .assertTextEquals(context.getString(action))
+    }
+  }
+
+  @Test
+  fun dateSummaryAppliesTheCallersModifier() {
+    composeRule.setContent {
+      RoamigoTheme { DateSummary(state = validDraft(), modifier = Modifier.testTag(SUMMARY_HOST)) }
+    }
+
+    composeRule.onNodeWithTag(SUMMARY_HOST).assertIsDisplayed()
+    composeRule.onNodeWithTag(DateSummaryTestTags.DURATION_SUMMARY).assertIsDisplayed()
+  }
+
   private fun showScreen(
       state: () -> CreateTripUiState = { validDraft() },
       modifier: Modifier = Modifier,
@@ -252,15 +240,11 @@ class DatesTravelersScreenTest {
       onPreviousMonth: () -> Unit = {},
       onNextMonth: () -> Unit = {},
       onSelectDate: (LocalDate) -> Unit = {},
-      onFlexibleDatesChange: (Boolean) -> Unit = {},
-      onTravelModeChange: (TravelMode) -> Unit = {},
-      onDecrementTravelers: () -> Unit = {},
-      onIncrementTravelers: () -> Unit = {},
   ) {
     composeRule.setContent {
       Box(modifier) {
         RoamigoTheme {
-          DatesTravelersScreen(
+          DatesScreen(
               uiState = state(),
               onBack = {},
               onClose = {},
@@ -268,10 +252,6 @@ class DatesTravelersScreenTest {
               onPreviousMonth = onPreviousMonth,
               onNextMonth = onNextMonth,
               onSelectDate = onSelectDate,
-              onFlexibleDatesChange = onFlexibleDatesChange,
-              onTravelModeChange = onTravelModeChange,
-              onDecrementTravelers = onDecrementTravelers,
-              onIncrementTravelers = onIncrementTravelers,
           )
         }
       }
@@ -284,7 +264,11 @@ class DatesTravelersScreenTest {
           visibleMonth = futureMonth,
           startDate = futureMonth.atDay(5),
           endDate = futureMonth.atDay(8),
-          travelMode = TravelMode.GROUP,
-          travelerCount = 3,
       )
+
+  private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
+
+  private companion object {
+    const val SUMMARY_HOST = "date_summary_host"
+  }
 }

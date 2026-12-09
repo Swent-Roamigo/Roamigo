@@ -4,8 +4,6 @@ package com.swent.roamigo.ui.trip.creation
 import androidx.lifecycle.SavedStateHandle
 import com.swent.roamigo.model.destination.Destination
 import com.swent.roamigo.model.destination.sampleDestination
-import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
-import com.swent.roamigo.model.trip.MIN_GROUP_TRAVELER_COUNT
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
@@ -55,12 +53,6 @@ class SavedTripDraftTest {
   }
 
   @Test
-  fun travelerCountOutsideTheModeBoundsIsUnreadable() {
-    assertUnreadable(CreateTripSavedStateKeys.TRAVELER_COUNT, MIN_GROUP_TRAVELER_COUNT - 1)
-    assertUnreadable(CreateTripSavedStateKeys.TRAVELER_COUNT, MAX_GROUP_TRAVELER_COUNT + 1)
-  }
-
-  @Test
   fun destinationWithoutANameOrValidCoordinatesIsUnreadable() {
     assertUnreadable(CreateTripSavedStateKeys.DESTINATION_NAMES, arrayListOf(" "))
     assertUnreadable(CreateTripSavedStateKeys.DESTINATION_LATITUDES, doubleArrayOf(Double.NaN))
@@ -82,7 +74,7 @@ class SavedTripDraftTest {
   @Test
   fun fieldOfTheWrongTypeIsUnreadable() {
     assertUnreadable(CreateTripSavedStateKeys.DESTINATION_NAMES, arrayListOf(1))
-    assertUnreadable(CreateTripSavedStateKeys.TRAVELER_COUNT, "3")
+    assertUnreadable(CreateTripSavedStateKeys.SELECTING_END_DATE, "true")
   }
 
   private fun assertUnreadable(key: String, value: Any) {

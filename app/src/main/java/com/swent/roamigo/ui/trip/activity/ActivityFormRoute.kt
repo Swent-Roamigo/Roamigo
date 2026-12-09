@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PlaceSearchAreaState
@@ -70,6 +71,7 @@ fun ActivityFormRoute(
     popularPlaces: PopularPlaceRepository? = null,
     onDelete: (() -> Unit)? = null,
     viewModelFactory: ViewModelProvider.Factory? = null,
+    connectivityRepository: ConnectivityRepository? = null,
 ) {
   val factory =
       remember(activityRepository, tripRepository, mode, trip) {
@@ -77,6 +79,7 @@ fun ActivityFormRoute(
       }
   val form: ActivityFormViewModel = viewModel(factory = viewModelFactory ?: factory)
   val state by form.uiState.collectAsStateWithLifecycle()
+  val online = connectivityRepository?.isOnline?.collectAsStateWithLifecycle(initialValue = true)
   val overlayState = rememberSaveable { mutableStateOf<FormOverlay?>(null) }
   var overlay by overlayState
   val activeOverlay = overlay
@@ -118,6 +121,15 @@ fun ActivityFormRoute(
             CircularProgressIndicator()
           }
           BackHandler(onBack = closePicker)
+        } else if (mode is ActivityFormMode.Create && online?.value == false) {
+          SavedPlacesDialog(
+              places = state.savedPlaces,
+              onSelect = {
+                form.updatePlace(it)
+                closePicker()
+              },
+              onDismiss = closePicker,
+          )
         } else {
           val area = (searchArea as? PlaceSearchAreaState.Ready)?.area
           PlacePickerRoute(

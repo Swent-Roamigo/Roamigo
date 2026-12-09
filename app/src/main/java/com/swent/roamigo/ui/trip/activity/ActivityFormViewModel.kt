@@ -169,16 +169,21 @@ class ActivityFormViewModel(
 
   private fun loadPlaceSearchArea() {
     viewModelScope.launch {
-      val area =
+      val destinations =
           try {
-            tripRepository.getTrip(mode.tripId)?.destinations?.let(::placeSearchAreaOf)
+            tripRepository.getTrip(mode.tripId)?.destinations.orEmpty()
           } catch (cancelled: CancellationException) {
             throw cancelled
           } catch (_: Exception) {
             // Searching everywhere is better than a form that cannot pick a place.
-            null
+            emptyList()
           }
-      _uiState.update { it.copy(placeSearchArea = PlaceSearchAreaState.Ready(area)) }
+      _uiState.update {
+        it.copy(
+            placeSearchArea = PlaceSearchAreaState.Ready(placeSearchAreaOf(destinations)),
+            savedPlaces = destinations.distinct(),
+        )
+      }
     }
   }
 
@@ -330,13 +335,9 @@ private fun ActivityFormFields.draftAt(
         proposedStart(date, time, zone)
       }
   // Adding the duration to the instant keeps the real length when the day changes its offset.
-  return formDraft(
-      name,
-      description,
-      location,
-      start,
-      start?.let { begin -> duration?.let { begin + it } },
-  )
+  val length = duration
+  val end = if (start != null && length != null) start + length else null
+  return formDraft(name, description, location, start, end)
 }
 
 /**

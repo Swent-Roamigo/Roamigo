@@ -397,6 +397,7 @@ private fun RoamigoNavigation(
             onActivitySaved = { leave() },
             placePhotos = placePhotoRepository,
             popularPlaces = popularPlaceRepository,
+            connectivityRepository = connectivityRepository,
         )
       }
     }
