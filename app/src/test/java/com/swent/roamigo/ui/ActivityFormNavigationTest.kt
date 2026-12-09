@@ -94,6 +94,7 @@ class ActivityFormNavigationTest {
             destinationRepository = sampleDestinationRepository(),
             tripRepository = tripRepository(FakeTripRepository(trips = listOf(trip))),
             activityRepository = activities,
+            suggestionVoteRepository = activities,
             authRepository = auth,
             navController = navController,
             locationRepository = FakeLocationRepository(),
@@ -139,8 +140,8 @@ class ActivityFormNavigationTest {
 
     // The trip's destination is Lisbon, which has no country code, so only the ranking is set.
     composeRule.runOnIdle {
-      assertEquals(PlaceProximity(38.7, -9.1), places.searchRequests.last().second)
-      assertEquals(emptySet<String>(), places.searchCountries.last())
+      assertEquals(PlaceProximity(38.7, -9.1), places.searchRequests.last().proximity)
+      assertEquals(emptySet<String>(), places.searchRequests.last().countryCodes)
     }
   }
 
@@ -155,7 +156,7 @@ class ActivityFormNavigationTest {
 
     composeRule.runOnIdle {
       assertEquals(Route.EDIT_ACTIVITY, currentRoute())
-      assertEquals(PlaceProximity(38.7, -9.1), places.searchRequests.last().second)
+      assertEquals(PlaceProximity(38.7, -9.1), places.searchRequests.last().proximity)
     }
   }
 
@@ -173,8 +174,8 @@ class ActivityFormNavigationTest {
 
     // The form still works, with the search as it was before it looked around the trip.
     composeRule.runOnIdle {
-      assertEquals(null, places.searchRequests.last().second)
-      assertEquals(emptySet<String>(), places.searchCountries.last())
+      assertEquals(null, places.searchRequests.last().proximity)
+      assertEquals(emptySet<String>(), places.searchRequests.last().countryCodes)
     }
   }
 
@@ -190,7 +191,7 @@ class ActivityFormNavigationTest {
 
     composeRule.pickPlace(candidate)
 
-    composeRule.runOnIdle { assertEquals(null, places.searchRequests.last().second) }
+    composeRule.runOnIdle { assertEquals(null, places.searchRequests.last().proximity) }
   }
 
   @Test
