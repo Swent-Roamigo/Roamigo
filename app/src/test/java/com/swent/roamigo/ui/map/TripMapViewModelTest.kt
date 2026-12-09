@@ -25,6 +25,8 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityState
+import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -160,6 +162,53 @@ class TripMapViewModelTest {
         TripMapUiState.Error(TripMapViewModel.TRIP_NOT_FOUND_MESSAGE, notFound = true),
         viewModel.uiState.value,
     )
+  }
+
+  @Test
+  fun unavailableTripOffline_hasItsOwnErrorState() = runTest {
+    val repository =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.UnavailableOffline)
+        }
+    val viewModel = createViewModel(repository)
+
+    advanceUntilIdle()
+
+    assertEquals(
+        TripMapUiState.Error(
+            TripMapViewModel.TRIP_UNAVAILABLE_OFFLINE_MESSAGE,
+            unavailableOffline = true,
+        ),
+        viewModel.uiState.value,
+    )
+  }
+
+  @Test
+  fun refreshFailureKeepsTheLoadedPlanAndLastConfirmation() = runTest {
+    val trip = trip(TRIP_ID, listOf(PARIS))
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            if (reads > 1) throw IOException("Offline during refresh")
+            return TripPlanRead(
+                TripReadResult.ServerConfirmed(trip),
+                lastConfirmedAt = Instant.EPOCH,
+            )
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+    val loadedState = viewModel.uiState.value
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+
+    assertEquals(loadedState, viewModel.uiState.value)
+    assertEquals(Instant.EPOCH, viewModel.lastConfirmedAt.value)
+    assertEquals(2, reads)
   }
 
   @Test
@@ -305,6 +354,41 @@ class TripMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(latest, (viewModel.uiState.value as TripMapUiState.Loaded).trip)
+  }
+
+  @Test
+  fun retryTrip_cancelledLoadCannotPublishItsConfirmationTime() = runTest {
+    val reads = mutableListOf<CompletableDeferred<TripPlanRead>>()
+    val trip = trip(TRIP_ID, listOf(PARIS))
+    val repository =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            val result = CompletableDeferred<TripPlanRead>()
+            reads += result
+            return withContext(NonCancellable) { result.await() }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    runCurrent()
+
+    viewModel.retryTrip()
+    runCurrent()
+    reads[1].complete(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            lastConfirmedAt = Instant.EPOCH.plusSeconds(2),
+        )
+    )
+    advanceUntilIdle()
+    reads[0].complete(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            lastConfirmedAt = Instant.EPOCH.plusSeconds(1),
+        )
+    )
+    advanceUntilIdle()
+
+    assertEquals(Instant.EPOCH.plusSeconds(2), viewModel.lastConfirmedAt.value)
   }
 
   @Test

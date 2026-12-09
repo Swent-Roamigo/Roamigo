@@ -159,6 +159,7 @@
     <string name="trip_map_retry_activities">Retry loading activities</string>
     <string name="trip_map_show_all_locations">Show all locations</string>
     <string name="trip_map_trip_load_error">Unable to load this trip. Please try again.</string>
+    <string name="trip_unavailable_offline">This trip is unavailable offline. Reconnect and try again.</string>
     <string name="trip_map_sharing_off_title">Location off</string>
     <string name="trip_map_sharing_chip_turn_on">Turn on location sharing</string>
     <string name="trip_map_sharing_chip_pause">Pause location sharing</string>

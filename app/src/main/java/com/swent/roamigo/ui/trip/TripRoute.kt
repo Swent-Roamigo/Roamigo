@@ -157,10 +157,12 @@ internal fun TripRoute(
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
   val lastConfirmedAt by tripModel.lastConfirmedAt.collectAsStateWithLifecycle()
   val connectivity =
-      connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
-  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = true)
+      remember(context, connectivityRepository) {
+        connectivityRepository ?: DefaultConnectivityRepository(context)
+      }
+  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = null)
   LaunchedEffect(connectivity, tripModel) {
-    connectivity.isOnline.drop(1).filter { it }.collect { tripModel.retryTrip() }
+    connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
   }
   val loaded = tripState as? TripMapUiState.Loaded
   val zone = clock.zone
@@ -172,8 +174,6 @@ internal fun TripRoute(
   val locationFactory =
       if ((tab == TripSection.Map || hasOpenedMap) && (!readOnly || hasOpenedMap)) {
         val location = resolveLocationRepository(locationRepository, context)
-        val connectivity =
-            connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
         remember(tripId, currentUserId, location, connectivity) {
           LocationViewModel.factory(tripId, currentUserId, location, connectivity)
         }
@@ -247,7 +247,11 @@ internal fun TripRoute(
                 placePhotos = placePhotoRepository,
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {
-                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                      when {
+                        it.unavailableOffline -> TripLoadError.UNAVAILABLE_OFFLINE
+                        it.notFound -> TripLoadError.NOT_FOUND
+                        else -> TripLoadError.FAILED
+                      }
                     },
                 onRetryTrip = tripModel::retryTrip,
                 forecast =
@@ -283,8 +287,6 @@ internal fun TripRoute(
                 clock,
             )
         TripSection.Photos -> {
-          val connectivity =
-              connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
           val location = resolveLocationRepository(locationRepository, context)
           PhotosRoute(
               photoRepository = photoRepository,
@@ -308,6 +310,8 @@ internal fun TripRoute(
       isSharing = locationState?.isSharing == true,
       isOnline = isOnline,
       lastConfirmedAt = lastConfirmedAt,
+      today = today,
+      zone = zone,
       onBack = onBack,
       onTabSelected = { section ->
         if (canUseTrip()) {
@@ -400,6 +404,7 @@ private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> 
     when {
       error == null -> Text(stringResource(R.string.trip_map_trip_loading))
       error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      error.unavailableOffline -> VoteErrorContent(R.string.trip_unavailable_offline, onRetry)
       else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }

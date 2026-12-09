@@ -15,6 +15,7 @@ import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,8 +52,8 @@ class TripMapViewModel(
 ) : ViewModel(), TripActivityObservation {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
-  private val _lastConfirmedAt = MutableStateFlow<java.time.Instant?>(null)
-  val lastConfirmedAt: StateFlow<java.time.Instant?> = _lastConfirmedAt.asStateFlow()
+  private val _lastConfirmedAt = MutableStateFlow<Instant?>(null)
+  val lastConfirmedAt: StateFlow<Instant?> = _lastConfirmedAt.asStateFlow()
 
   private val _activityState = MutableStateFlow<TripActivityState>(TripActivityState.Loading)
   override val activityState: StateFlow<TripActivityState> = _activityState.asStateFlow()
@@ -84,7 +85,6 @@ class TripMapViewModel(
     tripLoadJob = viewModelScope.launch {
       try {
         val plan = tripRepository.readTripPlan(tripId)
-        _lastConfirmedAt.value = plan.lastConfirmedAt
         val trip =
             when (val result = plan.trip) {
               is TripReadResult.ServerConfirmed -> result.value
@@ -92,8 +92,15 @@ class TripMapViewModel(
               else -> null
             }
         currentCoroutineContext().ensureActive()
+        _lastConfirmedAt.value = plan.lastConfirmedAt
         if (trip == null) {
-          _uiState.value = TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
+          val unavailableOffline = plan.trip == TripReadResult.UnavailableOffline
+          _uiState.value =
+              if (unavailableOffline) {
+                TripMapUiState.Error(TRIP_UNAVAILABLE_OFFLINE_MESSAGE, unavailableOffline = true)
+              } else {
+                TripMapUiState.Error(TRIP_NOT_FOUND_MESSAGE, notFound = true)
+              }
           return@launch
         }
         val loaded =
@@ -128,6 +135,31 @@ class TripMapViewModel(
         // Repository messages can expose backend details, so users only see a fixed message.
         Log.w(TAG, "Could not load trip $tripId", e)
         _uiState.value = TripMapUiState.Error(LOAD_FAILED_MESSAGE)
+      }
+    }
+  }
+
+  /** Refreshes the current plan without hiding its loaded state while the request is in flight. */
+  fun refreshTrip() {
+    if (_uiState.value !is TripMapUiState.Loaded) return
+    tripLoadJob?.cancel()
+    tripLoadJob = viewModelScope.launch {
+      try {
+        val plan = tripRepository.readTripPlan(tripId)
+        val trip =
+            when (val result = plan.trip) {
+              is TripReadResult.ServerConfirmed -> result.value
+              is TripReadResult.Cached -> result.value
+              else -> null
+            } ?: return@launch
+        currentCoroutineContext().ensureActive()
+        _lastConfirmedAt.value = plan.lastConfirmedAt
+        updateLoaded { loaded -> loaded.copy(trip = trip) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        Log.w(TAG, "Could not refresh trip $tripId", e)
       }
     }
   }
@@ -315,6 +347,8 @@ class TripMapViewModel(
   companion object {
 
     internal const val TRIP_NOT_FOUND_MESSAGE = "This trip could not be found."
+
+    internal const val TRIP_UNAVAILABLE_OFFLINE_MESSAGE = "This trip is unavailable offline."
 
     internal const val LOAD_FAILED_MESSAGE = "Unable to load the trip."
 
