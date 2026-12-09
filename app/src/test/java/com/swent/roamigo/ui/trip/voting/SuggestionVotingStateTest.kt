@@ -25,6 +25,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
@@ -490,6 +491,37 @@ class SuggestionVotingStateTest {
     observe("")
     runCurrent()
     assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+  }
+
+  @Test
+  fun invalidationBeforeRestartedVoteSnapshotDisablesRetainedOrdinaryActions() = runTest {
+    val snapshots = MutableSharedFlow<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = snapshots
+        }
+    val subscriber = observe(source = delayed)
+    runCurrent()
+    snapshots.emit(VoteSnapshot(listOf(ordinary), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+
+    subscriber.cancel()
+    runCurrent()
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    subscribe()
+    runCurrent()
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertFalse(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertNull(model.stateForVote(ordinary.uid))
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.CACHED))
+    runCurrent()
+    assertEquals(VoteSnapshotSource.CACHED, ready().voteSource)
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertEquals(VotesUiState.Empty, model.uiState.value)
   }
 
   @Test
