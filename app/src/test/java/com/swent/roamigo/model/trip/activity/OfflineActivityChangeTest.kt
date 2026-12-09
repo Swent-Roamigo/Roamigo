@@ -333,7 +333,10 @@ class OfflineActivityChangeTest {
       repository.createActivity("trip", "park", draft.copy(name = "Park"))
 
       // A cache miss keeps the itinerary unavailable, so its waiting creation cannot be edited.
-      assertEquals(TripReadResult.UnavailableOffline, repository.observeActivityReads("trip").first())
+      assertEquals(
+          TripReadResult.UnavailableOffline,
+          repository.observeActivityReads("trip").first(),
+      )
       val edit = runCatching {
         repository.updateActivity("trip", "park", renamed(), draft.copy(name = "Park"))
       }
@@ -721,6 +724,31 @@ class OfflineActivityChangeTest {
       assertEquals(
           listOf("park", "garden", "zoo-edit", "museum-edit"),
           repository.observeSyncState("trip").first().outcomes.map { it.operationId },
+      )
+    }
+  }
+
+  @Test
+  fun aCreationTheServerFailedToReplayIsReportedAsAnUnknownFailure() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "park", draft.copy(name = "Park"))
+      failure = { if (it == "create:park") ActivityCreationException.Unknown(null) else null }
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(0, state.pendingCount)
+      assertEquals(
+          listOf(
+              ActivitySyncOutcome(
+                  "park",
+                  "park",
+                  ActivityChangeKind.Create,
+                  ActivitySyncFailure.Unknown,
+              )
+          ),
+          state.outcomes,
       )
     }
   }
