@@ -266,19 +266,23 @@ class TripMembersViewModelTest {
       }
 
   @Test
-  fun aRefusedDeletionTellsTheUserTheyAreNotAllowed() =
+  fun aRefusedDeletionTellsTheUserTheyAreNotAllowedAndIsNotSentAgain() =
       runTest(dispatcher) {
-        val model =
-            viewModel(
-                currentUserId = "alex",
-                deletionService = FakeTripDeletionService(TripDeletionException.NotAllowed()),
-            )
+        val service = FakeTripDeletionService(TripDeletionException.NotAllowed())
+        val model = viewModel(currentUserId = "alex", deletionService = service)
 
         model.requestDeletion()
         model.confirmDeletion()
         advanceUntilIdle()
+        assertEquals(TripDeletionUiState.Failed(notAllowed = true), model.deletion.value)
+
+        // Even if the server would now accept it, a refused user is not sent again.
+        service.failure = null
+        model.confirmDeletion()
+        advanceUntilIdle()
 
         assertEquals(TripDeletionUiState.Failed(notAllowed = true), model.deletion.value)
+        assertEquals(emptyList<String>(), service.deleted)
       }
 
   @Test

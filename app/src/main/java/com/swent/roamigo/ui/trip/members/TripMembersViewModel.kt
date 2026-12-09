@@ -126,11 +126,12 @@ class TripMembersViewModel(
     }
   }
 
-  /** Deletes the trip once confirmed, or tries again after a failure. */
+  /** Deletes the trip once confirmed, or tries again after a failure the server did not refuse. */
   fun confirmDeletion() {
     val service = deletionService ?: return
     val current = _deletion.value
-    if (current != TripDeletionUiState.Confirming && current !is TripDeletionUiState.Failed) return
+    val retryable = current is TripDeletionUiState.Failed && !current.notAllowed
+    if (current != TripDeletionUiState.Confirming && !retryable) return
     _deletion.value = TripDeletionUiState.Deleting
     viewModelScope.launch {
       _deletion.value =

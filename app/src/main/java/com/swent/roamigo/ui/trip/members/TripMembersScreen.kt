@@ -100,7 +100,7 @@ fun TripMembersRoute(
  * @param onInviteClick opens the invitation sheet for this trip.
  * @param deletion where the organiser's deletion of the trip stands.
  * @param onDeleteClick asks to confirm the deletion of the trip.
- * @param onConfirmDelete deletes the trip, or tries again after a failure.
+ * @param onConfirmDelete deletes the trip, or tries again after a failure other than a refusal.
  * @param onDismissDelete closes the confirmation.
  */
 @Composable
@@ -203,6 +203,8 @@ private fun TripDeletionDialog(
     onDismiss: () -> Unit,
 ) {
   val deleting = deletion == TripDeletionUiState.Deleting
+  // The server refused this user, so trying again would only be refused again.
+  val refused = (deletion as? TripDeletionUiState.Failed)?.notAllowed == true
   val failure =
       (deletion as? TripDeletionUiState.Failed)?.let {
         stringResource(
@@ -218,7 +220,7 @@ private fun TripDeletionDialog(
               if (deleting) R.string.trip_delete_in_progress else R.string.trip_delete_confirm
           ),
       dismissLabel = stringResource(R.string.trip_delete_cancel),
-      onConfirm = onConfirm,
+      onConfirm = onConfirm.takeUnless { refused },
       // A deletion already sent cannot be called back, so the dialog stays until it answers.
       onDismiss = { if (!deleting) onDismiss() },
       confirmTestTag = C.Tag.trip_delete_confirm,

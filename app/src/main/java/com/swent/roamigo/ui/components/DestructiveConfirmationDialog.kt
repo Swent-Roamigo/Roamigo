@@ -16,7 +16,8 @@ import androidx.compose.ui.platform.testTag
  * @param message what the user loses by confirming.
  * @param confirmLabel the label of the destructive button, shown in the error color.
  * @param dismissLabel the label of the button that cancels the action.
- * @param onConfirm called when the user confirms the action.
+ * @param onConfirm called when the user confirms the action; `null` hides the destructive button,
+ *   for when confirming can no longer succeed.
  * @param onDismiss called when the user cancels, including when the dialog is dismissed.
  * @param confirmTestTag the test tag of the destructive button.
  * @param confirmEnabled whether the destructive button can be pressed, e.g. not while it runs.
@@ -27,7 +28,7 @@ fun DestructiveConfirmationDialog(
     message: String,
     confirmLabel: String,
     dismissLabel: String,
-    onConfirm: () -> Unit,
+    onConfirm: (() -> Unit)?,
     onDismiss: () -> Unit,
     confirmTestTag: String,
     modifier: Modifier = Modifier,
@@ -38,17 +39,19 @@ fun DestructiveConfirmationDialog(
       title = { Text(title) },
       text = { Text(message) },
       confirmButton = {
-        TextButton(
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            modifier = Modifier.testTag(confirmTestTag),
-        ) {
-          Text(
-              confirmLabel,
-              color =
-                  if (confirmEnabled) MaterialTheme.colorScheme.error
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+        if (onConfirm != null) {
+          TextButton(
+              onClick = onConfirm,
+              enabled = confirmEnabled,
+              modifier = Modifier.testTag(confirmTestTag),
+          ) {
+            Text(
+                confirmLabel,
+                color =
+                    if (confirmEnabled) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
       },
       dismissButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },

@@ -268,12 +268,16 @@ class TripMembersScreenTest {
   }
 
   @Test
-  fun aRefusalSaysOnlyTheOrganiserCanDelete() {
+  fun aRefusalSaysOnlyTheOrganiserCanDeleteAndOffersNoRetry() {
     show(owned, TripDeletionUiState.Failed(notAllowed = true))
 
     composeRule
         .onNodeWithText("Only the organiser can delete this trip.", substring = true)
         .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_delete_confirm).assertDoesNotExist()
+    composeRule.onNodeWithText("Cancel").performClick()
+
+    composeRule.runOnIdle { assertEquals(1, deleteDismissals) }
   }
 
   @Test
