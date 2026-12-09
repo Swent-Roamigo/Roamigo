@@ -824,18 +824,24 @@ class TripRouteTest {
   }
 
   /** A sunny forecast for every day of the trip [showRoute] opens. */
-  private fun sunnyTrip() =
-      FakeWeatherRepository(
-          (-1L..1L).map {
-            DailyForecast(
-                LocalDate.now(ZoneId.systemDefault()).plusDays(it),
-                WeatherCondition.SUNNY,
-                16,
-                10,
-                5,
-            )
-          }
-      )
+  private fun sunnyTrip(): FakeWeatherRepository {
+    val today = LocalDate.now(ZoneId.systemDefault())
+
+    return FakeWeatherRepository(
+        days =
+            (-1L..1L).map {
+              DailyForecast(
+                  today.plusDays(it),
+                  WeatherCondition.SUNNY,
+                  16,
+                  10,
+                  5,
+              )
+            },
+        fetchedAt = Instant.now(),
+        destinationToday = today,
+    )
+  }
 
   @Test
   fun thePlanShowsTheForecastOfTheFirstDestination() {
