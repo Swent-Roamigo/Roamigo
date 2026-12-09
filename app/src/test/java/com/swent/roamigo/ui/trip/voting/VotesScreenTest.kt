@@ -65,7 +65,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = state,
-            tripName = "Lisbon & Porto",
             onOpenVote = onOpenVote,
             onCreateVote = onCreateVote,
             onRetry = onRetry,
@@ -90,7 +89,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Trip",
             {},
             {},
             {},
@@ -152,7 +150,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Lisbon",
             opened::add,
             {},
             {},
@@ -205,7 +202,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Trip",
             {},
             {},
             {},
@@ -497,7 +493,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = state,
-            tripName = "Trip",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},
@@ -528,7 +523,6 @@ class VotesScreenTest {
         }
         VotesScreen(
             state = VotesUiState.Ready(votes, emptyList()),
-            tripName = "Trip",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},
