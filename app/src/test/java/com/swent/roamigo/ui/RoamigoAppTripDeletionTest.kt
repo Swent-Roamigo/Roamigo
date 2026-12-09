@@ -35,13 +35,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Deleting a trip from its Members screen leaves the trip for Trips home. */
+/**
+ * Deleting a trip from its Members screen leaves the trip for Trips home, which no longer shows it.
+ */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w800dp-h1600dp")
 class RoamigoAppTripDeletionTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-  private val deletion = FakeTripDeletionService()
   private val now = Instant.now()
   private lateinit var navController: NavHostController
 
@@ -64,22 +65,22 @@ class RoamigoAppTripDeletionTest {
           createdAt = timestamp(now),
       )
 
+  private val trips =
+      FakeTripRepository(
+          trips = listOf(trip),
+          membersByTripId =
+              mapOf(trip.uid to listOf(TripMember("alex", TripMemberRole.OWNER, trip.createdAt))),
+      )
+  private val deletion = FakeTripDeletionService(onDeleted = trips::removeTrip)
+
   @Test
-  fun deletingTheTripReturnsToTripsHomeWithoutTheTripScreenBehind() {
+  fun deletingTheTripReturnsToTripsHomeWhichNoLongerShowsIt() {
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
         TestRoamigoApp(
             voteRepository = InMemoryVoteRepository(),
-            tripRepository =
-                FakeTripRepository(
-                    trips = listOf(trip),
-                    membersByTripId =
-                        mapOf(
-                            trip.uid to
-                                listOf(TripMember("alex", TripMemberRole.OWNER, trip.createdAt))
-                        ),
-                ),
+            tripRepository = trips,
             destinationRepository = sampleDestinationRepository(),
             authRepository =
                 FakeAuthRepository(
@@ -93,7 +94,7 @@ class RoamigoAppTripDeletionTest {
         )
       }
     }
-    composeRule.waitUntil(5_000) { navController.currentDestination?.route == Route.TRIPS }
+    composeRule.waitUntil(5_000) { mainTripCardShown() }
     composeRule.runOnUiThread {
       navController.navigate(Route.tripDetails(trip.uid))
       navController.navigate(Route.members(trip.uid))
@@ -111,5 +112,9 @@ class RoamigoAppTripDeletionTest {
       val routes = navController.currentBackStack.value.mapNotNull { it.destination.route }
       assertTrue(routes.none { it == Route.TRIP_DETAILS || it == Route.MEMBERS })
     }
+    composeRule.waitUntil(5_000) { !mainTripCardShown() }
   }
+
+  private fun mainTripCardShown() =
+      composeRule.onAllNodesWithTag(C.Tag.trips_main_trip_card).fetchSemanticsNodes().isNotEmpty()
 }

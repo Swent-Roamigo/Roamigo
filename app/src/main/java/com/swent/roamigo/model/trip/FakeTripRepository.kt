@@ -96,6 +96,12 @@ class FakeTripRepository(
     return trip
   }
 
+  /** Forgets [tripId] and its members, as a deletion on the server would. */
+  fun removeTrip(tripId: String) {
+    trips.removeAll { it.uid == tripId }
+    membersByTripId.remove(tripId)
+  }
+
   private fun throwIfNeeded() {
     failure?.let { throw it }
   }

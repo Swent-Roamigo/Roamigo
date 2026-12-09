@@ -4,12 +4,18 @@ package com.swent.roamigo.model.trip
 import kotlinx.coroutines.CompletableDeferred
 
 /**
- * In-memory trip deletion for tests: records the deleted trips and fails on demand.
+ * In-memory trip deletion for tests and previews: records the deleted trips and fails on demand.
  *
  * Does not reproduce the backend's owner check or what it removes; the Firebase emulator tests
  * cover those.
+ *
+ * @param onDeleted called with each deleted trip, e.g. [FakeTripRepository.removeTrip], so reads
+ *   stop returning it.
  */
-class FakeTripDeletionService(var failure: Exception? = null) : TripDeletionService {
+class FakeTripDeletionService(
+    var failure: Exception? = null,
+    private val onDeleted: (tripId: String) -> Unit = {},
+) : TripDeletionService {
   val deleted = mutableListOf<String>()
 
   /** Suspends every call until it is completed, to observe the state while a call is running. */
@@ -19,5 +25,6 @@ class FakeTripDeletionService(var failure: Exception? = null) : TripDeletionServ
     gate?.await()
     failure?.let { throw it }
     deleted += tripId
+    onDeleted(tripId)
   }
 }
