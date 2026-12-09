@@ -23,17 +23,19 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
+/** Test tags of [DateSummary]. */
 internal object DateSummaryTestTags {
   const val DATE_RANGE = "c2_date_range"
   const val DURATION_SUMMARY = "c2_duration_summary"
 }
 
+/** The chosen date range and its length, or a prompt while the end date is still missing. */
 @Composable
-internal fun DateSummary(state: CreateTripUiState) {
+internal fun DateSummary(state: CreateTripUiState, modifier: Modifier = Modifier) {
   val dateFormatter = remember {
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.ENGLISH)
   }
-  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+  Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     if (!state.isSelectingEndDate) {
       Text(
           modifier = Modifier.semantics { testTag = DateSummaryTestTags.DATE_RANGE },
