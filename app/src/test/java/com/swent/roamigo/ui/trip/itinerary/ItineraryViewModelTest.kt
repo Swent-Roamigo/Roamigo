@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.itinerary
 
 import androidx.lifecycle.ViewModelStore
+import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
@@ -460,6 +461,17 @@ class ItineraryViewModelTest {
         runCurrent()
         assertEquals(2, ready().waitingSuggestions)
 
+        viewModel.selectDay(DAY_2)
+        runCurrent()
+        assertEquals(DAY_2, ready().selectedDay)
+        assertEquals(2, ready().waitingSuggestions)
+        assertEquals(1, repository.observations)
+        assertEquals(1, votes.activeObservers)
+        assertEquals(1, votes.maximumObservers)
+
+        viewModel.selectDay(DAY_1)
+        runCurrent()
+
         // Closing the second round settles the revoted suggestion.
         votes.snapshots.value =
             Result.success(
@@ -470,25 +482,58 @@ class ItineraryViewModelTest {
         runCurrent()
         assertEquals(1, ready().waitingSuggestions)
 
-        // An accepted suggestion no longer waits, whatever its vote says.
+        // The activity update may arrive before the vote update from a different listener.
         repository.activities.value =
             repository.activities.value.map {
-              if (it.uid == "open") it.copy(activityType = ActivityType.ACCEPTED) else it
+              if (it.uid == "open") {
+                val start = DAY_1.atTime(9, 0).toInstant(ZoneOffset.UTC)
+                it.copy(
+                    activityType = ActivityType.ACCEPTED,
+                    startTime = Timestamp(start.epochSecond, start.nano),
+                )
+              } else it
             }
         runCurrent()
         assertEquals(0, ready().waitingSuggestions)
+        assertEquals(listOf("open"), ready().activities.map { it.id })
+      }
+
+  @Test
+  fun anOpenRoundWithAMissingSuccessorOrUnacknowledgedChildDoesNotCount() =
+      runTest(dispatcher) {
+        val initial = suggestionVote("broken")
+        val child = laterRound("broken", "round-2")
+        repository.activities.value = listOf(suggestion("broken"))
+        votes.snapshots.value = Result.success(listOf(initial.copy(nextRoundVoteId = child.uid)))
+        createViewModel()
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+
+        votes.snapshots.value = Result.success(listOf(initial, child))
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+
+        votes.snapshots.value =
+            Result.success(
+                listOf(initial.copy(status = VoteStatus.CLOSED, nextRoundVoteId = child.uid), child)
+            )
+        runCurrent()
+        assertEquals(1, ready().waitingSuggestions)
       }
 
   // The timeout turns an endless walk of the rounds into a failure instead of a hung build.
   @Test(timeout = CYCLE_TIMEOUT_MILLIS)
-  fun roundsThatPointBackToEachOtherStillGiveACount() =
+  fun cyclicRoundsDoNotCountAsWaiting() =
       runTest(dispatcher) {
         votes.snapshots.value =
             Result.success(
                 listOf(
                     suggestionVote("loop", VoteStatus.CLOSED, nextRound = "round-2"),
                     laterRound("loop", "round-2")
-                        .copy(nextRoundVoteId = initialSuggestionVoteId("loop")),
+                        .copy(
+                            status = VoteStatus.CLOSED,
+                            nextRoundVoteId = initialSuggestionVoteId("loop"),
+                        ),
                 )
             )
         repository.activities.value = listOf(suggestion("loop"))
@@ -496,7 +541,7 @@ class ItineraryViewModelTest {
         viewModel.setTripDates(DAY_1, DAY_2)
         runCurrent()
 
-        assertEquals(1, ready().waitingSuggestions)
+        assertEquals(0, ready().waitingSuggestions)
       }
 
   @Test
