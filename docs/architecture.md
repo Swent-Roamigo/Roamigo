@@ -82,8 +82,19 @@ current Firestore client, clears its persistent cache and account-scoped query m
 signs out. It then opens a fresh Firestore instance for the next account. Firestore cancellation
 does not wait for an already-running photo worker to exit, so that worker may still attempt an
 upload against the closed client; the photo syncer reports that upload as failed. Clearing
-persistence also discards Firestore's pending offline writes. Preserving queued offline edits is a
-separate concern tracked by issue #480.
+persistence also discards Firestore's own pending offline writes.
+
+Offline activity creation stores drafts and replay outcomes in the app's account-scoped DataStore
+file `noBackupFilesDir/activity_creations.preferences_pb`. This file is separate from the
+Firestore cache. For this queue, sign-out cancels the departing owner's replay work and leaves
+their records on the device. Signing in again as that owner schedules replay through
+`ActivityCreationWorker` when the device is connected. Network failures retry with backoff.
+Other replay failures are retained as outcomes.
+
+`OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
+the itinerary and map. A matching remote activity takes precedence, and a cache miss still
+reports that the itinerary is unavailable offline. The queue currently retains completed and
+failed records for follow-up sync feedback (#275). Offline edits and removals are tracked in #592.
 
 ## Where data lives
 

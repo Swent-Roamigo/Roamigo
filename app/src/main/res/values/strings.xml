@@ -793,6 +793,8 @@
     <string name="activity_form_dialog_cancel">Cancel</string>
     <string name="activity_form_place">Place</string>
     <string name="activity_form_place_placeholder">Choose a place</string>
+    <string name="activity_form_saved_places">Saved trip places</string>
+    <string name="activity_form_no_saved_places">No trip places are available offline.</string>
     <string name="activity_form_description">Description</string>
     <string name="activity_form_description_placeholder">Notes for the group (optional)</string>
     <string name="activity_form_add">Add activity</string>
