@@ -26,6 +26,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
@@ -59,16 +61,19 @@ fun PhotosRoute(
     readOnly: Boolean = false,
     photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
-  val viewModel = viewModel {
-    PhotosViewModel(
-        repository = photoRepository,
-        connectivity = connectivityRepository,
-        tripId = tripId,
-        locator = DefaultPhotoLocator(locationRepository),
-        currentUserId = currentUserId,
-        savedStateHandle = createSavedStateHandle(),
-    )
-  }
+  val viewModel =
+      viewModel(
+          PhotosViewModel::class,
+          key = "photos-$tripId-$currentUserId",
+          factory =
+              photosViewModelFactory(
+                  photoRepository,
+                  connectivityRepository,
+                  locationRepository,
+                  tripId,
+                  currentUserId,
+              ),
+      )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val activity = LocalActivity.current
@@ -190,8 +195,27 @@ fun PhotosRoute(
   )
 }
 
+private fun photosViewModelFactory(
+    photoRepository: PhotoRepository,
+    connectivityRepository: ConnectivityRepository,
+    locationRepository: LocationRepository,
+    tripId: String,
+    currentUserId: String?,
+) = viewModelFactory {
+  initializer {
+    PhotosViewModel(
+        repository = photoRepository,
+        connectivity = connectivityRepository,
+        tripId = tripId,
+        locator = DefaultPhotoLocator(locationRepository),
+        currentUserId = currentUserId,
+        savedStateHandle = createSavedStateHandle(),
+    )
+  }
+}
+
 @Composable
-private fun rememberPhotoUri(): (File) -> Uri {
+internal fun rememberPhotoUri(): (File) -> Uri {
   val context = LocalContext.current
   return remember(context) {
     { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) }

@@ -3,11 +3,14 @@ package com.swent.roamigo.ui.trip.voting
 
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource.*
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import java.time.Clock
@@ -18,8 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -83,6 +88,7 @@ class VoteViewModelTest {
     val closed = viewModel.uiState.value as VoteUiState.Closed
     assertEquals(repository.vote, closed.vote)
     assertEquals(VoteStatus.CLOSED, closed.vote.status)
+    assertEquals(SERVER_CONFIRMED, closed.source)
     assertEquals(
         calculateVoteResult(closed.vote.options, repository.ballots.value, "member"),
         closed.result,
@@ -129,6 +135,7 @@ class VoteViewModelTest {
 
   @Test
   fun closingFinalizesPersistedBallotWithoutSubmitting() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     val original = ballot("a")
     repository.submitBallot("trip", "vote", original)
@@ -146,6 +153,7 @@ class VoteViewModelTest {
 
   @Test
   fun closingWithoutABallotDoesNotCreateOne() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     createViewModel()
     advanceUntilIdle()
@@ -160,6 +168,7 @@ class VoteViewModelTest {
 
   @Test
   fun creatorCanCloseAndRepeatedActionsAreBlocked() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     createViewModel()
     advanceUntilIdle()
@@ -182,6 +191,7 @@ class VoteViewModelTest {
 
   @Test
   fun failedCloseAndFailedReconciliationReadKeepVoteOpenForRetry() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     createViewModel()
     advanceUntilIdle()
@@ -241,6 +251,7 @@ class VoteViewModelTest {
 
   @Test
   fun failedCloseKeepsOpenVoteAndAllowsRetry() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     repository.closeFailure = IllegalStateException("offline")
     createViewModel()
@@ -258,6 +269,7 @@ class VoteViewModelTest {
 
   @Test
   fun remoteCloseIsTerminalEvenDuringFailedWriteAndLateBallots() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     createViewModel()
     advanceUntilIdle()
@@ -291,6 +303,7 @@ class VoteViewModelTest {
 
   @Test
   fun voteClosedBeforeSubmissionDoesNotWrite() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     createViewModel()
     runCurrent()
     viewModel.selectOption("a")
@@ -477,6 +490,7 @@ class VoteViewModelTest {
 
   @Test
   fun voteClosedBeforeSubmissionIsNeverSaved() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     createViewModel()
     advanceUntilIdle()
     val saved = countSavedStates()
@@ -757,6 +771,7 @@ class VoteViewModelTest {
 
   @Test
   fun alreadyClosedVoteWaitsForConfirmedBallotsAndBlocksInteraction() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(status = VoteStatus.CLOSED)
     repository.finalConfirmation = CompletableDeferred()
     createViewModel()
@@ -777,6 +792,7 @@ class VoteViewModelTest {
 
   @Test
   fun closedVoteReopensWithIdenticalBallotDerivedResultsIgnoringStoredWinner() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote =
         interactionVote()
             .copy(
@@ -804,6 +820,7 @@ class VoteViewModelTest {
 
   @Test
   fun remoteClosureDiscardsLiveSnapshotAndWaitsForConfirmedFinalBallots() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.ballots.value = listOf(ballot("a"))
     createViewModel()
     advanceUntilIdle()
@@ -833,6 +850,7 @@ class VoteViewModelTest {
 
   @Test
   fun closedBallotLoadFailureCanRetryWithoutExposingVoting() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.vote = interactionVote().copy(status = VoteStatus.CLOSED)
     repository.observationFailure = IllegalStateException("offline")
     createViewModel()
@@ -846,6 +864,7 @@ class VoteViewModelTest {
 
   @Test
   fun remoteClosureFinalFailureRetriesWithoutReusingLiveCounts() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
     repository.ballots.value = listOf(ballot("a"))
     createViewModel()
     runCurrent()
@@ -873,6 +892,102 @@ class VoteViewModelTest {
     assertEquals("b", closed.result.currentUserOptionId)
     store.clear()
     runCurrent()
+    assertEquals(0, repository.activeFinalObservers)
+  }
+
+  @Test
+  fun finalMetadataRevokesAndRestoresEmptyResultOnSameListener() = runTest {
+    repository.vote = interactionVote().copy(status = VoteStatus.CLOSED)
+    createViewModel()
+    for (source in
+        listOf(
+            CACHED,
+            SERVER_CONFIRMED,
+            CACHED,
+            SERVER_CONFIRMED,
+            PENDING_WRITES,
+            SERVER_CONFIRMED,
+            UNKNOWN,
+        )) {
+      repository.finalSource.value = source
+      runCurrent()
+      if (source == SERVER_CONFIRMED) {
+        assertTrue((viewModel.uiState.value as VoteUiState.Closed).result.hasNoVotes)
+      } else {
+        assertEquals(VoteUiState.AwaitingFinal(source), viewModel.uiState.value)
+      }
+      assertEquals(1, repository.finalObserverStarts)
+    }
+  }
+
+  @Test
+  fun failureAfterConfirmationRequiresNewConfirmationAndCancellationClearsResult() = runTest {
+    repository.vote = interactionVote().copy(status = VoteStatus.CLOSED)
+    repository.finalSource.value = SERVER_CONFIRMED
+    createViewModel()
+    runCurrent()
+    assertClosedResult()
+    repository.observationFailure = IllegalStateException("Lost listener")
+    repository.finalSource.value = CACHED
+    runCurrent()
+    assertEquals(VoteUiState.LoadError(VoteLoadError.BALLOTS_FAILED), viewModel.uiState.value)
+    assertEquals(0, repository.activeFinalObservers)
+
+    repository.observationFailure = null
+    viewModel.retryLoad()
+    assertEquals(VoteUiState.Loading, viewModel.uiState.value)
+    runCurrent()
+    assertEquals(VoteUiState.AwaitingFinal(CACHED), viewModel.uiState.value)
+    repository.finalSource.value = SERVER_CONFIRMED
+    runCurrent()
+    assertClosedResult()
+    store.clear()
+    runCurrent()
+    assertEquals(VoteUiState.Loading, viewModel.uiState.value)
+    assertEquals(0, repository.activeFinalObservers)
+  }
+
+  @Test
+  fun completionOfClosedObservationClearsConfirmation() = runTest {
+    val closed = interactionVote().copy(status = VoteStatus.CLOSED)
+    repository.vote = closed
+    val end = CompletableDeferred<Unit>()
+    val source =
+        object : VoteRepository by repository {
+          override fun observeVote(tripId: String, voteId: String) = flowOf(closed)
+
+          override fun observeFinalBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(emptyList(), SERVER_CONFIRMED))
+            end.await()
+          }
+        }
+    viewModel = VoteViewModel(source, "trip", "vote", "member")
+    store.put("vote", viewModel)
+    runCurrent()
+    assertClosedResult()
+    end.complete(Unit)
+    runCurrent()
+    assertEquals(VoteUiState.Loading, viewModel.uiState.value)
+  }
+
+  @Test
+  fun incompatibleClosedOptionsAndRemovalCannotKeepFinalResult() = runTest {
+    repository.vote = interactionVote().copy(status = VoteStatus.CLOSED)
+    repository.ballots.value = listOf(ballot("a"))
+    repository.finalSource.value = SERVER_CONFIRMED
+    createViewModel()
+    runCurrent()
+    assertClosedResult()
+
+    repository.finalConfirmation = CompletableDeferred()
+    repository.vote = repository.vote!!.copy(options = listOf(VoteOption("b", "Restaurant")))
+    runCurrent()
+    assertEquals(VoteUiState.Loading, viewModel.uiState.value)
+    assertEquals(2, repository.finalObserverStarts)
+    assertEquals(1, repository.activeFinalObservers)
+    repository.vote = null
+    runCurrent()
+    assertEquals(VoteUiState.LoadError(VoteLoadError.NOT_FOUND), viewModel.uiState.value)
     assertEquals(0, repository.activeFinalObservers)
   }
 
@@ -1044,21 +1159,27 @@ internal class InteractionVoteRepository : VoteRepository {
 
   var finalConfirmation: CompletableDeferred<Unit>? = null
   var activeFinalObservers = 0
+  var finalObserverStarts = 0
+  val finalSource = MutableStateFlow(VoteSnapshotSource.UNKNOWN)
 
-  override fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> = flow {
-    activeFinalObservers++
-    try {
-      observationGate?.await()
-      finalConfirmation?.await()
-      observationFailure?.let { throw it }
-      ballots.collect {
-        observationFailure?.let { failure -> throw failure }
-        emit(it)
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
+      flow {
+        finalObserverStarts++
+        activeFinalObservers++
+        try {
+          observationGate?.await()
+          finalConfirmation?.await()
+          observationFailure?.let { throw it }
+          ballots
+              .combine(finalSource) { payload, source -> BallotSnapshot(payload, source) }
+              .collect {
+                observationFailure?.let { failure -> throw failure }
+                emit(it)
+              }
+        } finally {
+          activeFinalObservers--
+        }
       }
-    } finally {
-      activeFinalObservers--
-    }
-  }
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
     calls += Triple(tripId, voteId, ballot)

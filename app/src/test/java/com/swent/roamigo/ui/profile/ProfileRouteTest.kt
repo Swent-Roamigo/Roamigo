@@ -395,7 +395,7 @@ class ProfileRouteTest {
     val removal = CompletableDeferred<Unit>()
     locations.stopAllSharingGate = removal
     var signOutEvents = 0
-    fun lookup() = isProfileSigningOut(owner, auth, emptyInbox, locations)
+    fun lookup() = isProfileSigningOut(owner, auth, emptyInbox, locations) { auth.signOut() }
     try {
       composeRule.setContent {
         CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {

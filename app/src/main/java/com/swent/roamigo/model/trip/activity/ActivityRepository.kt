@@ -109,29 +109,21 @@ interface ActivityRepository {
   /** Observes activity and suggestion data together with its server or cache status. */
   fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
       observeActivities(tripId).map { TripReadResult.Cached(it) }
-}
 
-/** Optional activity observation capability for repositories that can establish provenance. */
-interface ActivitySnapshotRepository {
   /**
-   * Emits provenance and availability, including changes without a new payload.
+   * Observes complete activity snapshots and changes in provenance or availability.
    *
-   * [TripReadResult.UnavailableOffline] keeps the subscription open. Collectors may retain the
-   * previous list for display, but must clear its confirmation. [TripReadResult.SignedOut] ends the
-   * observation and requires clearing any retained data.
+   * Unavailable offline results keep the subscription open. A previous payload can still be
+   * displayed, but its server confirmation no longer applies. Signed-out and permission-denied
+   * results invalidate previously retained data. Unexpected read failures can terminate the flow.
+   *
+   * Payload-only repositories report cached results with unknown provenance.
    */
-  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>>
+  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      observeActivities(tripId).map {
+        TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+      }
 }
-
-/** List-only repositories expose their payload with unknown provenance. */
-fun ActivityRepository.observeActivitySnapshots(
-    tripId: String
-): Flow<TripReadResult<ActivitySnapshot>> =
-    if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
-    else
-        observeActivities(tripId).map {
-          TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
-        }
 
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
 

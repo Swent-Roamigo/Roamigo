@@ -114,8 +114,7 @@ import com.swent.roamigo.ui.theme.WarningSurface
  * dialog through the Activity Result API and opening the app's settings. The permission is checked
  * again each time the screen resumes, e.g. after the user visited the settings.
  *
- * @param tripId identifier of the trip to show. Must be the trip both factories were built for.
- * @param tripMapViewModelFactory creates the [TripMapViewModel] of the trip.
+ * @param tripId identifier of the trip to show.
  * @param locationViewModelFactory creates the location ViewModel, or null while it is unavailable.
  * @param modifier modifier applied to the screen.
  * @param permissionChecker tells whether the location permission is granted, and whether the system
@@ -124,13 +123,14 @@ import com.swent.roamigo.ui.theme.WarningSurface
  *   the user when the device has no screen for it.
  * @param readOnly whether location sharing controls and permission requests are disabled.
  * @param currentUserId the signed-in user, for the photo viewer's fallback photographer name.
+ * @param sharedTripModel uses the trip host’s activity observer when the map is a tab.
  * @param uriNavigator opens directions to an activity in another app. A toast tells the user when
  *   no app can.
  */
 @Composable
 fun TripMapRoute(
     tripId: String,
-    tripMapViewModelFactory: ViewModelProvider.Factory,
+    sharedTripModel: TripMapViewModel,
     locationViewModelFactory: ViewModelProvider.Factory?,
     modifier: Modifier = Modifier,
     permissionChecker: LocationPermissionChecker = rememberLocationPermissionChecker(),
@@ -139,8 +139,7 @@ fun TripMapRoute(
     currentUserId: String? = null,
     uriNavigator: UriNavigator = rememberUriNavigator(),
 ) {
-  val tripMapViewModel: TripMapViewModel =
-      viewModel(key = "trip_map_$tripId", factory = tripMapViewModelFactory)
+  val tripMapViewModel = sharedTripModel
   val locationViewModel: LocationViewModel? = locationViewModelFactory?.let {
     viewModel(key = "trip_map_location_$tripId", factory = it)
   }
@@ -583,7 +582,12 @@ fun TripMapScreen(
                     },
                 onRetryActivities =
                     onRetryActivities.takeIf {
-                      loaded?.activitiesLoadState == ActivitiesLoadState.ERROR
+                      when (loaded?.activitiesLoadState) {
+                        ActivitiesLoadState.ERROR,
+                        ActivitiesLoadState.UNAVAILABLE,
+                        ActivitiesLoadState.INVALIDATED -> true
+                        else -> false
+                      }
                     },
                 onRetryPhotos =
                     onRetryPhotos.takeIf { loaded?.photosLoadState == PhotosLoadState.ERROR },
@@ -923,7 +927,11 @@ private fun TripStatusOverlay(uiState: TripMapUiState, onRetry: () -> Unit) {
                 }
         ) {
           Text(
-              text = stringResource(R.string.trip_map_trip_load_error),
+              text =
+                  stringResource(
+                      if (uiState.unavailableOffline) R.string.trip_unavailable_offline
+                      else R.string.trip_map_trip_load_error
+                  ),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.error,
               textAlign = TextAlign.Center,

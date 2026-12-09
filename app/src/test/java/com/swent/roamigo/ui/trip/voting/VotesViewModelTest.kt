@@ -3,10 +3,17 @@ package com.swent.roamigo.ui.trip.voting
 
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.VoteBallot
+import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource.*
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -138,10 +145,10 @@ class VotesViewModelTest {
     val repeat = CompletableDeferred<Unit>()
     val source =
         object : VoteRepository by repository {
-          override fun observeVotes(tripId: String) = flow {
-            emit(listOf(first, second))
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(VoteSnapshot(listOf(first, second), UNKNOWN))
             repeat.await()
-            emit(listOf(first.copy(), second.copy()))
+            emit(VoteSnapshot(listOf(first.copy(), second.copy()), UNKNOWN))
             awaitCancellation()
           }
         }
@@ -161,6 +168,7 @@ class VotesViewModelTest {
 
   @Test
   fun closingMovesVoteToClosedWithFreshFinalResultsWithoutRefresh() = runTest {
+    setSource(first.uid, SERVER_CONFIRMED)
     repository.snapshots.value = Result.success(listOf(first))
     createViewModel()
     runCurrent()
@@ -231,6 +239,7 @@ class VotesViewModelTest {
     val winner = first.copy(status = VoteStatus.CLOSED)
     val tied = second.copy(status = VoteStatus.CLOSED)
     val empty = winner.copy(uid = "empty")
+    listOf(winner, tied, empty).forEach { setSource(it.uid, SERVER_CONFIRMED) }
     repository.snapshots.value = Result.success(listOf(winner, tied, empty))
     repository.emitBallots(
         "trip",
@@ -271,12 +280,11 @@ class VotesViewModelTest {
     var closing = false
     val source =
         object : VoteRepository by repository {
-          override fun observeFinalBallots(tripId: String, voteId: String) =
-              observeBallots(tripId, voteId)
-
-          override fun observeBallots(tripId: String, voteId: String) = flow {
+          override fun observeFinalBallotSnapshots(tripId: String, voteId: String) = flow {
             if (closing && voteId == first.uid) finalSnapshot.await()
-            repository.observeBallots(tripId, voteId).collect { emit(it) }
+            repository.observeBallots(tripId, voteId).collect {
+              emit(BallotSnapshot(it, SERVER_CONFIRMED))
+            }
           }
         }
     repository.snapshots.value = Result.success(listOf(first, second))
@@ -324,8 +332,194 @@ class VotesViewModelTest {
     assertTrue(repository.activeBallotObservers.values.all { it == 0 })
   }
 
+  private fun setSource(voteId: String, source: VoteSnapshotSource) {
+    repository.finalBallotSource("trip", voteId).value = Result.success(source)
+  }
+
+  @Test
+  fun finalMetadataAloneRemovesAndRestoresTieEligibilityWithoutRestarting() = runTest {
+    val closed = first.copy(status = VoteStatus.CLOSED)
+    repository.snapshots.value = Result.success(listOf(closed))
+    repository.emitBallots(
+        "trip",
+        first.uid,
+        listOf(
+            VoteBallot("member", "a", Timestamp(1, 0)),
+            VoteBallot("other", "b", Timestamp(1, 0)),
+        ),
+    )
+    setSource(first.uid, CACHED)
+    createViewModel()
+
+    for (source in
+        listOf(
+            CACHED,
+            SERVER_CONFIRMED,
+            CACHED,
+            SERVER_CONFIRMED,
+            PENDING_WRITES,
+            SERVER_CONFIRMED,
+            UNKNOWN,
+            SERVER_CONFIRMED,
+        )) {
+      setSource(first.uid, source)
+      runCurrent()
+      assertEquals(source, ready().finalBallotSources[first.uid])
+      assertEquals(source == SERVER_CONFIRMED, ready().finalSummaries.containsKey(first.uid))
+      assertEquals(source == SERVER_CONFIRMED, ready().confirmedTie(first.uid) != null)
+      assertEquals(1, repository.ballotObserverStarts[first.uid])
+    }
+  }
+
+  @Test
+  fun confirmedTieRequiresACurrentClosedVoteAndTiedResult() {
+    val closed = first.copy(status = VoteStatus.CLOSED)
+    val other = second.copy(status = VoteStatus.CLOSED)
+    val tie =
+        calculateVoteResult(
+            closed.options,
+            listOf(
+                VoteBallot("one", "a", Timestamp(1, 0)),
+                VoteBallot("two", "b", Timestamp(1, 0)),
+            ),
+        )
+    val current =
+        VotesUiState.Ready(
+            emptyList(),
+            listOf(other, closed),
+            finalSummaries = mapOf(closed.uid to tie),
+        )
+    assertNull(VotesUiState.Loading.confirmedTie(closed.uid))
+    assertNull(current.confirmedTie("missing"))
+    assertNull(
+        current
+            .copy(finalSummaries = mapOf(closed.uid to VoteResult(emptyMap(), emptySet())))
+            .confirmedTie(closed.uid)
+    )
+  }
+
+  @Test
+  fun completedVoteCollectionReleasesBallotListenersAndRetryRequiresNewConfirmation() = runTest {
+    val closed = first.copy(status = VoteStatus.CLOSED)
+    val end = CompletableDeferred<Unit>()
+    var starts = 0
+    val source =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(VoteSnapshot(listOf(closed, second), UNKNOWN))
+            if (++starts == 1) end.await() else awaitCancellation()
+          }
+        }
+    setSource(first.uid, SERVER_CONFIRMED)
+    viewModel = VotesViewModel(source, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+    assertEquals(mapOf(first.uid to 1, second.uid to 1), repository.activeBallotObservers)
+
+    end.complete(Unit)
+    runCurrent()
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(mapOf(first.uid to 0, second.uid to 0), repository.activeBallotObservers)
+
+    setSource(first.uid, CACHED)
+    viewModel.retry()
+    runCurrent()
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertEquals(CACHED, ready().finalBallotSources[first.uid])
+    setSource(first.uid, SERVER_CONFIRMED)
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+    assertEquals(mapOf(first.uid to 2, second.uid to 2), repository.ballotObserverStarts)
+    assertEquals(mapOf(first.uid to 1, second.uid to 1), repository.activeBallotObservers)
+  }
+
+  @Test
+  fun emptyBallotsAndListenerFailureRequireNewConfirmationAfterRetryAndResubscription() = runTest {
+    repository.snapshots.value = Result.success(listOf(first.copy(status = VoteStatus.CLOSED)))
+    setSource(first.uid, SERVER_CONFIRMED)
+    viewModel = VotesViewModel(repository, "trip", "member")
+    store.put("votes", viewModel)
+    val collector = subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+    repository.finalBallotSource("trip", first.uid).value =
+        Result.failure(IllegalStateException("Offline"))
+    runCurrent()
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(0, repository.activeBallotObservers[first.uid])
+
+    setSource(first.uid, CACHED)
+    viewModel.retry()
+    assertTrue(ready().finalSummaries.isEmpty())
+    runCurrent()
+    assertEquals(CACHED, ready().finalBallotSources[first.uid])
+    assertTrue(ready().finalSummaries.isEmpty())
+    setSource(first.uid, SERVER_CONFIRMED)
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+
+    collector.cancel()
+    runCurrent()
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(0, repository.activeBallotObservers[first.uid])
+    setSource(first.uid, CACHED)
+    subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    assertEquals(3, repository.ballotObserverStarts[first.uid])
+    assertTrue(ready().finalSummaries.isEmpty())
+  }
+
+  @Test
+  fun changingClosedOptionsAndRemovingVoteDiscardItsPriorResult() = runTest {
+    val closed = first.copy(status = VoteStatus.CLOSED)
+    val updated =
+        closed.copy(options = listOf(VoteOption("b", "Restaurant"), VoteOption("c", "Cafe")))
+    val nextListener = CompletableDeferred<Unit>()
+    var starts = 0
+    val source =
+        object : VoteRepository by repository {
+          override fun observeFinalBallotSnapshots(tripId: String, voteId: String) = flow {
+            if (++starts > 1) nextListener.await()
+            repository.observeFinalBallotSnapshots(tripId, voteId).collect { emit(it) }
+          }
+        }
+    setSource(first.uid, SERVER_CONFIRMED)
+    repository.snapshots.value = Result.success(listOf(closed, second))
+    repository.emitBallots("trip", first.uid, listOf(VoteBallot("member", "a", Timestamp(1, 0))))
+    viewModel = VotesViewModel(source, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    assertEquals(listOf(closed), ready().decidedVotes)
+
+    repository.snapshots.value = Result.success(listOf(updated, second))
+    runCurrent()
+    assertEquals(listOf(updated), ready().closedVotes)
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(0, repository.activeBallotObservers[first.uid])
+    nextListener.complete(Unit)
+    runCurrent()
+    assertEquals(mapOf("b" to 0, "c" to 0), ready().finalSummaries.getValue(first.uid).counts)
+
+    repository.snapshots.value = Result.success(listOf(second))
+    runCurrent()
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(0, repository.activeBallotObservers[first.uid])
+    assertEquals(1, repository.ballotObserverStarts[second.uid])
+  }
+
   @Test
   fun remoteClosureWithTieStaysOutsideDecidedWithoutChangingOpenVoteGrouping() = runTest {
+    setSource(first.uid, SERVER_CONFIRMED)
     repository.snapshots.value = Result.success(listOf(first, second))
     repository.emitBallots(
         "trip",
@@ -349,6 +543,7 @@ class VotesViewModelTest {
 
   @Test
   fun addingOrEditingOtherVotesDoesNotRestartExistingBallotListeners() = runTest {
+    setSource(first.uid, SERVER_CONFIRMED)
     repository.snapshots.value = Result.success(listOf(first.copy(status = VoteStatus.CLOSED)))
     createViewModel()
     runCurrent()

@@ -61,11 +61,11 @@ import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
-import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.details.ForecastUiState
 import com.swent.roamigo.ui.trip.details.TripForecastCard
 import com.swent.roamigo.ui.trip.details.TripForecastUi
@@ -88,13 +88,14 @@ import kotlinx.coroutines.flow.flowOf
  *   offers to undo the latest one, or `null` when nothing can be removed.
  * @param tripError why the trip itself could not be loaded, or `null`; the plan then shows it.
  * @param onRetryTrip reloads the trip itself, whose dates and header failed to load too.
+ * @param activityObservation the trip’s shared activity source.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
  *   none to show.
  */
 @Composable
 fun ItineraryRoute(
     tripId: String,
-    activityRepository: ActivityRepository,
+    activityObservation: TripActivityObservation,
     voteRepository: VoteRepository,
     tripStartDate: LocalDate?,
     tripEndDate: LocalDate?,
@@ -116,7 +117,7 @@ fun ItineraryRoute(
           factory =
               ItineraryViewModel.factory(
                   tripId,
-                  activityRepository,
+                  activityObservation,
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
                   placePhotos,
@@ -133,6 +134,7 @@ fun ItineraryRoute(
   ItineraryScreen(
       when (tripError) {
         TripLoadError.NOT_FOUND -> ItineraryUiState.TripNotFound
+        TripLoadError.UNAVAILABLE_OFFLINE -> ItineraryUiState.TripUnavailableOffline
         TripLoadError.FAILED -> ItineraryUiState.Error
         null -> state
       },
@@ -140,7 +142,8 @@ fun ItineraryRoute(
       onRetry = {
         model.retry()
         // Reloading the trip also restarts the map's listeners, so only do it when the trip failed.
-        if (tripError == TripLoadError.FAILED) onRetryTrip()
+        if (tripError == TripLoadError.FAILED || tripError == TripLoadError.UNAVAILABLE_OFFLINE)
+            onRetryTrip()
       },
       onAddActivity = onAddActivity,
       onOpenVotes = onOpenVotes,
@@ -160,6 +163,9 @@ enum class TripLoadError {
 
   /** Loading failed, for example while offline, so retrying can help. */
   FAILED,
+
+  /** The trip has no locally available copy while offline. */
+  UNAVAILABLE_OFFLINE,
 }
 
 /**
@@ -222,6 +228,12 @@ fun ItineraryScreen(
             CircularProgressIndicator()
             Text(stringResource(R.string.itinerary_loading))
           }
+      ItineraryUiState.Unavailable ->
+          PlanUnavailable(
+              stringResource(R.string.itinerary_unavailable_offline),
+              onRetry,
+              Modifier.align(Alignment.Center),
+          )
       ItineraryUiState.Error ->
           PlanUnavailable(
               stringResource(R.string.itinerary_load_failed),
@@ -232,6 +244,12 @@ fun ItineraryScreen(
           PlanUnavailable(
               stringResource(R.string.itinerary_trip_not_found),
               onRetry = null,
+              Modifier.align(Alignment.Center),
+          )
+      ItineraryUiState.TripUnavailableOffline ->
+          PlanUnavailable(
+              stringResource(R.string.trip_unavailable_offline),
+              onRetry,
               Modifier.align(Alignment.Center),
           )
       is ItineraryUiState.Ready ->

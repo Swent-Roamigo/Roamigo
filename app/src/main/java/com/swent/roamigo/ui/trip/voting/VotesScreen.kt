@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -53,6 +54,7 @@ import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
@@ -60,6 +62,7 @@ import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.Clock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Connects [voteRepository] state and actions to [VotesScreen].
@@ -83,8 +86,15 @@ fun VotesRoute(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     tripRepository: TripRepository,
     clock: Clock = Clock.systemDefaultZone(),
+    activityObservation: TripActivityObservation? = null,
     votesViewModelFactory: ViewModelProvider.Factory =
-        VotesViewModel.factory(voteRepository, tripId, currentUserId, hintStore),
+        VotesViewModel.factory(
+            voteRepository,
+            tripId,
+            currentUserId,
+            hintStore,
+            activityObservation,
+        ),
     resolutionViewModelFactory: ViewModelProvider.Factory =
         TieResolutionViewModel.factory(
             voteRepository,
@@ -121,6 +131,27 @@ fun VotesRoute(
     resolution.refreshEligibility()
     viewModel.refreshHint()
   }
+  val scope = rememberCoroutineScope()
+  val unavailableMessage = stringResource(R.string.vote_tie_action_unavailable)
+  fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
+      { closed ->
+        val current = viewModel.uiState.value.confirmedTie(closed.vote.uid)
+        if (current != null) action(current)
+        else scope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
+      }
+  val startRevote =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::startRevote)
+      }
+  val startOwnerDecision =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::startOwnerDecision)
+      }
+  val confirmOwnerDecision =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::confirmOwnerDecision)
+      }
+
   val source = resolutionState.revoteSource
   if (source != null) {
     key(source.uid) {
@@ -138,7 +169,9 @@ fun VotesRoute(
             revoteSource = source,
             eligibility = resolutionState.eligibility,
             onRetryEligibility = resolution::refreshEligibility,
-            beforeSubmit = { resolution.validateRevoteSubmission().await() },
+            beforeSubmit = { retryVoteId ->
+              resolution.validateRevoteSubmission(retryVoteId, viewModel.uiState).await()
+            },
         )
       }
     }
@@ -148,7 +181,7 @@ fun VotesRoute(
       state,
       resolutionState,
       resolution::selectOwnerOption,
-      resolution::confirmOwnerDecision,
+      confirmOwnerDecision,
       resolution::dismiss,
       resolution::refreshEligibility,
   )
@@ -166,11 +199,10 @@ fun VotesRoute(
       onCreateVote = onCreateVote,
       onRetry = viewModel::retry,
       onRevote =
-          if (resolutionState.canResolve && !resolutionState.submitting) resolution::startRevote
-          else null,
+          if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
       onOwnerDecides =
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
-              resolution::startOwnerDecision
+              startOwnerDecision
           else null,
       onCloseVote = onCloseVote,
       readOnly = readOnly,
@@ -246,11 +278,13 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      if (showHint && !readOnly && state is VotesUiState.Ready) {
+      val displayState =
+          if (state is VotesUiState.Ready && !state.hasVotes) VotesUiState.Empty else state
+      if (showHint && !readOnly && displayState is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        when (state) {
+        when (displayState) {
           VotesUiState.Loading ->
               Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -282,7 +316,7 @@ fun VotesScreen(
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
           is VotesUiState.Ready ->
               VotesList(
-                  state,
+                  displayState,
                   onOpenVote,
                   onRetry,
                   onCloseVote = onCloseVote.takeUnless { readOnly },
@@ -303,13 +337,14 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+      if (!readOnly && (displayState is VotesUiState.Empty || displayState is VotesUiState.Ready)) {
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
           Text(
               stringResource(
-                  if (state is VotesUiState.Empty) R.string.votes_empty_start else R.string.vote_new
+                  if (displayState is VotesUiState.Empty) R.string.votes_empty_start
+                  else R.string.vote_new
               )
           )
         }

@@ -34,7 +34,6 @@ import com.swent.roamigo.ui.theme.Spacing
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Date
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
@@ -238,7 +237,7 @@ class TripMapScreenPreviews {
     RoamigoTheme {
       TripMapRoute(
           tripId = tripId,
-          tripMapViewModelFactory = factory,
+          sharedTripModel = viewModel(key = "trip_map_$tripId", factory = factory),
           locationViewModelFactory = null,
           currentUserId = previewTrip.ownerId,
       )
@@ -257,12 +256,12 @@ class TripMapScreenPreviews {
               object : ActivityRepository by repository {
                 private var firstActivityRequest = true
 
-                override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
+                override fun observeActivitySnapshots(tripId: String) = flow {
                   if (firstActivityRequest) {
                     firstActivityRequest = false
                     throw IllegalStateException("Simulated activity loading failure")
                   }
-                  emitAll(repository.observeActivities(tripId))
+                  emitAll(repository.observeActivitySnapshots(tripId))
                 }
               },
           userRepository =

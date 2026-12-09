@@ -56,6 +56,11 @@ class FakeTripRepository(
     getMembersForTrip(tripId)
   }
 
+  override suspend fun readTripPlan(tripId: String): TripPlanRead {
+    val trip = readTrip(tripId)
+    return TripPlanRead(trip, if (trip.hasTrip()) readActivitiesForTrip(tripId) else null)
+  }
+
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
     throwIfNeeded()
     val ownerId = currentUserId ?: throw TripCreationException.NotAuthenticated()
@@ -89,6 +94,12 @@ class FakeTripRepository(
     trips += trip
     membersByTripId[tripId] = listOf(TripMember(ownerId, TripMemberRole.OWNER, now))
     return trip
+  }
+
+  /** Forgets [tripId] and its members, as a deletion on the server would. */
+  fun removeTrip(tripId: String) {
+    trips.removeAll { it.uid == tripId }
+    membersByTripId.remove(tripId)
   }
 
   private fun throwIfNeeded() {

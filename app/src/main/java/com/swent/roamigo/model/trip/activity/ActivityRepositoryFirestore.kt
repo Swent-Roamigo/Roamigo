@@ -58,7 +58,7 @@ class ActivityRepositoryFirestore(
     private val queryCache: TripQueryCache? = null,
     private val observationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val currentUserId: () -> String?,
-) : ActivityRepository, ActivitySnapshotRepository, SuggestionVoteRepository {
+) : ActivityRepository, SuggestionVoteRepository {
 
   override suspend fun createActivity(
       tripId: String,
@@ -285,12 +285,12 @@ class ActivityRepositoryFirestore(
     // A read-only transaction verifies both server versions without using pending local writes.
     val recovered =
         try {
-          db.runTransaction(readPair).await().result.getOrNull()
+          db.runTransaction(readPair).await().result
         } catch (_: FirebaseFirestoreException) {
           throw error
         }
-    if (recovered == null || !authorId.matchesSuggestionAuthor(currentUserId())) throw error
-    return PairCreationOutcome(Result.success(recovered))
+    if (!authorId.matchesSuggestionAuthor(currentUserId())) throw error
+    return PairCreationOutcome(Result.success(recovered.getOrElse { throw error }))
   }
 
   private fun readStoredPair(

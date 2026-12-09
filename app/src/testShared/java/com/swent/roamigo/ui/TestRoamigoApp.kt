@@ -17,7 +17,9 @@ import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.trip.FakeTripDeletionService
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -54,6 +56,7 @@ internal fun TestRoamigoApp(
     placeRepository: PlaceRepository? = null,
     countryCounts: VisitedCountryCounts = remember { VisitedCountryCounts { emptyMap() } },
     invitationService: TripInvitationService = remember { FakeTripInvitationService() },
+    tripDeletionService: TripDeletionService = remember { FakeTripDeletionService() },
     notificationRepository: NotificationRepository = remember { FakeNotificationRepository() },
 ) {
   val defaultActivities =
@@ -78,6 +81,7 @@ internal fun TestRoamigoApp(
       placeRepository = placeRepository,
       countryCounts = countryCounts,
       invitationService = invitationService,
+      tripDeletionService = tripDeletionService,
       notificationRepository = notificationRepository,
   )
 }

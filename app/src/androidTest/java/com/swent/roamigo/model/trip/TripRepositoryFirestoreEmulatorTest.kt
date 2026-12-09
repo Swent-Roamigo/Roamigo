@@ -19,6 +19,8 @@ import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.FirestoreSession
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -39,6 +41,10 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -132,6 +138,82 @@ class TripRepositoryFirestoreEmulatorTest {
     } finally {
       db.terminate().await()
       db.clearPersistence().await()
+    }
+  }
+
+  @Test
+  fun signOutClearsDownloadedTripAndMetadataBeforeTheNextAccount() = runBlocking {
+    val app = FirebaseEmulators.newApp(context, "trip-switch-${UUID.randomUUID()}")
+    apps += app
+    val auth = FirebaseEmulators.auth(app)
+    val session = FirestoreSession {
+      FirebaseEmulators.firestore(app, PersistentCacheSettings.newBuilder().build())
+    }
+    val cache =
+        TripQueryCache(context) { uid -> !session.isResetting && auth.currentUser?.uid == uid }
+    val firstDb = session.requireDatabase()
+    val firstUid = auth.signInAnonymously().await().user!!.uid
+    val firstTrips = TripRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
+    val firstActivities = ActivityRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
+
+    try {
+      val trip = firstTrips.createTrip(tripId, draft)
+      val activityDraft =
+          ActivityDraft("City walk", null, draft.destinations.first(), draft.startDate, null)
+      firstActivities.createActivity(tripId, "walk", activityDraft)
+      firstActivities.createSuggestionWithVote(
+          tripId,
+          "coffee",
+          ActivityDraft("Coffee stop", null, draft.destinations.first(), null, null),
+          firstUid,
+      )
+      val members = firstTrips.readMembersForTrip(tripId)
+      val activities = firstTrips.readActivitiesForTrip(tripId)
+      assertTrue(members is TripReadResult.ServerConfirmed)
+      val confirmedActivities = (activities as TripReadResult.ServerConfirmed).value
+      assertEquals(2, confirmedActivities.size)
+      assertEquals(
+          setOf(ActivityType.ACCEPTED, ActivityType.SUGGESTION),
+          confirmedActivities.map { it.activityType }.toSet(),
+      )
+      assertNotNull(firstTrips.readTripPlan(tripId).lastConfirmedAt)
+      firstDb.disableNetwork().await()
+      assertEquals(TripReadResult.Cached(trip), firstTrips.readTrip(tripId))
+      assertTrue(firstTrips.readMembersForTrip(tripId) is TripReadResult.Cached)
+      assertEquals(
+          TripReadResult.Cached(confirmedActivities),
+          firstTrips.readActivitiesForTrip(tripId),
+      )
+
+      session
+          .reset(beforeReset = {}, clearMetadata = cache::clear, signOut = auth::signOut)
+          .getOrThrow()
+      assertNull(auth.currentUser)
+
+      val secondDb = session.requireDatabase()
+      assertNotSame(firstDb, secondDb)
+      val secondUid = auth.signInAnonymously().await().user!!.uid
+      assertNotEquals(firstUid, secondUid)
+      val secondTrips = TripRepositoryFirestore(secondDb, cache) { auth.currentUser?.uid }
+
+      secondDb.disableNetwork().await()
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readMembersForTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readActivitiesForTrip(tripId))
+      assertNull(cache.lastConfirmedPlanRefresh(firstUid, tripId))
+      val secondPlan = secondTrips.readTripPlan(tripId)
+      assertEquals(TripReadResult.UnavailableOffline, secondPlan.trip)
+      assertNull(secondPlan.activities)
+      assertNull(secondPlan.lastConfirmedAt)
+
+      secondDb.enableNetwork().await()
+      val secondTrip = secondTrips.createTrip("$tripId-next", draft)
+      assertEquals(TripReadResult.ServerConfirmed(secondTrip), secondTrips.readTrip(secondTrip.uid))
+    } finally {
+      val db = session.requireDatabase()
+      db.terminate().await()
+      db.clearPersistence().await()
+      cache.clear()
     }
   }
 

@@ -5,14 +5,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.trip.voting.SuggestionVoteLineage
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.trip.voting.confirmedResult
+import com.swent.roamigo.model.trip.voting.resolveSuggestionVoteLineages
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +40,7 @@ class VotesViewModel(
     val tripId: String,
     private val userId: String,
     private val hintStore: VotesHintStore = NoVotesHint,
+    private val activityObservation: TripActivityObservation? = null,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VotesUiState>(VotesUiState.Loading)
   val uiState: StateFlow<VotesUiState> = _uiState.asStateFlow()
@@ -93,28 +103,45 @@ class VotesViewModel(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (_: Exception) {
+              markObservationFailed()
+              return@collectLatest
+            } finally {
               val latest = _uiState.value as? VotesUiState.Ready
-              _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+              if (latest != null)
+                  _uiState.value = latest.copy(suggestionVoting = SuggestionVotingState())
             }
+            // A completed stream cannot supply current ballot results. Retry may start it again.
+            markObservationFailed()
           }
     }
   }
 
+  private fun markObservationFailed() {
+    val latest = (_uiState.value as? VotesUiState.Ready)?.takeIf { it.hasVotes }
+    _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+  }
+
   private suspend fun observeTripVotes() = coroutineScope {
     var votes = emptyList<Vote>()
+    var voteSnapshot: VoteSnapshot? = null
+    var activities: TripActivityState = TripActivityState.Loading
+    var lineage: SuggestionVoteLineage? = null
     // Mutations stay on the ViewModel Main dispatcher in this structured scope and its
     // children, so ordinary mutable maps are safe without synchronization.
     val listeners = mutableMapOf<String, Job>()
     val results = mutableMapOf<String, VoteResult>()
+    val finalBallotSources = mutableMapOf<String, VoteSnapshotSource>()
 
     fun publish() {
-      if (votes.isEmpty()) {
-        _uiState.value = VotesUiState.Empty
-        return
-      }
+      val snapshot = voteSnapshot ?: return
       val open = votes.filter { it.status == VoteStatus.OPEN }
       val closed = votes.filter { it.status == VoteStatus.CLOSED }
-      _uiState.value =
+      val finalSummaries =
+          closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap()
+      val suggestionVoting =
+          lineage?.let { deriveSuggestionVoting(activities, snapshot.source, it, finalSummaries) }
+              ?: SuggestionVotingState()
+      val ready =
           VotesUiState.Ready(
               open,
               closed,
@@ -131,47 +158,100 @@ class VotesViewModel(
                         }
                       }
                       .toMap(),
-              finalSummaries =
-                  closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap(),
+              finalSummaries = finalSummaries,
+              finalBallotSources = finalBallotSources.toMap(),
+              suggestionVoting = suggestionVoting,
           )
+      _uiState.value =
+          ready.takeIf { it.hasVotes || suggestionVoting.suggestions.isNotEmpty() }
+              ?: VotesUiState.Empty
     }
 
-    voteRepository.observeVotes(tripId).distinctUntilChanged().collect { snapshot ->
+    val sharedActivities = activityObservation?.takeIf { userId.isNotBlank() }
+    fun updateLineage() {
+      lineage = sharedActivities?.let {
+        resolveSuggestionVoteLineages(tripId, activities.snapshot?.activities.orEmpty(), votes)
+      }
+    }
+
+    fun updateActivities(next: TripActivityState) {
+      val payloadChanged = activities.snapshot?.activities != next.snapshot?.activities
+      activities = next
+      if (payloadChanged) updateLineage()
+      publish()
+    }
+
+    sharedActivities?.let { observation ->
+      launch { observation.activityState.collect(::updateActivities) }
+    }
+
+    val snapshots =
+        voteRepository.observeVoteSnapshots(tripId).distinctUntilChanged().onCompletion {
+          voteSnapshot = voteSnapshot?.copy(source = VoteSnapshotSource.UNKNOWN)
+          publish()
+        }
+    snapshots.collect { snapshot ->
+      if (voteSnapshot?.votes == snapshot.votes) {
+        voteSnapshot = snapshot
+        publish()
+        return@collect
+      }
       val next =
-          snapshot.sortedWith(compareByDescending<Vote> { it.creationTime }.thenBy { it.uid })
+          snapshot.votes.sortedWith(compareByDescending<Vote> { it.creationTime }.thenBy { it.uid })
       val byId = next.associateBy { it.uid }
       val previousById = votes.associateBy { it.uid }
       // Retain unchanged listeners. At closure, discard the live snapshot and wait for a fresh
       // ballot observation rather than announcing its potentially stale leader as the winner.
-      listeners.keys.toList().forEach { id ->
-        val previous = previousById[id]
-        val current = byId[id]
-        if (
+      val obsolete =
+          listeners.keys.filter { id ->
+            val previous = previousById.getValue(id)
+            val current = byId[id]
             current == null ||
-                previous == null ||
                 previous.status != current.status ||
                 previous.options != current.options
-        ) {
-          listeners.remove(id)?.cancelAndJoin()
-          results.remove(id)
-        }
+          }
+      val cancelled = obsolete.map { id ->
+        results.remove(id)
+        finalBallotSources.remove(id)
+        listeners.getValue(id).also { listeners.remove(id) }
       }
       votes = next
+      voteSnapshot = snapshot
+      updateLineage()
       publish()
+      cancelled.forEach { it.cancel() }
+      cancelled.joinAll()
       votes
           .filter { it.uid !in listeners }
           .forEach { vote ->
             listeners[vote.uid] = launch {
-              val ballotsFlow =
-                  if (vote.status == VoteStatus.CLOSED)
-                      voteRepository.observeFinalBallots(tripId, vote.uid)
-                  else voteRepository.observeBallots(tripId, vote.uid)
-              ballotsFlow.collect { ballots ->
-                results[vote.uid] = calculateVoteResult(vote.options, ballots, userId)
+              observeVoteBallots(vote) { result, source ->
+                results.storeOrRemove(vote.uid, result)
+                finalBallotSources.storeOrRemove(vote.uid, source)
                 publish()
               }
             }
           }
+    }
+    // Cancel the ballot and shared-state collectors before joining the completed scope.
+    coroutineContext.cancelChildren()
+  }
+
+  private suspend fun observeVoteBallots(
+      vote: Vote,
+      publish: (VoteResult?, VoteSnapshotSource?) -> Unit,
+  ) {
+    if (vote.status == VoteStatus.CLOSED) {
+      voteRepository
+          .observeFinalBallotSnapshots(tripId, vote.uid)
+          .onCompletion { publish(null, null) }
+          .collect { snapshot ->
+            publish(snapshot.confirmedResult(vote.options, userId), snapshot.source)
+          }
+    } else {
+      voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
+        publish(calculateVoteResult(vote.options, ballots, userId), null)
+      }
     }
   }
 
@@ -181,6 +261,13 @@ class VotesViewModel(
         tripId: String,
         userId: String,
         hintStore: VotesHintStore,
-    ) = viewModelFactory { initializer { VotesViewModel(repository, tripId, userId, hintStore) } }
+        activityObservation: TripActivityObservation?,
+    ) = viewModelFactory {
+      initializer { VotesViewModel(repository, tripId, userId, hintStore, activityObservation) }
+    }
   }
+}
+
+private fun <T> MutableMap<String, T>.storeOrRemove(id: String, value: T?) {
+  if (value == null) remove(id) else put(id, value)
 }
