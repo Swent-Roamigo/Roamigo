@@ -335,13 +335,9 @@ private fun ActivityFormFields.draftAt(
         proposedStart(date, time, zone)
       }
   // Adding the duration to the instant keeps the real length when the day changes its offset.
-  return formDraft(
-      name,
-      description,
-      location,
-      start,
-      start?.let { begin -> duration?.let { begin + it } },
-  )
+  val length = duration
+  val end = if (start != null && length != null) start + length else null
+  return formDraft(name, description, location, start, end)
 }
 
 /**

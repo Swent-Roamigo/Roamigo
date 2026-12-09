@@ -4,13 +4,7 @@ package com.swent.roamigo.ui.trip.activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -25,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,30 +122,13 @@ fun ActivityFormRoute(
           }
           BackHandler(onBack = closePicker)
         } else if (mode is ActivityFormMode.Create && online?.value == false) {
-          AlertDialog(
-              onDismissRequest = closePicker,
-              title = { Text(stringResource(R.string.activity_form_saved_places)) },
-              text = {
-                if (state.savedPlaces.isEmpty()) {
-                  Text(stringResource(R.string.activity_form_no_saved_places))
-                } else {
-                  LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                    items(state.savedPlaces) { place ->
-                      TextButton(
-                          onClick = {
-                            form.updatePlace(place)
-                            closePicker()
-                          }
-                      ) {
-                        Text(place.name)
-                      }
-                    }
-                  }
-                }
+          SavedPlacesDialog(
+              places = state.savedPlaces,
+              onSelect = {
+                form.updatePlace(it)
+                closePicker()
               },
-              confirmButton = {
-                TextButton(onClick = closePicker) { Text(stringResource(android.R.string.cancel)) }
-              },
+              onDismiss = closePicker,
           )
         } else {
           val area = (searchArea as? PlaceSearchAreaState.Ready)?.area

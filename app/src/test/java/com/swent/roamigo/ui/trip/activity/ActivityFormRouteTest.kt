@@ -190,7 +190,8 @@ class ActivityFormRouteTest {
 
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
     compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertDoesNotExist()
-    compose.onNodeWithText(place.name).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.SAVED_PLACES_DIALOG).assertIsDisplayed()
+    compose.onNodeWithTag(ActivityFormTestTags.savedPlace(0)).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
     compose.onNodeWithText(place.name).assertIsDisplayed()
   }

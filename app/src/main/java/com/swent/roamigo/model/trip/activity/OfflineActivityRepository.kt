@@ -43,18 +43,7 @@ internal class OfflineActivityRepository(
         // The server may have committed just before losing the response. Replay keeps the same ID.
       }
     }
-    val trip =
-        when (val result = trips.readTrip(tripId)) {
-          is TripReadResult.Cached -> result.value
-          is TripReadResult.ServerConfirmed -> result.value
-          TripReadResult.UnavailableOffline -> throw ActivityCreationException.Network()
-          TripReadResult.PermissionDenied -> throw ActivityCreationException.PermissionDenied()
-          TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
-        }
-    requireOwner(userId)
-    if (trip == null || userId !in trip.memberIds)
-        throw ActivityCreationException.PermissionDenied()
-
+    requireTripMember(key)
     val saved =
         existing
             ?: run {
@@ -67,7 +56,8 @@ internal class OfflineActivityRepository(
       ActivityCreationStatus.Waiting -> scheduleSync(userId)
       ActivityCreationStatus.Confirmed -> Unit
       ActivityCreationStatus.AccessRejected -> throw ActivityCreationException.PermissionDenied()
-      ActivityCreationStatus.DraftRejected -> throw ActivityCreationException.Unknown(null)
+      ActivityCreationStatus.ReplayFailed,
+      ActivityCreationStatus.DraftRejected,
       ActivityCreationStatus.Conflict -> throw ActivityCreationException.Unknown(null)
     }
     return saved.toActivity()
@@ -110,39 +100,51 @@ internal class OfflineActivityRepository(
               if (currentUserId() != userId) {
                 TripReadResult.SignedOut
               } else {
-                val waiting =
-                    creations
-                        .filter {
-                          it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
-                        }
-                        .map { it.toActivity() }
-                when (read) {
-                  is TripReadResult.ServerConfirmed -> read.withWaiting(read.value, waiting)
-                  is TripReadResult.Cached -> read.withWaiting(read.value, waiting)
-                  TripReadResult.UnavailableOffline ->
-                      read.withWaiting(
-                          ActivitySnapshot(emptyList(), ActivitySnapshotSource.CACHED),
-                          waiting,
-                      )
-                  TripReadResult.PermissionDenied,
-                  TripReadResult.SignedOut -> read
-                }
+                read.withWaiting(tripId, creations)
               }
             }
         )
       }
 
   private fun TripReadResult<ActivitySnapshot>.withWaiting(
-      snapshot: ActivitySnapshot,
-      waiting: List<Activity>,
+      tripId: String,
+      creations: List<QueuedActivityCreation>,
   ): TripReadResult<ActivitySnapshot> {
+    val snapshot =
+        when (this) {
+          is TripReadResult.ServerConfirmed -> value
+          is TripReadResult.Cached -> value
+          TripReadResult.UnavailableOffline,
+          TripReadResult.PermissionDenied,
+          TripReadResult.SignedOut -> return this
+        }
     val storedIds = snapshot.activities.mapTo(mutableSetOf()) { it.uid }
-    val additions = waiting.filter { it.uid !in storedIds }
+    val additions =
+        creations
+            .filter {
+              it.key.tripId == tripId &&
+                  it.status == ActivityCreationStatus.Waiting &&
+                  it.key.activityId !in storedIds
+            }
+            .map { it.toActivity() }
     return if (additions.isEmpty()) this
     else
         TripReadResult.Cached(
             ActivitySnapshot(snapshot.activities + additions, ActivitySnapshotSource.PENDING_WRITES)
         )
+  }
+
+  private suspend fun requireTripMember(key: QueuedActivityKey) {
+    val trip =
+        when (val result = trips.readTrip(key.tripId)) {
+          is TripReadResult.Cached -> result.value
+          is TripReadResult.ServerConfirmed -> result.value
+          TripReadResult.UnavailableOffline -> throw ActivityCreationException.Network()
+          TripReadResult.PermissionDenied -> throw ActivityCreationException.PermissionDenied()
+          TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
+        }
+    requireOwner(key.userId)
+    if (key.userId !in trip?.memberIds.orEmpty()) throw ActivityCreationException.PermissionDenied()
   }
 
   private fun requireOwner(userId: String) {
