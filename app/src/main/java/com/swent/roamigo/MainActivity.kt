@@ -20,6 +20,7 @@ import com.swent.roamigo.model.country.GeoNamesCountryCodeLookup
 import com.swent.roamigo.model.country.VisitedCountryRepository
 import com.swent.roamigo.model.friends.FriendRepositoryFirestore
 import com.swent.roamigo.model.notification.NotificationRepositoryFirestore
+import com.swent.roamigo.model.trip.TripDeletionServiceFunctions
 import com.swent.roamigo.model.trip.TripQueryCache
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
                   remember { (application as RoamigoApplication).weatherRepository },
               userRepository = userRepository,
               invitationService = remember { TripInvitationServiceFunctions() },
+              tripDeletionService = remember { TripDeletionServiceFunctions() },
           )
         }
       }

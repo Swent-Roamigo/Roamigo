@@ -3,6 +3,8 @@ package com.swent.roamigo.ui.trip.members
 
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasTestTag
@@ -26,8 +28,14 @@ class TripMembersScreenTest {
   private var backs = 0
   private var retries = 0
   private var invites = 0
+  private var deleteRequests = 0
+  private var deleteConfirms = 0
+  private var deleteDismissals = 0
 
-  private fun show(state: TripMembersUiState) {
+  private fun show(
+      state: TripMembersUiState,
+      deletion: TripDeletionUiState = TripDeletionUiState.Idle,
+  ) {
     composeRule.setContent {
       RoamigoTheme {
         TripMembersScreen(
@@ -36,10 +44,21 @@ class TripMembersScreenTest {
             onBack = { backs++ },
             onRetry = { retries++ },
             onInviteClick = { invites++ },
+            deletion = deletion,
+            onDeleteClick = { deleteRequests++ },
+            onConfirmDelete = { deleteConfirms++ },
+            onDismissDelete = { deleteDismissals++ },
         )
       }
     }
   }
+
+  private val owned =
+      TripMembersUiState.Loaded(
+          listOf(TripMemberUiModel("alex", "Alex", true)),
+          canInvite = true,
+          canDelete = true,
+      )
 
   @Test
   fun anEmojiAtTheStartOfANameIsShownWholeAsTheInitial() {
@@ -190,5 +209,82 @@ class TripMembersScreenTest {
         .performScrollToNode(hasTestTag(C.Tag.trip_members_row_prefix + "m29"))
     composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m29").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
+  }
+
+  @Test
+  fun theOwnerCanAskToDeleteTheTrip() {
+    show(owned)
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_members_delete)
+        .assertTextEquals("Delete trip")
+        .performClick()
+
+    composeRule.runOnIdle { assertEquals(1, deleteRequests) }
+  }
+
+  @Test
+  fun aMemberDoesNotSeeTheDeleteAction() {
+    show(owned.copy(canDelete = false))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_delete).assertDoesNotExist()
+  }
+
+  @Test
+  fun theConfirmationStatesTheConsequenceAndForwardsBothChoices() {
+    show(owned, TripDeletionUiState.Confirming)
+
+    composeRule
+        .onNodeWithText("votes, suggestions and photos are removed", substring = true)
+        .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_delete_confirm).assertIsEnabled().performClick()
+    composeRule.onNodeWithText("Cancel").performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(1, deleteConfirms)
+      assertEquals(1, deleteDismissals)
+    }
+  }
+
+  @Test
+  fun theDeleteButtonIsDisabledWhileTheDeletionRuns() {
+    show(owned, TripDeletionUiState.Deleting)
+
+    composeRule.onNodeWithTag(C.Tag.trip_delete_confirm).assertIsNotEnabled()
+    composeRule.onNodeWithText("Deleting…").assertIsDisplayed()
+    composeRule.onNodeWithText("Cancel").performClick()
+
+    composeRule.runOnIdle { assertEquals(0, deleteDismissals) }
+  }
+
+  @Test
+  fun aFailureIsExplainedAndCanBeRetried() {
+    show(owned, TripDeletionUiState.Failed(notAllowed = false))
+
+    composeRule.onNodeWithText("Check your connection", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_delete_confirm).performClick()
+
+    composeRule.runOnIdle { assertEquals(1, deleteConfirms) }
+  }
+
+  @Test
+  fun aRefusalSaysOnlyTheOrganiserCanDelete() {
+    show(owned, TripDeletionUiState.Failed(notAllowed = true))
+
+    composeRule
+        .onNodeWithText("Only the organiser can delete this trip.", substring = true)
+        .assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w796dp-h340dp-land-xhdpi")
+  fun landscapeKeepsTheDeleteActionReachable() {
+    val members = List(30) { TripMemberUiModel(if (it == 0) "alex" else "m$it", "M $it", it == 0) }
+    show(owned.copy(members = members))
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_members_list)
+        .performScrollToNode(hasTestTag(C.Tag.trip_members_delete))
+    composeRule.onNodeWithTag(C.Tag.trip_members_delete).assertIsDisplayed()
   }
 }

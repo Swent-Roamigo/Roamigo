@@ -107,6 +107,8 @@ object C {
     const val trip_members_back = "trip_members_back"
     const val trip_members_list = "trip_members_list"
     const val trip_members_invite = "trip_members_invite"
+    const val trip_members_delete = "trip_members_delete"
+    const val trip_delete_confirm = "trip_delete_confirm"
     const val trip_members_row_prefix = "trip_members_row_"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
     const val friends_search = "friends_search"
