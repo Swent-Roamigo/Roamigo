@@ -55,11 +55,13 @@ class RoamigoAppNewIntentTest {
       auth: FakeAuthRepository = signedInAuth(),
       locations: FakeLocationRepository = FakeLocationRepository(),
       pendingClear: CompletableDeferred<Unit>? = null,
+      clearFailure: Exception? = null,
   ) {
-    // Without it, clearing credentials after sign-out does not finish under Robolectric, so the
+    // Without it, clearing credentials during sign-out does not finish under Robolectric, so the
     // app never reaches Authentication.
     val credentialManager = FakeCredentialManager(composeRule.activity)
     credentialManager.pendingClear = pendingClear
+    credentialManager.clearFailure = clearFailure
     composeRule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
@@ -159,8 +161,12 @@ class RoamigoAppNewIntentTest {
     assertEquals(emptyList<String>(), service.previewed)
   }
 
-  private fun signInAgainAndExpectTheInvitation(auth: FakeAuthRepository) {
-    assertEquals(emptyList<String>(), service.previewed)
+  private fun signOutFromProfile() {
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+  }
+
+  private fun signInAgain(auth: FakeAuthRepository) {
     // Mirrors the onSignedIn callback passed to AuthenticationRoute in RoamigoApp.kt: navigate to
     // Permissions, popping Authentication. If sign-in stops going through Permissions, update this
     // helper, or these tests will no longer notice that the pending token isn't consumed.
@@ -172,7 +178,11 @@ class RoamigoAppNewIntentTest {
     }
     waitForTag(C.Tag.permissions_continue)
     composeRule.onNodeWithTag(C.Tag.permissions_continue).performClick()
+  }
 
+  private fun signInAgainAndExpectTheInvitation(auth: FakeAuthRepository) {
+    assertEquals(emptyList<String>(), service.previewed)
+    signInAgain(auth)
     composeRule.waitUntil(5_000) { route() == Route.JOIN }
     composeRule.waitUntil(5_000) { service.previewed == listOf(token) }
   }
@@ -185,8 +195,7 @@ class RoamigoAppNewIntentTest {
     locations.stopAllSharingGate = removal
     start(auth, locations)
     openProfile()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    signOutFromProfile()
     composeRule.waitUntil(5_000) { locations.stopAllSharingCalls == 1 }
 
     deliverNewIntent("roamigo://invite/$token")
@@ -203,20 +212,20 @@ class RoamigoAppNewIntentTest {
   }
 
   @Test
-  fun aLinkReceivedAfterSignOutButBeforeLeavingProfileIsKeptUntilTheUserSignsInAgain() {
+  fun aLinkReceivedAfterTheAuthSignOutButBeforeCredentialsAreClearedIsKeptUntilTheNextSignIn() {
     val auth = signedInAuth()
     val clearing = CompletableDeferred<Unit>()
     start(auth, pendingClear = clearing)
     openProfile()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
-    // Signed out, but Profile is still waiting for the credentials to clear before navigating.
+    signOutFromProfile()
+    // No user is signed in any more, but the sign-out is still clearing the credentials.
     composeRule.waitUntil(5_000) { auth.getCurrentUser() == null }
 
     deliverNewIntent("roamigo://invite/$token")
     composeRule.waitForIdle()
 
     assertEquals(Route.PROFILE, route())
+    composeRule.onNodeWithTag(C.Tag.profile_signing_out_progress).assertIsDisplayed()
     assertEquals(emptyList<String>(), service.previewed)
 
     clearing.complete(Unit)
@@ -244,8 +253,7 @@ class RoamigoAppNewIntentTest {
     locations.stopAllSharingGate = removal
     start(auth, locations)
     openProfile()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    signOutFromProfile()
     composeRule.waitUntil(5_000) { locations.stopAllSharingCalls == 1 }
 
     deliverNewIntent("roamigo://invite/$token")
@@ -262,20 +270,54 @@ class RoamigoAppNewIntentTest {
     auth.signOutFailure = null
     composeRule.runOnUiThread { navController.popBackStack() }
     composeRule.waitUntil(5_000) { route() == Route.PROFILE }
-    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
-    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    signOutFromProfile()
     composeRule.waitUntil(5_000) { route() == Route.AUTHENTICATION }
-    runBlocking { auth.signInWithGoogle(CustomCredential("test", Bundle())) }
-    composeRule.runOnUiThread {
-      navController.navigate(Route.PERMISSIONS) {
-        popUpTo(Route.AUTHENTICATION) { inclusive = true }
-      }
-    }
-    waitForTag(C.Tag.permissions_continue)
-    composeRule.onNodeWithTag(C.Tag.permissions_continue).performClick()
+    signInAgain(auth)
     composeRule.waitUntil(5_000) { route() == Route.TRIPS }
     composeRule.waitForIdle()
     assertEquals(Route.TRIPS, route())
     assertEquals(listOf(token), service.previewed)
+  }
+
+  @Test
+  fun aLinkReceivedDuringASignOutThatFailsAfterSigningOutIsDropped() {
+    val auth = signedInAuth()
+    val clearing = CompletableDeferred<Unit>()
+    start(
+        auth,
+        pendingClear = clearing,
+        clearFailure = IllegalStateException("credential provider unavailable"),
+    )
+    openProfile()
+    signOutFromProfile()
+    composeRule.waitUntil(5_000) { auth.getCurrentUser() == null }
+
+    deliverNewIntent("roamigo://invite/$token")
+    composeRule.waitForIdle()
+    assertEquals(emptyList<String>(), service.previewed)
+
+    // The sign-out reports a failure although no user is signed in any more.
+    clearing.complete(Unit)
+    composeRule.waitUntil(5_000) {
+      composeRule
+          .onAllNodesWithTag(C.Tag.profile_signing_out_progress)
+          .fetchSemanticsNodes()
+          .isEmpty()
+    }
+    composeRule.waitForIdle()
+    assertEquals(Route.PROFILE, route())
+    assertNull(auth.getCurrentUser())
+    assertEquals(emptyList<String>(), service.previewed)
+
+    // Dropped rather than kept, so whoever signs in next does not receive it.
+    composeRule.runOnUiThread {
+      navController.navigate(Route.AUTHENTICATION) { popUpTo(navController.graph.id) }
+    }
+    composeRule.waitUntil(5_000) { route() == Route.AUTHENTICATION }
+    signInAgain(auth)
+    composeRule.waitUntil(5_000) { route() == Route.TRIPS }
+    composeRule.waitForIdle()
+    assertEquals(Route.TRIPS, route())
+    assertEquals(emptyList<String>(), service.previewed)
   }
 }
