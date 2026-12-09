@@ -70,25 +70,33 @@ internal class ActivityCreationSync(
     var needsRetry = false
     for (entry in queue.observeChanges(userId).first()) {
       if (entry.status != ActivityCreationStatus.Waiting || entry.key in blocked) continue
-      if (!stillOwnedBy(userId)) return null
-      val status =
-          try {
-            send(userId, entry)
-            ActivityCreationStatus.Confirmed
-          } catch (_: ActivityChangeException.NotAuthenticated) {
-            return null
-          } catch (failure: ActivityChangeException) {
-            failure.rejection()
-          }
-      if (status == null) {
+      val retry = replayChange(userId, entry) ?: return null
+      if (retry) {
         needsRetry = true
         blocked += entry.key
-        continue
       }
-      if (!stillOwnedBy(userId)) return null
-      queue.setChangeStatus(entry, status)
     }
     return needsRetry
+  }
+
+  /** Returns whether [entry] needs another attempt, or `null` when the pass must stop. */
+  private suspend fun replayChange(userId: String, entry: QueuedActivityChange): Boolean? {
+    if (!stillOwnedBy(userId)) return null
+    val status =
+        try {
+          send(userId, entry)
+          ActivityCreationStatus.Confirmed
+        } catch (_: ActivityChangeException.NotAuthenticated) {
+          return null
+        } catch (_: ActivityChangeException.Unknown) {
+          if (!stillOwnedBy(userId)) return null
+          return queue.countChangeFailure(entry, MAX_CHANGE_FAILURES)
+        } catch (failure: ActivityChangeException) {
+          failure.rejection() ?: return true
+        }
+    if (!stillOwnedBy(userId)) return null
+    queue.setChangeStatus(entry, status)
+    return false
   }
 
   private fun stillOwnedBy(userId: String): Boolean = currentUserId() == userId
@@ -179,3 +187,10 @@ internal class ActivityCreationWorkerFactory(private val sync: () -> ActivityCre
 }
 
 private const val OWNER = "owner"
+
+/**
+ * Unknown failures include transient server errors, such as an aborted transaction, so a change is
+ * retried a few times. A change that keeps failing would otherwise hold back the later changes of
+ * its activity for good.
+ */
+internal const val MAX_CHANGE_FAILURES = 5

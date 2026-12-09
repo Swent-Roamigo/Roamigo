@@ -61,6 +61,7 @@ internal sealed interface ActivityChange {
  *
  * @property operationId stays the same across retries, so the server applies the change once.
  * @property sequence orders the account's changes as they were saved.
+ * @property failures counts the unexpected failures of earlier attempts.
  */
 internal data class QueuedActivityChange(
     val key: QueuedActivityKey,
@@ -68,6 +69,7 @@ internal data class QueuedActivityChange(
     val sequence: Long,
     val change: ActivityChange,
     val status: ActivityCreationStatus = ActivityCreationStatus.Waiting,
+    val failures: Int = 0,
 )
 
 /**
@@ -136,6 +138,26 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     }
   }
 
+  /**
+   * Counts an unexpected failure of a waiting [change], which fails for good after [limit] of them.
+   * Returns whether the change still waits for another attempt.
+   */
+  suspend fun countChangeFailure(change: QueuedActivityChange, limit: Int): Boolean {
+    val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
+    val saved = store.edit { preferences ->
+      val saved = decodeChange(preferences[preferenceKey], change.key.userId)
+      if (saved?.status == ActivityCreationStatus.Waiting) {
+        val failures = saved.failures + 1
+        val status =
+            if (failures < limit) ActivityCreationStatus.Waiting
+            else ActivityCreationStatus.ReplayFailed
+        preferences[preferenceKey] = encodeChange(saved.copy(status = status, failures = failures))
+      }
+    }
+    return decodeChange(saved[preferenceKey], change.key.userId)?.status ==
+        ActivityCreationStatus.Waiting
+  }
+
   private fun changesOf(preferences: Preferences, userId: String): List<QueuedActivityChange> {
     val prefix = changePrefix(userId)
     return preferences
@@ -198,6 +220,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
             put("operationId", entry.operationId)
             put("sequence", entry.sequence)
             put("status", entry.status.name)
+            put("failures", entry.failures)
             when (val change = entry.change) {
               is ActivityChange.Edit -> {
                 put("draft", JSONObject().putDraft(change.draft))
@@ -221,6 +244,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
                   record.getJSONObject("original").getDraft(),
               ),
           status = ActivityCreationStatus.valueOf(record.getString("status")),
+          failures = record.optInt("failures"),
       )
     }
         .getOrNull()

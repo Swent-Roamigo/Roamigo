@@ -309,6 +309,53 @@ class ActivityChangeQueueTest {
   }
 
   @Test
+  fun anUnknownFailureEndsAfterBoundedAttemptsAndLaterChangesThenSync() = runBlocking {
+    upstream.createActivity("trip", "museum", draft)
+    withQueue { queue ->
+      queue.enqueueChange(key("museum"), "broken", ActivityChange.Edit(draft, renamed))
+      queue.enqueueChange(key("museum"), "later", ActivityChange.Edit(renamed, draft))
+      failure = {
+        if (attempts.last().endsWith(":broken")) ActivityChangeException.Unknown(null) else null
+      }
+    }
+    // The count survives restarts, and the later edit waits behind the failing one meanwhile.
+    repeat(MAX_CHANGE_FAILURES - 1) {
+      withQueue { queue -> assertTrue(sync(queue).replay("owner")) }
+    }
+    assertEquals(List(MAX_CHANGE_FAILURES - 1) { "edit:museum:broken" }, attempts)
+
+    withQueue { queue ->
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(
+          listOf(ActivityCreationStatus.ReplayFailed, ActivityCreationStatus.Confirmed),
+          queue.observeChanges("owner").first().map { it.status },
+      )
+      assertEquals(MAX_CHANGE_FAILURES, queue.observeChanges("owner").first().first().failures)
+      assertEquals("Renamed", upstream.getAcceptedActivity("trip", "museum")?.name)
+
+      attempts.clear()
+      assertFalse(sync(queue).replay("owner"))
+      assertTrue(attempts.isEmpty())
+    }
+  }
+
+  @Test
+  fun onlyAWaitingChangeCountsAFailure() = runBlocking {
+    withQueue { queue ->
+      val saved = queue.enqueueChange(key("museum"), "edit", ActivityChange.Edit(renamed, draft))
+
+      assertTrue(queue.countChangeFailure(saved, limit = 2))
+      queue.setChangeStatus(saved, ActivityCreationStatus.Confirmed)
+
+      assertFalse(queue.countChangeFailure(saved, limit = 2))
+      assertEquals(
+          saved.copy(status = ActivityCreationStatus.Confirmed, failures = 1),
+          queue.observeChanges("owner").first().single(),
+      )
+    }
+  }
+
+  @Test
   fun aSignOutDuringReplayLeavesTheChangeWaitingForItsOwner() = runBlocking {
     upstream.createActivity("trip", "museum", draft)
     upstream.createActivity("trip", "park", draft)
