@@ -101,14 +101,18 @@ class VotesViewModel(
             try {
               observeTripVotes()
             } catch (cancelled: CancellationException) {
+              if (activityObservation != null && _uiState.value is VotesUiState.Ready) {
+                _uiState.value =
+                    VotesUiState.Ready(
+                        emptyList(),
+                        emptyList(),
+                        activityState = TripActivityState.Loading,
+                    )
+              }
               throw cancelled
             } catch (_: Exception) {
               markObservationFailed()
               return@collectLatest
-            } finally {
-              val latest = _uiState.value as? VotesUiState.Ready
-              if (latest != null)
-                  _uiState.value = latest.copy(suggestionVoting = SuggestionVotingState())
             }
             // A completed stream cannot supply current ballot results. Retry may start it again.
             markObservationFailed()
@@ -117,7 +121,10 @@ class VotesViewModel(
   }
 
   private fun markObservationFailed() {
-    val latest = (_uiState.value as? VotesUiState.Ready)?.takeIf { it.hasVotes }
+    val latest =
+        (_uiState.value as? VotesUiState.Ready)?.takeIf {
+          it.hasVotes || it.suggestionVoting.suggestions.isNotEmpty()
+        }
     _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
   }
 
@@ -133,13 +140,14 @@ class VotesViewModel(
     val finalBallotSources = mutableMapOf<String, VoteSnapshotSource>()
 
     fun publish() {
-      val snapshot = voteSnapshot ?: return
+      val source = voteSnapshot?.source ?: VoteSnapshotSource.UNKNOWN
+      if (voteSnapshot == null && activityObservation == null) return
       val open = votes.filter { it.status == VoteStatus.OPEN }
       val closed = votes.filter { it.status == VoteStatus.CLOSED }
       val finalSummaries =
           closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap()
       val suggestionVoting =
-          lineage?.let { deriveSuggestionVoting(activities, snapshot.source, it, finalSummaries) }
+          lineage?.let { deriveSuggestionVoting(activities, source, it, finalSummaries) }
               ?: SuggestionVotingState()
       val ready =
           VotesUiState.Ready(
@@ -161,10 +169,15 @@ class VotesViewModel(
               finalSummaries = finalSummaries,
               finalBallotSources = finalBallotSources.toMap(),
               suggestionVoting = suggestionVoting,
+              activityState = activities.takeIf { activityObservation != null },
+              voteSource = source,
           )
       _uiState.value =
-          ready.takeIf { it.hasVotes || suggestionVoting.suggestions.isNotEmpty() }
-              ?: VotesUiState.Empty
+          ready.takeIf {
+            it.hasVotes ||
+                suggestionVoting.suggestions.isNotEmpty() ||
+                activityObservation != null && !suggestionVoting.linksConfirmed
+          } ?: VotesUiState.Empty
     }
 
     val sharedActivities = activityObservation?.takeIf { userId.isNotBlank() }

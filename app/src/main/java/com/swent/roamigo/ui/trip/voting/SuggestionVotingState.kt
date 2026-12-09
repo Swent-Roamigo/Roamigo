@@ -59,7 +59,9 @@ internal fun deriveSuggestionVoting(
     lineage: SuggestionVoteLineage,
     confirmedResults: Map<String, VoteResult>,
 ): SuggestionVotingState {
-  if (activityState is TripActivityState.Invalidated) return SuggestionVotingState()
+  if (activityState is TripActivityState.Invalidated) {
+    return SuggestionVotingState(suggestionVoteIds = lineage.suggestionVoteIds)
+  }
   val linksConfirmed =
       activityState is TripActivityState.Current &&
           activityState.snapshot.source == ActivitySnapshotSource.SERVER_CONFIRMED &&

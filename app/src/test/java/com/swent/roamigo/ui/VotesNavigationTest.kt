@@ -37,6 +37,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
@@ -46,15 +47,25 @@ import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
+import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
+import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
+import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
@@ -62,6 +73,7 @@ import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.HIGHLIGHTED_VOTE_ID_ARG
 import com.swent.roamigo.ui.navigation.Route
+import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
@@ -75,6 +87,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +120,26 @@ class VotesNavigationTest {
       InMemoryVoteRepository(
           listOf(vote, vote.copy(tripId = "other", question = "Other trip vote?"))
       )
+  private val activityPayload = MutableStateFlow<List<Activity>>(emptyList())
+  private val activities = FakeActivityRepository(currentUserId = "member")
+  private val activitySource =
+      object : ActivityRepository by activities {
+        override fun observeActivitySnapshots(tripId: String) = activityPayload.map { items ->
+          TripReadResult.ServerConfirmed(
+              ActivitySnapshot(
+                  items.filter { it.tripId == tripId },
+                  ActivitySnapshotSource.SERVER_CONFIRMED,
+              )
+          )
+        }
+      }
+  private val voteSource =
+      object : VoteRepository by repository {
+        override fun observeVoteSnapshots(tripId: String) =
+            repository.observeVotes(tripId).map {
+              VoteSnapshot(it, VoteSnapshotSource.SERVER_CONFIRMED)
+            }
+      }
   private val auth =
       FakeAuthRepository(
           AuthenticatedUser("member", "Member", null, null),
@@ -126,10 +159,11 @@ class VotesNavigationTest {
           TestRoamigoApp(
               friendRepository = FakeFriendRepository("member"),
               userRepository = FakeUserRepository(User("member", "Member", null)),
-              voteRepository = repository,
+              voteRepository = voteSource,
               destinationRepository = sampleDestinationRepository(),
               tripRepository = tripRepository,
-              suggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
+              activityRepository = activitySource,
+              suggestionVoteRepository = activities,
               notificationRepository = inboxRepository,
               authRepository = authRepository,
               navController = navController,
@@ -140,7 +174,11 @@ class VotesNavigationTest {
     }
   }
 
-  private fun openVotes(historical: Boolean = false, authRepository: AuthRepository = auth) {
+  private fun openVotes(
+      historical: Boolean = false,
+      authRepository: AuthRepository = auth,
+      expectedTitle: String = vote.question,
+  ) {
     val now = Instant.now().epochSecond
     val trip = navigationTestTrip(tripId, tripName, ended = historical)
     val otherTrip =
@@ -160,7 +198,7 @@ class VotesNavigationTest {
       }
       composeRule.onNodeWithTag(cardTag).performClick()
       composeRule.onNodeWithText("Votes").performClick()
-      composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+      composeRule.onNodeWithText(expectedTitle).assertIsDisplayed()
       return
     }
     composeRule.waitUntil {
@@ -168,7 +206,7 @@ class VotesNavigationTest {
     }
     composeRule.onNodeWithTag(C.Tag.trips_main_trip_card).performClick()
     composeRule.onNodeWithText("Votes").performClick()
-    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText(expectedTitle).assertIsDisplayed()
   }
 
   @Test
@@ -888,6 +926,49 @@ class VotesNavigationTest {
     composeRule.onNode(hasText("Vote") and hasAnySibling(hasText("Where tomorrow?"))).performClick()
     dialogText("Park").assertIsDisplayed()
     dialogText("Beach").assertIsDisplayed()
+  }
+
+  private fun marketSuggestion() =
+      ActivityDraft(
+              "Time Out Market",
+              "Lunch near the river",
+              TripLocation(38.71, -9.14, "Lisbon"),
+              null,
+              null,
+          )
+          .newSuggestionPair(
+              tripId,
+              "market",
+              initialSuggestionVoteId("market"),
+              "member",
+              Timestamp(2, 0),
+          )
+
+  @Test
+  fun notificationForAnEarlierSuggestionRoundOpensItReadOnlyAndAcknowledgesTheExactRow() {
+    val pair = marketSuggestion()
+    val current =
+        pair.vote.copy(
+            uid = "market-revote",
+            suggestionId = null,
+            parentVoteId = pair.vote.uid,
+            round = 2,
+        )
+    val historical = pair.vote.copy(status = VoteStatus.CLOSED, nextRoundVoteId = current.uid)
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(current, historical))
+    openVoteFromInbox(historical.uid)
+    val highlightedRound = composeRule.onNode(highlightedVote()).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.voteAction(current.uid)).assertHasClickAction()
+    composeRule.onNodeWithTag(C.Tag.voteAction(historical.uid)).assertDoesNotExist()
+    assertVoteNotificationRead()
+    highlightedRound.performClick()
+    composeRule.runOnIdle {
+      assertEquals(Route.VOTE, navController.currentDestination?.route)
+      val arguments = navController.currentBackStackEntry?.arguments
+      assertEquals(historical.uid, arguments?.getString("voteId"))
+      assertTrue(navController.currentBackStackEntry?.isReadOnly() == true)
+    }
   }
 
   @Test

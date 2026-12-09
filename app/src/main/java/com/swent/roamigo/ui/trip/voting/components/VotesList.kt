@@ -20,8 +20,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.Vote
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityState
 import com.swent.roamigo.ui.trip.voting.VoteUiState
 import com.swent.roamigo.ui.trip.voting.VotesSyncState
 import com.swent.roamigo.ui.trip.voting.VotesUiState
@@ -42,6 +44,7 @@ fun VotesList(
   val highlighted = highlightedVoteId?.let { id ->
     state.liveVotes.firstOrNull { it.uid == id } ?: state.closedVotes.firstOrNull { it.uid == id }
   }
+  val suggestions = state.suggestionVoting
   fun remaining(votes: List<Vote>): List<Vote> =
       if (highlighted == null) votes else votes.filterNot { it.uid == highlighted.uid }
   val liveVotes = remaining(state.liveVotes)
@@ -74,9 +77,32 @@ fun VotesList(
       VotesSyncState.FAILED -> item { VoteErrorContent(R.string.votes_sync_error, onRetry) }
     }
     if (highlighted != null) {
-      item(key = highlighted.uid) { renderVote(highlighted) }
+      item(key = highlighted.uid) {
+        if (highlighted.uid in suggestions.suggestionVoteIds) {
+          if (state.activityState is TripActivityState.Invalidated) {
+            VoteErrorContent(R.string.suggestions_link_unavailable)
+          } else
+              UnavailableSuggestionVote(
+                  highlighted,
+                  onOpenVote,
+                  highlighted = true,
+                  linkInvalid =
+                      suggestions.linksConfirmed &&
+                          highlighted.uid in suggestions.votesWithoutLinkedActivity,
+              )
+        } else renderVote(highlighted)
+      }
     } else if (highlightedVoteId != null && state.syncState == VotesSyncState.SYNCED) {
-      item { VoteErrorContent(R.string.vote_not_found) }
+      item {
+        VoteErrorContent(
+            if (
+                state.activityState == null ||
+                    state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED
+            )
+                R.string.vote_not_found
+            else R.string.vote_loading
+        )
+      }
     }
     items(liveVotes, key = { it.uid }) { renderVote(it) }
     if (unresolvedVotes.isNotEmpty()) {

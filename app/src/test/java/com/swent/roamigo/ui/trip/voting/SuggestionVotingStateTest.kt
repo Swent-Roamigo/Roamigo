@@ -365,7 +365,9 @@ class SuggestionVotingStateTest {
     assertFalse(ready().hasVotes)
     backend.snapshots.value = Result.failure(IllegalStateException("offline"))
     runCurrent()
-    assertEquals(VotesUiState.Error, model.uiState.value)
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertEquals(activity, row().activity)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
 
     setVotes(closed)
     model.retry()
@@ -398,7 +400,7 @@ class SuggestionVotingStateTest {
     backend.snapshots.value = Result.failure(IllegalStateException("offline"))
     runCurrent()
     assertEquals(VotesSyncState.FAILED, ready().syncState)
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
     assertEquals(0, backend.activeObservers)
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)
     setVotes(closed, ordinary)
@@ -431,7 +433,8 @@ class SuggestionVotingStateTest {
     assertOutcome(SuggestionOutcome.APPROVED)
     subscriber.cancel()
     runCurrent()
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+    assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
     votesSource.value = VoteSnapshotSource.PENDING_WRITES
     subscribe()
     runCurrent()
@@ -442,7 +445,8 @@ class SuggestionVotingStateTest {
     for (invalidated in TripActivityState.Invalidated.entries) {
       activityObservation.activityState.value = invalidated
       runCurrent()
-      assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+      assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+      assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
       showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
       runCurrent()
       assertOutcome(SuggestionOutcome.APPROVED)
@@ -450,6 +454,23 @@ class SuggestionVotingStateTest {
     observe("")
     runCurrent()
     assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+  }
+
+  @Test
+  fun openVoteActionRequiresTheCurrentCoherentSuggestionEvenWithCachedData() = runTest {
+    setVotes(open, ordinary)
+    showActivity(ActivitySnapshotSource.CACHED, activity)
+    observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    showActivity(ActivitySnapshotSource.CACHED)
+    runCurrent()
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
   }
 
   @Test
@@ -474,7 +495,7 @@ class SuggestionVotingStateTest {
     end.complete(Unit)
     runCurrent()
     assertEquals(VotesSyncState.FAILED, ready().syncState)
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
     assertTrue(ready().finalSummaries.isEmpty())
     assertTrue(ready().finalBallotSources.isEmpty())
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)

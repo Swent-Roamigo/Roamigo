@@ -304,6 +304,17 @@ class VotesScreenTest {
   }
 
   @Test
+  fun retainedVoteLessStateStillOffersVoteRetry() {
+    var retries = 0
+    content(
+        VotesUiState.Ready(emptyList(), emptyList(), syncState = VotesSyncState.FAILED),
+        onRetry = { retries++ },
+    )
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.runOnIdle { assertEquals(1, retries) }
+  }
+
+  @Test
   fun notificationForAnEmptyVoteListShowsThatTheVoteIsMissing() {
     content(VotesUiState.Empty, highlightedVoteId = "deleted")
 
