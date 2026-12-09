@@ -47,7 +47,6 @@ class TripMapScreenPreviews {
       ActivityPopup(
           name = "Pastéis de Belém",
           onDirectionsClick = {},
-          onDetailsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
     }
@@ -60,7 +59,6 @@ class TripMapScreenPreviews {
       ActivityPopup(
           name = "Guided sunset walking tour through Alfama and the Castelo de São Jorge",
           onDirectionsClick = {},
-          onDetailsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
     }
