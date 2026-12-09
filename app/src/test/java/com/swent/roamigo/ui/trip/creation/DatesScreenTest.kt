@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -27,8 +29,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.destination.sampleDestination
+import com.swent.roamigo.model.trip.TripCreationException
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffoldTestTags
+import com.swent.roamigo.ui.trip.creation.components.DateSummary
 import com.swent.roamigo.ui.trip.creation.components.DateSummaryTestTags
 import com.swent.roamigo.ui.trip.creation.components.TripCalendarTestTags
 import java.time.LocalDate
@@ -190,6 +194,45 @@ class DatesScreenTest {
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsEnabled()
   }
 
+  @Test
+  fun eachCreationErrorShowsItsMessageAndTheMatchingAction() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    var error by mutableStateOf<TripCreationException?>(null)
+    showScreen(state = { validDraft().copy(creationError = error) })
+
+    val cases =
+        listOf(
+            TripCreationException.NotAuthenticated() to
+                (R.string.create_trip_auth_error to R.string.create_trip_sign_in),
+            TripCreationException.PermissionDenied() to
+                (R.string.create_trip_permission_error to R.string.c2_create_trip),
+            TripCreationException.Validation(emptyList()) to
+                (R.string.create_trip_validation_error to R.string.c2_create_trip),
+            TripCreationException.Network() to
+                (R.string.create_trip_network_error to R.string.create_trip_retry),
+            TripCreationException.Unknown(null) to
+                (R.string.create_trip_unknown_error to R.string.create_trip_retry),
+        )
+    cases.forEach { (exception, expected) ->
+      val (message, action) = expected
+      composeRule.runOnIdle { error = exception }
+      composeRule.onNodeWithText(context.getString(message)).assertIsDisplayed()
+      composeRule
+          .onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION)
+          .assertTextEquals(context.getString(action))
+    }
+  }
+
+  @Test
+  fun dateSummaryAppliesTheCallersModifier() {
+    composeRule.setContent {
+      RoamigoTheme { DateSummary(state = validDraft(), modifier = Modifier.testTag(SUMMARY_HOST)) }
+    }
+
+    composeRule.onNodeWithTag(SUMMARY_HOST).assertIsDisplayed()
+    composeRule.onNodeWithTag(DateSummaryTestTags.DURATION_SUMMARY).assertIsDisplayed()
+  }
+
   private fun showScreen(
       state: () -> CreateTripUiState = { validDraft() },
       modifier: Modifier = Modifier,
@@ -224,4 +267,8 @@ class DatesScreenTest {
       )
 
   private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
+
+  private companion object {
+    const val SUMMARY_HOST = "date_summary_host"
+  }
 }
