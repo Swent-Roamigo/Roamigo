@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.credentials.exceptions.ClearCredentialUnknownException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
@@ -68,10 +69,11 @@ class RoamigoAppTest {
   private val authRepository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
   private val locations = FakeLocationRepository()
+  private lateinit var credentialManager: FakeCredentialManager
 
   @Before
   fun setUp() {
-    val credentialManager = FakeCredentialManager(composeRule.activity)
+    credentialManager = FakeCredentialManager(composeRule.activity)
     composeRule.setContent {
       RoamigoTheme {
         TestRoamigoApp(
@@ -115,6 +117,21 @@ class RoamigoAppTest {
     assertNull(authRepository.getCurrentUser())
     pressBack()
     assertTrue(composeRule.activity.isFinishing)
+  }
+
+  @Test
+  fun signOutOpensAuthenticationEvenWhenCredentialsCannotBeCleared() {
+    credentialManager.clearFailure = ClearCredentialUnknownException("No provider")
+    waitForTrips()
+    waitForTag(C.Tag.trips_profile_avatar)
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    waitForTag(AuthenticationScreenTestTags.heading)
+    composeRule.runOnIdle {
+      assertNull(authRepository.getCurrentUser())
+      assertEquals(1, credentialManager.clearRequests)
+    }
   }
 
   @Test
