@@ -1,52 +1,87 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip
 
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
+import com.google.firebase.functions.HttpsCallableReference
+import com.google.firebase.functions.HttpsCallableResult
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 
 class TripDeletionServiceTest {
+  private val arguments = mapOf("tripId" to "trip-1")
+  private val callable = mock(HttpsCallableReference::class.java)
+  private val functions =
+      mock(FirebaseFunctions::class.java).also {
+        `when`(it.getHttpsCallable("deleteTrip")).thenReturn(callable)
+      }
+  private val service = TripDeletionServiceFunctions { functions }
+
+  private suspend fun failureOf(answer: Task<HttpsCallableResult>) = runCatching {
+    `when`(callable.call(arguments)).thenReturn(answer)
+    service.deleteTrip("trip-1")
+  }
+      .exceptionOrNull()
 
   @Test
   fun `deleting a trip calls the function with its ID`() = runTest {
-    val calls = mutableListOf<String>()
-    TripDeletionServiceFunctions { calls += it }.deleteTrip("trip-1")
+    `when`(callable.call(arguments))
+        .thenReturn(Tasks.forResult(mock(HttpsCallableResult::class.java)))
 
-    assertEquals(listOf("trip-1"), calls)
+    service.deleteTrip("trip-1")
+
+    verify(callable).call(arguments)
   }
 
   @Test
   fun `an invalid trip ID is refused before any call`() = runTest {
-    val calls = mutableListOf<String>()
-    val service = TripDeletionServiceFunctions { calls += it }
-
     val error = runCatching { service.deleteTrip("a/b") }.exceptionOrNull()
 
     assertTrue(error is IllegalArgumentException)
-    assertTrue(calls.isEmpty())
+    verify(functions, never()).getHttpsCallable("deleteTrip")
   }
 
   @Test
-  fun `an unexpected failure becomes Unavailable`() = runTest {
-    val cause = IOException("offline")
-    val service = TripDeletionServiceFunctions { throw cause }
+  fun `a refusal from the function becomes NotAllowed, keeping its cause`() = runTest {
+    val refusal = mock(FirebaseFunctionsException::class.java)
+    `when`(refusal.code).thenReturn(FirebaseFunctionsException.Code.PERMISSION_DENIED)
 
-    val error = runCatching { service.deleteTrip("trip-1") }.exceptionOrNull()
+    val error = failureOf(Tasks.forException(refusal))
+
+    assertTrue(error is TripDeletionException.NotAllowed)
+    assertSame(refusal, error?.cause)
+  }
+
+  @Test
+  fun `an unexpected failure becomes Unavailable, keeping its cause`() = runTest {
+    val cause = IOException("offline")
+
+    val error = failureOf(Tasks.forException(cause))
 
     assertTrue(error is TripDeletionException.Unavailable)
     assertSame(cause, error?.cause)
   }
 
   @Test
-  fun `a mapped failure is kept as it is`() = runTest {
-    val refused = TripDeletionException.NotAllowed()
-    val service = TripDeletionServiceFunctions { throw refused }
-
-    assertSame(refused, runCatching { service.deleteTrip("trip-1") }.exceptionOrNull())
+  fun `a cancelled call propagates the cancellation`() = runTest {
+    try {
+      `when`(callable.call(arguments)).thenReturn(Tasks.forCanceled())
+      service.deleteTrip("trip-1")
+      fail("Expected cancellation")
+    } catch (_: CancellationException) {
+      // Cancellation must not become a regular deletion failure.
+    }
   }
 
   @Test

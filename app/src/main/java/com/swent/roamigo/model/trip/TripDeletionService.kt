@@ -41,34 +41,25 @@ interface TripDeletionService {
 /**
  * The [TripDeletionService] that calls the `deleteTrip` Cloud Function.
  *
- * @param call sends the request for one trip; tests replace it to control the answer.
+ * @param functions the callable functions of the project; tests replace them to control the answer.
  */
 class TripDeletionServiceFunctions(
-    private val call: suspend (tripId: String) -> Unit = ::callDeleteTrip,
+    private val functions: () -> FirebaseFunctions = {
+      FirebaseFunctions.getInstance(FUNCTIONS_REGION)
+    },
 ) : TripDeletionService {
 
   override suspend fun deleteTrip(tripId: String) {
     val id = validDocumentId(tripId)
     try {
-      call(id)
+      functions().getHttpsCallable("deleteTrip").call(mapOf("tripId" to id)).await()
     } catch (error: CancellationException) {
       throw error
-    } catch (error: TripDeletionException) {
-      throw error
+    } catch (error: FirebaseFunctionsException) {
+      throw tripDeletionExceptionFor(error.code, error)
     } catch (error: Exception) {
       throw TripDeletionException.Unavailable(error)
     }
-  }
-}
-
-private suspend fun callDeleteTrip(tripId: String) {
-  try {
-    FirebaseFunctions.getInstance(FUNCTIONS_REGION)
-        .getHttpsCallable("deleteTrip")
-        .call(mapOf("tripId" to tripId))
-        .await()
-  } catch (error: FirebaseFunctionsException) {
-    throw tripDeletionExceptionFor(error.code, error)
   }
 }
 
