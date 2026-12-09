@@ -1122,6 +1122,35 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
+  fun update_whoseMergeWithAConcurrentEditEndsBeforeItStartsFailsWithoutWriting() = runTest {
+    // Bob moved the activity two hours later, after Alice opened it.
+    stored =
+        draft
+            .toActivity("activity-1", "trip-1", "bob", serverTime)
+            .copy(
+                startTime = Timestamp(1_900_007_200, 0),
+                endTime = Timestamp(1_900_010_800, 0),
+            )
+    val bobs = stored
+    // Alice only extends the end, which is valid against the start she saw.
+    val edit = draft.copy(endTime = Instant.ofEpochSecond(1_900_005_400))
+
+    val failed = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+
+    val error = failed.exceptionOrNull()
+    assertTrue(error.toString(), error is ActivityChangeException.Validation)
+    assertEquals(
+        listOf(ActivityDraftError.EndBeforeStart),
+        (error as ActivityChangeException.Validation).errors,
+    )
+    assertEquals(bobs, stored)
+    assertTrue(stagedWrites.isEmpty())
+    assertTrue(!markerStored)
+  }
+
+  @Test
   fun update_withAnAppliedOperationIdIsNotAppliedAgain() = runTest {
     stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
     val edit = draft.copy(name = "Lunch")
