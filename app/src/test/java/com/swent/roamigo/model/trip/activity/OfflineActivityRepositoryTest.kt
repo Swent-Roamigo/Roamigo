@@ -35,6 +35,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -93,7 +94,19 @@ class OfflineActivityRepositoryTest {
       upstream::createActivity
   private val remote =
       object : ActivityRepository by upstream {
-        override fun observeActivityReads(tripId: String) = serverReads
+        override fun observeActivitySnapshots(tripId: String) = serverReads.map { read ->
+          when (read) {
+            is TripReadResult.ServerConfirmed ->
+                TripReadResult.ServerConfirmed(
+                    ActivitySnapshot(read.value, ActivitySnapshotSource.SERVER_CONFIRMED)
+                )
+            is TripReadResult.Cached ->
+                TripReadResult.Cached(ActivitySnapshot(read.value, ActivitySnapshotSource.CACHED))
+            TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+            TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+            TripReadResult.SignedOut -> TripReadResult.SignedOut
+          }
+        }
 
         override suspend fun createActivity(
             tripId: String,
@@ -317,13 +330,15 @@ class OfflineActivityRepositoryTest {
     withQueue { queue ->
       val repository = repository(queue)
       val waiting = repository.createActivity("trip", "museum", draft)
-      val readings = Channel<TripReadResult<List<Activity>>>(Channel.UNLIMITED)
+      val readings = Channel<TripReadResult<ActivitySnapshot>>(Channel.UNLIMITED)
       val listener = launch {
-        repository.observeActivityReads("trip").collect { readings.send(it) }
+        repository.observeActivitySnapshots("trip").collect { readings.send(it) }
       }
       try {
         assertEquals(
-            TripReadResult.Cached(listOf(waiting)),
+            TripReadResult.Cached(
+                ActivitySnapshot(listOf(waiting), ActivitySnapshotSource.PENDING_WRITES)
+            ),
             withTimeout(5_000) { readings.receive() },
         )
         user = "another"
