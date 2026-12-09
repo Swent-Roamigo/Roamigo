@@ -134,6 +134,7 @@ fun ProfileScreen(
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
   val canLeave = !state.signingOut
+  // Reset may take several seconds offline; keep navigation blocked after sharing has stopped.
   BackHandler(enabled = state.signingOut) {}
   Scaffold(
       modifier = modifier,

@@ -40,6 +40,7 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
   // Shared by picker callers because Search Box keeps a provider session.
   val placeRepository: PlaceRepository by lazy { MapboxPlaceRepository() }
 
+  // One instance, so that the photos found for places are remembered across screens.
   val placePhotoRepository: PlacePhotoRepository by lazy { WikipediaPlacePhotoRepository() }
 
   val popularPlaceRepository: PopularPlaceRepository by lazy { WikipediaPopularPlaceRepository() }

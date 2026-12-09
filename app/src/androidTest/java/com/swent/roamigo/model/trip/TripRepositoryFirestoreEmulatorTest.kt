@@ -20,6 +20,7 @@ import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.FirestoreSession
+import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -153,13 +154,36 @@ class TripRepositoryFirestoreEmulatorTest {
     val firstDb = session.requireDatabase()
     val firstUid = auth.signInAnonymously().await().user!!.uid
     val firstTrips = TripRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
+    val firstActivities = ActivityRepositoryFirestore(firstDb, cache) { auth.currentUser?.uid }
 
     try {
       val trip = firstTrips.createTrip(tripId, draft)
+      val activityDraft =
+          ActivityDraft("City walk", null, draft.destinations.first(), draft.startDate, null)
+      firstActivities.createActivity(tripId, "walk", activityDraft)
+      firstActivities.createSuggestionWithVote(
+          tripId,
+          "coffee",
+          ActivityDraft("Coffee stop", null, draft.destinations.first(), null, null),
+          firstUid,
+      )
+      val members = firstTrips.readMembersForTrip(tripId)
+      val activities = firstTrips.readActivitiesForTrip(tripId)
+      assertTrue(members is TripReadResult.ServerConfirmed)
+      val confirmedActivities = (activities as TripReadResult.ServerConfirmed).value
+      assertEquals(2, confirmedActivities.size)
+      assertEquals(
+          setOf(ActivityType.ACCEPTED, ActivityType.SUGGESTION),
+          confirmedActivities.map { it.activityType }.toSet(),
+      )
       assertNotNull(firstTrips.readTripPlan(tripId).lastConfirmedAt)
-      assertTrue(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
       firstDb.disableNetwork().await()
       assertEquals(TripReadResult.Cached(trip), firstTrips.readTrip(tripId))
+      assertTrue(firstTrips.readMembersForTrip(tripId) is TripReadResult.Cached)
+      assertEquals(
+          TripReadResult.Cached(confirmedActivities),
+          firstTrips.readActivitiesForTrip(tripId),
+      )
 
       session
           .reset(beforeReset = {}, clearMetadata = cache::clear, signOut = auth::signOut)
@@ -174,8 +198,13 @@ class TripRepositoryFirestoreEmulatorTest {
 
       secondDb.disableNetwork().await()
       assertEquals(TripReadResult.UnavailableOffline, secondTrips.readTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readMembersForTrip(tripId))
+      assertEquals(TripReadResult.UnavailableOffline, secondTrips.readActivitiesForTrip(tripId))
       assertNull(cache.lastConfirmedPlanRefresh(firstUid, tripId))
-      assertFalse(cache.wasConfirmedEmpty(firstUid, TripReadQuery.Activities(tripId)))
+      val secondPlan = secondTrips.readTripPlan(tripId)
+      assertEquals(TripReadResult.UnavailableOffline, secondPlan.trip)
+      assertEquals(TripReadResult.UnavailableOffline, secondPlan.activities)
+      assertNull(secondPlan.lastConfirmedAt)
 
       secondDb.enableNetwork().await()
       val secondTrip = secondTrips.createTrip("$tripId-next", draft)

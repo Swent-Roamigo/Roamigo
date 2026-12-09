@@ -10,7 +10,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
-/** Owns the shared Firestore instance and replaces it after clearing an account's disk cache. */
+/**
+ * Owns the shared Firestore instance and replaces it after clearing an account's disk cache.
+ * Offline writes are discarded by [FirebaseFirestore.clearPersistence]; queued offline edits are
+ * not covered by this session reset and must be handled before sign-out (see issue #480).
+ */
 internal class FirestoreSession(
     private val open: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
 ) {
@@ -47,6 +51,7 @@ internal class FirestoreSession(
               val database = current.value.database
               replaceDatabase = true
               database.terminate().await()
+              // Pending offline writes are discarded here; issue #480 owns preserving queued edits.
               database.clearPersistence().await()
               clearMetadata()
               signOut()

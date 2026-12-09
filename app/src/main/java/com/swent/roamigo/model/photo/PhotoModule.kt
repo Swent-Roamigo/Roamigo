@@ -39,6 +39,7 @@ class PhotoModule(
       )
 
   internal suspend fun cancelSync() {
+    // This records cancellation; an already-running worker may still reach its uploader.
     WorkManager.getInstance(appContext)
         .cancelUniqueWork(PhotoSchedulerWorkManager.WORK_NAME)
         .await()

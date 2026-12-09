@@ -27,15 +27,16 @@ import kotlinx.coroutines.launch
 
 /**
  * Everything the profile screen shows; [email] and [friendCount] are not part of [User]. [email] is
- * null when the account has none.
+ * null when the account has none. [signingOut] is true while sign-out is in progress, including
+ * clearing downloaded data, which can take several seconds while offline.
  */
 data class ProfileUiState(
     val user: User,
     val email: String?,
     val friendCount: Int,
     val signedOut: Boolean = false,
-    @StringRes val errorMessageRes: Int? = null,
     val signingOut: Boolean = false,
+    @StringRes val errorMessageRes: Int? = null,
 )
 
 /**
@@ -45,8 +46,8 @@ data class ProfileUiState(
 class ProfileViewModel(
     private val authRepository: AuthRepository,
     notificationRepository: NotificationRepository,
+    private val locationRepository: LocationRepository,
     private val endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
-    private val locationRepository: LocationRepository? = null,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(authRepository.getCurrentUser().toProfileState())
   val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -70,7 +71,7 @@ class ProfileViewModel(
     _uiState.value = _uiState.value.copy(signingOut = true, errorMessageRes = null)
     viewModelScope.launch {
       try {
-        locationRepository?.stopAllSharing()
+        locationRepository.stopAllSharing()
       } catch (error: LocationSharingException) {
         Log.w("ProfileViewModel", "Could not stop location sharing before sign-out", error)
       }
@@ -96,7 +97,7 @@ class ProfileViewModel(
         endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
-        ProfileViewModel(authRepository, notificationRepository, endSession, locationRepository)
+        ProfileViewModel(authRepository, notificationRepository, locationRepository, endSession)
       }
     }
   }
