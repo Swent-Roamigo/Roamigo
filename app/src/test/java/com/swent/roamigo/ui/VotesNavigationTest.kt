@@ -4,10 +4,10 @@ package com.swent.roamigo.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -1037,7 +1037,8 @@ class VotesNavigationTest {
           )
     }
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
-    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).assertDoesNotExist()
+    composeRule.onNodeWithText("Change vote").assertDoesNotExist()
+    composeRule.onNodeWithText(label(R.string.vote_view)).assertIsDisplayed()
     composeRule.runOnIdle { activityPayload.value = listOf(pair.activity) }
     composeRule.onNodeWithText("Change vote").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
@@ -1167,15 +1168,14 @@ class VotesNavigationTest {
   }
 
   @Test
-  fun obsoleteVoteClickCannotNavigateAfterPermissionDenied() {
+  fun retainedVoteCardLosesItsClickActionUntilPermissionRecovers() {
     val closed = vote.copy(status = VoteStatus.CLOSED)
     repository.snapshots.value = Result.success(listOf(closed))
     openVotes()
     val card = composeRule.onNodeWithText(closed.question).assertHasClickAction()
-    val click = card.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
     composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
+    card.assertHasNoClickAction()
     composeRule.runOnIdle {
-      click()
       assertEquals(Route.TRIP_DETAILS, navController.currentDestination?.route)
       activityReadFailure.value = null
     }

@@ -317,6 +317,12 @@ class TieResolutionViewModelTest {
     controlled.response = CompletableDeferred(trip)
     vm.refreshEligibility()
     advanceUntilIdle()
+    assertNull(vm.state.value.ownerVoteId)
+    vm.confirmOwnerDecision(closed)
+    advanceUntilIdle()
+    verifyNoInteractions(repository)
+    vm.startOwnerDecision(closed)
+    vm.selectOwnerOption("a")
     vm.confirmOwnerDecision(closed)
     advanceUntilIdle()
     verify(repository).resolveByOwner("trip", "original", "a", "alex")
@@ -767,22 +773,25 @@ class TieResolutionViewModelTest {
   fun ownerConfirmationRechecksOwnershipMembershipAndLoadingErrorsBeforeWriting() = runTest {
     val vm = model()
     advanceUntilIdle()
-    vm.startOwnerDecision(closed)
-    vm.selectOwnerOption("a")
     for (trip in
         listOf(
             votingTestTrip().copy(ownerId = "other"),
             votingTestTrip().copy(memberIds = emptyList()),
         )) {
+      vm.startOwnerDecision(closed)
+      vm.selectOwnerOption("a")
       `when`(trips.getTrip("trip")).thenReturn(trip)
       vm.confirmOwnerDecision(closed)
       advanceUntilIdle()
       verifyNoInteractions(repository)
       assertFalse(vm.state.value.submitting)
+      assertNull(vm.state.value.ownerVoteId)
       doReturn(votingTestTrip()).`when`(trips).getTrip("trip")
       vm.refreshEligibility()
       advanceUntilIdle()
     }
+    vm.startOwnerDecision(closed)
+    vm.selectOwnerOption("a")
     `when`(trips.getTrip("trip")).thenThrow(IllegalStateException("offline"))
     vm.confirmOwnerDecision(closed)
     advanceUntilIdle()
@@ -829,7 +838,7 @@ class TieResolutionViewModelTest {
         (vm.state.value.eligibility as ResolutionEligibility.Ready).restriction,
     )
     assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()).await())
-    assertNotNull(vm.state.value.revoteSource)
+    assertNull(vm.state.value.revoteSource)
     verifyNoInteractions(repository)
   }
 
