@@ -5,6 +5,7 @@ import com.google.android.gms.tasks.OnCompleteListener
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.EventListener
@@ -1245,50 +1246,127 @@ class VoteRepositoryFirestoreTest {
   }
 
   @Test
-  fun finalBallotsIgnoreCachedAndPendingSnapshotsUntilServerConfirmedIncludingMetadataOnlyChanges() =
-      runTest {
-        val registration = mock(ListenerRegistration::class.java)
-        `when`(
-                ballots.addSnapshotListener(
-                    eq(MetadataChanges.INCLUDE),
-                    any<EventListener<QuerySnapshot>>(),
-                )
+  fun finalBallotSnapshotsPreserveMetadataTransitionsAndReuseDecodedBallots() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            ballots.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
             )
-            .thenReturn(registration)
-        val changes = mutableListOf<List<VoteBallot>>()
-        val job = launch {
-          repository.observeFinalBallots("trip-1", "vote-1").collect { changes += it }
-        }
-        runCurrent()
-        val listener = capturedListener(includeMetadata = true)
-        val ballot = VoteBallot("user-1", "option-2", timestamp)
-        val document = document("user-1", ballotData(ballot))
-        fun snapshot(cached: Boolean, pending: Boolean, withBallot: Boolean = true): QuerySnapshot {
-          val snapshot = if (withBallot) query(document) else query()
-          val metadata = mock(SnapshotMetadata::class.java)
-          `when`(metadata.isFromCache).thenReturn(cached)
-          `when`(metadata.hasPendingWrites()).thenReturn(pending)
-          `when`(snapshot.metadata).thenReturn(metadata)
-          return snapshot
-        }
-        listener.onEvent(snapshot(cached = true, pending = false), null)
-        runCurrent()
-        assertTrue(changes.isEmpty())
-        listener.onEvent(snapshot(cached = false, pending = true), null)
-        runCurrent()
-        assertTrue(changes.isEmpty())
-        // Same document data becomes committed: the metadata-only event must reach the UI.
-        listener.onEvent(snapshot(cached = false, pending = false), null)
-        runCurrent()
-        assertEquals(listOf(listOf(ballot)), changes)
-        listener.onEvent(snapshot(cached = false, pending = false, withBallot = false), null)
-        runCurrent()
-        assertEquals(listOf(listOf(ballot), emptyList<VoteBallot>()), changes)
-        job.cancel()
-        job.join()
-        verify(registration).remove()
-        verify(ballots, never()).addSnapshotListener(any<EventListener<QuerySnapshot>>())
-      }
+        )
+        .thenReturn(registration)
+    val repository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
+    val changes = mutableListOf<BallotSnapshot>()
+    val collection = launch {
+      repository.observeFinalBallotSnapshots("trip-1", "vote-1").collect { changes += it }
+    }
+    runCurrent()
+    val listener = capturedListener(includeMetadata = true)
+    val ballot = VoteBallot("user-1", "option-2", timestamp)
+    val document = document("user-1", ballotData(ballot))
+    val cached = voteQuery(document, cached = true)
+    val server = voteQuery(document)
+    val pending = voteQuery(document, cached = true, pending = true)
+    val empty = voteQuery(cached = true)
+    `when`(empty.documentChanges).thenReturn(listOf(mock(DocumentChange::class.java)))
+    val confirmedEmpty = voteQuery()
+    listOf(cached, server, cached, pending, server, empty, confirmedEmpty).forEach {
+      listener.onEvent(it, null)
+    }
+    runCurrent()
+    assertEquals(
+        listOf(
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.CACHED),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.SERVER_CONFIRMED),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.CACHED),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.PENDING_WRITES),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.SERVER_CONFIRMED),
+            BallotSnapshot(emptyList(), VoteSnapshotSource.CACHED),
+            BallotSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED),
+        ),
+        changes,
+    )
+    verify(cached).documents
+    verify(server, never()).documents
+    verify(pending, never()).documents
+    verify(empty).documents
+    verify(confirmedEmpty, never()).documents
+    verifyNoMoreInteractions(ballots)
+    collection.cancel()
+    collection.join()
+    verify(registration).remove()
+  }
+
+  @Test
+  fun malformedUnconfirmedBallotsRevokePriorDecodeAndRecoverOnTheSameListener() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            ballots.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
+            )
+        )
+        .thenReturn(registration)
+    val repository =
+        VoteRepositoryFirestore(
+            db,
+            resolutionService,
+            collectionDispatcher = StandardTestDispatcher(testScheduler),
+        )
+    val changes = mutableListOf<BallotSnapshot>()
+    val collection = launch {
+      repository.observeFinalBallotSnapshots("trip-1", "vote-1").take(4).toList(changes)
+    }
+    runCurrent()
+    val listener = capturedListener(includeMetadata = true)
+    val old = VoteBallot("user-1", "option-1", timestamp)
+    val new = old.copy(optionId = "option-2")
+    val malformed = document("user-1", ballotData(new) - "updatedAt")
+    val cached = voteQuery(malformed, cached = true)
+    `when`(cached.documentChanges).thenReturn(listOf(mock(DocumentChange::class.java)))
+    listener.onEvent(voteQuery(document("user-1", ballotData(old))), null)
+    listener.onEvent(cached, null)
+    listener.onEvent(voteQuery(malformed, pending = true), null)
+    // The prior decode failed, so even an event without document changes needs a full decode.
+    listener.onEvent(voteQuery(document("user-1", ballotData(new))), null)
+    collection.join()
+    assertEquals(
+        listOf(
+            BallotSnapshot(listOf(old), VoteSnapshotSource.SERVER_CONFIRMED),
+            BallotSnapshot(emptyList(), VoteSnapshotSource.CACHED),
+            BallotSnapshot(emptyList(), VoteSnapshotSource.PENDING_WRITES),
+            BallotSnapshot(listOf(new), VoteSnapshotSource.SERVER_CONFIRMED),
+        ),
+        changes,
+    )
+    verify(registration).remove()
+  }
+
+  @Test
+  fun malformedConfirmedBallotsStillPropagateAndCloseTheListener() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            ballots.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
+            )
+        )
+        .thenReturn(registration)
+    val ballot = VoteBallot("user-1", "option-2", timestamp)
+    val doc = document("user-1", ballotData(ballot) - "updatedAt")
+    val result = async {
+      runCatching { repository.observeFinalBallotSnapshots("trip-1", "vote-1").first() }
+    }
+    runCurrent()
+    capturedListener(includeMetadata = true).onEvent(voteQuery(doc), null)
+    assertTrue(result.await().exceptionOrNull() is IllegalArgumentException)
+    verify(registration).remove()
+  }
 
   @Test
   fun finalBallotsPropagateErrorAndReleaseListenerWhileWaitingForServer() = runTest {
@@ -1303,7 +1381,7 @@ class VoteRepositoryFirestoreTest {
     val failure =
         FirebaseFirestoreException("Unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
     val result = async {
-      runCatching { repository.observeFinalBallots("trip-1", "vote-1").first() }
+      runCatching { repository.observeFinalBallotSnapshots("trip-1", "vote-1").first() }
     }
     runCurrent()
     capturedListener(includeMetadata = true).onEvent(null, failure)

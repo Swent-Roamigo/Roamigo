@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -60,6 +61,7 @@ import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.Clock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Connects [voteRepository] state and actions to [VotesScreen].
@@ -121,6 +123,27 @@ fun VotesRoute(
     resolution.refreshEligibility()
     viewModel.refreshHint()
   }
+  val scope = rememberCoroutineScope()
+  val unavailableMessage = stringResource(R.string.vote_tie_action_unavailable)
+  fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
+      { closed ->
+        val current = viewModel.uiState.value.confirmedTie(closed.vote.uid)
+        if (current != null) action(current)
+        else scope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
+      }
+  val startRevote =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::startRevote)
+      }
+  val startOwnerDecision =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::startOwnerDecision)
+      }
+  val confirmOwnerDecision =
+      remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
+        withCurrentTie(resolution::confirmOwnerDecision)
+      }
+
   val source = resolutionState.revoteSource
   if (source != null) {
     key(source.uid) {
@@ -138,7 +161,9 @@ fun VotesRoute(
             revoteSource = source,
             eligibility = resolutionState.eligibility,
             onRetryEligibility = resolution::refreshEligibility,
-            beforeSubmit = { resolution.validateRevoteSubmission().await() },
+            beforeSubmit = { retryVoteId ->
+              resolution.validateRevoteSubmission(retryVoteId, viewModel.uiState).await()
+            },
         )
       }
     }
@@ -148,7 +173,7 @@ fun VotesRoute(
       state,
       resolutionState,
       resolution::selectOwnerOption,
-      resolution::confirmOwnerDecision,
+      confirmOwnerDecision,
       resolution::dismiss,
       resolution::refreshEligibility,
   )
@@ -166,11 +191,10 @@ fun VotesRoute(
       onCreateVote = onCreateVote,
       onRetry = viewModel::retry,
       onRevote =
-          if (resolutionState.canResolve && !resolutionState.submitting) resolution::startRevote
-          else null,
+          if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
       onOwnerDecides =
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
-              resolution::startOwnerDecision
+              startOwnerDecision
           else null,
       onCloseVote = onCloseVote,
       readOnly = readOnly,
