@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
 
 internal class OfflineActivityRepository(
@@ -84,38 +85,64 @@ internal class OfflineActivityRepository(
         }
       }
 
-  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> = flow {
-    val userId = currentUserId()
-    if (userId == null) {
-      emit(TripReadResult.SignedOut)
-      return@flow
-    }
-    emitAll(
-        remote.observeActivityReads(tripId).combine(queue.observe(userId)) { read, creations ->
-          if (currentUserId() != userId) {
-            TripReadResult.SignedOut
-          } else {
-            val waiting =
-                creations
-                    .filter {
-                      it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
-                    }
-                    .map { it.toActivity() }
-            when (read) {
-              is TripReadResult.ServerConfirmed ->
-                  if (waiting.any { draft -> read.value.none { it.uid == draft.uid } }) {
-                    TripReadResult.Cached((read.value + waiting).distinctBy { it.uid })
-                  } else read
-              is TripReadResult.Cached ->
-                  TripReadResult.Cached((read.value + waiting).distinctBy { it.uid })
-              TripReadResult.UnavailableOffline ->
-                  if (waiting.isEmpty()) read else TripReadResult.Cached(waiting)
-              TripReadResult.PermissionDenied,
-              TripReadResult.SignedOut -> read
-            }
-          }
+  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeActivitySnapshots(tripId).map { result ->
+        when (result) {
+          is TripReadResult.ServerConfirmed ->
+              TripReadResult.ServerConfirmed(result.value.activities)
+          is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
+          TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+          TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+          TripReadResult.SignedOut -> TripReadResult.SignedOut
         }
-    )
+      }
+
+  override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      flow {
+        val userId = currentUserId()
+        if (userId == null) {
+          emit(TripReadResult.SignedOut)
+          return@flow
+        }
+        emitAll(
+            remote.observeActivitySnapshots(tripId).combine(queue.observe(userId)) { read, creations
+              ->
+              if (currentUserId() != userId) {
+                TripReadResult.SignedOut
+              } else {
+                val waiting =
+                    creations
+                        .filter {
+                          it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
+                        }
+                        .map { it.toActivity() }
+                when (read) {
+                  is TripReadResult.ServerConfirmed -> read.withWaiting(read.value, waiting)
+                  is TripReadResult.Cached -> read.withWaiting(read.value, waiting)
+                  TripReadResult.UnavailableOffline ->
+                      read.withWaiting(
+                          ActivitySnapshot(emptyList(), ActivitySnapshotSource.CACHED),
+                          waiting,
+                      )
+                  TripReadResult.PermissionDenied,
+                  TripReadResult.SignedOut -> read
+                }
+              }
+            }
+        )
+      }
+
+  private fun TripReadResult<ActivitySnapshot>.withWaiting(
+      snapshot: ActivitySnapshot,
+      waiting: List<Activity>,
+  ): TripReadResult<ActivitySnapshot> {
+    val storedIds = snapshot.activities.mapTo(mutableSetOf()) { it.uid }
+    val additions = waiting.filter { it.uid !in storedIds }
+    return if (additions.isEmpty()) this
+    else
+        TripReadResult.Cached(
+            ActivitySnapshot(snapshot.activities + additions, ActivitySnapshotSource.PENDING_WRITES)
+        )
   }
 
   private fun requireOwner(userId: String) {
