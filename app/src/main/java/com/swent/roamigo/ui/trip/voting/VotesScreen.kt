@@ -401,12 +401,18 @@ fun VotesScreen(
         )
       }
       if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+        val canStartFirstVote =
+            state is VotesUiState.Empty ||
+                state is VotesUiState.Ready &&
+                    state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED &&
+                    !state.hasVotes &&
+                    state.suggestionVoting.suggestions.isEmpty()
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
           Text(
               stringResource(
-                  if (state is VotesUiState.Empty) R.string.votes_empty_start else R.string.vote_new
+                  if (canStartFirstVote) R.string.votes_empty_start else R.string.vote_new
               )
           )
         }

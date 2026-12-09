@@ -518,6 +518,7 @@ class VotesScreenTest {
     }
     composeRule.onNodeWithText("Loading suggestions…").assertIsDisplayed()
     composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
+    composeRule.onNodeWithText("New vote").assertIsDisplayed()
     val missingMessage = RuntimeEnvironment.getApplication().getString(R.string.vote_not_found)
     composeRule.onNodeWithText(missingMessage).assertDoesNotExist()
     composeRule.runOnIdle {
@@ -525,6 +526,7 @@ class VotesScreenTest {
       activityState = TripActivityState.Failed(null)
     }
     composeRule.onNodeWithText(missingMessage).assertIsDisplayed()
+    composeRule.onNodeWithText("Start a vote").assertIsDisplayed()
     composeRule.onNodeWithText("Retry").performClick()
     composeRule.runOnIdle {
       assertEquals(1, retries)
