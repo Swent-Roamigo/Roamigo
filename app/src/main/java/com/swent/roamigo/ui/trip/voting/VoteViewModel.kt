@@ -7,9 +7,9 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepository
-import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.trip.voting.confirmedResult
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -146,12 +146,9 @@ class VoteViewModel(
           .onCompletion { clearFinalResult() }
           .collect { snapshot ->
             _uiState.value =
-                if (snapshot.source == VoteSnapshotSource.SERVER_CONFIRMED)
-                    VoteUiState.Closed(
-                        current,
-                        calculateVoteResult(current.options, snapshot.ballots, userId),
-                    )
-                else VoteUiState.AwaitingFinal(snapshot.source)
+                snapshot.confirmedResult(current.options, userId)?.let {
+                  VoteUiState.Closed(current, it)
+                } ?: VoteUiState.AwaitingFinal(snapshot.source)
           }
     } else {
       voteRepository.observeBallots(tripId, voteId).collect { ballots ->

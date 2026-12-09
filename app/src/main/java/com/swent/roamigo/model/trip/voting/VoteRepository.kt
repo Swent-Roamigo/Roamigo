@@ -126,18 +126,14 @@ interface VoteRepository {
   fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>>
 
   /**
-   * Observes committed ballots for a CLOSED vote. Remote implementations must wait for server
-   * snapshots without pending local writes, so cached live counts cannot be announced as final.
-   * In-memory sources can reuse [observeBallots]. Listener lifecycle and errors follow that API.
+   * Observes closed-vote ballots, including metadata-only changes in either direction. Only
+   * [VoteSnapshotSource.SERVER_CONFIRMED] verifies the payload, including an empty list. Each
+   * collector owns its listener. Lifecycle and errors follow [observeBallots].
    */
-  fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
-      observeBallots(tripId, voteId)
-
-  /** Observes final ballots and metadata changes. Only SERVER_CONFIRMED verifies the payload. */
-  fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
-      observeFinalBallots(tripId, voteId).map { BallotSnapshot(it, VoteSnapshotSource.UNKNOWN) }
+  fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot>
 }
 
+/** Ballots and their provenance. An undecodable unconfirmed payload may be empty. */
 data class BallotSnapshot(val ballots: List<VoteBallot>, val source: VoteSnapshotSource)
 
 /** A collection emission whose provenance applies to every vote and to an empty list. */

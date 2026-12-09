@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,6 +36,13 @@ data class TieResolutionState(
 
   val isOwner: Boolean
     get() = (eligibility as? ResolutionEligibility.Ready)?.isOwner == true
+}
+
+enum class RevoteCheck {
+  ALLOWED,
+  NOT_ELIGIBLE,
+  RESULT_UNCONFIRMED,
+  RESULT_CHANGED,
 }
 
 /**
@@ -98,9 +106,31 @@ class TieResolutionViewModel(
     return request.await()
   }
 
-  /** Owns validation in this ViewModel; the create flow awaits the fresh result before writing. */
-  fun validateRevoteSubmission(): Deferred<Boolean> = viewModelScope.async {
-    reloadEligibility().canResolve
+  /** Refreshes eligibility, then checks the latest observed tie before a revote write. */
+  suspend fun validateRevoteSubmission(
+      retryVoteId: String?,
+      votesState: StateFlow<VotesUiState>,
+  ): RevoteCheck {
+    if (!reloadEligibility().canResolve) return RevoteCheck.NOT_ELIGIBLE
+    val source = _state.value.revoteSource ?: return RevoteCheck.RESULT_CHANGED
+    val state = votesState.value as? VotesUiState.Ready ?: return RevoteCheck.RESULT_UNCONFIRMED
+    val vote =
+        state.closedVotes.firstOrNull { it.uid == source.uid } ?: return RevoteCheck.RESULT_CHANGED
+    // The backend can acknowledge an already committed retry with the same child ID.
+    if (retryVoteId != null && vote.nextRoundVoteId == retryVoteId) return RevoteCheck.ALLOWED
+    if (state.syncState != VotesSyncState.SYNCED) return RevoteCheck.RESULT_UNCONFIRMED
+    if (
+        vote.nextRoundVoteId != null ||
+            vote.resolvedOptionId != null ||
+            vote.question != source.question ||
+            vote.round != source.round
+    ) {
+      return RevoteCheck.RESULT_CHANGED
+    }
+    val result = state.finalSummaries[vote.uid] ?: return RevoteCheck.RESULT_UNCONFIRMED
+    val tiedOptions = vote.options.filter { it.uid in result.winningOptionIds }
+    return if (result.isTie && tiedOptions == source.options) RevoteCheck.ALLOWED
+    else RevoteCheck.RESULT_CHANGED
   }
 
   private fun eligible(closed: VoteUiState.Closed): Boolean =

@@ -10,10 +10,12 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 sealed interface VoteUiState {
   data object Loading : VoteUiState
 
+  /** Closed-vote presentation scoped to the current ballot observation. */
   sealed interface Final : VoteUiState {
     val source: VoteSnapshotSource
   }
 
+  /** The latest ballot read is unconfirmed, so there is no final result to display. */
   data class AwaitingFinal(override val source: VoteSnapshotSource) : Final
 
   /** A closed vote with a currently server-confirmed ballot result. */

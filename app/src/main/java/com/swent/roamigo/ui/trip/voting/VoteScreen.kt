@@ -20,10 +20,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.voting.components.VoteActions
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
@@ -76,7 +78,16 @@ fun VoteScreen(
     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
       when (state) {
         VoteUiState.Loading -> VoteLoadingContent()
-        is VoteUiState.AwaitingFinal -> Text(stringResource(R.string.vote_results_loading))
+        is VoteUiState.AwaitingFinal ->
+            Text(
+                stringResource(
+                    if (state.source == VoteSnapshotSource.CACHED)
+                        R.string.vote_final_results_cached
+                    else R.string.vote_final_results_unconfirmed
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
         is VoteUiState.Closed -> VoteResultContent(state.vote, state.result)
         is VoteUiState.LoadError ->
             VoteErrorContent(

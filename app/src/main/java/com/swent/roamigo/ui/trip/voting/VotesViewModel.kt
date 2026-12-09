@@ -11,8 +11,10 @@ import com.swent.roamigo.model.trip.voting.VoteResult
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.trip.voting.confirmedResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,11 +97,18 @@ class VotesViewModel(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (_: Exception) {
-              val latest = _uiState.value as? VotesUiState.Ready
-              _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+              markObservationFailed()
+              return@collectLatest
             }
+            // A completed stream cannot supply current ballot results. Retry may start it again.
+            markObservationFailed()
           }
     }
+  }
+
+  private fun markObservationFailed() {
+    val latest = _uiState.value as? VotesUiState.Ready
+    _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
   }
 
   private suspend fun observeTripVotes() = coroutineScope {
@@ -158,44 +167,43 @@ class VotesViewModel(
       val cancelled = obsolete.map { id ->
         results.remove(id)
         finalBallotSources.remove(id)
-        listeners.getValue(id).also {
-          listeners.remove(id)
-          it.cancel()
-        }
+        listeners.getValue(id).also { listeners.remove(id) }
       }
       votes = next
       publish()
+      cancelled.forEach { it.cancel() }
       cancelled.joinAll()
       votes
           .filter { it.uid !in listeners }
           .forEach { vote ->
             listeners[vote.uid] = launch {
-              if (vote.status == VoteStatus.CLOSED) {
-                voteRepository
-                    .observeFinalBallotSnapshots(tripId, vote.uid)
-                    .onCompletion {
-                      results.remove(vote.uid)
-                      finalBallotSources.remove(vote.uid)
-                      publish()
-                    }
-                    .collect { snapshot ->
-                      finalBallotSources[vote.uid] = snapshot.source
-                      if (snapshot.source == VoteSnapshotSource.SERVER_CONFIRMED) {
-                        results[vote.uid] =
-                            calculateVoteResult(vote.options, snapshot.ballots, userId)
-                      } else {
-                        results.remove(vote.uid)
-                      }
-                      publish()
-                    }
-              } else {
-                voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
-                  results[vote.uid] = calculateVoteResult(vote.options, ballots, userId)
-                  publish()
-                }
+              observeVoteBallots(vote) { result, source ->
+                results.storeOrRemove(vote.uid, result)
+                finalBallotSources.storeOrRemove(vote.uid, source)
+                publish()
               }
             }
           }
+    }
+    // A coroutineScope otherwise waits indefinitely for live ballot children on normal completion.
+    coroutineContext.cancelChildren()
+  }
+
+  private suspend fun observeVoteBallots(
+      vote: Vote,
+      publish: (VoteResult?, VoteSnapshotSource?) -> Unit,
+  ) {
+    if (vote.status == VoteStatus.CLOSED) {
+      voteRepository
+          .observeFinalBallotSnapshots(tripId, vote.uid)
+          .onCompletion { publish(null, null) }
+          .collect { snapshot ->
+            publish(snapshot.confirmedResult(vote.options, userId), snapshot.source)
+          }
+    } else {
+      voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
+        publish(calculateVoteResult(vote.options, ballots, userId), null)
+      }
     }
   }
 
@@ -207,4 +215,8 @@ class VotesViewModel(
         hintStore: VotesHintStore,
     ) = viewModelFactory { initializer { VotesViewModel(repository, tripId, userId, hintStore) } }
   }
+}
+
+private fun <T> MutableMap<String, T>.storeOrRemove(id: String, value: T?) {
+  if (value == null) remove(id) else put(id, value)
 }

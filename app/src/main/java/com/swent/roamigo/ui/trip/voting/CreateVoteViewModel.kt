@@ -45,6 +45,8 @@ data class CreateVoteUiState(
 enum class CreateVoteError {
   INVALID_INPUT,
   SUBMISSION_FAILED,
+  REVOTE_RESULT_UNCONFIRMED,
+  REVOTE_RESULT_CHANGED,
 }
 
 /**
@@ -57,7 +59,7 @@ class CreateVoteViewModel(
     private val createdByUserId: String,
     private val clock: Clock = Clock.systemUTC(),
     private val revoteSource: Vote? = null,
-    private val beforeSubmit: suspend (String?) -> Boolean = { true },
+    private val beforeSubmit: suspend (String?) -> RevoteCheck = { RevoteCheck.ALLOWED },
 ) : ViewModel() {
   private val _uiState =
       MutableStateFlow(
@@ -113,8 +115,15 @@ class CreateVoteViewModel(
     _uiState.update { it.copy(isSubmitting = true, error = null) }
     viewModelScope.launch {
       try {
-        if (!beforeSubmit(pendingVote?.uid)) {
-          _uiState.update { it.copy(isSubmitting = false) }
+        val validation = beforeSubmit(pendingVote?.uid)
+        if (validation != RevoteCheck.ALLOWED) {
+          val error =
+              when (validation) {
+                RevoteCheck.RESULT_UNCONFIRMED -> CreateVoteError.REVOTE_RESULT_UNCONFIRMED
+                RevoteCheck.RESULT_CHANGED -> CreateVoteError.REVOTE_RESULT_CHANGED
+                else -> null // The eligibility component displays the permission failure.
+              }
+          _uiState.update { it.copy(isSubmitting = false, error = error) }
           return@launch
         }
         val vote = pendingVote ?: buildVote(draft).also { pendingVote = it }
