@@ -13,6 +13,8 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import java.time.Clock
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -126,6 +128,7 @@ class CreateVoteViewModel(
           _uiState.update { it.copy(isSubmitting = false, error = error) }
           return@launch
         }
+        currentCoroutineContext().ensureActive()
         val vote = pendingVote ?: buildVote(draft).also { pendingVote = it }
         if (revoteSource == null) voteRepository.createVote(vote)
         else voteRepository.createRevote(vote)

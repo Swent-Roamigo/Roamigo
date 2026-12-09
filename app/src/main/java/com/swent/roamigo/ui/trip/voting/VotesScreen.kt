@@ -162,7 +162,7 @@ fun VotesRoute(
             eligibility = resolutionState.eligibility,
             onRetryEligibility = resolution::refreshEligibility,
             beforeSubmit = { retryVoteId ->
-              resolution.validateRevoteSubmission(retryVoteId, viewModel.uiState)
+              resolution.validateRevoteSubmission(retryVoteId, viewModel.uiState).await()
             },
         )
       }
