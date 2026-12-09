@@ -99,6 +99,7 @@ import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
+import com.swent.roamigo.ui.trip.inviting.IncomingInvitationsRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -490,6 +491,10 @@ private fun RoamigoNavigation(
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
+          onIncomingInvitationsClick =
+              dropUnlessResumed {
+                navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+              },
       )
     }
 
@@ -502,10 +507,24 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
-              openVoteNotification(navController, authRepository, userId, notification)
+              openNotification(
+                  navController,
+                  authRepository,
+                  userId,
+                  notification,
+              )
             },
         )
       }
+    }
+
+    composable(Route.INCOMING_INVITATIONS) { entry ->
+      IncomingInvitationsDestination(
+          entry = entry,
+          navController = navController,
+          authRepository = authRepository,
+          invitationService = invitationService,
+      )
     }
 
     composable(Route.TRIP_HISTORY) { entry ->
@@ -912,6 +931,41 @@ private fun leaveForTrips(navController: NavHostController) {
   }
 }
 
+@Composable
+private fun IncomingInvitationsDestination(
+    entry: NavBackStackEntry,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    invitationService: TripInvitationService,
+) {
+  SignedIn(authRepository, navController) { userId ->
+    IncomingInvitationsRoute(
+        service = invitationService,
+        authRepository = authRepository,
+        currentUserId = userId,
+        onBack = dropUnlessResumed { navController.popBackStack() },
+        onSessionEnded = {
+          if (navController.currentBackStackEntry == entry) {
+            redirectToAuthentication(navController)
+          }
+        },
+        onAccepted = { tripId ->
+          if (
+              authRepository.getCurrentUser()?.uid == userId &&
+                  navController.currentBackStackEntry == entry
+          ) {
+            requestTripsRefresh(navController)
+
+            navController.navigate(Route.tripDetails(tripId)) {
+              popUpTo(Route.TRIPS)
+              launchSingleTop = true
+            }
+          }
+        },
+    )
+  }
+}
+
 /**
  * Shows [content] for the signed-in user, or sends the user to authentication when the session is
  * gone, so routes that need an account do not each repeat the check.
@@ -992,7 +1046,7 @@ private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
 private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
     Serializable
 
-private fun openVoteNotification(
+private fun openNotification(
     navController: NavController,
     authRepository: AuthRepository,
     userId: String,
@@ -1005,12 +1059,31 @@ private fun openVoteNotification(
   )
       return
 
-  val vote = notification.event as? NotificationEvent.TripVoteCreated ?: return
+  when (val event = notification.event) {
+    is NotificationEvent.TripVoteCreated ->
+        openVoteNotification(
+            navController,
+            userId,
+            notification.uid,
+            event,
+        )
+
+    is NotificationEvent.TripInvitationReceived ->
+        navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+  }
+}
+
+private fun openVoteNotification(
+    navController: NavController,
+    userId: String,
+    notificationId: String,
+    vote: NotificationEvent.TripVoteCreated,
+) {
   navController.navigate(Route.tripDetailsForVote(vote.tripId, vote.voteId))
+
   navController
       .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
-      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] =
-      OpenedVoteNotification(notification.uid, userId)
+      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] = OpenedVoteNotification(notificationId, userId)
 }
 
 @Composable
