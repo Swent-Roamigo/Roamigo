@@ -479,7 +479,6 @@ class TieResolutionRouteTest {
             repository,
             "trip",
             "member",
-            "Lisbon",
             {},
             opened::add,
             {},
