@@ -9,6 +9,7 @@ data class VoteResult(
     val counts: Map<String, Int>,
     val winningOptionIds: Set<String>,
     val currentUserOptionId: String? = null,
+    val hasInvalidBallots: Boolean = false,
 ) {
   val castBallots: Int
     get() = counts.values.sum()
@@ -45,7 +46,15 @@ fun calculateVoteResult(
   val counts = options.associate { it.uid to (ballotCounts[it.uid] ?: 0) }
   val highest = counts.values.maxOrNull() ?: 0
   val winners = if (highest == 0) emptySet() else counts.filterValues { it == highest }.keys
-  return VoteResult(counts, winners, ballots.firstOrNull { it.userId == currentUserId }?.optionId)
+  val voters = mutableSetOf<String>()
+  return VoteResult(
+      counts,
+      winners,
+      ballots.firstOrNull { it.userId == currentUserId }?.optionId,
+      hasInvalidBallots =
+          counts.values.sum() != ballots.size ||
+              ballots.any { it.userId.isBlank() || !voters.add(it.userId) },
+  )
 }
 
 /** Derives a final result only while the ballot snapshot is server-confirmed. */

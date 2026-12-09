@@ -9,6 +9,7 @@ import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource.*
 import com.swent.roamigo.model.trip.voting.VoteStatus
@@ -144,10 +145,10 @@ class VotesViewModelTest {
     val repeat = CompletableDeferred<Unit>()
     val source =
         object : VoteRepository by repository {
-          override fun observeVotes(tripId: String) = flow {
-            emit(listOf(first, second))
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(VoteSnapshot(listOf(first, second), UNKNOWN))
             repeat.await()
-            emit(listOf(first.copy(), second.copy()))
+            emit(VoteSnapshot(listOf(first.copy(), second.copy()), UNKNOWN))
             awaitCancellation()
           }
         }
@@ -404,8 +405,8 @@ class VotesViewModelTest {
     var starts = 0
     val source =
         object : VoteRepository by repository {
-          override fun observeVotes(tripId: String) = flow {
-            emit(listOf(closed, second))
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(VoteSnapshot(listOf(closed, second), UNKNOWN))
             if (++starts == 1) end.await() else awaitCancellation()
           }
         }

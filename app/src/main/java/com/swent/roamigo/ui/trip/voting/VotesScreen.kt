@@ -54,6 +54,7 @@ import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
@@ -85,8 +86,15 @@ fun VotesRoute(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     tripRepository: TripRepository,
     clock: Clock = Clock.systemDefaultZone(),
+    activityObservation: TripActivityObservation? = null,
     votesViewModelFactory: ViewModelProvider.Factory =
-        VotesViewModel.factory(voteRepository, tripId, currentUserId, hintStore),
+        VotesViewModel.factory(
+            voteRepository,
+            tripId,
+            currentUserId,
+            hintStore,
+            activityObservation,
+        ),
     resolutionViewModelFactory: ViewModelProvider.Factory =
         TieResolutionViewModel.factory(
             voteRepository,
@@ -270,11 +278,13 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      if (showHint && !readOnly && state is VotesUiState.Ready) {
+      val displayState =
+          if (state is VotesUiState.Ready && !state.hasVotes) VotesUiState.Empty else state
+      if (showHint && !readOnly && displayState is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        when (state) {
+        when (displayState) {
           VotesUiState.Loading ->
               Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -306,7 +316,7 @@ fun VotesScreen(
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
           is VotesUiState.Ready ->
               VotesList(
-                  state,
+                  displayState,
                   onOpenVote,
                   onRetry,
                   onCloseVote = onCloseVote.takeUnless { readOnly },

@@ -300,6 +300,12 @@ class VotesScreenTest {
   }
 
   @Test
+  fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheExistingEmptyList() {
+    content(VotesUiState.Ready(emptyList(), emptyList()))
+    composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
+  }
+
+  @Test
   fun notificationForAnEmptyVoteListShowsThatTheVoteIsMissing() {
     content(VotesUiState.Empty, highlightedVoteId = "deleted")
 
