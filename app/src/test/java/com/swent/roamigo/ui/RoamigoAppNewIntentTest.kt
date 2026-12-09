@@ -161,7 +161,9 @@ class RoamigoAppNewIntentTest {
 
   private fun signInAgainAndExpectTheInvitation(auth: FakeAuthRepository) {
     assertEquals(emptyList<String>(), service.previewed)
-    // What a successful sign-in does: the account exists, then permissions lead on.
+    // Mirrors the onSignedIn callback passed to AuthenticationRoute in RoamigoApp.kt: navigate to
+    // Permissions, popping Authentication. If sign-in stops going through Permissions, update this
+    // helper, or these tests will no longer notice that the pending token isn't consumed.
     runBlocking { auth.signInWithGoogle(CustomCredential("test", Bundle())) }
     composeRule.runOnUiThread {
       navController.navigate(Route.PERMISSIONS) {
