@@ -45,10 +45,11 @@ class TripDeletionServiceTest {
   }
 
   @Test
-  fun `an invalid trip ID is refused before any call`() = runTest {
+  fun `an invalid trip ID is reported as Unavailable before any call`() = runTest {
     val error = runCatching { service.deleteTrip("a/b") }.exceptionOrNull()
 
-    assertTrue(error is IllegalArgumentException)
+    assertTrue(error is TripDeletionException.Unavailable)
+    assertTrue(error?.cause is IllegalArgumentException)
     verify(functions, never()).getHttpsCallable("deleteTrip")
   }
 

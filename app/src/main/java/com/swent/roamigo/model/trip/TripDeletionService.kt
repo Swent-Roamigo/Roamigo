@@ -50,7 +50,14 @@ class TripDeletionServiceFunctions(
 ) : TripDeletionService {
 
   override suspend fun deleteTrip(tripId: String) {
-    val id = validDocumentId(tripId)
+    // A malformed ID is reported like any other failure, so the screen explains it instead of the
+    // app crashing.
+    val id =
+        try {
+          validDocumentId(tripId)
+        } catch (error: IllegalArgumentException) {
+          throw TripDeletionException.Unavailable(error)
+        }
     try {
       functions().getHttpsCallable("deleteTrip").call(mapOf("tripId" to id)).await()
     } catch (error: CancellationException) {
