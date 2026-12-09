@@ -98,11 +98,8 @@ internal fun deriveSuggestionVoting(
 
 private fun finalOutcome(vote: Vote, result: VoteResult?): SuggestionOutcome {
   if (result == null) return SuggestionOutcome.AWAITING_DATA
-  if (result.hasInvalidBallots) return SuggestionOutcome.INVALID_RESULT
+  if (!result.isConsistentWith(vote)) return SuggestionOutcome.INVALID_RESULT
   val ownerChoice = vote.resolvedOptionId
-  if (ownerChoice != null && (!result.isTie || ownerChoice !in result.winningOptionIds)) {
-    return SuggestionOutcome.INVALID_RESULT
-  }
   if (result.hasNoVotes) return SuggestionOutcome.NO_BALLOTS
   return when (ownerChoice ?: result.winningOptionIds.singleOrNull()) {
     SUGGESTION_YES_OPTION_ID -> SuggestionOutcome.APPROVED
@@ -110,3 +107,7 @@ private fun finalOutcome(vote: Vote, result: VoteResult?): SuggestionOutcome {
     else -> SuggestionOutcome.UNRESOLVED_TIE
   }
 }
+
+internal fun VoteResult.isConsistentWith(vote: Vote): Boolean =
+    !hasInvalidBallots &&
+        (vote.resolvedOptionId == null || (isTie && vote.resolvedOptionId in winningOptionIds))

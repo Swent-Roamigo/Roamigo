@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -331,6 +332,78 @@ class VotesScreenTest {
       )
 
   @Test
+  @Config(qualifiers = "w480dp-h900dp")
+  fun authorizationInvalidationRemovesOrdinaryBrowsingAndMutationActions() {
+    val tie = VoteResult(mapOf("a" to 1, "b" to 1), setOf("a", "b"))
+    var state by
+        mutableStateOf(
+            VotesUiState.Ready(
+                listOf(live),
+                listOf(closed),
+                liveSummaries = mapOf(live.uid to LiveVoteSummary(emptyMap(), false, true)),
+                finalSummaries = mapOf(closed.uid to tie),
+            )
+        )
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state,
+            "Lisbon",
+            {},
+            {},
+            {},
+            onCloseVote = {},
+            onRevote = {},
+            onOwnerDecides = {},
+        )
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.voteAction(live.uid)).assertHasClickAction()
+    composeRule.onNodeWithTag(C.Tag.closeVote(live.uid)).assertHasClickAction()
+    composeRule.onNodeWithText("Revote").assertHasClickAction()
+    composeRule.onNodeWithText("Owner decides").assertHasClickAction()
+    composeRule.onNodeWithTag(C.Tag.closedVote(closed.uid)).assertHasClickAction()
+    composeRule.runOnIdle {
+      state = state.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)
+    }
+    composeRule.onNodeWithTag(C.Tag.voteAction(live.uid)).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.closeVote(live.uid)).assertDoesNotExist()
+    composeRule.onNodeWithText("Revote").assertDoesNotExist()
+    composeRule.onNodeWithText("Owner decides").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.closedVote(closed.uid)).assertHasNoClickAction()
+  }
+
+  @Test
+  @Config(qualifiers = "w480dp-h1200dp")
+  fun suggestionsAreOrderedByNewestCreationThenActivityId() {
+    val entries =
+        listOf(
+            suggestion.copy(uid = "a", name = "Older", creationTime = Timestamp(0, 0)),
+            suggestion.copy(
+                uid = "c",
+                name = "Second at same time",
+                creationTime = Timestamp(1, 0),
+            ),
+            suggestion.copy(uid = "b", name = "First at same time", creationTime = Timestamp(1, 0)),
+        )
+    content(
+        VotesUiState.Ready(
+            emptyList(),
+            emptyList(),
+            suggestionVoting =
+                SuggestionVotingState(
+                    suggestions =
+                        entries.map { SuggestionVoting(it, null, SuggestionOutcome.AWAITING_DATA) },
+                ),
+        )
+    )
+    fun top(name: String) =
+        composeRule.onNodeWithText(name, useUnmergedTree = true).getUnclippedBoundsInRoot().top
+    assertTrue(top("First at same time") < top("Second at same time"))
+    assertTrue(top("Second at same time") < top("Older"))
+  }
+
+  @Test
   fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheSuggestionVisible() {
     content(
         VotesUiState.Ready(
@@ -342,7 +415,7 @@ class VotesScreenTest {
                 ),
         )
     )
-    composeRule.onNodeWithText("Suggestions").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.votes_suggestions_heading).assertIsDisplayed()
     composeRule.onNodeWithText("Time Out Market").assertIsDisplayed()
     composeRule.onNodeWithText("Lisbon").assertIsDisplayed()
     composeRule.onNodeWithText("Lunch by the river").assertIsDisplayed()
@@ -405,7 +478,8 @@ class VotesScreenTest {
   @Test
   fun unverifiedSuggestionDoesNotRenderTheOrdinaryWinnerFromRetainedBallots() {
     val vote = closed.copy(resolvedOptionId = "a")
-    content(
+    val opened = mutableListOf<String>()
+    val initial =
         VotesUiState.Ready(
             emptyList(),
             listOf(vote),
@@ -416,13 +490,34 @@ class VotesScreenTest {
                     setOf(vote.uid),
                 ),
         )
-    )
+    var state by mutableStateOf(initial)
+    composeRule.setContent { RoamigoTheme { VotesScreen(state, "Lisbon", opened::add, {}, {}) } }
     composeRule
         .onNodeWithText("Waiting for suggestion data or confirmed results.")
         .assertIsDisplayed()
     composeRule.onNodeWithText("Owner decided").assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.decidedVote(vote.uid)).assertDoesNotExist()
     composeRule.onNodeWithText("Approved", substring = true).assertDoesNotExist()
+    val details = composeRule.onNodeWithText(suggestion.name)
+    details.performClick()
+    fun display(round: SuggestionVoting, activityState: TripActivityState? = null) {
+      composeRule.runOnIdle {
+        state =
+            initial.copy(
+                activityState = activityState,
+                suggestionVoting = initial.suggestionVoting.copy(suggestions = listOf(round)),
+            )
+      }
+    }
+    val invalid = SuggestionVoting(suggestion, vote, SuggestionOutcome.INVALID_RESULT)
+    display(invalid)
+    composeRule.onNodeWithText("Suggestion result is inconsistent").assertIsDisplayed()
+    details.performClick()
+    display(invalid, TripActivityState.Invalidated.PERMISSION_DENIED)
+    details.assertHasNoClickAction()
+    display(invalid.copy(currentRound = null, outcome = SuggestionOutcome.INVALID_LINEAGE))
+    details.assertHasNoClickAction()
+    composeRule.runOnIdle { assertEquals(listOf(vote.uid, vote.uid), opened) }
   }
 
   @Test

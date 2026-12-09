@@ -918,6 +918,7 @@
     <string name="suggestions_loading">Loading suggestions…</string>
     <string name="suggestions_link_unavailable">Linked suggestion unavailable</string>
     <string name="suggestions_link_invalid">Suggestion vote link is invalid</string>
+    <string name="vote_result_inconsistent">Vote result is inconsistent</string>
     <string name="suggestions_result_invalid">Suggestion result is inconsistent</string>
     <string name="suggestions_converted">Added to the itinerary</string>
 </resources>
