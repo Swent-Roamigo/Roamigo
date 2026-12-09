@@ -77,7 +77,7 @@ class TripReadyScreenTest {
     rule.onNodeWithTag(TripReadyTestTags.SUMMARY).assertTextEquals("2 stops · 8 days")
     rule
         .onNodeWithTag(TripReadyTestTags.LOCATION, useUnmergedTree = true)
-        .assertTextEquals("Share your location (optional)")
+        .assertTextEquals("See the trip map")
     rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).performScrollTo().assertHasClickAction()
     rule.onNodeWithTag(TripReadyTestTags.SUGGEST_CARD).performScrollTo().assertHasClickAction()
     rule.onNodeWithTag(TripReadyTestTags.SHARE).performScrollTo().assertHasClickAction()

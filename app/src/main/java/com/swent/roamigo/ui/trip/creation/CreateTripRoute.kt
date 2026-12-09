@@ -80,7 +80,7 @@ fun CreateTripRoute(
     }
   }
   if (datesStep) {
-    DatesTravelersScreen(
+    DatesScreen(
         uiState = state,
         onBack = back,
         onClose = close,
@@ -89,10 +89,6 @@ fun CreateTripRoute(
         onPreviousMonth = creationViewModel::showPreviousMonth,
         onNextMonth = creationViewModel::showNextMonth,
         onSelectDate = creationViewModel::selectDate,
-        onFlexibleDatesChange = creationViewModel::setFlexibleDates,
-        onTravelModeChange = creationViewModel::selectTravelMode,
-        onDecrementTravelers = creationViewModel::decrementTravelers,
-        onIncrementTravelers = creationViewModel::incrementTravelers,
     )
   } else {
     DestinationScreen(

@@ -51,7 +51,8 @@ class TripHistoryViewModel(
                   destinations = trip.destinations.map { it.name },
                   startDate = startDate,
                   endDate = endDate,
-                  travelerCount = trip.travelerCount,
+                  // The members who joined, not the count picked when the trip was created.
+                  travelerCount = trip.memberIds.size,
               )
             }
 

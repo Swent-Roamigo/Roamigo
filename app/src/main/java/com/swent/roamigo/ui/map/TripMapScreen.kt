@@ -94,7 +94,6 @@ import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.components.TripActionButtonPadding
-import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.photos.PhotoViewer
 import com.swent.roamigo.ui.theme.MyLocationBlue
 import com.swent.roamigo.ui.theme.Spacing
@@ -309,8 +308,6 @@ internal const val ACTIVITY_POPUP_PRIORITY = 1L
  *   tapped. The popup shows [TripMapUiState.Loaded.selectedActivity].
  * @param onActivityPopupDismiss called when the user taps the map outside of any marker.
  * @param onDirectionsClick called with the activity whose popup asked for directions.
- * @param onActivityDetailsClick called when the popup's "Details" button is tapped. Placeholder
- *   feedback by default, until the activity details screen exists.
  * @param currentUserId the signed-in user, for the viewer's fallback photographer name.
  */
 @Composable
@@ -328,7 +325,6 @@ fun TripMapScreen(
     onActivityMarkerClick: (String) -> Unit = {},
     onActivityPopupDismiss: () -> Unit = {},
     onDirectionsClick: (TripMarkerUiState) -> Unit = {},
-    onActivityDetailsClick: () -> Unit = rememberNotImplementedAction(),
     currentUserId: String? = null,
     readOnly: Boolean = false,
     memberLocations: List<MemberLocation> = emptyList(),
@@ -543,7 +539,6 @@ fun TripMapScreen(
               ActivityPopupAnnotation(
                   activity = activity,
                   onDirectionsClick = { onDirectionsClick(activity) },
-                  onDetailsClick = onActivityDetailsClick,
               )
             }
           }

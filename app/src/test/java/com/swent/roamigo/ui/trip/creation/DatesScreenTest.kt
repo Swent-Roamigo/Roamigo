@@ -23,13 +23,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.destination.sampleDestination
-import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffoldTestTags
 import com.swent.roamigo.ui.trip.creation.components.DateSummaryTestTags
-import com.swent.roamigo.ui.trip.creation.components.TravelersCounterTestTags
 import com.swent.roamigo.ui.trip.creation.components.TripCalendarTestTags
-import com.swent.roamigo.ui.trip.creation.components.TripTypeSelectorTestTags
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -42,27 +39,27 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class DatesTravelersScreenTest {
+class DatesScreenTest {
   @get:Rule val composeRule = createComposeRule()
 
   private val futureMonth = YearMonth.now().plusMonths(1)
 
   @Test
-  fun validDraftShowsDateAndTravelerControlsAndEnablesCreation() {
+  fun validDraftShowsOnlyDateControlsAndEnablesCreation() {
     showScreen()
 
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertExists()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.PREVIOUS_MONTH).assertExists()
     composeRule.onNodeWithTag(TripCalendarTestTags.NEXT_MONTH).assertExists()
-    composeRule.onNodeWithTag(DateSummaryTestTags.FLEXIBLE_TOGGLE).assertExists()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).assertExists()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.GROUP).assertExists()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("3")
+    // The flexible-dates, solo/group and traveler controls had no effect and were removed.
+    composeRule.onNodeWithTag("c2_flexible_toggle").assertDoesNotExist()
+    composeRule.onNodeWithTag("c2_trip_type_solo").assertDoesNotExist()
+    composeRule.onNodeWithTag("c2_traveler_count").assertDoesNotExist()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsEnabled()
   }
 
   @Test
-  fun shortScreenCanScrollToTravelerControlsWhileKeepingCreateActionVisible() {
+  fun shortScreenCanScrollToTheDateSummaryWhileKeepingCreateActionVisible() {
     showScreen(modifier = Modifier.size(width = 390.dp, height = 480.dp))
 
     composeRule
@@ -70,9 +67,9 @@ class DatesTravelersScreenTest {
         .assertIsDisplayed()
         .assertIsEnabled()
     composeRule
-        .onNodeWithTag(DatesTravelersScreenTestTags.SCREEN)
-        .performScrollToNode(hasTestTag(TravelersCounterTestTags.COUNT))
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertIsDisplayed()
+        .onNodeWithTag(DatesScreenTestTags.SCREEN)
+        .performScrollToNode(hasTestTag(DateSummaryTestTags.DURATION_SUMMARY))
+    composeRule.onNodeWithTag(DateSummaryTestTags.DURATION_SUMMARY).assertIsDisplayed()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsDisplayed()
   }
 
@@ -143,75 +140,20 @@ class DatesTravelersScreenTest {
   }
 
   @Test
-  fun dateAndFlexiblePreferenceSelectionsAreForwardedWhileRangeIsIncomplete() {
+  fun dateSelectionsAreForwardedWhileRangeIsIncomplete() {
     val selectedDates = mutableListOf<LocalDate>()
-    val flexiblePreferences = mutableListOf<Boolean>()
     val start = futureMonth.atDay(8)
     val state = validDraft().copy(startDate = start, endDate = start, isSelectingEndDate = true)
-    showScreen(
-        state = { state },
-        onSelectDate = selectedDates::add,
-        onFlexibleDatesChange = flexiblePreferences::add,
-    )
+    showScreen(state = { state }, onSelectDate = selectedDates::add)
 
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(start)).performClick()
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(futureMonth.atDay(12))).performClick()
     composeRule.onNodeWithTag(TripCalendarTestTags.dayFor(futureMonth.atDay(4))).performClick()
-    composeRule.onNodeWithTag(DateSummaryTestTags.FLEXIBLE_TOGGLE).performClick()
 
     composeRule.runOnIdle {
       assertEquals(listOf(start, futureMonth.atDay(12), futureMonth.atDay(4)), selectedDates)
-      assertEquals(listOf(true), flexiblePreferences)
     }
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).assertIsNotEnabled()
-  }
-
-  @Test
-  fun travelerAndModeActionsAreForwardedAndControlsReflectBounds() {
-    var state by mutableStateOf(validDraft())
-    val selectedModes = mutableListOf<TravelMode>()
-    var incrementRequests = 0
-    var decrementRequests = 0
-    showScreen(
-        state = { state },
-        onTravelModeChange = selectedModes::add,
-        onIncrementTravelers = { incrementRequests++ },
-        onDecrementTravelers = { decrementRequests++ },
-    )
-
-    composeRule.onNodeWithTag(TravelersCounterTestTags.INCREMENT).performClick()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.DECREMENT).performClick()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).performClick()
-    composeRule.runOnIdle {
-      assertEquals(1, incrementRequests)
-      assertEquals(1, decrementRequests)
-      assertEquals(listOf(TravelMode.SOLO), selectedModes)
-      state = state.copy(travelMode = TravelMode.SOLO, travelerCount = 1)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertDoesNotExist()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.DECREMENT).assertDoesNotExist()
-    composeRule.onNodeWithTag(TravelersCounterTestTags.INCREMENT).assertDoesNotExist()
-
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.GROUP).performClick()
-    composeRule.runOnIdle {
-      assertEquals(listOf(TravelMode.SOLO, TravelMode.GROUP), selectedModes)
-      state = state.copy(travelMode = TravelMode.GROUP, travelerCount = 10)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("10")
-    composeRule
-        .onNodeWithTag(TravelersCounterTestTags.INCREMENT)
-        .assertIsNotEnabled()
-        .performClick()
-    composeRule.runOnIdle {
-      assertEquals(1, incrementRequests)
-      state = state.copy(travelerCount = 2)
-    }
-    composeRule.onNodeWithTag(TravelersCounterTestTags.COUNT).assertTextEquals("2")
-    composeRule
-        .onNodeWithTag(TravelersCounterTestTags.DECREMENT)
-        .assertIsNotEnabled()
-        .performClick()
-    composeRule.runOnIdle { assertEquals(1, decrementRequests) }
   }
 
   @Test
@@ -252,15 +194,11 @@ class DatesTravelersScreenTest {
       onPreviousMonth: () -> Unit = {},
       onNextMonth: () -> Unit = {},
       onSelectDate: (LocalDate) -> Unit = {},
-      onFlexibleDatesChange: (Boolean) -> Unit = {},
-      onTravelModeChange: (TravelMode) -> Unit = {},
-      onDecrementTravelers: () -> Unit = {},
-      onIncrementTravelers: () -> Unit = {},
   ) {
     composeRule.setContent {
       Box(modifier) {
         RoamigoTheme {
-          DatesTravelersScreen(
+          DatesScreen(
               uiState = state(),
               onBack = {},
               onClose = {},
@@ -268,10 +206,6 @@ class DatesTravelersScreenTest {
               onPreviousMonth = onPreviousMonth,
               onNextMonth = onNextMonth,
               onSelectDate = onSelectDate,
-              onFlexibleDatesChange = onFlexibleDatesChange,
-              onTravelModeChange = onTravelModeChange,
-              onDecrementTravelers = onDecrementTravelers,
-              onIncrementTravelers = onIncrementTravelers,
           )
         }
       }
@@ -284,7 +218,5 @@ class DatesTravelersScreenTest {
           visibleMonth = futureMonth,
           startDate = futureMonth.atDay(5),
           endDate = futureMonth.atDay(8),
-          travelMode = TravelMode.GROUP,
-          travelerCount = 3,
       )
 }

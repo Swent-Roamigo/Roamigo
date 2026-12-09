@@ -18,18 +18,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
-import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripCreationException
 import com.swent.roamigo.ui.trip.creation.components.CalendarCard
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffold
 import com.swent.roamigo.ui.trip.creation.components.DateSummary
-import com.swent.roamigo.ui.trip.creation.components.TravelersCounter
-import com.swent.roamigo.ui.trip.creation.components.TripTypeSelector
 import java.time.LocalDate
 
-/** Renders date and traveler selection from [uiState] and forwards user actions. */
+/** Renders date selection from [uiState] and forwards user actions. */
 @Composable
-fun DatesTravelersScreen(
+fun DatesScreen(
     uiState: CreateTripUiState,
     onBack: () -> Unit,
     onClose: () -> Unit,
@@ -37,10 +34,6 @@ fun DatesTravelersScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (LocalDate) -> Unit,
-    onFlexibleDatesChange: (Boolean) -> Unit,
-    onTravelModeChange: (TravelMode) -> Unit,
-    onDecrementTravelers: () -> Unit,
-    onIncrementTravelers: () -> Unit,
     onSignIn: () -> Unit = {},
 ) {
   val error = uiState.creationError
@@ -72,7 +65,7 @@ fun DatesTravelersScreen(
           modifier =
               Modifier.fillMaxSize()
                   .verticalScroll(rememberScrollState())
-                  .testTag(DatesTravelersScreenTestTags.SCREEN),
+                  .testTag(DatesScreenTestTags.SCREEN),
           verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         if (error != null) {
@@ -97,25 +90,12 @@ fun DatesTravelersScreen(
             onNextMonth = onNextMonth,
             onSelectDate = onSelectDate,
         )
-        DateSummary(state = uiState, onFlexibleDatesChange = onFlexibleDatesChange)
-        Text(
-            text = stringResource(R.string.c2_who_is_coming),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        TripTypeSelector(uiState.travelMode, onTravelModeChange)
-        if (uiState.travelMode == TravelMode.GROUP) {
-          TravelersCounter(
-              count = uiState.travelerCount,
-              onDecrement = onDecrementTravelers,
-              onIncrement = onIncrementTravelers,
-          )
-        }
+        DateSummary(state = uiState)
       }
     }
   }
 }
 
-internal object DatesTravelersScreenTestTags {
+internal object DatesScreenTestTags {
   const val SCREEN = "c2_screen"
 }
