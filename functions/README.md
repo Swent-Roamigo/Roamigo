@@ -94,3 +94,18 @@ The Android side is `TripInvitationService` (calls these functions) with the inv
 the shared positions up to date. Why they exist, how to deploy them, and how to run the one-off
 `backfill:trip-members` script for members who joined before the trigger was deployed are described
 in [`docs/location-sharing-backend.md`](../docs/location-sharing-backend.md).
+
+# Trip deletion
+
+`deleteTrip({tripId})` (`functions/src/tripDeletion.ts`) is an authenticated callable in
+`europe-west1` that requires the trip owner. In one transaction with the owner check it revokes the
+trip's pending link and direct invitations and marks their unread invitation notifications as read,
+so nobody can join while the trip is removed. It then deletes the trip with every sub-collection
+(`members`, `activities`, `photos`, `votes` and their `ballots`), the trip document last, so a
+failure part-way leaves the trip in place for a retry. Last, it removes the trip's `tripMembers` and
+`locations` entries in the Realtime Database. A trip that no longer exists answers
+`{deleted: false}`, so a retry after a lost answer succeeds.
+
+The Android side is `TripDeletionService`, used by the Members screen. The emulator test is
+`tests/firestore/trip-deletion-backend.test.mjs`. Deploy with
+`firebase deploy --only functions:deleteTrip`.
