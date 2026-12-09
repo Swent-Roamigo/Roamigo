@@ -24,6 +24,7 @@ internal enum class ActivityCreationStatus {
   AccessRejected,
   DraftRejected,
   Conflict,
+  ReplayFailed,
 }
 
 internal data class QueuedActivityKey(

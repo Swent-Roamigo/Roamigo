@@ -30,19 +30,10 @@ internal class ActivityCreationSync(
       if (currentUserId() != userId) return false
       val status =
           try {
-            remote(userId).createActivity(entry.key.tripId, entry.key.activityId, entry.draft)
-            ActivityCreationStatus.Confirmed
+            replayCreation(entry)
           } catch (_: ActivityCreationException.NotAuthenticated) {
             return false
-          } catch (_: ActivityCreationException.PermissionDenied) {
-            ActivityCreationStatus.AccessRejected
-          } catch (_: ActivityCreationException.Validation) {
-            ActivityCreationStatus.DraftRejected
-          } catch (_: ActivityCreationException.TypeConflict) {
-            ActivityCreationStatus.Conflict
-          } catch (_: ActivityCreationException.PairConflict) {
-            ActivityCreationStatus.Conflict
-          } catch (_: ActivityCreationException) {
+          } catch (_: ActivityCreationException.Network) {
             needsRetry = true
             continue
           }
@@ -51,6 +42,23 @@ internal class ActivityCreationSync(
     }
     return needsRetry
   }
+
+  private suspend fun replayCreation(entry: QueuedActivityCreation): ActivityCreationStatus =
+      try {
+        val key = entry.key
+        remote(key.userId).createActivity(key.tripId, key.activityId, entry.draft)
+        ActivityCreationStatus.Confirmed
+      } catch (_: ActivityCreationException.PermissionDenied) {
+        ActivityCreationStatus.AccessRejected
+      } catch (_: ActivityCreationException.Validation) {
+        ActivityCreationStatus.DraftRejected
+      } catch (_: ActivityCreationException.TypeConflict) {
+        ActivityCreationStatus.Conflict
+      } catch (_: ActivityCreationException.PairConflict) {
+        ActivityCreationStatus.Conflict
+      } catch (_: ActivityCreationException.Unknown) {
+        ActivityCreationStatus.ReplayFailed
+      }
 }
 
 internal class ActivityCreationWork(private val manager: () -> WorkManager) {

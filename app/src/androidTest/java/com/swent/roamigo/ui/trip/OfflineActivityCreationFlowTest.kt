@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -169,8 +170,13 @@ class OfflineActivityCreationFlowTest {
     waitFor("Offline")
     compose.onNodeWithTag(C.Tag.itinerary_add_activity).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performScrollTo().performClick()
-    waitFor("Saved trip places")
-    compose.onNodeWithText(castle.name).performClick()
+    compose.waitUntil(timeoutMillis = 15_000) {
+      compose
+          .onAllNodes(hasTestTag(ActivityFormTestTags.SAVED_PLACES_DIALOG))
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+    compose.onNodeWithTag(ActivityFormTestTags.savedPlace(0)).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
     waitFor("Explore the castle", substring = true)
     compose.onNodeWithText("Explore the castle", substring = true).assertIsDisplayed()

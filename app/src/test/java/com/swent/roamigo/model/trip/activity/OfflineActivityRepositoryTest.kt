@@ -330,6 +330,7 @@ class OfflineActivityRepositoryTest {
     withQueue { queue ->
       val repository = repository(queue)
       val waiting = repository.createActivity("trip", "museum", draft)
+      serverReads.value = TripReadResult.Cached(emptyList())
       val readings = Channel<TripReadResult<ActivitySnapshot>>(Channel.UNLIMITED)
       val listener = launch {
         repository.observeActivitySnapshots("trip").collect { readings.send(it) }
@@ -429,9 +430,35 @@ class OfflineActivityRepositoryTest {
       assertEquals(now, saved.createdAt)
       assertEquals(ActivityCreationStatus.Waiting, saved.status)
       assertEquals(
+          TripReadResult.UnavailableOffline,
+          repository(reopened).observeActivitySnapshots("trip").first(),
+      )
+      serverReads.value = TripReadResult.Cached(emptyList())
+      assertEquals(
           listOf("museum"),
           repository(reopened).observeActivities("trip").first().map { it.uid },
       )
+    }
+  }
+
+  @Test
+  fun unknownReplayFailureKeepsTheDraftAndLetsOtherCreationsFinish() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "museum", draft)
+      repository.createActivity("trip", "park", draft)
+      remoteCreate = { tripId, id, savedDraft ->
+        if (id == "museum") throw ActivityCreationException.Unknown(null)
+        upstream.createActivity(tripId, id, savedDraft)
+      }
+
+      assertFalse(sync(queue).replay("owner"))
+      val saved = queue.observe("owner").first().associateBy { it.key.activityId }
+      assertEquals(ActivityCreationStatus.ReplayFailed, saved.getValue("museum").status)
+      assertEquals(draft, saved.getValue("museum").draft)
+      assertEquals(ActivityCreationStatus.Confirmed, saved.getValue("park").status)
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(1, attempts.count { it == "museum" })
     }
   }
 
