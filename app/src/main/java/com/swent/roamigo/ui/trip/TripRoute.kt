@@ -62,10 +62,13 @@ import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
 import com.swent.roamigo.ui.trip.itinerary.TripLoadError
 import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
+import com.swent.roamigo.ui.trip.voting.SuggestionOutcome
 import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
+import com.swent.roamigo.ui.trip.voting.VotesUiState
+import com.swent.roamigo.ui.trip.voting.allowsVoteAction
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import java.io.File
 import java.time.Clock
@@ -274,14 +277,21 @@ internal fun TripRoute(
         TripSection.Votes ->
             TripVotes(
                 tripId,
-                authRepository,
+                currentUserId,
                 readOnly,
                 voteRepository,
                 tripRepository,
                 tripModel,
-                onAuthenticationRequired,
+                ::canUseTrip,
+                writeAccess@{
+                  if (!canUseTrip() || fromHistory) return@writeAccess false
+                  val trip =
+                      (tripModel.uiState.value as? TripMapUiState.Loaded)?.trip
+                          ?: return@writeAccess false
+                  currentUserId in trip.memberIds && !trip.isCompletedOn(LocalDate.now(clock), zone)
+                },
                 onOpenVote,
-                createVote,
+                onCreateVote,
                 highlightedVoteId,
                 onHighlightedVoteVisible,
                 clock,
@@ -432,12 +442,13 @@ internal fun rememberLocalDate(clock: Clock) =
 @Composable
 private fun TripVotes(
     tripId: String,
-    auth: AuthRepository,
+    userId: String,
     readOnly: Boolean,
     repository: VoteRepository,
     tripRepository: TripRepository,
     activityObservation: TripActivityObservation,
-    onAuthenticationRequired: () -> Unit,
+    isCurrentAccount: () -> Boolean,
+    canWrite: () -> Boolean,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     highlightedVoteId: String?,
@@ -446,7 +457,6 @@ private fun TripVotes(
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
-  val userId = auth.getCurrentUser()?.uid
   val context = LocalContext.current
   val hintStore = remember(context) { PreferencesVotesHintStore(context) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -457,57 +467,61 @@ private fun TripVotes(
       tripRepository = tripRepository,
       activityObservation = activityObservation,
       tripId = tripId,
-      currentUserId = userId.orEmpty(),
-      onOpenVote = { voteId ->
-        // VotesRoute delegates exact-ID detail navigation with mutations disabled.
-        if (auth.getCurrentUser() == null) onAuthenticationRequired() else onOpenVote(voteId, true)
-      },
+      currentUserId = userId,
+      // VotesRoute delegates exact-ID detail navigation with mutations disabled.
+      onOpenVote = { voteId -> if (isCurrentAccount()) onOpenVote(voteId, true) },
       onOpenLiveVote = { voteId ->
-        if (auth.getCurrentUser() == null) onAuthenticationRequired()
-        else {
-          confirmClose = false
-          selectedVoteId = voteId
-        }
+        confirmClose = false
+        selectedVoteId = voteId
       },
-      onCloseVote =
-          if (readOnly) null
-          else
-              { voteId ->
-                if (auth.getCurrentUser() == null) onAuthenticationRequired()
-                else {
-                  confirmClose = true
-                  selectedVoteId = voteId
-                }
-              },
-      onCreateVote = { if (!readOnly) onCreateVote() },
+      onCloseVote = { voteId ->
+        // VotesRoute checks current eligibility before forwarding the close action.
+        confirmClose = true
+        selectedVoteId = voteId
+      },
+      onCreateVote = { if (canWrite()) onCreateVote() },
       readOnly = readOnly,
       hintStore = hintStore,
       snackbarHostState = snackbarHostState,
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
+      canWrite = canWrite,
+      interactionHost = { state, canAct ->
+        val id = selectedVoteId
+        val ready = state as? VotesUiState.Ready
+        val valid =
+            id != null && !readOnly && ready?.allowsVoteAction(id, SuggestionOutcome.OPEN) == true
+        LaunchedEffect(id, valid) {
+          if (id != null && !valid && selectedVoteId == id) selectedVoteId = null
+        }
+        if (valid) {
+          val model: (String) -> VoteViewModel = {
+            VoteViewModel(
+                repository,
+                tripId,
+                it,
+                userId,
+                canWrite = { selectedVoteId == id && canAct(id) },
+            )
+          }
+          if (confirmClose) {
+            VoteCloseDialog(id, model, onDismiss = { selectedVoteId = null })
+          } else {
+            VoteDialog(
+                id,
+                model,
+                onDismiss = { selectedVoteId = null },
+                onVoteSaved = {
+                  selectedVoteId = null
+                  scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(voteSavedMessage, withDismissAction = true)
+                  }
+                },
+            )
+          }
+        }
+      },
   )
-  val voteId = selectedVoteId
-  if (voteId != null && userId != null) {
-    if (confirmClose) {
-      VoteCloseDialog(
-          voteId,
-          { VoteViewModel(repository, tripId, it, userId) },
-          onDismiss = { selectedVoteId = null },
-      )
-    } else {
-      VoteDialog(
-          voteId,
-          { VoteViewModel(repository, tripId, it, userId) },
-          onDismiss = { selectedVoteId = null },
-          onVoteSaved = {
-            selectedVoteId = null
-            scope.launch {
-              snackbarHostState.currentSnackbarData?.dismiss()
-              snackbarHostState.showSnackbar(voteSavedMessage, withDismissAction = true)
-            }
-          },
-      )
-    }
-  }
 }

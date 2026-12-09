@@ -33,6 +33,7 @@ class VoteViewModel(
     private val voteId: String,
     private val userId: String,
     private val clock: Clock = Clock.systemUTC(),
+    private val canWrite: () -> Boolean = { true },
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VoteUiState>(VoteUiState.Loading)
   val uiState: StateFlow<VoteUiState> = _uiState.asStateFlow()
@@ -85,10 +86,14 @@ class VoteViewModel(
   /** Closes only the creator's open vote, claiming the operation before launching the write. */
   fun closeVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
-    if (!state.canClose) return
+    if (!state.canClose || !canWrite()) return
     updateReady { it.copy(closingState = VoteSubmissionState.Submitting) }
     viewModelScope.launch {
       try {
+        if (!canWrite()) {
+          updateReady { it.copy(closingState = VoteSubmissionState.Idle) }
+          return@launch
+        }
         voteRepository.closeVote(tripId, voteId)
         loadVote()
       } catch (cancelled: CancellationException) {
@@ -186,7 +191,7 @@ class VoteViewModel(
 
   fun submitVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
-    if (!state.canSubmit) return
+    if (!state.canSubmit || !canWrite()) return
     val optionId = requireNotNull(state.selectedOptionId)
     // Claim submission synchronously so repeated taps cannot schedule multiple writes.
     updateReady { it.copy(submissionState = VoteSubmissionState.Submitting) }
@@ -205,6 +210,10 @@ class VoteViewModel(
         require(currentVote.options.any { it.uid == optionId })
         val now = clock.instant()
         val ballot = VoteBallot(userId, optionId, Timestamp(now.epochSecond, now.nano))
+        if (!canWrite()) {
+          updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
+          return@launch
+        }
         voteRepository.submitBallot(tripId, voteId, ballot)
         // The listener, not this write's completion, confirms the persisted selection. It may
         // already have emitted the echo, or emit it later; neither ordering discards the draft.
