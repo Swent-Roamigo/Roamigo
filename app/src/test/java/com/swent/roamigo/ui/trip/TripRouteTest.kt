@@ -905,7 +905,8 @@ class TripRouteTest {
                 10,
                 5,
             )
-          }
+          },
+          destinationToday = LocalDate.now(ZoneId.systemDefault()),
       )
 
   @Test
