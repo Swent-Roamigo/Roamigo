@@ -223,7 +223,7 @@ private fun RoamigoNavigation(
   // Belongs to the activity too, so a removal keeps its Undo window after the form and the trip
   // screen are left.
   val activityRemovals: ActivityRemovalViewModel =
-      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository))
+      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository, authRepository))
   val scope = rememberCoroutineScope()
   // MainActivity is singleTop, so a link opened while the app is running arrives as a new intent
   // on the same activity. The navigation graph only follows it when it is told about it.
@@ -537,6 +537,7 @@ private fun RoamigoNavigation(
               .collectAsStateWithLifecycle()
       TripRoute(
           tripId = tripId,
+          entryOwner = entry,
           fromHistory = fromHistory,
           openMap = entry.opensMap(),
           highlightedVoteId = entry.highlightedVoteId(),

@@ -852,9 +852,10 @@ class ActivityRepositoryFirestoreTest {
         val pending = querySnapshotOf(listOf(activity))
         `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
         val confirmed = querySnapshotOf(listOf(activity))
+        val delegated = object : ActivityRepository by repository {}
         val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
         launch(observationDispatcher) {
-          repository.observeActivitySnapshots("trip-1").toList(emitted)
+          delegated.observeActivitySnapshots("trip-1").toList(emitted)
         }
 
         listener!!.onEvent(unconfirmedEmpty, null)
@@ -920,6 +921,32 @@ class ActivityRepositoryFirestoreTest {
 
         assertSame(failure, observedFailure)
         assertTrue(emitted.isEmpty())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun downstreamPermissionFailureIsPropagatedEvenAfterAnAccountChange() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("collector denied", Code.PERMISSION_DENIED)
+        var observedFailure: Throwable? = null
+        var emissions = 0
+        launch(observationDispatcher) {
+          observedFailure =
+              runCatching {
+                repository.observeActivitySnapshots("trip-1").collect { result ->
+                  assertTrue(result is TripReadResult.ServerConfirmed)
+                  emissions++
+                  userId = null
+                  throw failure
+                }
+              }
+                  .exceptionOrNull()
+        }
+
+        listener!!.onEvent(querySnapshotOf(emptyList()), null)
+
+        assertSame(failure, observedFailure)
+        assertEquals(1, emissions)
         verify(registration).remove()
       }
 

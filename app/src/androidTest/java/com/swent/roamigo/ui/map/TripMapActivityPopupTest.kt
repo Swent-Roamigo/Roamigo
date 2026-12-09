@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
@@ -27,8 +28,7 @@ import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
-import com.swent.roamigo.model.trip.activity.ActivityRepository
-import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
@@ -158,7 +158,7 @@ class TripMapActivityPopupTest {
             tripId = TRIP.uid,
             tripRepository = FakeTripRepository(trips = listOf(TRIP)),
             activityRepository =
-                object : ActivityRepository by FakeActivityRepository() {
+                object : PayloadActivityRepository() {
                   override fun observeActivities(tripId: String): Flow<List<Activity>> = activities
                 },
             userRepository = FakeUserRepository(User(USER_ID, "Alex", null)),
@@ -168,7 +168,7 @@ class TripMapActivityPopupTest {
       RoamigoTheme {
         TripMapRoute(
             tripId = TRIP.uid,
-            tripMapViewModelFactory = factory,
+            sharedTripModel = viewModel(factory = factory),
             locationViewModelFactory = null,
             uriNavigator = navigator,
         )

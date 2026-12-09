@@ -25,7 +25,6 @@ import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
-import com.swent.roamigo.model.trip.activity.observeActivitySnapshots
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset

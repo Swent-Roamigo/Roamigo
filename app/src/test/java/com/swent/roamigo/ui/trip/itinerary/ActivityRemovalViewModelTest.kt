@@ -1,17 +1,26 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.itinerary
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.AuthRepository
+import com.swent.roamigo.model.authentication.AuthenticatedUser
+import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import java.time.Instant
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -101,6 +110,124 @@ class ActivityRemovalViewModelTest {
 
     assertEquals(listOf("lunch"), storedIds())
     assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+  }
+
+  @Test
+  fun aPendingRemovalCannotSurviveAnAccountChange() = runTest {
+    addLunch()
+    val auth =
+        FakeAuthRepository(
+            AuthenticatedUser("first", "First", null, null),
+            initiallySignedIn = true,
+        )
+    val removals = ActivityRemovalViewModel(repository, auth)
+    runCurrent()
+    removals.remove(lunch)
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
+
+    auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+    advanceUntilIdle()
+
+    assertEquals("second", removals.accountId.value)
+    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    assertEquals(listOf("lunch"), storedIds())
+    removals.viewModelScope.cancel()
+  }
+
+  @Test
+  fun aPendingRemovalCannotBeUndoneOrSentOnceTheAccountHasSignedOut() = runTest {
+    addLunch()
+    val first = AuthenticatedUser("first", "First", null, null)
+    val auth = FakeAuthRepository(first, initiallySignedIn = true)
+    val reported = MutableStateFlow<AuthenticatedUser?>(first)
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = reported
+        }
+    val owner =
+        object : ViewModelStoreOwner {
+          override val viewModelStore = ViewModelStore()
+        }
+    val removals =
+        ViewModelProvider.create(
+                owner,
+                ActivityRemovalViewModel.factory(repository, delayedAuth),
+            )[ActivityRemovalViewModel::class]
+
+    try {
+      runCurrent()
+      removals.remove(lunch, undoWindowMillis = 1_000)
+      auth.signOut()
+      removals.undo(lunch)
+      removals.remove(PendingActivityRemoval("trip-1", "dinner", "Dinner"))
+      assertEquals(listOf(lunch), removals.uiState.value.pending)
+
+      advanceTimeBy(1_000)
+      runCurrent()
+      assertEquals(listOf("lunch"), storedIds())
+      assertTrue(removals.uiState.value.storing.isEmpty())
+
+      reported.value = null
+      runCurrent()
+      assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    } finally {
+      owner.viewModelStore.clear()
+    }
+  }
+
+  @Test
+  fun obsoleteWriteSuccessAndFailureCannotChangeTheNextAccountsRemovals() = runTest {
+    val first = AuthenticatedUser("first", "First", null, null)
+    val second = AuthenticatedUser("second", "Second", null, null)
+    for (result in
+        listOf(Result.success(Unit), Result.failure(IllegalStateException("write failed")))) {
+      for (observerDeliversBeforeCompletion in listOf(false, true)) {
+        val auth = FakeAuthRepository(first, initiallySignedIn = true)
+        val reported = MutableStateFlow<AuthenticatedUser?>(first)
+        val delayedAuth =
+            object : AuthRepository by auth {
+              override fun observeCurrentUser() = reported
+            }
+        lateinit var write: Continuation<Unit>
+        val suspended =
+            object : ActivityRepository by repository {
+              override suspend fun deleteActivity(tripId: String, activityId: String) {
+                suspendCoroutine { write = it }
+              }
+            }
+        val removals = ActivityRemovalViewModel(suspended, delayedAuth)
+        try {
+          runCurrent()
+          removals.remove(lunch, undoWindowMillis = 0)
+          runCurrent()
+          assertEquals(listOf(lunch), removals.uiState.value.storing)
+
+          auth.setCurrentAccount(second)
+          if (observerDeliversBeforeCompletion) {
+            reported.value = second
+            runCurrent()
+            assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+            removals.remove(lunch)
+          }
+
+          write.resumeWith(result)
+          runCurrent()
+          assertTrue(removals.uiState.value.removed.isEmpty())
+          assertNull(removals.uiState.value.failedRemoval)
+          if (observerDeliversBeforeCompletion) {
+            assertEquals(listOf(lunch), removals.uiState.value.pending)
+            removals.undo(lunch)
+            assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+          } else {
+            reported.value = second
+            runCurrent()
+            assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+          }
+        } finally {
+          removals.viewModelScope.cancel()
+        }
+      }
+    }
   }
 
   @Test
