@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.voting
 
+import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
@@ -134,7 +135,7 @@ class TieResolutionViewModelTest {
             "alex",
             clock,
             source,
-            beforeSubmit = { vm.validateRevoteSubmission(it, observedTie()) },
+            beforeSubmit = { vm.validateRevoteSubmission(it, observedTie()).await() },
         )
     controlled.response = CompletableDeferred()
     vm.refreshEligibility()
@@ -213,7 +214,7 @@ class TieResolutionViewModelTest {
     val ready = vm.state.value.eligibility
     controlled.response = CompletableDeferred()
     vm.refreshEligibility()
-    val validation = async { vm.validateRevoteSubmission(null, observedTie()) }
+    val validation = async { vm.validateRevoteSubmission(null, observedTie()).await() }
     runCurrent()
     assertEquals(2, controlled.reads)
     validation.cancel()
@@ -227,9 +228,63 @@ class TieResolutionViewModelTest {
     assertFalse(vm.state.value.refreshing)
     assertFalse(vm.state.value.failed)
     controlled.response = CompletableDeferred(trip.copy(memberIds = emptyList()))
-    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()))
+    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()).await())
     assertEquals(3, controlled.reads)
     assertFalse(vm.state.value.refreshing)
+    verifyNoInteractions(repository)
+  }
+
+  @Test
+  fun clearingTheAwaitingRevoteDraftPreventsAWriteWhenEligibilityEventuallyReturns() = runTest {
+    val trip = votingTestTrip()
+    val controlled = ControlledTrips(trips, trip)
+    val resolution = TieResolutionViewModel(repository, controlled, "trip", "alex", false, clock)
+    advanceUntilIdle()
+    resolution.startRevote(closed)
+    val creation =
+        CreateVoteViewModel(
+            repository,
+            "trip",
+            "alex",
+            clock,
+            requireNotNull(resolution.state.value.revoteSource),
+            beforeSubmit = { resolution.validateRevoteSubmission(it, observedTie()).await() },
+        )
+    val store = ViewModelStore().apply { put("revote", creation) }
+    controlled.response = CompletableDeferred()
+    creation.submitVote()
+    runCurrent()
+    assertTrue(creation.uiState.value.isSubmitting)
+    assertTrue(resolution.state.value.refreshing)
+
+    store.clear()
+    controlled.response.complete(trip)
+    advanceUntilIdle()
+    assertFalse(resolution.state.value.refreshing)
+    assertTrue(resolution.state.value.canResolve)
+    assertFalse(creation.uiState.value.isSubmitting)
+    assertNull(creation.uiState.value.createdVoteId)
+    assertNull(creation.uiState.value.error)
+    verifyNoInteractions(repository)
+  }
+
+  @Test
+  fun revoteValidationReadsBallotConfirmationAfterEligibilityReturns() = runTest {
+    val trip = votingTestTrip()
+    val controlled = ControlledTrips(trips, trip)
+    val resolution = TieResolutionViewModel(repository, controlled, "trip", "alex", false, clock)
+    advanceUntilIdle()
+    resolution.startRevote(closed)
+    val votes = observedTie()
+    controlled.response = CompletableDeferred()
+    val validation = resolution.validateRevoteSubmission(null, votes)
+    runCurrent()
+    assertFalse(validation.isCompleted)
+    votes.value = (votes.value as VotesUiState.Ready).copy(finalSummaries = emptyMap())
+    controlled.response.complete(trip)
+
+    assertEquals(RevoteCheck.RESULT_UNCONFIRMED, validation.await())
+    assertEquals(2, controlled.reads)
     verifyNoInteractions(repository)
   }
 
@@ -523,7 +578,7 @@ class TieResolutionViewModelTest {
         ResolutionRestriction.ENDED,
         (vm.state.value.eligibility as ResolutionEligibility.Ready).restriction,
     )
-    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()))
+    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()).await())
     assertNotNull(vm.state.value.revoteSource)
     verifyNoInteractions(repository)
   }
@@ -565,7 +620,7 @@ class TieResolutionViewModelTest {
     val votes = observedTie()
     val ready = votes.value as VotesUiState.Ready
     suspend fun assertValidation(expected: RevoteCheck, retry: String? = null) {
-      assertEquals(expected, vm.validateRevoteSubmission(retry, votes))
+      assertEquals(expected, vm.validateRevoteSubmission(retry, votes).await())
     }
 
     assertValidation(RevoteCheck.RESULT_CHANGED)

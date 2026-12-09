@@ -218,13 +218,7 @@ class VoteRepositoryFirestore(
                     val previous = decoded
                     val ballots =
                         if (previous != null && snapshot.documentChanges.isEmpty()) previous
-                        else
-                            try {
-                              snapshot.decodeBallots()
-                            } catch (invalid: IllegalArgumentException) {
-                              if (source == VoteSnapshotSource.SERVER_CONFIRMED) throw invalid
-                              null
-                            }
+                        else snapshot.decodeFinalBallots(source)
                     // A malformed unconfirmed payload is never a reusable decode.
                     decoded = ballots
                     BallotSnapshot(ballots.orEmpty(), source)
@@ -394,6 +388,14 @@ private fun Vote.matchesCreationRequest(request: Vote): Boolean =
 // Cache and pending-write snapshots cannot establish a final result. Metadata-only changes
 // are included by the listener so an identical server-confirmed snapshot can complete loading.
 private fun QuerySnapshot.decodeBallots(): List<VoteBallot> = documents.map { it.toBallot() }
+
+private fun QuerySnapshot.decodeFinalBallots(source: VoteSnapshotSource): List<VoteBallot>? =
+    try {
+      decodeBallots()
+    } catch (invalid: IllegalArgumentException) {
+      if (source == VoteSnapshotSource.SERVER_CONFIRMED) throw invalid
+      null
+    }
 
 private fun QuerySnapshot.confirmedBallots(): List<VoteBallot>? =
     if (voteSnapshotSource() == VoteSnapshotSource.SERVER_CONFIRMED) decodeBallots() else null

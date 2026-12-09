@@ -107,7 +107,12 @@ class TieResolutionViewModel(
   }
 
   /** Refreshes eligibility, then checks the latest observed tie before a revote write. */
-  suspend fun validateRevoteSubmission(
+  fun validateRevoteSubmission(
+      retryVoteId: String?,
+      votesState: StateFlow<VotesUiState>,
+  ): Deferred<RevoteCheck> = viewModelScope.async { checkRevoteSubmission(retryVoteId, votesState) }
+
+  private suspend fun checkRevoteSubmission(
       retryVoteId: String?,
       votesState: StateFlow<VotesUiState>,
   ): RevoteCheck {
