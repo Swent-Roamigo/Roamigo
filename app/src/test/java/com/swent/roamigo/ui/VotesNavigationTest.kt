@@ -1101,8 +1101,9 @@ class VotesNavigationTest {
     val action = composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid))
     action.assertHasClickAction()
     composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
+    action.performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText(label(R.string.vote_view)).assertIsDisplayed()
-    action.performScrollTo().performClick()
+    action.performClick()
     composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
     composeRule.runOnIdle {
       assertEquals(Route.VOTE, navController.currentDestination?.route)
