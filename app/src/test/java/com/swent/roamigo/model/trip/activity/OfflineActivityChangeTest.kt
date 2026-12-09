@@ -753,6 +753,36 @@ class OfflineActivityChangeTest {
     }
   }
 
+  @Test
+  fun anEditThatKeepsFailingUnexpectedlyIsReportedAsAnUnknownFailure() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft, "rename")
+      failure = { if (it == "edit:museum") ActivityChangeException.Unknown(null) else null }
+
+      online.value = true
+      repeat(MAX_CHANGE_FAILURES - 1) { assertTrue(sync(queue).replay("owner")) }
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+      assertFalse(sync(queue).replay("owner"))
+
+      assertEquals(
+          ActivitySyncState(
+              0,
+              listOf(
+                  ActivitySyncOutcome(
+                      "rename",
+                      "museum",
+                      ActivityChangeKind.Edit,
+                      ActivitySyncFailure.Unknown,
+                  )
+              ),
+          ),
+          repository.observeSyncState("trip").first(),
+      )
+    }
+  }
+
   private fun renamed() = draft.copy(name = "Renamed")
 
   private fun serverConfirmed() = TripReadResult.ServerConfirmed(storedActivities())
