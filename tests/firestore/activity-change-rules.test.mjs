@@ -50,6 +50,19 @@ function patch(status, path, token, fields) {
   return request(status, 'PATCH', `${documents}/${path}?${mask}`, token, {fields});
 }
 
+// Writes a marker with its creation time set by the server, as the app does, unless stated.
+const markerWrite = (path, fields, serverCreatedAt = true) => ({
+  update: {name: `${database}/documents/${path}`, fields},
+  ...(serverCreatedAt && {
+    updateTransforms: [{fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME'}],
+  }),
+});
+
+const writeMarker = (status, path, token, fields, serverCreatedAt) =>
+  request(status, 'POST', `${documents}:commit`, token, {
+    writes: [markerWrite(path, fields, serverCreatedAt)],
+  });
+
 // Commits an edit together with the marker of its operation, as one transaction.
 function commitEdit(status, token, activityPath, fields, markerPath, markerFields) {
   return request(status, 'POST', `${documents}:commit`, token, {
@@ -59,13 +72,20 @@ function commitEdit(status, token, activityPath, fields, markerPath, markerField
         updateMask: {fieldPaths: Object.keys(fields)},
         currentDocument: {exists: true},
       },
-      {update: {name: `${database}/documents/${markerPath}`, fields: markerFields}},
+      markerWrite(markerPath, markerFields),
     ],
   });
 }
 
+const DAY_MILLIS = 24 * 60 * 60 * 1000;
 const string = value => ({stringValue: value});
-const marker = (activityId, userId) => ({activityId: string(activityId), userId: string(userId)});
+const inDays = days => ({timestampValue: new Date(Date.now() + days * DAY_MILLIS).toISOString()});
+// The app sets the expiry 30 days after the device time, for the TTL policy.
+const marker = (activityId, userId, expiresAt = inDays(30)) => ({
+  activityId: string(activityId),
+  userId: string(userId),
+  expiresAt,
+});
 
 let member;
 let stranger;
@@ -148,21 +168,52 @@ test('an invalid patch and a non-member edit are rejected', async () => {
 
 test('operation markers are created only by members, for themselves and existing activities', async () => {
   const markers = `${trip}/activityChanges`;
-  await write(403, `${markers}/other-user`, member.token, marker('museum', stranger.uid));
-  await write(403, `${markers}/missing`, member.token, marker('missing', member.uid));
-  await write(403, `${markers}/extra`, member.token, {
+  await writeMarker(403, `${markers}/other-user`, member.token, marker('museum', stranger.uid));
+  await writeMarker(403, `${markers}/missing`, member.token, marker('missing', member.uid));
+  await writeMarker(403, `${markers}/extra`, member.token, {
     ...marker('museum', member.uid),
     extra: string('field'),
   });
-  await write(403, `${markers}/stranger`, stranger.token, marker('museum', stranger.uid));
-  await write(403, `${markers}/number`, member.token, {
+  await writeMarker(403, `${markers}/stranger`, stranger.token, marker('museum', stranger.uid));
+  await writeMarker(403, `${markers}/number`, member.token, {
+    ...marker('museum', member.uid),
     activityId: {integerValue: '1'},
-    userId: string(member.uid),
   });
-  await write(403, `${markers}/no-user`, member.token, {activityId: string('museum')});
+  const {userId, ...noUser} = marker('museum', member.uid);
+  await writeMarker(403, `${markers}/no-user`, member.token, noUser);
   await request(403, 'GET', `${documents}/${markers}/operation-1`, stranger.token);
 
-  await write(200, `${markers}/operation-2`, member.token, marker('museum', member.uid));
-  await write(403, `${markers}/operation-2`, member.token, marker('museum', member.uid));
+  await writeMarker(200, `${markers}/operation-2`, member.token, marker('museum', member.uid));
+  await writeMarker(403, `${markers}/operation-2`, member.token, marker('museum', member.uid));
   await request(403, 'DELETE', `${documents}/${markers}/operation-2`, member.token);
+});
+
+test('operation markers carry the server creation time and an expiry about 30 days later', async () => {
+  const markers = `${trip}/activityChanges`;
+  const fields = marker('museum', member.uid);
+  // A device clock off by up to a day is accepted.
+  await writeMarker(200, `${markers}/early-clock`, member.token, marker('museum', member.uid, inDays(29.1)));
+  await writeMarker(200, `${markers}/late-clock`, member.token, marker('museum', member.uid, inDays(30.9)));
+
+  await writeMarker(403, `${markers}/no-creation`, member.token, fields, false);
+  await writeMarker(
+    403,
+    `${markers}/device-creation`,
+    member.token,
+    {...fields, createdAt: inDays(0)},
+    false,
+  );
+  const {expiresAt, ...noExpiry} = fields;
+  await writeMarker(403, `${markers}/no-expiry`, member.token, noExpiry);
+  await writeMarker(403, `${markers}/short`, member.token, marker('museum', member.uid, inDays(1)));
+  await writeMarker(403, `${markers}/long`, member.token, marker('museum', member.uid, inDays(365)));
+  await writeMarker(
+    403,
+    `${markers}/string-expiry`,
+    member.token,
+    marker('museum', member.uid, string(new Date(Date.now() + 30 * DAY_MILLIS).toISOString())),
+  );
+
+  const stored = await request(200, 'GET', `${documents}/${markers}/early-clock`, member.token);
+  assert.ok(stored.fields.createdAt.timestampValue);
 });

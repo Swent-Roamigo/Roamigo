@@ -539,12 +539,19 @@ service cloud.firestore {
 
       // Records an applied activity edit by its operation ID, written in the edit's transaction,
       // so a replay after a lost answer does not apply it again over a later edit.
+      // A TTL policy on expiresAt deletes the marker some time after it passes. A client cannot
+      // add a duration to the server time, so expiresAt comes from the device clock, which may be
+      // off by up to a day around the 30-day retention.
       match /activityChanges/{operationId} {
         allow read: if isMember(tripId);
         allow create: if isMember(tripId)
-            && hasExactly(request.resource.data, ['activityId', 'userId'])
+            && hasExactly(request.resource.data, ['activityId', 'userId', 'createdAt', 'expiresAt'])
             && request.resource.data.userId == request.auth.uid
             && request.resource.data.activityId is string
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.expiresAt is timestamp
+            && request.resource.data.expiresAt > request.time + duration.value(29, 'd')
+            && request.resource.data.expiresAt < request.time + duration.value(31, 'd')
             && existsAfter(
                 /databases/$(database)/documents/trips/$(tripId)/activities/$(request.resource.data.activityId));
         allow update, delete: if false;

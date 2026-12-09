@@ -69,6 +69,15 @@ class ActivityRepositoryFirestoreTest {
   private val changes = mock(CollectionReference::class.java)
   private val marker = mock(DocumentReference::class.java)
   private var markerStored = false
+  private var storedMarker: Map<String, Any?>? = null
+  private val deviceTime = Instant.ofEpochSecond(1_800_000_000)
+  private val markerData =
+      mapOf(
+          "activityId" to "activity-1",
+          "userId" to "alice",
+          "createdAt" to FieldValue.serverTimestamp(),
+          "expiresAt" to Timestamp(1_800_000_000 + 30L * 24 * 60 * 60, 0),
+      )
   private val registration = mock(ListenerRegistration::class.java)
   private var userId: String? = "alice"
   private var stored: Activity? = null
@@ -96,7 +105,13 @@ class ActivityRepositoryFirestoreTest {
       )
 
   private val repository =
-      ActivityRepositoryFirestore(db, observationDispatcher = observationDispatcher) { userId }
+      ActivityRepositoryFirestore(
+          db,
+          observationDispatcher = observationDispatcher,
+          clock = { deviceTime },
+      ) {
+        userId
+      }
 
   @Before
   fun setUp() {
@@ -1113,7 +1128,8 @@ class ActivityRepositoryFirestoreTest {
 
     repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
     assertTrue(markerStored)
-    assertEquals(mapOf("activityId" to "activity-1", "userId" to "alice"), stagedWrites.last())
+    assertEquals(markerData, stagedWrites.last())
+    assertEquals(serverTime, storedMarker!!["createdAt"])
     // Another member renames it after the first answer was lost.
     stored = stored!!.copy(name = "Dinner")
     stagedWrites.clear()
@@ -1138,7 +1154,7 @@ class ActivityRepositoryFirestoreTest {
     assertTrue(failed.exceptionOrNull() is ActivityChangeException.Network)
     assertEquals(draft.name, stored!!.name)
     assertTrue(!markerStored)
-    verify(transaction).set(marker, mapOf("activityId" to "activity-1", "userId" to "alice"))
+    verify(transaction).set(marker, markerData)
 
     val retried = repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
 
@@ -1175,7 +1191,7 @@ class ActivityRepositoryFirestoreTest {
 
     assertEquals(stored, updated)
     verify(transaction, never()).update(any(DocumentReference::class.java), anyMap<String, Any?>())
-    assertEquals(listOf(mapOf("activityId" to "activity-1", "userId" to "alice")), stagedWrites)
+    assertEquals(listOf(markerData), stagedWrites)
     assertTrue(markerStored)
   }
 
@@ -1407,7 +1423,10 @@ class ActivityRepositoryFirestoreTest {
       }
       when (reference) {
         document -> stored = activityFromFirestore("activity-1", "trip-1", committed)
-        marker -> markerStored = true
+        marker -> {
+          markerStored = true
+          storedMarker = committed
+        }
         voteDocument -> {
           storedVote = voteSnapshot("suggestion-activity-1", committed).toVote("trip-1")
         }
