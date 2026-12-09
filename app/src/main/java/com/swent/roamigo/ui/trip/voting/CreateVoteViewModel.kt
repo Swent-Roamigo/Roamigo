@@ -57,7 +57,7 @@ class CreateVoteViewModel(
     private val createdByUserId: String,
     private val clock: Clock = Clock.systemUTC(),
     private val revoteSource: Vote? = null,
-    private val beforeSubmit: suspend () -> Boolean = { true },
+    private val beforeSubmit: suspend (String?) -> Boolean = { true },
 ) : ViewModel() {
   private val _uiState =
       MutableStateFlow(
@@ -113,7 +113,7 @@ class CreateVoteViewModel(
     _uiState.update { it.copy(isSubmitting = true, error = null) }
     viewModelScope.launch {
       try {
-        if (!beforeSubmit()) {
+        if (!beforeSubmit(pendingVote?.uid)) {
           _uiState.update { it.copy(isSubmitting = false) }
           return@launch
         }

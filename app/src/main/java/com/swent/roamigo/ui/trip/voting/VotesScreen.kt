@@ -121,6 +121,11 @@ fun VotesRoute(
     resolution.refreshEligibility()
     viewModel.refreshHint()
   }
+  fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
+      { closed ->
+        viewModel.uiState.value.confirmedTie(closed.vote.uid)?.let(action)
+      }
+
   val source = resolutionState.revoteSource
   if (source != null) {
     key(source.uid) {
@@ -138,7 +143,11 @@ fun VotesRoute(
             revoteSource = source,
             eligibility = resolutionState.eligibility,
             onRetryEligibility = resolution::refreshEligibility,
-            beforeSubmit = { resolution.validateRevoteSubmission().await() },
+            beforeSubmit = { retryVoteId ->
+              val eligible = resolution.validateRevoteSubmission().await()
+              if (eligible) check(viewModel.uiState.value.canSubmitRevote(source, retryVoteId))
+              eligible
+            },
         )
       }
     }
@@ -148,7 +157,7 @@ fun VotesRoute(
       state,
       resolutionState,
       resolution::selectOwnerOption,
-      resolution::confirmOwnerDecision,
+      withCurrentTie(resolution::confirmOwnerDecision),
       resolution::dismiss,
       resolution::refreshEligibility,
   )
@@ -166,11 +175,12 @@ fun VotesRoute(
       onCreateVote = onCreateVote,
       onRetry = viewModel::retry,
       onRevote =
-          if (resolutionState.canResolve && !resolutionState.submitting) resolution::startRevote
+          if (resolutionState.canResolve && !resolutionState.submitting)
+              withCurrentTie(resolution::startRevote)
           else null,
       onOwnerDecides =
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
-              resolution::startOwnerDecision
+              withCurrentTie(resolution::startOwnerDecision)
           else null,
       onCloseVote = onCloseVote,
       readOnly = readOnly,

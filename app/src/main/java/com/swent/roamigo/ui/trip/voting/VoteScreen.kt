@@ -76,6 +76,7 @@ fun VoteScreen(
     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
       when (state) {
         VoteUiState.Loading -> VoteLoadingContent()
+        is VoteUiState.AwaitingFinal -> Text(stringResource(R.string.vote_results_loading))
         is VoteUiState.Closed -> VoteResultContent(state.vote, state.result)
         is VoteUiState.LoadError ->
             VoteErrorContent(

@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.voting
 
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 
 /**
  * Trip discovery and live card summaries owned by [VotesViewModel]; drafts belong to
@@ -22,8 +23,9 @@ sealed interface VotesUiState {
    * @property closedVotes CLOSED votes in the same order.
    * @property liveSummaries Ballot-derived counts and current-user ballot presence, keyed by OPEN
    *   vote ID.
-   * @property finalSummaries Ballot-derived results keyed by CLOSED vote ID. A missing entry means
-   *   a fresh ballot snapshot is still pending; it must not be presented as zero votes.
+   * @property finalSummaries Currently confirmed results keyed by CLOSED vote ID. A missing entry
+   *   means the result is unavailable.
+   * @property finalBallotSources Latest ballot provenance. An absent entry is unknown.
    * @property syncState Whether the snapshot is current, reconnecting, or retained after failure.
    */
   data class Ready(
@@ -32,6 +34,7 @@ sealed interface VotesUiState {
       val syncState: VotesSyncState = VotesSyncState.SYNCED,
       val liveSummaries: Map<String, LiveVoteSummary> = emptyMap(),
       val finalSummaries: Map<String, VoteResult> = emptyMap(),
+      val finalBallotSources: Map<String, VoteSnapshotSource> = emptyMap(),
   ) : VotesUiState {
     /** Final ballot winners and explicit owner outcomes belong under Decided. */
     val decidedVotes: List<Vote>
@@ -48,6 +51,25 @@ sealed interface VotesUiState {
             finalSummaries[it.uid]?.hasUniqueWinner != true
       }
   }
+}
+
+internal fun VotesUiState.confirmedTie(voteId: String): VoteUiState.Closed? {
+  val ready = this as? VotesUiState.Ready ?: return null
+  val vote = ready.closedVotes.firstOrNull { it.uid == voteId } ?: return null
+  val result = ready.finalSummaries[voteId] ?: return null
+  return VoteUiState.Closed(vote, result).takeIf { it.isUnresolvedTie }
+}
+
+internal fun VotesUiState.canSubmitRevote(source: Vote, retryVoteId: String?): Boolean {
+  // The backend can acknowledge an already committed retry with the same child ID.
+  val ready = this as? VotesUiState.Ready ?: return false
+  if (
+      retryVoteId != null &&
+          ready.closedVotes.any { it.uid == source.uid && it.nextRoundVoteId == retryVoteId }
+  )
+      return true
+  val current = confirmedTie(source.uid) ?: return false
+  return current.vote.options.filter { it.uid in current.result.winningOptionIds } == source.options
 }
 
 /** Observation status after a non-empty trip vote snapshot has been displayed. */

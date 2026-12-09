@@ -25,7 +25,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -81,7 +83,7 @@ class VoteRepositoryFirestore(
         val result =
             calculateVoteResult(
                 vote.options,
-                requireNotNull(ballotsRead.await().confirmedBallots(serverOnly = true)) {
+                requireNotNull(ballotsRead.await().confirmedBallots()) {
                   "Final ballots are not server confirmed"
                 },
             )
@@ -178,33 +180,15 @@ class VoteRepositoryFirestore(
       observeVoteSnapshots(tripId).map { it.votes }.distinctUntilChanged()
 
   override fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
-      voteSnapshots(tripId).map { snapshot ->
-        withContext(collectionDispatcher) {
-          val metadata = snapshot.metadata
-          val source =
-              when {
-                metadata.hasPendingWrites() -> VoteSnapshotSource.PENDING_WRITES
-                metadata.isFromCache -> VoteSnapshotSource.CACHED
-                else -> VoteSnapshotSource.SERVER_CONFIRMED
-              }
-          VoteSnapshot(snapshot.documents.map { it.toVote(tripId) }, source)
-        }
-      }
-
-  private fun voteSnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
-    val listener =
-        EventListener<QuerySnapshot> { snapshot, error ->
-          when {
-            error != null -> close(error)
-            snapshot != null -> trySend(snapshot)
-            else -> close(IllegalArgumentException("Missing votes snapshot"))
+      observeQuery(includeMetadata = true) { votes(tripId) }
+          .map { snapshot ->
+            withContext(collectionDispatcher) {
+              VoteSnapshot(
+                  snapshot.documents.map { it.toVote(tripId) },
+                  snapshot.voteSnapshotSource(),
+              )
+            }
           }
-        }
-    val registration = votes(tripId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
-    awaitClose { registration.remove() }
-  }
-      // Firestore callbacks cannot suspend. Keep transitions in order while decoding catches up.
-      .buffer(Channel.UNLIMITED)
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
     requireDocumentId(ballot.userId)
@@ -221,33 +205,53 @@ class VoteRepositoryFirestore(
   }
 
   override fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
-      observeBallotSnapshots(tripId, voteId, serverOnly = false)
+      observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
+          .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
   override fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
-      observeBallotSnapshots(tripId, voteId, serverOnly = true)
+      observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
+          .mapNotNull { snapshot ->
+            withContext(collectionDispatcher) { snapshot.confirmedBallots() }
+          }
 
-  private fun observeBallotSnapshots(
-      tripId: String,
-      voteId: String,
-      serverOnly: Boolean,
-  ): Flow<List<VoteBallot>> = callbackFlow {
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
+      flow {
+        var decoded: List<VoteBallot>? = null
+        observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
+            .collect { snapshot ->
+              val update =
+                  withContext(collectionDispatcher) {
+                    val previous = decoded
+                    val ballots =
+                        if (previous != null && snapshot.documentChanges.isEmpty()) previous
+                        else snapshot.decodeBallots()
+                    BallotSnapshot(ballots, snapshot.voteSnapshotSource())
+                  }
+              decoded = update.ballots
+              emit(update)
+            }
+      }
+      .distinctUntilChanged()
+
+  private fun observeQuery(
+      includeMetadata: Boolean,
+      collection: () -> CollectionReference,
+  ): Flow<QuerySnapshot> = callbackFlow {
     val listener =
         EventListener<QuerySnapshot> { snapshot, error ->
-          if (error != null) {
-            close(error)
-            return@EventListener
+          when {
+            error != null -> close(error)
+            snapshot != null -> trySend(snapshot)
+            else -> close(IllegalArgumentException("Missing query snapshot"))
           }
-          runCatching { requireNotNull(snapshot).confirmedBallots(serverOnly) }
-              .onSuccess { updates -> if (updates != null) trySend(updates) }
-              .onFailure { close(it) }
         }
-    // Metadata updates matter when the documents are identical but become server-confirmed.
     val registration =
-        if (serverOnly)
-            ballots(tripId, voteId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
-        else ballots(tripId, voteId).addSnapshotListener(listener)
+        if (includeMetadata) collection().addSnapshotListener(MetadataChanges.INCLUDE, listener)
+        else collection().addSnapshotListener(listener)
     awaitClose { registration.remove() }
   }
+      // Firestore callbacks cannot suspend. Keep transitions in order while decoding catches up.
+      .buffer(Channel.UNLIMITED)
 
   private fun votes(tripId: String): CollectionReference {
     requireDocumentId(tripId)
@@ -388,7 +392,15 @@ private fun Vote.matchesCreationRequest(request: Vote): Boolean =
 
 // Cache and pending-write snapshots cannot establish a final result. Metadata-only changes
 // are included by the listener so an identical server-confirmed snapshot can complete loading.
-private fun QuerySnapshot.confirmedBallots(serverOnly: Boolean): List<VoteBallot>? {
-  if (serverOnly && (metadata.isFromCache || metadata.hasPendingWrites())) return null
-  return documents.map { it.toBallot() }
+private fun QuerySnapshot.decodeBallots(): List<VoteBallot> = documents.map { it.toBallot() }
+
+private fun QuerySnapshot.confirmedBallots(): List<VoteBallot>? =
+    if (voteSnapshotSource() == VoteSnapshotSource.SERVER_CONFIRMED) decodeBallots() else null
+
+private fun QuerySnapshot.voteSnapshotSource(): VoteSnapshotSource = metadata.let {
+  when {
+    it.hasPendingWrites() -> VoteSnapshotSource.PENDING_WRITES
+    it.isFromCache -> VoteSnapshotSource.CACHED
+    else -> VoteSnapshotSource.SERVER_CONFIRMED
+  }
 }

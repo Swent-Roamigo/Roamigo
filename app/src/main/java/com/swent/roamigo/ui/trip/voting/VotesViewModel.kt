@@ -8,11 +8,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
@@ -106,6 +108,7 @@ class VotesViewModel(
     // children, so ordinary mutable maps are safe without synchronization.
     val listeners = mutableMapOf<String, Job>()
     val results = mutableMapOf<String, VoteResult>()
+    val finalBallotSources = mutableMapOf<String, VoteSnapshotSource>()
 
     fun publish() {
       if (votes.isEmpty()) {
@@ -133,6 +136,7 @@ class VotesViewModel(
                       .toMap(),
               finalSummaries =
                   closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap(),
+              finalBallotSources = finalBallotSources.toMap(),
           )
     }
 
@@ -143,32 +147,52 @@ class VotesViewModel(
       val previousById = votes.associateBy { it.uid }
       // Retain unchanged listeners. At closure, discard the live snapshot and wait for a fresh
       // ballot observation rather than announcing its potentially stale leader as the winner.
-      listeners.keys.toList().forEach { id ->
-        val previous = previousById[id]
-        val current = byId[id]
-        if (
+      val obsolete =
+          listeners.keys.filter { id ->
+            val previous = previousById.getValue(id)
+            val current = byId[id]
             current == null ||
-                previous == null ||
                 previous.status != current.status ||
                 previous.options != current.options
-        ) {
-          listeners.remove(id)?.cancelAndJoin()
-          results.remove(id)
+          }
+      val cancelled = obsolete.map { id ->
+        results.remove(id)
+        finalBallotSources.remove(id)
+        listeners.getValue(id).also {
+          listeners.remove(id)
+          it.cancel()
         }
       }
       votes = next
       publish()
+      cancelled.joinAll()
       votes
           .filter { it.uid !in listeners }
           .forEach { vote ->
             listeners[vote.uid] = launch {
-              val ballotsFlow =
-                  if (vote.status == VoteStatus.CLOSED)
-                      voteRepository.observeFinalBallots(tripId, vote.uid)
-                  else voteRepository.observeBallots(tripId, vote.uid)
-              ballotsFlow.collect { ballots ->
-                results[vote.uid] = calculateVoteResult(vote.options, ballots, userId)
-                publish()
+              if (vote.status == VoteStatus.CLOSED) {
+                voteRepository
+                    .observeFinalBallotSnapshots(tripId, vote.uid)
+                    .onCompletion {
+                      results.remove(vote.uid)
+                      finalBallotSources.remove(vote.uid)
+                      publish()
+                    }
+                    .collect { snapshot ->
+                      finalBallotSources[vote.uid] = snapshot.source
+                      if (snapshot.source == VoteSnapshotSource.SERVER_CONFIRMED) {
+                        results[vote.uid] =
+                            calculateVoteResult(vote.options, snapshot.ballots, userId)
+                      } else {
+                        results.remove(vote.uid)
+                      }
+                      publish()
+                    }
+              } else {
+                voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
+                  results[vote.uid] = calculateVoteResult(vote.options, ballots, userId)
+                  publish()
+                }
               }
             }
           }

@@ -132,7 +132,13 @@ interface VoteRepository {
    */
   fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
       observeBallots(tripId, voteId)
+
+  /** Observes final ballots and metadata changes. Only SERVER_CONFIRMED verifies the payload. */
+  fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
+      observeFinalBallots(tripId, voteId).map { BallotSnapshot(it, VoteSnapshotSource.UNKNOWN) }
 }
+
+data class BallotSnapshot(val ballots: List<VoteBallot>, val source: VoteSnapshotSource)
 
 /** A collection emission whose provenance applies to every vote and to an empty list. */
 data class VoteSnapshot(val votes: List<Vote>, val source: VoteSnapshotSource)

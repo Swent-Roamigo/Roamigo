@@ -55,6 +55,7 @@ import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
@@ -518,6 +519,8 @@ class VotesNavigationTest {
 
   @Test
   fun creatorClosesFromCardAndListUpdatesWithoutRefresh() {
+    val finalSource = repository.finalBallotSource(tripId, vote.uid)
+    finalSource.value = Result.success(VoteSnapshotSource.CACHED)
     repository.snapshots.value = Result.success(listOf(vote.copy(createdByUserId = "member")))
     openVotes()
     composeRule.onNodeWithText("Close vote").assertIsDisplayed().performClick()
@@ -529,6 +532,11 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
+    composeRule.onNodeWithText("Vote closed · no votes").assertDoesNotExist()
+    composeRule.runOnIdle {
+      finalSource.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    }
     composeRule.onNodeWithText("Vote closed · no votes").assertIsDisplayed()
     composeRule.onNodeWithText("Vote").assertDoesNotExist()
     composeRule.runOnIdle {
@@ -898,10 +906,18 @@ class VotesNavigationTest {
   fun closedVoteNavigatesToItsDetailScreenWithoutOpeningDialog() {
     openVotes()
     composeRule.runOnIdle {
+      repository.finalBallotSource(tripId, vote.uid).value =
+          Result.success(VoteSnapshotSource.CACHED)
       repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
     }
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).performClick()
+    composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
+    composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
+    composeRule.runOnIdle {
+      repository.finalBallotSource(tripId, vote.uid).value =
+          Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    }
     composeRule.onNodeWithText("No votes cast · no winner").assertIsDisplayed()
     composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
@@ -918,6 +934,8 @@ class VotesNavigationTest {
 
   @Test
   fun closedResultCardAndDetailedScreenShowTheSameBallotDerivedWinner() {
+    repository.finalBallotSource(tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
     repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
     repository.emitBallots(
         tripId,
