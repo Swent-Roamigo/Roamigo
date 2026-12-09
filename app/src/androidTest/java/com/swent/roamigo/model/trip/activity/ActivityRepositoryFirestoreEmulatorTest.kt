@@ -667,6 +667,46 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun anEditWhoseMergeWithAnotherMembersEditEndsBeforeItStartsWritesNothing() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    // Bob moves the activity two hours later while Alice is editing the version she opened.
+    val moved =
+        bob.repository.updateActivity(
+            tripId,
+            original.uid,
+            draft.copy(
+                startTime = Instant.ofEpochSecond(1_900_007_200),
+                endTime = Instant.ofEpochSecond(1_900_010_800),
+            ),
+            draft,
+        )
+
+    val failed = runCatching {
+      alice.repository.updateActivity(
+          tripId,
+          original.uid,
+          draft.copy(endTime = Instant.ofEpochSecond(1_900_005_400)),
+          draft,
+          "alice-edit",
+      )
+    }
+
+    val error = failed.exceptionOrNull()
+    assertTrue(error.toString(), error is ActivityChangeException.Validation)
+    assertEquals(moved, alice.tripRepository.getActivitiesForTrip(tripId).single())
+    val marker =
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .collection("activityChanges")
+            .document("alice-edit")
+            .get(Source.SERVER)
+            .await()
+    assertTrue(!marker.exists())
+  }
+
+  @Test
   fun anotherMemberRemovesAnActivityAndTheSuggestionsStay() = runBlocking {
     addBobToTrip()
     alice.repository.createActivity(tripId, "activity-1", draft)
