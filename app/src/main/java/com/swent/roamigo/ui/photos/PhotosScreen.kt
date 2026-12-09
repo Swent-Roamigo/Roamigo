@@ -70,7 +70,6 @@ import java.util.Date
 @Composable
 fun PhotosScreen(
     state: PhotosUiState,
-    tripName: String,
     fileOf: (PendingPhoto) -> File,
     onTakePhotoClick: () -> Unit,
     onRetryClick: (String) -> Unit,

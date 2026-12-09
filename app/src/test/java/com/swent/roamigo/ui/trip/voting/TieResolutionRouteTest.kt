@@ -95,7 +95,6 @@ class TieResolutionRouteTest {
             backend,
             "trip",
             "alex",
-            "Lisbon",
             {},
             {},
             {},
@@ -265,7 +264,7 @@ class TieResolutionRouteTest {
     val opened = mutableListOf<String>()
     composeRule.setContent {
       RoamigoTheme {
-        VotesRoute(backend, "trip", "alex", "Lisbon", opened::add, {}, {}, tripRepository = trips)
+        VotesRoute(backend, "trip", "alex", opened::add, {}, {}, tripRepository = trips)
       }
     }
     composeRule
@@ -322,7 +321,6 @@ class TieResolutionRouteTest {
             repository,
             "trip",
             "member",
-            "Lisbon",
             {},
             opened::add,
             {},
@@ -371,7 +369,6 @@ class TieResolutionRouteTest {
             backend,
             "trip",
             "alex",
-            "Lisbon",
             {},
             {},
             {},
@@ -404,7 +401,6 @@ class TieResolutionRouteTest {
             backend,
             "trip",
             "alex",
-            "Lisbon",
             {},
             {},
             {},
@@ -433,7 +429,6 @@ class TieResolutionRouteTest {
             repository,
             "trip",
             "member",
-            "Lisbon",
             {},
             opened::add,
             {},
@@ -484,7 +479,6 @@ class TieResolutionRouteTest {
             repository,
             "trip",
             "member",
-            "Lisbon",
             {},
             opened::add,
             {},
@@ -561,9 +555,7 @@ class TieResolutionRouteTest {
           }
         }
     composeRule.setContent {
-      RoamigoTheme {
-        VotesRoute(repository, "trip", "alex", "Lisbon", {}, {}, {}, tripRepository = trips)
-      }
+      RoamigoTheme { VotesRoute(repository, "trip", "alex", {}, {}, {}, tripRepository = trips) }
     }
     composeRule.onNodeWithText("Revote").assertIsDisplayed()
     composeRule.onNodeWithText("Owner decides").performClick()

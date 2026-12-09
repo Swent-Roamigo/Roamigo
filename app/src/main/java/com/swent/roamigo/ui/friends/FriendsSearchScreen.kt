@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.friends
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -61,22 +63,7 @@ fun FriendsSearchScreen(
               .padding(horizontal = Spacing.screenPadding),
       verticalArrangement = Arrangement.spacedBy(Spacing.medium),
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      IconButton(
-          onClick = onBack,
-          modifier = Modifier.testTag(C.Tag.friends_search_back),
-      ) {
-        Icon(
-            Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = stringResource(R.string.friends_search_back),
-        )
-      }
-      Text(
-          text = stringResource(R.string.friends_search_title),
-          style = MaterialTheme.typography.headlineSmall,
-          modifier = Modifier.semantics { heading() },
-      )
-    }
+    SearchHeader(onBack)
 
     OutlinedTextField(
         value = state.query,
@@ -88,61 +75,8 @@ fun FriendsSearchScreen(
         enabled = !state.sessionEnded,
     )
 
-    if (state.relationshipsFailed && !state.sessionEnded) {
-      Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-            stringResource(R.string.friends_search_relationships_error),
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        TextButton(
-            onClick = onRetryRelationships,
-            modifier = Modifier.testTag(C.Tag.friends_directory_relationship_retry),
-        ) {
-          Text(stringResource(R.string.friends_retry))
-        }
-      }
-    } else if (state.relationshipsLoading && !state.sessionEnded && state.query.isNotBlank()) {
-      Text(
-          stringResource(R.string.friends_search_relationships_loading),
-          style = MaterialTheme.typography.bodySmall,
-      )
-    }
-
-    state.sendFailure
-        ?.takeIf { !state.sessionEnded }
-        ?.let { failure ->
-          Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-                stringResource(
-                    when (failure.reason) {
-                      SendFailure.CONFLICT -> R.string.friends_search_send_conflict
-                      SendFailure.NETWORK -> R.string.friends_search_send_network
-                      SendFailure.PERMISSION -> R.string.friends_search_send_permission
-                      SendFailure.OTHER -> R.string.friends_search_send_unknown
-                    }
-                ),
-                modifier =
-                    Modifier.weight(1f).testTag(C.Tag.friends_directory_send_error).semantics {
-                      liveRegion = LiveRegionMode.Polite
-                    },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            TextButton(
-                onClick = onDismissSendFailure,
-                modifier = Modifier.testTag(C.Tag.friends_directory_dismiss_error),
-            ) {
-              Text(stringResource(R.string.friends_search_dismiss))
-            }
-          }
-        }
+    RelationshipsStatus(state, onRetryRelationships)
+    SendFailureBanner(state, onDismissSendFailure)
 
     LazyColumn(
         modifier = Modifier.weight(1f).testTag(C.Tag.friends_directory_results),
@@ -155,120 +89,204 @@ fun FriendsSearchScreen(
           )
         }
       }
+      searchMessageItems(state, onRetrySearch)
+      if (!state.sessionEnded) resultItems(state, onSendRequest)
+    }
+  }
+}
 
-      when {
-        state.sessionEnded ->
-            item(key = "session") { SearchMessage(R.string.friends_session_ended) }
+@Composable
+private fun SearchHeader(onBack: () -> Unit) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    IconButton(
+        onClick = onBack,
+        modifier = Modifier.testTag(C.Tag.friends_search_back),
+    ) {
+      Icon(
+          Icons.AutoMirrored.Filled.ArrowBack,
+          contentDescription = stringResource(R.string.friends_search_back),
+      )
+    }
+    Text(
+        text = stringResource(R.string.friends_search_title),
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.semantics { heading() },
+    )
+  }
+}
 
-        state.searchFailure == SearchFailure.INVALID_QUERY ->
-            item(key = "invalid") { SearchMessage(R.string.friends_search_invalid) }
-
-        state.searchFailure == SearchFailure.DIRECTORY ->
-            item(key = "directory_error") {
-              Column {
-                SearchMessage(R.string.friends_search_directory_error)
-                TextButton(
-                    onClick = onRetrySearch,
-                    modifier = Modifier.testTag(C.Tag.friends_directory_retry),
-                ) {
-                  Text(stringResource(R.string.friends_retry))
-                }
-              }
-            }
-
-        state.query.isBlank() ->
-            item(key = "hint") { SearchMessage(R.string.friends_search_empty_query) }
-
-        !state.isSearching && state.results.isEmpty() ->
-            item(key = "empty") { SearchMessage(R.string.friends_search_no_results) }
+/** Says that the relationships failed to load (with a retry) or are still loading. */
+@Composable
+private fun RelationshipsStatus(state: FriendsSearchState, onRetryRelationships: () -> Unit) {
+  if (state.sessionEnded) return
+  if (state.relationshipsFailed) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+          stringResource(R.string.friends_search_relationships_error),
+          modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+          style = MaterialTheme.typography.bodySmall,
+      )
+      TextButton(
+          onClick = onRetryRelationships,
+          modifier = Modifier.testTag(C.Tag.friends_directory_relationship_retry),
+      ) {
+        Text(stringResource(R.string.friends_retry))
       }
+    }
+  } else if (state.relationshipsLoading && state.query.isNotBlank()) {
+    Text(
+        stringResource(R.string.friends_search_relationships_loading),
+        style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
 
-      if (!state.sessionEnded) {
-        items(
-            items = state.results,
-            key = { it.user.uid },
-        ) { match ->
-          val sending = match.user.uid in state.sendingIds
+@Composable
+private fun SendFailureBanner(state: FriendsSearchState, onDismiss: () -> Unit) {
+  val failure = state.sendFailure?.takeIf { !state.sessionEnded } ?: return
+  Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        stringResource(failure.reason.messageResource()),
+        modifier =
+            Modifier.weight(1f).testTag(C.Tag.friends_directory_send_error).semantics {
+              liveRegion = LiveRegionMode.Polite
+            },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+    TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag(C.Tag.friends_directory_dismiss_error),
+    ) {
+      Text(stringResource(R.string.friends_search_dismiss))
+    }
+  }
+}
 
-          val available =
-              match.relationship == SearchRelationship.AVAILABLE &&
-                  !state.relationshipsLoading &&
-                  !state.relationshipsFailed &&
-                  !sending
+@StringRes
+private fun SendFailure.messageResource(): Int =
+    when (this) {
+      SendFailure.CONFLICT -> R.string.friends_search_send_conflict
+      SendFailure.NETWORK -> R.string.friends_search_send_network
+      SendFailure.PERMISSION -> R.string.friends_search_send_permission
+      SendFailure.OTHER -> R.string.friends_search_send_unknown
+    }
 
-          val displayName =
-              match.user.displayName.takeIf { it.isNotBlank() }
-                  ?: stringResource(R.string.friends_unknown_traveler)
-
-          val sendDescription =
-              stringResource(
-                  R.string.friends_search_add_accessibility,
-                  displayName,
-              )
-
-          Card(
-              modifier =
-                  Modifier.fillMaxWidth()
-                      .testTag(C.Tag.friends_directory_user_prefix + match.user.uid),
-          ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.cardPadding),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+/** The one guidance or error line the search shows above its results. */
+private fun LazyListScope.searchMessageItems(state: FriendsSearchState, onRetrySearch: () -> Unit) {
+  when {
+    state.sessionEnded -> item(key = "session") { SearchMessage(R.string.friends_session_ended) }
+    state.searchFailure == SearchFailure.INVALID_QUERY ->
+        item(key = "invalid") { SearchMessage(R.string.friends_search_invalid) }
+    state.searchFailure == SearchFailure.DIRECTORY ->
+        item(key = "directory_error") {
+          Column {
+            SearchMessage(R.string.friends_search_directory_error)
+            TextButton(
+                onClick = onRetrySearch,
+                modifier = Modifier.testTag(C.Tag.friends_directory_retry),
             ) {
-              InitialAvatar(
-                  displayName,
-                  match.user.uid,
-                  match.user.profilePictureUrl,
-              )
-
-              Text(
-                  displayName,
-                  modifier = Modifier.weight(1f),
-                  style = MaterialTheme.typography.titleMedium,
-              )
-
-              when (match.relationship) {
-                SearchRelationship.AVAILABLE ->
-                    Button(
-                        onClick = { onSendRequest(match.user.uid) },
-                        enabled = available,
-                        modifier =
-                            Modifier.testTag(C.Tag.friends_directory_send_prefix + match.user.uid)
-                                .semantics { contentDescription = sendDescription },
-                    ) {
-                      if (sending) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                      } else {
-                        Text(stringResource(R.string.friends_search_add))
-                      }
-                    }
-
-                SearchRelationship.OUTGOING_PENDING ->
-                    Text(stringResource(R.string.friends_search_pending))
-
-                SearchRelationship.INCOMING_PENDING ->
-                    Text(stringResource(R.string.friends_search_incoming))
-
-                SearchRelationship.FRIEND ->
-                    Text(stringResource(R.string.friends_search_already_friends))
-
-                SearchRelationship.UNKNOWN -> {
-                  val statusResource =
-                      if (state.relationshipsLoading && !state.relationshipsFailed) {
-                        R.string.friends_search_status_checking
-                      } else {
-                        R.string.friends_search_status_unknown
-                      }
-
-                  Text(stringResource(statusResource))
-                }
-              }
+              Text(stringResource(R.string.friends_retry))
             }
           }
         }
+    state.query.isBlank() ->
+        item(key = "hint") { SearchMessage(R.string.friends_search_empty_query) }
+    !state.isSearching && state.results.isEmpty() ->
+        item(key = "empty") { SearchMessage(R.string.friends_search_no_results) }
+  }
+}
+
+private fun LazyListScope.resultItems(state: FriendsSearchState, onSendRequest: (String) -> Unit) {
+  items(items = state.results, key = { it.user.uid }) { match ->
+    val sending = match.user.uid in state.sendingIds
+    val canSend =
+        match.relationship == SearchRelationship.AVAILABLE &&
+            !state.relationshipsLoading &&
+            !state.relationshipsFailed &&
+            !sending
+    ResultCard(
+        match = match,
+        sending = sending,
+        canSend = canSend,
+        checking = state.relationshipsLoading && !state.relationshipsFailed,
+        onSendRequest = onSendRequest,
+    )
+  }
+}
+
+@Composable
+private fun ResultCard(
+    match: UserSearchMatch,
+    sending: Boolean,
+    canSend: Boolean,
+    checking: Boolean,
+    onSendRequest: (String) -> Unit,
+) {
+  val displayName =
+      match.user.displayName.takeIf { it.isNotBlank() }
+          ?: stringResource(R.string.friends_unknown_traveler)
+  Card(
+      modifier =
+          Modifier.fillMaxWidth().testTag(C.Tag.friends_directory_user_prefix + match.user.uid),
+  ) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(Spacing.cardPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+    ) {
+      InitialAvatar(displayName, match.user.uid, match.user.profilePictureUrl)
+      Text(
+          displayName,
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.titleMedium,
+      )
+      RelationshipAction(match, displayName, sending, canSend, checking, onSendRequest)
+    }
+  }
+}
+
+/** The end of a result row: the add button, or the relationship the pair already has. */
+@Composable
+private fun RelationshipAction(
+    match: UserSearchMatch,
+    displayName: String,
+    sending: Boolean,
+    canSend: Boolean,
+    checking: Boolean,
+    onSendRequest: (String) -> Unit,
+) {
+  when (match.relationship) {
+    SearchRelationship.AVAILABLE -> {
+      val sendDescription = stringResource(R.string.friends_search_add_accessibility, displayName)
+      Button(
+          onClick = { onSendRequest(match.user.uid) },
+          enabled = canSend,
+          modifier =
+              Modifier.testTag(C.Tag.friends_directory_send_prefix + match.user.uid).semantics {
+                contentDescription = sendDescription
+              },
+      ) {
+        if (sending) CircularProgressIndicator(modifier = Modifier.size(18.dp))
+        else Text(stringResource(R.string.friends_search_add))
       }
     }
+    SearchRelationship.OUTGOING_PENDING -> Text(stringResource(R.string.friends_search_pending))
+    SearchRelationship.INCOMING_PENDING -> Text(stringResource(R.string.friends_search_incoming))
+    SearchRelationship.FRIEND -> Text(stringResource(R.string.friends_search_already_friends))
+    SearchRelationship.UNKNOWN ->
+        Text(
+            stringResource(
+                if (checking) R.string.friends_search_status_checking
+                else R.string.friends_search_status_unknown
+            )
+        )
   }
 }
 

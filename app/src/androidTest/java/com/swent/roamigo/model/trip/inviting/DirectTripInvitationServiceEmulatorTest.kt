@@ -4,26 +4,18 @@ package com.swent.roamigo.model.trip.inviting
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
 import com.swent.roamigo.FirebaseEmulators
-import com.swent.roamigo.model.FUNCTIONS_REGION
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.friends.FriendRepositoryFirestore
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripDraft
 import com.swent.roamigo.model.trip.TripMemberRole
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.Instant
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -208,88 +200,6 @@ class DirectTripInvitationServiceEmulatorTest {
       val trips: TripRepositoryFirestore,
       val invitations: TripInvitationService,
   )
-
-  /**
-   * Calls the real Functions emulator using the callable HTTP protocol. Avoids the Firebase
-   * Functions SDK's Instance ID initialization, which requires production-style Firebase
-   * configuration.
-   */
-  private class EmulatorCallableInvoker(
-      private val auth: FirebaseAuth,
-  ) : CallableInvoker {
-
-    override suspend fun call(
-        name: String,
-        arguments: Map<String, String>,
-    ): Any? =
-        withContext(Dispatchers.IO) {
-          val user = requireNotNull(auth.currentUser)
-          val token = requireNotNull(user.getIdToken(true).await().token)
-
-          val endpoint =
-              "http://${FirebaseEmulators.HOST}:${FirebaseEmulators.FUNCTIONS_PORT}" +
-                  "/${FirebaseEmulators.PROJECT_ID}/$FUNCTIONS_REGION/$name"
-
-          val connection = URL(endpoint).openConnection() as HttpURLConnection
-
-          try {
-            connection.requestMethod = "POST"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 10_000
-            connection.doOutput = true
-            connection.setRequestProperty(
-                "Content-Type",
-                "application/json",
-            )
-            connection.setRequestProperty(
-                "Authorization",
-                "Bearer $token",
-            )
-
-            val payload = JSONObject().put("data", JSONObject(arguments))
-
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-
-            val status = connection.responseCode
-            val response =
-                (if (status in 200..299) connection.inputStream else connection.errorStream)
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    .orEmpty()
-
-            assertEquals(
-                "$name failed: $response",
-                HttpURLConnection.HTTP_OK,
-                status,
-            )
-
-            val envelope = JSONObject(response)
-
-            assertTrue(
-                "$name returned an invalid callable response",
-                envelope.has("result") && !envelope.has("error"),
-            )
-
-            decodeJson(envelope.get("result"))
-          } finally {
-            connection.disconnect()
-          }
-        }
-
-    private fun decodeJson(value: Any?): Any? =
-        when (value) {
-          null,
-          JSONObject.NULL -> null
-
-          is JSONObject ->
-              value.keys().asSequence().associateWith { key -> decodeJson(value.get(key)) }
-
-          is JSONArray -> List(value.length()) { index -> decodeJson(value.get(index)) }
-
-          else -> value
-        }
-  }
 
   private fun emulatorTest(block: suspend () -> Unit): Unit = runBlocking {
     withTimeout(60_000) { block() }

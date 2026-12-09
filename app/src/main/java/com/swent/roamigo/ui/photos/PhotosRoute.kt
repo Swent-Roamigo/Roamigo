@@ -53,7 +53,6 @@ fun PhotosRoute(
     connectivityRepository: ConnectivityRepository,
     locationRepository: LocationRepository,
     tripId: String,
-    tripName: String,
     currentUserId: String?,
     onOpenMap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -169,7 +168,6 @@ fun PhotosRoute(
   } else {
     PhotosScreen(
         state = state,
-        tripName = tripName,
         fileOf = photoRepository::fileOf,
         onTakePhotoClick = {
           viewModel.onTakePhotoClick(

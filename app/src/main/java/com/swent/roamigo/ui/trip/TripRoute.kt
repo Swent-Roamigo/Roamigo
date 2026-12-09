@@ -274,7 +274,6 @@ internal fun TripRoute(
         TripSection.Votes ->
             TripVotes(
                 tripId,
-                loaded?.trip?.name.orEmpty(),
                 authRepository,
                 readOnly,
                 voteRepository,
@@ -296,7 +295,6 @@ internal fun TripRoute(
               tripId = tripId,
               currentUserId = currentUserId,
               onOpenMap = showMapTab,
-              tripName = loaded?.trip?.name.orEmpty(),
               memberCount = header?.memberCount,
               readOnly = readOnly,
               photoUri = photoUri,
@@ -434,7 +432,6 @@ internal fun rememberLocalDate(clock: Clock) =
 @Composable
 private fun TripVotes(
     tripId: String,
-    tripName: String,
     auth: AuthRepository,
     readOnly: Boolean,
     repository: VoteRepository,
@@ -461,7 +458,6 @@ private fun TripVotes(
       activityObservation = activityObservation,
       tripId = tripId,
       currentUserId = userId.orEmpty(),
-      tripName = tripName,
       onOpenVote = { voteId ->
         if (auth.getCurrentUser() == null) onAuthenticationRequired()
         else onOpenVote(voteId, readOnly)

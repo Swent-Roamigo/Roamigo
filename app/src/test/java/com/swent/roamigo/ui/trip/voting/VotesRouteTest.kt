@@ -57,7 +57,6 @@ class VotesRouteTest {
             tripRepository = trips,
             tripId = live.tripId,
             currentUserId = live.createdByUserId,
-            tripName = "Lisbon",
             onOpenVote = { openedVotes += it },
             onOpenLiveVote = { openedDialogs += it },
             onCreateVote = {},
