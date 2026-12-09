@@ -145,7 +145,9 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
         }
     requireOwner(key.userId)
-    if (key.userId !in trip?.memberIds.orEmpty()) throw ActivityCreationException.PermissionDenied()
+    if (trip == null || key.userId !in trip.memberIds) {
+      throw ActivityCreationException.PermissionDenied()
+    }
   }
 
   private fun requireOwner(userId: String) {
