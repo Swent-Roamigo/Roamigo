@@ -14,10 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,7 +37,6 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.friends.InitialAvatar
 import com.swent.roamigo.ui.theme.Spacing
-import kotlinx.coroutines.flow.first
 
 /** One sheet owns both tab ViewModels and observes a single account session. */
 @Composable
@@ -53,13 +49,13 @@ internal fun DirectInvitationSheetRoute(
     authRepository: AuthRepository,
     onDismiss: () -> Unit,
 ) {
-  val userId = rememberSaveable(tripId) { authRepository.getCurrentUser()?.uid.orEmpty() }
-  val dismiss by rememberUpdatedState(onDismiss)
-
-  if (userId.isBlank() || authRepository.getCurrentUser()?.uid != userId) {
-    LaunchedEffect(userId) { dismiss() }
-    return
-  }
+  val userId =
+      rememberInvitationAccount(
+          authRepository = authRepository,
+          currentUserId = authRepository.getCurrentUser()?.uid.orEmpty(),
+          onEnded = onDismiss,
+          scopeKey = tripId,
+      ) ?: return
 
   CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
     val model: InviteFriendsViewModel =
@@ -77,9 +73,11 @@ internal fun DirectInvitationSheetRoute(
                 ),
         )
 
-    LaunchedEffect(model) {
-      model.uiState.first { it.loadState == InvitationLoadState.SESSION_ENDED }
-      dismiss()
+    InvitationSessionEndEffect(
+        state = model.uiState,
+        onEnded = onDismiss,
+    ) {
+      it.loadState
     }
 
     InviteRoute(

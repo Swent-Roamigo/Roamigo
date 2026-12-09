@@ -494,50 +494,24 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
-              when (notification.event) {
-                is NotificationEvent.TripVoteCreated ->
-                    openVoteNotification(navController, authRepository, userId, notification)
-
-                is NotificationEvent.TripInvitationReceived -> {
-                  if (
-                      authRepository.getCurrentUser()?.uid == userId &&
-                          navController.currentDestination?.route == Route.NOTIFICATIONS
-                  ) {
-                    navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
-                  }
-                }
-              }
+              openNotification(
+                  navController,
+                  authRepository,
+                  userId,
+                  notification,
+              )
             },
         )
       }
     }
 
     composable(Route.INCOMING_INVITATIONS) { entry ->
-      SignedIn(authRepository, navController) { userId ->
-        IncomingInvitationsRoute(
-            service = invitationService,
-            authRepository = authRepository,
-            currentUserId = userId,
-            onBack = dropUnlessResumed { navController.popBackStack() },
-            onSessionEnded = {
-              if (navController.currentBackStackEntry == entry) {
-                redirectToAuthentication(navController)
-              }
-            },
-            onAccepted = { tripId ->
-              if (
-                  authRepository.getCurrentUser()?.uid == userId &&
-                      navController.currentBackStackEntry == entry
-              ) {
-                requestTripsRefresh(navController)
-                navController.navigate(Route.tripDetails(tripId)) {
-                  popUpTo(Route.TRIPS)
-                  launchSingleTop = true
-                }
-              }
-            },
-        )
-      }
+      IncomingInvitationsDestination(
+          entry = entry,
+          navController = navController,
+          authRepository = authRepository,
+          invitationService = invitationService,
+      )
     }
 
     composable(Route.TRIP_HISTORY) { entry ->
@@ -943,6 +917,41 @@ private fun leaveSuggestionForTrips(navController: NavHostController) {
   }
 }
 
+@Composable
+private fun IncomingInvitationsDestination(
+    entry: NavBackStackEntry,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    invitationService: TripInvitationService,
+) {
+  SignedIn(authRepository, navController) { userId ->
+    IncomingInvitationsRoute(
+        service = invitationService,
+        authRepository = authRepository,
+        currentUserId = userId,
+        onBack = dropUnlessResumed { navController.popBackStack() },
+        onSessionEnded = {
+          if (navController.currentBackStackEntry == entry) {
+            redirectToAuthentication(navController)
+          }
+        },
+        onAccepted = { tripId ->
+          if (
+              authRepository.getCurrentUser()?.uid == userId &&
+                  navController.currentBackStackEntry == entry
+          ) {
+            requestTripsRefresh(navController)
+
+            navController.navigate(Route.tripDetails(tripId)) {
+              popUpTo(Route.TRIPS)
+              launchSingleTop = true
+            }
+          }
+        },
+    )
+  }
+}
+
 /**
  * Shows [content] for the signed-in user, or sends the user to authentication when the session is
  * gone, so routes that need an account do not each repeat the check.
@@ -1023,7 +1032,7 @@ private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
 private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
     Serializable
 
-private fun openVoteNotification(
+private fun openNotification(
     navController: NavController,
     authRepository: AuthRepository,
     userId: String,
@@ -1036,12 +1045,31 @@ private fun openVoteNotification(
   )
       return
 
-  val vote = notification.event as? NotificationEvent.TripVoteCreated ?: return
+  when (val event = notification.event) {
+    is NotificationEvent.TripVoteCreated ->
+        openVoteNotification(
+            navController,
+            userId,
+            notification.uid,
+            event,
+        )
+
+    is NotificationEvent.TripInvitationReceived ->
+        navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+  }
+}
+
+private fun openVoteNotification(
+    navController: NavController,
+    userId: String,
+    notificationId: String,
+    vote: NotificationEvent.TripVoteCreated,
+) {
   navController.navigate(Route.tripDetailsForVote(vote.tripId, vote.voteId))
+
   navController
       .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
-      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] =
-      OpenedVoteNotification(notification.uid, userId)
+      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] = OpenedVoteNotification(notificationId, userId)
 }
 
 @Composable

@@ -7,16 +7,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -45,7 +47,7 @@ import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.IncomingTripInvitation
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.TripActionButton
+import com.swent.roamigo.ui.components.TripActionButtonMinHeight
 import com.swent.roamigo.ui.theme.Spacing
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -62,14 +64,14 @@ internal fun IncomingInvitationsRoute(
     onSessionEnded: () -> Unit,
     onAccepted: (String) -> Unit,
 ) {
-  val originUserId = rememberSaveable { currentUserId }
-  val leave by rememberUpdatedState(onSessionEnded)
-  val accepted by rememberUpdatedState(onAccepted)
+  val originUserId =
+      rememberInvitationAccount(
+          authRepository = authRepository,
+          currentUserId = currentUserId,
+          onEnded = onSessionEnded,
+      ) ?: return
 
-  if (authRepository.getCurrentUser()?.uid != originUserId) {
-    LaunchedEffect(originUserId) { leave() }
-    return
-  }
+  val accepted by rememberUpdatedState(onAccepted)
 
   val model: IncomingInvitationsViewModel =
       viewModel(
@@ -89,8 +91,11 @@ internal fun IncomingInvitationsRoute(
 
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshOnResume() }
 
-  LaunchedEffect(state.loadState) {
-    if (state.loadState == InvitationLoadState.SESSION_ENDED) leave()
+  InvitationSessionEndEffect(
+      state = model.uiState,
+      onEnded = onSessionEnded,
+  ) {
+    it.loadState
   }
 
   LaunchedEffect(state.response) {
@@ -252,25 +257,28 @@ private fun IncomingInvitationCard(
       )
       if (processing) Text(stringResource(R.string.direct_invite_working))
 
-      TripActionButton(
+      Button(
           onClick = onAccept,
-          loading = !enabled,
+          enabled = enabled,
+          shape = MaterialTheme.shapes.small,
           modifier =
-              Modifier.testTag(C.Tag.incoming_invites_accept_prefix + id).semantics {
-                contentDescription = acceptLabel
-              },
+              Modifier.fillMaxWidth()
+                  .heightIn(min = TripActionButtonMinHeight)
+                  .testTag(C.Tag.incoming_invites_accept_prefix + id)
+                  .semantics { contentDescription = acceptLabel },
       ) {
         Text(stringResource(R.string.incoming_invites_accept))
       }
 
-      TripActionButton(
+      OutlinedButton(
           onClick = onDecline,
-          outlined = true,
-          loading = !enabled,
+          enabled = enabled,
+          shape = MaterialTheme.shapes.small,
           modifier =
-              Modifier.testTag(C.Tag.incoming_invites_decline_prefix + id).semantics {
-                contentDescription = declineLabel
-              },
+              Modifier.fillMaxWidth()
+                  .heightIn(min = TripActionButtonMinHeight)
+                  .testTag(C.Tag.incoming_invites_decline_prefix + id)
+                  .semantics { contentDescription = declineLabel },
       ) {
         Text(stringResource(R.string.incoming_invites_decline))
       }
@@ -290,19 +298,28 @@ private fun IncomingResponseRecovery(
         verticalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
       Text(stringResource(R.string.incoming_invites_unconfirmed))
-      TripActionButton(
+      Button(
           onClick = onRetry,
-          loading = !enabled,
-          modifier = Modifier.testTag(C.Tag.incoming_invites_retry),
+          enabled = enabled,
+          shape = MaterialTheme.shapes.small,
+          modifier =
+              Modifier.fillMaxWidth()
+                  .heightIn(min = TripActionButtonMinHeight)
+                  .testTag(C.Tag.incoming_invites_retry),
       ) {
         Text(stringResource(R.string.incoming_invites_retry_response))
       }
+
       Text(stringResource(R.string.incoming_invites_dismiss_explanation))
-      TripActionButton(
+
+      OutlinedButton(
           onClick = onDismiss,
-          outlined = true,
-          loading = !enabled,
-          modifier = Modifier.testTag(C.Tag.incoming_invites_dismiss),
+          enabled = enabled,
+          shape = MaterialTheme.shapes.small,
+          modifier =
+              Modifier.fillMaxWidth()
+                  .heightIn(min = TripActionButtonMinHeight)
+                  .testTag(C.Tag.incoming_invites_dismiss),
       ) {
         Text(stringResource(R.string.incoming_invites_dismiss_response))
       }

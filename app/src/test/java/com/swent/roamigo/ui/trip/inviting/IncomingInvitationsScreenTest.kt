@@ -1,12 +1,15 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.trip.inviting
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.swent.roamigo.R
@@ -223,16 +227,25 @@ class IncomingInvitationsScreenTest {
     state.value = ready(first, second).copy(processingKey = first.key)
     show()
 
-    rule.onNodeWithTag(C.Tag.direct_invite_refresh).assertIsNotEnabled()
+    scrollTo(C.Tag.direct_invite_refresh)
+
+    rule.onNodeWithTag(C.Tag.direct_invite_refresh).assertIsNotEnabled().performTouchInput {
+      click()
+    }
 
     scrollTo(acceptTag(first))
-    rule.onNodeWithTag(acceptTag(first)).assertIsNotEnabled()
+
+    rule.onNodeWithTag(acceptTag(first)).assertIsNotEnabled().performTouchInput { click() }
 
     scrollTo(declineTag(second))
-    rule.onNodeWithTag(declineTag(second)).assertIsNotEnabled()
 
-    assertEquals(emptyList<DirectInvitationKey>(), accepted)
-    assertEquals(emptyList<DirectInvitationKey>(), declined)
+    rule.onNodeWithTag(declineTag(second)).assertIsNotEnabled().performTouchInput { click() }
+
+    rule.runOnIdle {
+      assertEquals(0, refreshes)
+      assertEquals(emptyList<DirectInvitationKey>(), accepted)
+      assertEquals(emptyList<DirectInvitationKey>(), declined)
+    }
   }
 
   @Test
@@ -449,6 +462,56 @@ class IncomingInvitationsScreenTest {
       assertEquals(emptyList<DirectInvitationKey>(), declined)
       assertEquals(emptyList<UnconfirmedInvitationResponse>(), retried)
       assertEquals(emptyList<UnconfirmedInvitationResponse>(), dismissed)
+    }
+  }
+
+  @Test
+  fun sharedAccountGuardDoesNotRebindToAnotherAccount() {
+    val alex = AuthenticatedUser("alex", "Alex", null, null)
+    val bob = AuthenticatedUser("bob", "Bob", null, null)
+    val auth = FakeAuthRepository(alex, initiallySignedIn = true)
+    val presentedAccount = mutableStateOf(alex.uid)
+    var sessionEnds = 0
+
+    rule.setContent {
+      RoamigoTheme {
+        Column {
+          val currentUserId = presentedAccount.value
+
+          Text("Parent account: $currentUserId")
+
+          val account =
+              rememberInvitationAccount(
+                  authRepository = auth,
+                  currentUserId = currentUserId,
+                  onEnded = { sessionEnds++ },
+              )
+
+          if (account != null) {
+            Text("Bound account: $account")
+          }
+        }
+      }
+    }
+
+    rule.onNodeWithText("Parent account: alex").assertIsDisplayed()
+    rule.onNodeWithText("Bound account: alex").assertIsDisplayed()
+
+    rule.runOnIdle {
+      assertEquals(0, sessionEnds)
+      auth.setCurrentAccount(bob)
+      presentedAccount.value = bob.uid
+    }
+
+    rule.waitForIdle()
+
+    rule.onNodeWithText("Parent account: bob").assertIsDisplayed()
+    rule.onNodeWithText("Bound account: alex").assertDoesNotExist()
+    rule.onNodeWithText("Bound account: bob").assertDoesNotExist()
+
+    rule.runOnIdle {
+      assertEquals(bob, auth.getCurrentUser())
+      assertEquals(1, sessionEnds)
     }
   }
 }

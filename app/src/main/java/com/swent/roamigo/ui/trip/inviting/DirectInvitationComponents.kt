@@ -4,9 +4,11 @@ package com.swent.roamigo.ui.trip.inviting
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,7 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.TripActionButton
+import com.swent.roamigo.ui.components.TripActionButtonMinHeight
 import com.swent.roamigo.ui.theme.Spacing
 
 @Composable
@@ -54,11 +56,15 @@ internal fun InvitationRefresh(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  TripActionButton(
+  OutlinedButton(
       onClick = onRefresh,
-      outlined = true,
-      loading = !enabled,
-      modifier = modifier.testTag(C.Tag.direct_invite_refresh),
+      enabled = enabled,
+      shape = MaterialTheme.shapes.small,
+      modifier =
+          modifier
+              .fillMaxWidth()
+              .heightIn(min = TripActionButtonMinHeight)
+              .testTag(C.Tag.direct_invite_refresh),
   ) {
     Text(stringResource(R.string.direct_invite_refresh))
   }
