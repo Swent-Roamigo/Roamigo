@@ -171,6 +171,16 @@ class TripMapScreenTest {
   }
 
   @Test
+  fun unavailableOfflineErrorShowsItsDedicatedMessage() {
+    setContent(TripMapUiState.Error("Trip unavailable", unavailableOffline = true))
+
+    composeRule
+        .onNodeWithText(targetContext.getString(R.string.trip_unavailable_offline))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(errorMessage).assertDoesNotExist()
+  }
+
+  @Test
   fun activitiesRetryIsVisibleOnlyForActivityErrorsAndInvokesItsOwnCallback() {
     var tripRetries = 0
     var activityRetries = 0
