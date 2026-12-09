@@ -41,6 +41,7 @@ import com.swent.roamigo.model.photo.PendingPhoto
 import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.PhotoFileStore
 import com.swent.roamigo.model.photo.PhotoGalleryFirestore
+import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoScheduler
 import com.swent.roamigo.model.photo.PhotoSyncer
 import com.swent.roamigo.model.photo.PhotoUploadStatus
@@ -314,7 +315,10 @@ class PhotoSharingEndToEndTest {
   /** The app's real queue, uploader and gallery, on the traveller's emulator session. */
   private fun photoRepository(): DefaultPhotoRepository {
     val context = composeRule.activity
-    val directory = File(context.cacheDir, "photo-e2e-${UUID.randomUUID()}")
+    // Under the folder the real FileProvider shares (photo_paths.xml), or the fake camera's Uri
+    // would be refused before the capture completes.
+    val directory =
+        File(context.filesDir, "${PhotoModule.PHOTO_DIRECTORY}/photo-e2e-${UUID.randomUUID()}")
     photoDirectory = directory
     val files = PhotoFileStore(File(directory, "files"))
     val queue =
