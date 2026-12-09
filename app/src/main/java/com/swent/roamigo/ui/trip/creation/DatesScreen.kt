@@ -96,6 +96,7 @@ fun DatesScreen(
   }
 }
 
+/** Test tags of [DatesScreen]. */
 internal object DatesScreenTestTags {
   const val SCREEN = "c2_screen"
 }
