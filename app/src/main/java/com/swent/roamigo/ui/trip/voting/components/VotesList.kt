@@ -24,9 +24,12 @@ import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityState
+import com.swent.roamigo.ui.trip.voting.SuggestionOutcome
 import com.swent.roamigo.ui.trip.voting.VoteUiState
 import com.swent.roamigo.ui.trip.voting.VotesSyncState
 import com.swent.roamigo.ui.trip.voting.VotesUiState
+import com.swent.roamigo.ui.trip.voting.allowsVoteAction
+import com.swent.roamigo.ui.trip.voting.confirmedTie
 
 @Composable
 fun VotesList(
@@ -52,12 +55,15 @@ fun VotesList(
   val decidedVotes = remaining(state.decidedVotes)
   val renderVote: @Composable (Vote) -> Unit = { vote ->
     val finalResult = state.finalSummaries[vote.uid]
-    val tied = finalResult?.let { VoteUiState.Closed(vote, it) }?.takeIf { it.isUnresolvedTie }
+    val tied = state.confirmedTie(vote.uid)
     VoteCard(
         vote,
         onClick = { onOpenVote(vote.uid) },
         summary = state.liveSummaries[vote.uid],
-        onCloseVote = onCloseVote?.let { close -> { close(vote.uid) } },
+        onCloseVote =
+            onCloseVote
+                ?.takeIf { state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN) }
+                ?.let { close -> { close(vote.uid) } },
         finalResult = finalResult,
         onRevote = tied?.let { closed -> onRevote?.let { action -> { action(closed) } } },
         onOwnerDecides =
@@ -78,29 +84,32 @@ fun VotesList(
     }
     if (highlighted != null) {
       item(key = highlighted.uid) {
-        if (highlighted.uid in suggestions.suggestionVoteIds) {
-          if (state.activityState is TripActivityState.Invalidated) {
-            VoteErrorContent(R.string.suggestions_link_unavailable)
-          } else
+        val current = suggestions.suggestions.any { it.currentRound?.uid == highlighted.uid }
+        when {
+          state.activityState is TripActivityState.Invalidated ->
+              VoteErrorContent(R.string.suggestions_link_unavailable)
+          highlighted.uid !in suggestions.suggestionVoteIds || current -> renderVote(highlighted)
+          else ->
               UnavailableSuggestionVote(
                   highlighted,
                   onOpenVote,
-                  linkInvalid =
-                      suggestions.linksConfirmed &&
-                          highlighted.uid in suggestions.votesWithoutLinkedActivity,
+                  when {
+                    highlighted.uid in suggestions.historicalVoteIds -> R.string.vote_earlier_round
+                    suggestions.linksConfirmed &&
+                        highlighted.uid in suggestions.votesWithoutLinkedActivity ->
+                        R.string.suggestions_link_invalid
+                    else -> R.string.suggestions_link_unavailable
+                  },
               )
-        } else renderVote(highlighted)
+        }
       }
     } else if (highlightedVoteId != null && state.syncState == VotesSyncState.SYNCED) {
       item {
-        VoteErrorContent(
-            if (
-                state.activityState == null ||
-                    state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED
-            )
-                R.string.vote_not_found
-            else R.string.vote_loading
-        )
+        when {
+          state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED ->
+              VoteErrorContent(R.string.vote_not_found)
+          else -> VoteErrorContent(R.string.vote_notification_unconfirmed, onRetry)
+        }
       }
     }
     items(liveVotes, key = { it.uid }) { renderVote(it) }

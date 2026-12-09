@@ -15,6 +15,7 @@ internal class SuggestionVoteLineage(
     val suggestionVoteIds: Set<String>,
     val currentRoundsByActivityId: Map<String, Vote>,
     val votesWithoutLinkedActivity: Set<String>,
+    val historicalVoteIds: Set<String>,
 )
 
 /**
@@ -68,6 +69,12 @@ internal fun resolveSuggestionVoteLineages(
       classified,
       currentRounds,
       classified - reachableVoteIds(activityRoots, byId, children),
+      currentRounds.values
+          .flatMap { current ->
+            generateSequence(current.parentVoteId) { id -> byId[id]?.singleOrNull()?.parentVoteId }
+                .toList()
+          }
+          .toSet(),
   )
 }
 

@@ -356,9 +356,9 @@ class VotesScreenTest {
     val resources = RuntimeEnvironment.getApplication().resources
     fun assertLabel(id: Int) =
         composeRule.onNodeWithText(resources.getString(id)).assertIsDisplayed()
-    assertLabel(R.string.vote_loading)
-    composeRule.runOnIdle { current = initial.copy(activityState = null) }
-    assertLabel(R.string.vote_not_found)
+    assertLabel(R.string.vote_notification_unconfirmed)
+    composeRule.runOnIdle { current = initial.copy(voteSource = VoteSnapshotSource.CACHED) }
+    assertLabel(R.string.vote_notification_unconfirmed)
     composeRule.runOnIdle {
       current = initial.copy(voteSource = VoteSnapshotSource.SERVER_CONFIRMED)
     }
@@ -374,7 +374,8 @@ class VotesScreenTest {
               suggestionVoting = history.copy(linksConfirmed = true),
           )
     }
-    assertLabel(R.string.suggestions_link_invalid).performClick()
+    assertLabel(R.string.suggestions_link_invalid)
+    composeRule.onNodeWithTag(C.Tag.unavailableSuggestionVote(closed.uid)).performClick()
     composeRule.runOnIdle {
       assertEquals(listOf(closed.uid), opened)
       current = current.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)

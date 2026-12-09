@@ -459,6 +459,7 @@ private fun TripVotes(
       tripId = tripId,
       currentUserId = userId.orEmpty(),
       onOpenVote = { voteId ->
+        // VotesRoute delegates exact-ID detail navigation with mutations disabled.
         if (auth.getCurrentUser() == null) onAuthenticationRequired() else onOpenVote(voteId, true)
       },
       onOpenLiveVote = { voteId ->

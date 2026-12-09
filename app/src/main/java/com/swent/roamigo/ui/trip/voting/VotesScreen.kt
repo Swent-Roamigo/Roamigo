@@ -51,10 +51,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
@@ -67,6 +69,7 @@ import kotlinx.coroutines.launch
 /**
  * Connects [voteRepository] state and actions to [VotesScreen].
  *
+ * @param onOpenVote Opens the selected exact vote ID in read-only detail.
  * @param clock tells today's date, which decides whether the trip has ended and ties can still be
  *   resolved.
  */
@@ -134,7 +137,7 @@ fun VotesRoute(
   val unavailableMessage = stringResource(R.string.vote_tie_action_unavailable)
   fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
       { closed ->
-        val current = viewModel.uiState.value.confirmedTie(closed.vote.uid)
+        val current = viewModel.stateForVote(closed.vote.uid)?.confirmedTie(closed.vote.uid)
         if (current != null) action(current)
         else scope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
       }
@@ -188,19 +191,30 @@ fun VotesRoute(
       state = state,
       onOpenVote = { id ->
         viewModel.stateForVote(id)?.let { ready ->
+          if (ready.activityState is TripActivityState.Invalidated) return@let
           if (!readOnly && ready.allowsVoteAction(id, SuggestionOutcome.OPEN)) onOpenLiveVote(id)
           else onOpenVote(id)
         }
       },
       onCreateVote = onCreateVote,
-      onRetry = viewModel::retry,
+      onRetry = { viewModel.retry(highlightedVoteId) },
       onRevote =
           if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
       onOwnerDecides =
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
               startOwnerDecision
           else null,
-      onCloseVote = onCloseVote,
+      onCloseVote =
+          onCloseVote?.let { close ->
+            { id ->
+              if (
+                  !readOnly &&
+                      viewModel.stateForVote(id)?.allowsVoteAction(id, SuggestionOutcome.OPEN) ==
+                          true
+              )
+                  close(id)
+            }
+          },
       readOnly = readOnly,
       showHint = hintVisible && highlightedVoteId == null,
       onDismissHint = viewModel::dismissHint,
@@ -278,7 +292,8 @@ fun VotesScreen(
               state is VotesUiState.Ready &&
                   !state.hasVotes &&
                   highlightedVoteId == null &&
-                  state.syncState == VotesSyncState.SYNCED
+                  state.syncState == VotesSyncState.SYNCED &&
+                  state.voteSource != VoteSnapshotSource.CACHED
           )
               VotesUiState.Empty
           else state

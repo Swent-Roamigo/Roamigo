@@ -68,7 +68,12 @@ sealed interface VotesUiState {
   }
 }
 
-/** Finds the currently displayed round eligible for the specified suggestion interaction. */
+/**
+ * Returns whether the displayed vote can perform [outcome]. Authorization invalidation blocks
+ * ordinary and suggestion actions. Ordinary votes otherwise remain eligible by status. Suggestions
+ * require a synced observation with a matching current round. Retrying or failed observation can
+ * still support read-only browsing while access remains valid.
+ */
 internal fun VotesUiState.Ready.allowsVoteAction(
     id: String,
     outcome: SuggestionOutcome,
@@ -77,8 +82,9 @@ internal fun VotesUiState.Ready.allowsVoteAction(
   if (activityState is TripActivityState.Invalidated || candidates.none { it.uid == id })
       return false
   return id !in suggestionVoting.suggestionVoteIds ||
-      syncState == VotesSyncState.SYNCED &&
-          suggestionVoting.suggestions.any { it.currentRound?.uid == id && it.outcome == outcome }
+      (syncState == VotesSyncState.SYNCED &&
+          (activityState == null || activityState is TripActivityState.Current) &&
+          suggestionVoting.suggestions.any { it.currentRound?.uid == id && it.outcome == outcome })
 }
 
 internal fun VotesUiState.confirmedTie(voteId: String): VoteUiState.Closed? {

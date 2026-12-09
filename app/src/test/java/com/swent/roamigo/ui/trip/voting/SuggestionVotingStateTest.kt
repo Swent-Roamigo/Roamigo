@@ -416,7 +416,8 @@ class SuggestionVotingStateTest {
     // Clearing the navigation/account owner cancels both collectors and drops the derived state.
     store.clear()
     runCurrent()
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertEquals(setOf(closed.uid), ready().suggestionVoting.suggestionVoteIds)
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)
     setFinalSource(closed, VoteSnapshotSource.CACHED)
     observe("another-member")
@@ -427,19 +428,53 @@ class SuggestionVotingStateTest {
   }
 
   @Test
+  fun sharedActivitiesEmittingFirstKeepLoadingUntilVotesOrSuggestionsArrive() = runTest {
+    val firstVotes = CompletableDeferred<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(firstVotes.await())
+            CompletableDeferred<Unit>().await()
+          }
+        }
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    observe(source = delayed)
+    runCurrent()
+    assertEquals(VotesUiState.Loading, model.uiState.value)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    runCurrent()
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
+    assertFalse(ready().hasVotes)
+
+    firstVotes.complete(VoteSnapshot(listOf(open), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertEquals(listOf(open), ready().liveVotes)
+    assertOutcome(SuggestionOutcome.OPEN)
+  }
+
+  @Test
   fun subscriberRestartAndAuthorizationInvalidationRevokeApproval() = runTest {
+    val ordinaryClosed = ordinary.copy(uid = "ordinary-closed", status = VoteStatus.CLOSED)
+    setVotes(closed, ordinary, ordinaryClosed)
     confirm(closed, "YES")
     val subscriber = observe()
     runCurrent()
     assertOutcome(SuggestionOutcome.APPROVED)
     subscriber.cancel()
     runCurrent()
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(setOf(closed, ordinaryClosed), ready().closedVotes.toSet())
+    assertEquals(setOf(closed.uid), ready().suggestionVoting.suggestionVoteIds)
+    assertTrue(ready().finalSummaries.isEmpty())
     assertTrue(ready().suggestionVoting.suggestions.isEmpty())
     assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
     votesSource.value = VoteSnapshotSource.PENDING_WRITES
     subscribe()
     runCurrent()
     assertOutcome(SuggestionOutcome.AWAITING_DATA)
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(setOf(closed, ordinaryClosed), ready().closedVotes.toSet())
     votesSource.value = VoteSnapshotSource.SERVER_CONFIRMED
     runCurrent()
     assertOutcome(SuggestionOutcome.APPROVED)
