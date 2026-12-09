@@ -54,6 +54,57 @@ class ConfirmedEditTrackerTest {
     )
   }
 
+  @Test
+  fun anUnrelatedActivityChangingKeepsTheConfirmedEditPending() {
+    val zoo = activity("zoo")
+    val confirmed = confirmAfterWaiting(listOf(museum, zoo))
+
+    val theirZoo = zoo.copy(name = "Their zoo")
+    assertEquals(
+        listOf(confirmed),
+        tracker.pendingFrom(listOf(confirmed), listOf(museum, theirZoo)),
+    )
+  }
+
+  @Test
+  fun aServerCopyThatChangesBackDoesNotApplyTheEditAgain() {
+    val confirmed = confirmAfterWaiting(listOf(museum))
+
+    tracker.pendingFrom(listOf(confirmed), listOf(museum.copy(name = "Renamed")))
+    assertEquals(
+        emptyList<QueuedActivityChange>(),
+        tracker.pendingFrom(listOf(confirmed), listOf(museum)),
+    )
+  }
+
+  @Test
+  fun anUnavailableReadKeepsTheConfirmedEdit() {
+    val confirmed = confirmAfterWaiting(listOf(museum))
+
+    tracker.pendingFrom(listOf(confirmed), null)
+    assertEquals(listOf(confirmed), tracker.pendingFrom(listOf(confirmed), listOf(museum)))
+  }
+
+  @Test
+  fun anOperationThatLeftTheQueueIsForgotten() {
+    val confirmed = confirmAfterWaiting(listOf(museum))
+
+    tracker.pendingFrom(emptyList(), listOf(museum))
+    assertEquals(
+        emptyList<QueuedActivityChange>(),
+        tracker.pendingFrom(listOf(confirmed), listOf(museum)),
+    )
+  }
+
+  /** Shows the edit waiting, then confirmed on [shown], and returns the confirmed change. */
+  private fun confirmAfterWaiting(shown: List<Activity>): QueuedActivityChange {
+    val waiting = change("museum", "edit")
+    val confirmed = waiting.copy(status = ActivityCreationStatus.Confirmed)
+    tracker.pendingFrom(listOf(waiting), shown)
+    assertEquals(listOf(confirmed), tracker.pendingFrom(listOf(confirmed), shown))
+    return confirmed
+  }
+
   private fun activity(id: String): Activity =
       draft.toActivity(id, "trip", "owner", Timestamp(1_800_000_000, 0))
 
