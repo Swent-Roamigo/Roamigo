@@ -303,6 +303,8 @@ class VotesScreenTest {
   fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheExistingEmptyList() {
     content(VotesUiState.Ready(emptyList(), emptyList()))
     composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
+    composeRule.onNodeWithText("Start a vote").assertIsDisplayed()
+    composeRule.onNodeWithText("New vote").assertDoesNotExist()
   }
 
   @Test

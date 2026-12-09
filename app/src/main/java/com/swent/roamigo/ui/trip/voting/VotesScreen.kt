@@ -337,13 +337,14 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+      if (!readOnly && (displayState is VotesUiState.Empty || displayState is VotesUiState.Ready)) {
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
           Text(
               stringResource(
-                  if (state is VotesUiState.Empty) R.string.votes_empty_start else R.string.vote_new
+                  if (displayState is VotesUiState.Empty) R.string.votes_empty_start
+                  else R.string.vote_new
               )
           )
         }
