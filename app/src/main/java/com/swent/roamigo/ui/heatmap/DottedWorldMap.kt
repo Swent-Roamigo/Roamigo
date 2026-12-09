@@ -33,6 +33,7 @@ import com.swent.roamigo.ui.theme.PaperSubtle
 import com.swent.roamigo.ui.theme.Spacing
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -94,6 +95,7 @@ internal fun isWorldMapUnavailable(
 internal fun DottedWorldMap(
     visitCounts: Map<String, Int>,
     modifier: Modifier = Modifier,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
   val context = LocalContext.current
 
@@ -105,7 +107,7 @@ internal fun DottedWorldMap(
         value =
             try {
               val loaded =
-                  withContext(Dispatchers.IO) {
+                  withContext(ioDispatcher) {
                     context.assets.open("world_dots.csv").bufferedReader().use { reader ->
                       parseWorldDots(reader.lineSequence())
                     }

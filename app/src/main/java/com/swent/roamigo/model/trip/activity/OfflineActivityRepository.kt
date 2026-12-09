@@ -118,7 +118,7 @@ internal class OfflineActivityRepository(
           TripReadResult.PermissionDenied,
           TripReadResult.SignedOut -> return this
         }
-    val storedIds = snapshot.activities.mapTo(mutableSetOf()) { it.uid }
+    val storedIds = snapshot.activities.map { it.uid }.toSet()
     val additions =
         creations
             .filter {

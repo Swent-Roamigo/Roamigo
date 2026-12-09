@@ -427,13 +427,10 @@ class ActivityRepositoryFirestore(
                   val result =
                       withContext(observationDispatcher) {
                         snapshot.toTripReadResult(db, userId, query, queryCache, isCurrentAccount) {
-                          val source =
-                              when {
-                                metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
-                                metadata.isFromCache -> ActivitySnapshotSource.CACHED
-                                else -> ActivitySnapshotSource.SERVER_CONFIRMED
-                              }
-                          ActivitySnapshot(documents.map { it.toActivity(tripId) }, source)
+                          ActivitySnapshot(
+                              documents.map { it.toActivity(tripId) },
+                              snapshotSource(),
+                          )
                         }
                       }
                   val sessionMatches = isCurrentAccount()
@@ -444,6 +441,13 @@ class ActivityRepositoryFirestore(
                   if (isCurrentAccount()) throw error else emit(TripReadResult.SignedOut)
                 }
         )
+      }
+
+  private fun QuerySnapshot.snapshotSource(): ActivitySnapshotSource =
+      when {
+        metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
+        metadata.isFromCache -> ActivitySnapshotSource.CACHED
+        else -> ActivitySnapshotSource.SERVER_CONFIRMED
       }
 
   private fun activitySnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
