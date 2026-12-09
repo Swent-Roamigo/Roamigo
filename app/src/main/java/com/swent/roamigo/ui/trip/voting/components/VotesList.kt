@@ -85,7 +85,6 @@ fun VotesList(
               UnavailableSuggestionVote(
                   highlighted,
                   onOpenVote,
-                  highlighted = true,
                   linkInvalid =
                       suggestions.linksConfirmed &&
                           highlighted.uid in suggestions.votesWithoutLinkedActivity,

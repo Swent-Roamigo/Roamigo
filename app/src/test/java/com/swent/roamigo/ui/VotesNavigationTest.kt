@@ -1114,6 +1114,19 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun historicalVoteCannotOpenAfterSessionExpires() {
+    openVotes(historical = true, authRepository = authBeforeObserverUpdate())
+    val historicalCard =
+        composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().assertIsDisplayed()
+    composeRule.runOnIdle { auth.signOut() }
+    historicalCard.performClick()
+    composeRule
+        .onNodeWithTag(com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags.heading)
+        .assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(repository.lookups.isEmpty()) }
+  }
+
+  @Test
   fun expiredSessionRedirectsSwitchingTripTabsToAuthentication() {
     openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }

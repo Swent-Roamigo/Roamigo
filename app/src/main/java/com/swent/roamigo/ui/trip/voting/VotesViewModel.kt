@@ -79,10 +79,13 @@ class VotesViewModel(
     if (hintStore.isSeen()) _hintVisible.value = false
   }
 
-  /** Returns a displayed vote's ID for navigation, ignoring stale or unknown selections. */
-  fun selectVote(voteId: String): String? {
+  /** Returns the current state for a displayed vote, ignoring stale or unknown selections. */
+  internal fun stateForVote(voteId: String): VotesUiState.Ready? {
     val state = _uiState.value as? VotesUiState.Ready ?: return null
-    return (state.liveVotes + state.closedVotes).firstOrNull { it.uid == voteId }?.uid
+    return state.takeIf {
+      it.liveVotes.any { vote -> vote.uid == voteId } ||
+          it.closedVotes.any { vote -> vote.uid == voteId }
+    }
   }
 
   private fun observeVotes() {

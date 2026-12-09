@@ -187,11 +187,9 @@ fun VotesRoute(
   VotesScreen(
       state = state,
       onOpenVote = { id ->
-        viewModel.selectVote(id)?.let { voteId ->
-          val ready = viewModel.uiState.value as? VotesUiState.Ready
-          if (!readOnly && ready?.allowsVoteAction(voteId, SuggestionOutcome.OPEN) == true)
-              onOpenLiveVote(voteId)
-          else onOpenVote(voteId)
+        viewModel.stateForVote(id)?.let { ready ->
+          if (!readOnly && ready.allowsVoteAction(id, SuggestionOutcome.OPEN)) onOpenLiveVote(id)
+          else onOpenVote(id)
         }
       },
       onCreateVote = onCreateVote,
