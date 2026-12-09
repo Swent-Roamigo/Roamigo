@@ -31,7 +31,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
@@ -72,8 +74,10 @@ internal fun TripScreen(
     trip: TripHeaderUiState?,
     selectedTab: TripSection,
     isSharing: Boolean,
-    isOnline: Boolean,
+    isOnline: Boolean?,
     lastConfirmedAt: Instant?,
+    today: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
     onBack: () -> Unit,
     onTabSelected: (TripSection) -> Unit,
     onPauseSharing: () -> Unit,
@@ -111,7 +115,13 @@ internal fun TripScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (inlineSyncStatus) {
-              TripSyncStatus(isOnline, lastConfirmedAt, Modifier.align(Alignment.CenterVertically))
+              TripSyncStatus(
+                  isOnline,
+                  lastConfirmedAt,
+                  today,
+                  zone,
+                  Modifier.align(Alignment.CenterVertically),
+              )
             }
           }
         }
@@ -144,6 +154,8 @@ internal fun TripScreen(
       TripSyncStatus(
           isOnline,
           lastConfirmedAt,
+          today,
+          zone,
           Modifier.fillMaxWidth()
               .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
       )
@@ -193,12 +205,18 @@ private fun SharingStopError(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?, modifier: Modifier) {
+private fun TripSyncStatus(
+    isOnline: Boolean?,
+    lastConfirmedAt: Instant?,
+    today: LocalDate,
+    zone: ZoneId,
+    modifier: Modifier,
+) {
   val context = LocalContext.current
   val time = lastConfirmedAt?.let { confirmed ->
     val date = Date.from(confirmed)
     val localTime = DateFormat.getTimeFormat(context).format(date)
-    if (confirmed.atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()) {
+    if (confirmed.atZone(zone).toLocalDate() == today) {
       localTime
     } else {
       stringResource(
@@ -214,22 +232,25 @@ private fun TripSyncStatus(isOnline: Boolean, lastConfirmedAt: Instant?, modifie
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = CircleShape,
-        color = if (isOnline) colors.primaryContainer else colors.errorContainer,
-        contentColor = if (isOnline) colors.onPrimaryContainer else colors.onErrorContainer,
-        modifier = Modifier.align(Alignment.CenterVertically),
-    ) {
-      Text(
-          text =
-              stringResource(
-                  if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline
-              ),
-          modifier =
-              Modifier.testTag(C.Tag.trip_sync_status)
-                  .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-          style = MaterialTheme.typography.labelMedium,
-      )
+    if (isOnline != null) {
+      Surface(
+          shape = CircleShape,
+          color = if (isOnline) colors.primaryContainer else colors.errorContainer,
+          contentColor = if (isOnline) colors.onPrimaryContainer else colors.onErrorContainer,
+          modifier = Modifier.align(Alignment.CenterVertically),
+      ) {
+        Text(
+            text =
+                stringResource(
+                    if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline
+                ),
+            modifier =
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(C.Tag.trip_sync_status)
+                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            style = MaterialTheme.typography.labelMedium,
+        )
+      }
     }
     if (time != null) {
       val lastSyncDescription = stringResource(R.string.trip_sync_last_accessibility, time)

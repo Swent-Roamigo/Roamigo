@@ -9,6 +9,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -34,7 +38,9 @@ import org.robolectric.annotation.Config
 class TripScreenTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private var selectedTab by mutableStateOf(TripSection.Detail)
-  private var online by mutableStateOf(true)
+  private var online by mutableStateOf<Boolean?>(true)
+  private var today by mutableStateOf(LocalDate.of(2026, 11, 5))
+  private val zone = ZoneId.systemDefault()
   private var lastConfirmedAt by mutableStateOf<Instant?>(null)
   private var primaryClicks = 0
   private var tripsClicks = 0
@@ -57,6 +63,8 @@ class TripScreenTest {
             isSharing = isSharing,
             isOnline = online,
             lastConfirmedAt = lastConfirmedAt,
+            today = today,
+            zone = zone,
             onBack = {},
             onTabSelected = { selectedTab = it },
             onPauseSharing = { pauseClicks++ },
@@ -84,8 +92,9 @@ class TripScreenTest {
   fun sameDaySyncShowsTheTimeWithoutTheDate() {
     val context = composeRule.activity
     Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
-    val zone = ZoneId.systemDefault()
-    lastConfirmedAt = LocalDate.now(zone).atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    val today = LocalDate.of(2026, 11, 5)
+    lastConfirmedAt = today.atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    this.today = today
     show()
 
     composeRule.onNodeWithText("Last: 09:15").assertIsDisplayed()
@@ -97,10 +106,10 @@ class TripScreenTest {
   fun offlineStatusAndOlderTimeStayVisibleAcrossTabsOnANarrowScreen() {
     val context = composeRule.activity
     Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
-    val zone = ZoneId.systemDefault()
-    val earlier =
-        LocalDate.now(zone).minusDays(1).atTime(LocalTime.of(17, 5)).atZone(zone).toInstant()
+    val today = LocalDate.of(2026, 11, 5)
+    val earlier = today.minusDays(1).atTime(LocalTime.of(17, 5)).atZone(zone).toInstant()
     val date = DateFormat.getMediumDateFormat(context).format(Date.from(earlier))
+    this.today = today
     show()
     composeRule.runOnIdle {
       online = false
@@ -116,6 +125,44 @@ class TripScreenTest {
           .assertIsDisplayed()
       composeRule.onNodeWithText("Primary action").assertIsDisplayed()
     }
+  }
+
+  @Test
+  fun connectivityChipWaitsForTheFirstValueAndAnnouncesChanges() {
+    show()
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+    composeRule.runOnIdle { online = null }
+    composeRule.onNodeWithTag(C.Tag.trip_sync_status).assertDoesNotExist()
+
+    composeRule.runOnIdle { online = false }
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+  }
+
+  @Test
+  fun syncDateUsesTheInjectedDayWhenItChanges() {
+    Settings.System.putString(
+        composeRule.activity.contentResolver,
+        Settings.System.TIME_12_24,
+        "24",
+    )
+    val firstDay = LocalDate.of(2026, 11, 5)
+    val refreshedAt = firstDay.atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    lastConfirmedAt = refreshedAt
+    today = firstDay
+    show()
+
+    composeRule.onNodeWithText("Last: 09:15").assertIsDisplayed()
+
+    val date = DateFormat.getMediumDateFormat(composeRule.activity).format(Date.from(refreshedAt))
+    composeRule.runOnIdle { today = firstDay.plusDays(1) }
+    composeRule.onNodeWithText("Last: $date, 09:15").assertIsDisplayed()
   }
 
   @Test
