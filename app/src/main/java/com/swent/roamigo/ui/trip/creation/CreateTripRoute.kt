@@ -20,7 +20,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 
 /**
- * Owns the draft shared by the destination and date/traveler steps.
+ * Owns the draft shared by the destination and date selection steps.
  *
  * [savedStateHandle] is the existing navigation-entry handle used to retain the draft. Navigation
  * and result delivery are delegated to the caller.
