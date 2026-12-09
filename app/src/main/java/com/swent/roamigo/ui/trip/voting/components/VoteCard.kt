@@ -58,6 +58,7 @@ fun VoteCard(
     onRevote: (() -> Unit)? = null,
     onOwnerDecides: (() -> Unit)? = null,
     highlighted: Boolean = false,
+    details: (@Composable () -> Unit)? = null,
     canVote: Boolean = true,
 ) {
   val cardModifier =
@@ -74,6 +75,7 @@ fun VoteCard(
             cardModifier,
             onCloseVote,
             highlighted,
+            details,
             canVote,
         )
     VoteStatus.CLOSED -> {
@@ -83,9 +85,13 @@ fun VoteCard(
                 .border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
                 .padding(Spacing.small)
           } else cardModifier
-      if (finalResult != null && (finalResult.hasUniqueWinner || vote.resolvedOptionId != null))
+      if (
+          details == null &&
+              finalResult != null &&
+              (finalResult.hasUniqueWinner || vote.resolvedOptionId != null)
+      )
           ClosedVoteRow(vote, finalResult, onClick, outlined)
-      else ClosedVoteCard(vote, finalResult, onClick, outlined, onRevote, onOwnerDecides)
+      else ClosedVoteCard(vote, finalResult, onClick, outlined, onRevote, onOwnerDecides, details)
     }
   }
 }
@@ -99,6 +105,7 @@ private fun LiveVoteCard(
     modifier: Modifier,
     onCloseVote: (() -> Unit)?,
     highlighted: Boolean,
+    details: (@Composable () -> Unit)?,
     canVote: Boolean,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -141,7 +148,7 @@ private fun LiveVoteCard(
             fontWeight = FontWeight.Medium,
         )
       }
-      Text(vote.question, style = heading)
+      if (details == null) Text(vote.question, style = heading) else details()
       vote.options.forEach { option ->
         VoteCountRow(
             option.name,

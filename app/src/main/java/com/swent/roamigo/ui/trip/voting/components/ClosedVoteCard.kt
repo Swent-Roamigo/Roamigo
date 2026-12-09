@@ -45,6 +45,7 @@ internal fun ClosedVoteCard(
     modifier: Modifier = Modifier,
     onRevote: (() -> Unit)? = null,
     onOwnerDecides: (() -> Unit)? = null,
+    details: (@Composable () -> Unit)? = null,
 ) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
     Surface(
@@ -73,10 +74,8 @@ internal fun ClosedVoteCard(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
         )
-        Text(
-            vote.question,
-            style = MaterialTheme.typography.headlineLarge,
-        )
+        if (details == null) Text(vote.question, style = MaterialTheme.typography.headlineLarge)
+        else details()
         vote.options.forEach { option -> ClosedVoteOption(vote.uid, option, result) }
         if (onRevote != null || onOwnerDecides != null) {
           FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {

@@ -112,6 +112,7 @@ fun VotesRoute(
         ),
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
+    authorNames: Map<String, String> = emptyMap(),
     canWrite: () -> Boolean = { !readOnly },
     checkAccount: () -> Boolean = { true },
     interactionHost: @Composable (VotesUiState, (String) -> Boolean) -> Unit = { _, _ -> },
@@ -269,6 +270,9 @@ fun VotesRoute(
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
       snackbarHostState = snackbarHostState,
+      authorNames = authorNames,
+      zone = clock.zone,
+      onRetryActivities = { activityObservation?.retryActivities() },
   )
 }
 
@@ -309,6 +313,9 @@ fun VotesScreen(
     onRetryEligibility: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     highlightedVoteId: String? = null,
+    authorNames: Map<String, String> = emptyMap(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    onRetryActivities: () -> Unit = {},
 ) {
   var snackbarHeight by remember { mutableIntStateOf(0) }
   val density = LocalDensity.current
@@ -332,21 +339,11 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      val displayState =
-          if (
-              state is VotesUiState.Ready &&
-                  !state.hasVotes &&
-                  highlightedVoteId == null &&
-                  state.syncState == VotesSyncState.SYNCED &&
-                  state.voteSource != VoteSnapshotSource.CACHED
-          )
-              VotesUiState.Empty
-          else state
-      if (showHint && !readOnly && displayState is VotesUiState.Ready) {
+      if (showHint && !readOnly && state is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        when (displayState) {
+        when (state) {
           VotesUiState.Loading ->
               Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -378,16 +375,19 @@ fun VotesScreen(
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
           is VotesUiState.Ready ->
               VotesList(
-                  displayState,
+                  state,
                   onOpenVote,
                   onRetry,
-                  mutationsAllowed = !readOnly,
                   onCloseVote = onCloseVote.takeUnless { readOnly },
                   onRevote = onRevote.takeUnless { readOnly },
                   onOwnerDecides = onOwnerDecides.takeUnless { readOnly },
                   listState = listState,
                   extraBottomPadding = with(density) { snackbarHeight.toDp() },
                   highlightedVoteId = highlightedVoteId,
+                  authorNames = authorNames,
+                  zone = zone,
+                  onRetryActivities = onRetryActivities,
+                  readOnly = readOnly,
               )
         }
         // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
@@ -400,14 +400,13 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (displayState is VotesUiState.Empty || displayState is VotesUiState.Ready)) {
+      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
           Text(
               stringResource(
-                  if (displayState is VotesUiState.Empty) R.string.votes_empty_start
-                  else R.string.vote_new
+                  if (state is VotesUiState.Empty) R.string.votes_empty_start else R.string.vote_new
               )
           )
         }
