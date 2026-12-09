@@ -709,6 +709,43 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun aConfirmedEditStaysShownWhileAnotherActivityChangesBeforeItsServerCopy() = runBlocking {
+    seed("museum", "zoo")
+    val server = MutableStateFlow<TripReadResult<List<Activity>>>(serverConfirmed())
+    liveRead = server
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      val reads = MutableStateFlow<List<TripReadResult<List<Activity>>>>(emptyList())
+      val collector =
+          launch(Dispatchers.Default) {
+            repository.observeActivityReads("trip").collect { read -> reads.update { it + read } }
+          }
+      fun shownMuseum() =
+          (reads.value.last() as? TripReadResult.Cached)?.value?.single { it.uid == "museum" }?.name
+      withTimeout(5_000) { reads.first { it.isNotEmpty() && shownMuseum() == "Renamed" } }
+      val beforeReplay = storedActivities()
+      val readsBeforeReplay = reads.value.size
+
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      val afterReplay = withTimeout(5_000) { reads.first { it.size > readsBeforeReplay } }
+      assertEquals("Renamed", shownMuseum())
+      // Another member renames the zoo, and that snapshot still has the old museum.
+      server.value =
+          TripReadResult.ServerConfirmed(
+              beforeReplay.map { if (it.uid == "zoo") it.copy(name = "Their zoo") else it }
+          )
+      withTimeout(5_000) { reads.first { it.size > afterReplay.size } }
+      assertEquals("Renamed", shownMuseum())
+
+      server.value = serverConfirmed()
+      withTimeout(5_000) { reads.first { it.last() == serverConfirmed() } }
+      collector.cancelAndJoin()
+    }
+  }
+
+  @Test
   fun outcomesListCreationsBeforeEditsEachInTheirSavedOrder() = runBlocking {
     seed("museum", "zoo")
     withQueue { queue ->

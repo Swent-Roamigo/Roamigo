@@ -290,25 +290,27 @@ internal class OfflineActivityRepository(
 /** Keeps an edit seen waiting applied once confirmed, until the read shows its server copy. */
 internal class ConfirmedEditTracker {
   private val seenWaiting = mutableSetOf<String>()
-  private val confirmedOn = mutableMapOf<String, List<Activity>?>()
+  // The edited activity as the read showed it when the edit was confirmed, by operation ID.
+  private val confirmedOn = mutableMapOf<String, Activity?>()
 
   /** The [changes] to apply to the read [shown]: those waiting and those not yet in the read. */
   fun pendingFrom(
       changes: List<QueuedActivityChange>,
       shown: List<Activity>?,
   ): List<QueuedActivityChange> {
-    for (change in changes) {
+    val queued = changes.mapTo(mutableSetOf()) { it.operationId }
+    seenWaiting.retainAll(queued)
+    confirmedOn.keys.retainAll(queued)
+    return changes.filter { change ->
       val id = change.operationId
-      when (change.status) {
-        ActivityCreationStatus.Waiting -> seenWaiting += id
-        ActivityCreationStatus.Confirmed ->
-            if (id in seenWaiting && id !in confirmedOn) confirmedOn[id] = shown
-        else -> Unit
+      val activity = shown?.find { it.uid == change.key.activityId }
+      if (change.status == ActivityCreationStatus.Waiting) seenWaiting += id
+      if (change.status == ActivityCreationStatus.Confirmed && seenWaiting.remove(id)) {
+        confirmedOn[id] = activity
       }
-    }
-    return changes.filter {
-      it.status == ActivityCreationStatus.Waiting ||
-          (it.operationId in confirmedOn && confirmedOn[it.operationId] == shown)
+      // Once the activity changes in a read, the server copy has arrived and the edit is in it.
+      if (shown != null && id in confirmedOn && confirmedOn[id] != activity) confirmedOn -= id
+      change.status == ActivityCreationStatus.Waiting || id in confirmedOn
     }
   }
 }
