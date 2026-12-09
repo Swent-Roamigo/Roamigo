@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.toActivity
+import com.swent.roamigo.model.trip.activity.toDraft
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -190,11 +191,24 @@ class ActivityFormViewModel(
   private suspend fun store(draft: ActivityDraft): Activity =
       when (mode) {
         is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
-        is ActivityFormMode.Edit -> repository.updateActivity(mode.tripId, activityId, draft)
+        // Only the fields the user changed are sent, so other members' edits of the rest stay.
+        is ActivityFormMode.Edit ->
+            repository.updateActivity(mode.tripId, activityId, draft, shownOriginal(mode.activity))
       }
 
+  // The details as the form first showed them, so a stored value it only shows differently, like
+  // a padded description, is not sent as a change. An end the form cannot show because it comes
+  // before the start, or without one, is still cleared, since it would make the patch invalid.
+  private fun shownOriginal(activity: Activity): ActivityDraft {
+    val stored = activity.toDraft()
+    val shown = initialFields.draftAt(activity.location, zone, activity)
+    val start = stored.startTime
+    val end = stored.endTime ?: return shown
+    return if (start == null || end < start) shown.copy(endTime = end) else shown
+  }
+
   // Only a creation retry can return values stored by an earlier attempt: an update always stores
-  // the draft it was given.
+  // the fields it changed.
   private fun Activity.keepsOlderValuesThan(draft: ActivityDraft): Boolean =
       mode is ActivityFormMode.Create && !matches(draft)
 

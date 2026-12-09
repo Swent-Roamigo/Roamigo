@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
@@ -46,15 +47,19 @@ interface ActivityRepository {
   suspend fun createActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
 
   /**
-   * Replaces the details of the accepted activity [activityId] in the trip [tripId] with [draft].
+   * Changes the details of the accepted activity [activityId] in the trip [tripId] to [draft].
    *
    * Any trip member may edit any accepted activity. Only the details chosen by the user change: the
-   * type, author and creation time are kept. When members edit concurrently, the last saved edit
-   * wins as a whole, so the stored details always come from one single edit.
+   * type, author and creation time are kept. With an [original], only the fields of [draft] that
+   * differ from it are written, so concurrent edits of different fields are all kept and the last
+   * committed edit wins for the same field. Without it, every detail is replaced.
    *
    * @param tripId the trip the activity belongs to.
    * @param activityId the identifier of the activity to edit.
    * @param draft the new details. It must have a start time, like any accepted activity.
+   * @param original the details the user started editing from, or `null` to replace them all.
+   * @param operationId a stable ID of this edit. An edit already applied with the same ID is not
+   *   applied again, so a retry after a lost answer cannot overwrite a later edit.
    * @return the activity as stored after the edit.
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
    * @throws ActivityChangeException.Validation if [draft] is invalid, including when it has no
@@ -64,7 +69,13 @@ interface ActivityRepository {
    * @throws ActivityChangeException.NotAccepted if [activityId] is a suggestion.
    * @throws ActivityChangeException for any other failure, using the matching subtype.
    */
-  suspend fun updateActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
+  suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+      original: ActivityDraft? = null,
+      operationId: String? = null,
+  ): Activity
 
   /**
    * Removes the accepted activity [activityId] from the trip [tripId].
@@ -133,6 +144,35 @@ enum class ActivitySnapshotSource {
   PENDING_WRITES,
   SERVER_CONFIRMED,
 }
+
+/** The details of this activity, as a draft an edit starts from. */
+internal fun Activity.toDraft(): ActivityDraft =
+    ActivityDraft(
+        name,
+        description,
+        location,
+        startTime?.toDomainInstant(),
+        endTime?.toDomainInstant(),
+    )
+
+/**
+ * Applies the fields of [draft] that differ from [original] onto [current], or all of them without
+ * an [original].
+ */
+internal fun patch(current: ActivityDraft, draft: ActivityDraft, original: ActivityDraft?) =
+    if (original == null) draft
+    else
+        ActivityDraft(
+            name = if (draft.name != original.name) draft.name else current.name,
+            description =
+                if (draft.description != original.description) draft.description
+                else current.description,
+            location =
+                if (draft.location != original.location) draft.location else current.location,
+            startTime =
+                if (draft.startTime != original.startTime) draft.startTime else current.startTime,
+            endTime = if (draft.endTime != original.endTime) draft.endTime else current.endTime,
+        )
 
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
   if (createdByUserId != authorId) throw ActivityCreationException.PermissionDenied()

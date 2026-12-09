@@ -107,6 +107,7 @@ Collection layout, as enforced by `firestore.rules`:
 | `trips/{tripId}` | The trip: name, dates, destinations, owner, `memberIds`, travel mode and traveler count. |
 | `trips/{tripId}/members/{userId}` | One document per member. A client may create only the `OWNER` document of the trip it is creating; every other write is done by functions. |
 | `trips/{tripId}/activities/{activityId}` | Itinerary activities and points of interest. |
+| `trips/{tripId}/activityChanges/{operationId}` | Markers of applied activity edits: `activityId`, `userId` of the editor, `createdAt` (server time) and `expiresAt`. Members can only create them, in the edit's transaction, so a replayed edit is applied once. A TTL policy on `expiresAt` (in `firestore.indexes.json`, deployed with `firebase deploy --only firestore:indexes`) deletes them after the 30-day retention, which outlasts any realistic replay. |
 | `trips/{tripId}/photos/{photoId}` | Shared photos, stored as compressed JPEG bytes (see below). |
 | `trips/{tripId}/votes/{voteId}` and `.../ballots/{userId}` | Votes and one ballot per member. Live results come from Firestore snapshot listeners. |
 | `users/{userId}` and `users/{userId}/notifications/{id}` | Profiles and the in-app notification inbox. |
