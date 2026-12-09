@@ -24,14 +24,14 @@ import com.swent.roamigo.ui.theme.Spacing
 
 /**
  * The single entry point for adding something to a trip. Each choice closes the sheet first, so
- * Back and tapping outside return to the plan the sheet opened from.
+ * Back and tapping outside return to the tab the sheet opened from.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddToTripSheet(
     onDismiss: () -> Unit,
     onActivity: () -> Unit,
-    onSuggestion: () -> Unit,
+    onSuggestion: (() -> Unit)?,
     onVote: () -> Unit,
 ) {
   ModalBottomSheet(
@@ -49,9 +49,11 @@ fun AddToTripSheet(
         onDismiss()
         onActivity()
       }
-      AddOption(R.string.trip_add_suggestion, R.string.trip_add_suggestion_hint) {
-        onDismiss()
-        onSuggestion()
+      if (onSuggestion != null) {
+        AddOption(R.string.trip_add_suggestion, R.string.trip_add_suggestion_hint) {
+          onDismiss()
+          onSuggestion()
+        }
       }
       AddOption(R.string.trip_add_vote, R.string.trip_add_vote_hint) {
         onDismiss()

@@ -91,6 +91,9 @@ sealed interface VoteSubmissionState {
 
   data object Submitting : VoteSubmissionState
 
+  /** The repository accepted the ballot. Otherwise behaves like [Idle]; used for ballots only. */
+  data object Saved : VoteSubmissionState
+
   data object Failed : VoteSubmissionState
 }
 

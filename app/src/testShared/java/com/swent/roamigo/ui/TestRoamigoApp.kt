@@ -17,10 +17,13 @@ import com.swent.roamigo.model.notification.NotificationRepository
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
+import com.swent.roamigo.model.trip.FakeTripDeletionService
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -33,6 +36,7 @@ import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
  * [RoamigoApp] with in-memory data sources, so a test only passes the ones it is about. The fakes
  * live here, not in [RoamigoApp], so the production app can never fall back to sample data.
  * [authRepository] has no default so that no test can reach the real Firebase Authentication.
+ * When supplying an [activityRepository], also supply the matching [suggestionVoteRepository].
  */
 @Composable
 internal fun TestRoamigoApp(
@@ -41,7 +45,8 @@ internal fun TestRoamigoApp(
     destinationRepository: DestinationRepository,
     authRepository: AuthRepository,
     tripRepository: TripRepository = remember { FakeTripRepository() },
-    activityRepository: ActivityRepository = remember { FakeActivityRepository() },
+    activityRepository: ActivityRepository? = null,
+    suggestionVoteRepository: SuggestionVoteRepository? = null,
     userRepository: UserRepository = remember { FakeUserRepository(User("alex", "Alex", null)) },
     navController: NavHostController = rememberNavController(),
     credentialManager: CredentialManager? = null,
@@ -51,13 +56,20 @@ internal fun TestRoamigoApp(
     placeRepository: PlaceRepository? = null,
     countryCounts: VisitedCountryCounts = remember { VisitedCountryCounts { emptyMap() } },
     invitationService: TripInvitationService = remember { FakeTripInvitationService() },
+    tripDeletionService: TripDeletionService = remember { FakeTripDeletionService() },
     notificationRepository: NotificationRepository = remember { FakeNotificationRepository() },
 ) {
+  val defaultActivities =
+      if (activityRepository == null) remember { FakeActivityRepository() } else null
   RoamigoApp(
       voteRepository = voteRepository,
       friendRepository = friendRepository,
       tripRepository = tripRepository,
-      activityRepository = activityRepository,
+      activityRepository = activityRepository ?: checkNotNull(defaultActivities),
+      suggestionVoteRepository =
+          requireNotNull(suggestionVoteRepository ?: defaultActivities) {
+            "Provide a suggestion repository with the custom activity repository"
+          },
       userRepository = userRepository,
       navController = navController,
       authRepository = authRepository,
@@ -69,6 +81,7 @@ internal fun TestRoamigoApp(
       placeRepository = placeRepository,
       countryCounts = countryCounts,
       invitationService = invitationService,
+      tripDeletionService = tripDeletionService,
       notificationRepository = notificationRepository,
   )
 }

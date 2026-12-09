@@ -17,6 +17,7 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
@@ -33,7 +34,6 @@ import com.swent.roamigo.ui.theme.Spacing
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Date
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
@@ -237,7 +237,7 @@ class TripMapScreenPreviews {
     RoamigoTheme {
       TripMapRoute(
           tripId = tripId,
-          tripMapViewModelFactory = factory,
+          sharedTripModel = viewModel(key = "trip_map_$tripId", factory = factory),
           locationViewModelFactory = null,
           currentUserId = previewTrip.ownerId,
       )
@@ -256,12 +256,12 @@ class TripMapScreenPreviews {
               object : ActivityRepository by repository {
                 private var firstActivityRequest = true
 
-                override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
+                override fun observeActivitySnapshots(tripId: String) = flow {
                   if (firstActivityRequest) {
                     firstActivityRequest = false
                     throw IllegalStateException("Simulated activity loading failure")
                   }
-                  emitAll(repository.observeActivities(tripId))
+                  emitAll(repository.observeActivitySnapshots(tripId))
                 }
               },
           userRepository =
@@ -431,8 +431,7 @@ private fun previewPhoto(
       id = id,
       uploadedBy = previewTrip.ownerId,
       takenAtMillis = PREVIEW_NOW_MILLIS - minutesAgo * 60_000L,
-      latitude = coordinate.latitude,
-      longitude = coordinate.longitude,
+      position = PhotoCoordinates(coordinate.latitude, coordinate.longitude),
       image = image,
   )
 }

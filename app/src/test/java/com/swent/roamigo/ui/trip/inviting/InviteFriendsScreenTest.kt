@@ -242,4 +242,57 @@ class InviteFriendsScreenTest {
 
     rule.onNodeWithTag(C.Tag.invite_friends_tab).assertDoesNotExist()
   }
+
+  @Test
+  fun endedSessionHidesStaleFriendRowsAndActions() {
+    val state =
+        mutableStateOf(
+            InviteFriendsUiState(
+                loadState = InvitationLoadState.READY,
+                friends = listOf(eligible, pending),
+                isFull = true,
+                actionError = R.string.direct_invite_invalid,
+            )
+        )
+
+    rule.setContent {
+      RoamigoTheme {
+        InviteFriendsScreen(
+            state = state.value,
+            onRefresh = {},
+            onSend = {},
+            onRevoke = { _, _ -> },
+        )
+      }
+    }
+
+    rule.onNodeWithTag(C.Tag.direct_invite_action_error).assertIsDisplayed()
+
+    val revokeTag = C.Tag.invite_friend_revoke_prefix + pending.userId
+
+    rule.onNodeWithTag(C.Tag.invite_friends_list).performScrollToNode(hasTestTag(revokeTag))
+
+    rule.onNodeWithTag(revokeTag).assertIsDisplayed()
+
+    rule.runOnIdle {
+      state.value =
+          state.value.copy(
+              loadState = InvitationLoadState.SESSION_ENDED,
+          )
+    }
+
+    rule.onNodeWithTag(C.Tag.invite_friend_row_prefix + eligible.userId).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.invite_friend_row_prefix + pending.userId).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.invite_friend_send_prefix + eligible.userId).assertDoesNotExist()
+
+    rule.onNodeWithTag(revokeTag).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.direct_invite_action_error).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.direct_invite_refresh).assertDoesNotExist()
+
+    rule.onNodeWithText("Same name").assertDoesNotExist()
+  }
 }

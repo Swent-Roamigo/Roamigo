@@ -1,8 +1,12 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.trip.voting
 
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollAction
@@ -25,6 +30,8 @@ import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
@@ -568,5 +575,38 @@ class VotesScreenTest {
     composeRule.runOnIdle { state = VotesUiState.Ready(emptyList(), listOf(closed)) }
     composeRule.onNodeWithText(live.question).assertDoesNotExist()
     composeRule.onNodeWithText(closed.question).assertIsDisplayed()
+  }
+
+  @Test
+  fun listScrollsItsLastVoteAboveAShownSnackbar() {
+    val votes = (1..8).map { live.copy(uid = "vote$it", question = "Question $it?") }
+    composeRule.setContent {
+      RoamigoTheme {
+        val snackbarHostState = remember { SnackbarHostState() }
+        LaunchedEffect(Unit) {
+          snackbarHostState.showSnackbar(
+              "Vote saved",
+              withDismissAction = true,
+              duration = SnackbarDuration.Indefinite,
+          )
+        }
+        VotesScreen(
+            state = VotesUiState.Ready(votes, emptyList()),
+            tripName = "Trip",
+            onOpenVote = {},
+            onCreateVote = {},
+            onRetry = {},
+            snackbarHostState = snackbarHostState,
+        )
+      }
+    }
+    composeRule.onNodeWithText("Vote saved").assertIsDisplayed()
+    // Swipe well past the end, so the list rests at its furthest position.
+    repeat(10) { composeRule.onNode(hasScrollAction()).performTouchInput { swipeUp() } }
+
+    val lastAction =
+        composeRule.onNodeWithTag(C.Tag.voteAction(votes.last().uid)).getUnclippedBoundsInRoot()
+    val snackbar = composeRule.onNodeWithTag(C.Tag.votes_snackbar).getUnclippedBoundsInRoot()
+    assertTrue(lastAction.bottom <= snackbar.top)
   }
 }

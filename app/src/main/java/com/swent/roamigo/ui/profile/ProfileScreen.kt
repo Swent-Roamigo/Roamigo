@@ -69,13 +69,8 @@ import com.swent.roamigo.ui.theme.Sun
  * Connects [authRepository] to [ProfileScreen] and forwards successful sign-out.
  *
  * @param notificationRepository Supplies the Profile account's unread notification count.
- * @param locationRepository The app-wide instance, whose sharings are stopped before signing out
- *   because a signed-out user can no longer remove their published positions.
  * @param onEditNameClick Edits the display name; its button is hidden while it is null.
  * @param onChangePictureClick Changes the profile picture; its button is hidden while it is null.
- *
- * Navigation away from Profile is blocked while signing out (see [ProfileScreen]), because leaving
- * clears the ViewModel and would cancel the sign-out after sharing had already been stopped.
  */
 @Composable
 fun ProfileRoute(
@@ -90,12 +85,19 @@ fun ProfileRoute(
     onEditNameClick: (() -> Unit)? = null,
     onChangePictureClick: (() -> Unit)? = null,
     onNotificationsClick: (() -> Unit)? = null,
+    onIncomingInvitationsClick: (() -> Unit)? = null,
+    endSession: suspend () -> Result<Unit> = { authRepository.signOut() },
 ) {
   val viewModel =
       viewModel(
           ProfileViewModel::class,
           factory =
-              ProfileViewModel.factory(authRepository, notificationRepository, locationRepository),
+              ProfileViewModel.factory(
+                  authRepository,
+                  notificationRepository,
+                  locationRepository,
+                  endSession,
+              ),
       )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
@@ -111,6 +113,7 @@ fun ProfileRoute(
       onChangePictureClick = onChangePictureClick,
       unreadCount = unreadCount,
       onNotificationsClick = onNotificationsClick,
+      onIncomingInvitationsClick = onIncomingInvitationsClick,
   )
 }
 
@@ -118,10 +121,10 @@ fun ProfileRoute(
  * Shows the signed-in account. A null [onEditNameClick] or [onChangePictureClick] hides its button,
  * so the screen never offers an action that does nothing.
  *
- * While [ProfileUiState.signingOut] is true, which can last several seconds offline, the bottom
- * bar, Back and the rows that open other screens do nothing or are hidden. Leaving Profile would
- * either cancel the sign-out, leaving the user signed in with location sharing silently stopped, or
- * let it finish unseen in the background.
+ * While [ProfileUiState.signingOut] is true, which can last several seconds offline while the
+ * downloaded data is cleared, the bottom bar, Back and the rows that open other screens do nothing
+ * or are hidden. Leaving Profile would either cancel the sign-out, leaving the user signed in with
+ * location sharing silently stopped, or let it finish unseen in the background.
  */
 @Composable
 fun ProfileScreen(
@@ -135,6 +138,7 @@ fun ProfileScreen(
     onChangePictureClick: (() -> Unit)? = null,
     unreadCount: Int = 0,
     onNotificationsClick: (() -> Unit)? = null,
+    onIncomingInvitationsClick: (() -> Unit)? = null,
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
   val canLeave = !state.signingOut
@@ -226,6 +230,19 @@ fun ProfileScreen(
         )
         if (onNotificationsClick != null && !state.signedOut && canLeave) {
           ProfileNotificationsRow(unreadCount, onNotificationsClick)
+        }
+        if (onIncomingInvitationsClick != null && !state.signedOut && canLeave) {
+          InfoRow(
+              R.drawable.ic_users,
+              stringResource(R.string.incoming_invites_title),
+              stringResource(R.string.incoming_invites_profile_description),
+              Modifier.testTag(C.Tag.incoming_invites_profile),
+          ) {
+            RowAction(
+                label = stringResource(R.string.profile_view),
+                onClick = onIncomingInvitationsClick,
+            )
+          }
         }
         InfoRow(
             R.drawable.ic_users,

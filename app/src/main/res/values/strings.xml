@@ -360,6 +360,7 @@
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
     <string name="vote_ballot_submission_error">Unable to submit your vote. Please try again.</string>
+    <string name="vote_saved">Vote saved</string>
     <string name="vote_retry">Retry</string>
     <string name="vote_back">Back</string>
     <plurals name="vote_count">
@@ -514,6 +515,21 @@
     <string name="direct_invite_revoke_for">Revoke invitation for %1$s</string>
     <string name="invite_friends_tab">Invite friends</string>
 
+    <string name="incoming_invites_title">Trip invitations</string>
+    <string name="incoming_invites_description">Accept or decline invitations from your friends.</string>
+    <string name="incoming_invites_profile_description">View incoming trip invitations</string>
+    <string name="incoming_invites_empty">You have no pending trip invitations.</string>
+    <string name="incoming_invites_expires">Expires %1$s</string>
+    <string name="incoming_invites_accept">Accept</string>
+    <string name="incoming_invites_decline">Decline</string>
+    <string name="incoming_invites_accept_for">Accept invitation to %1$s</string>
+    <string name="incoming_invites_decline_for">Decline invitation to %1$s</string>
+    <string name="incoming_invites_unconfirmed">Your response may have been processed. Retry to confirm its outcome.</string>
+    <string name="incoming_invites_retry_response">Retry response</string>
+    <string name="incoming_invites_dismiss_response">Dismiss recovery</string>
+    <string name="incoming_invites_dismiss_explanation">Dismissing recovery does not undo a response that has already been processed.</string>
+    <string name="incoming_invites_declined">Invitation declined.</string>
+
     <string name="join_loading">Checking the invitation…</string>
     <string name="join_invited_by">%1$s invited you to join</string>
     <string name="join_invited">You are invited to join</string>
@@ -544,6 +560,8 @@
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
+    <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
+    <string name="trip_sharing_stop_retry">Retry</string>
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>
@@ -554,6 +572,7 @@
     <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
     <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
     <string name="itinerary_refresh_failed">The plan may be out of date.</string>
+    <string name="itinerary_unavailable_offline">The itinerary is unavailable offline.</string>
     <string name="itinerary_retry">Retry</string>
     <string name="itinerary_empty_trip">Nothing planned yet. Add the first activity for the group.</string>
     <string name="itinerary_empty_day">Nothing planned this day.</string>
@@ -573,6 +592,14 @@
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
+    <string name="trip_delete_action">Delete trip</string>
+    <string name="trip_delete_title">Delete this trip?</string>
+    <string name="trip_delete_message">Every member loses access to the trip. Its itinerary, votes, suggestions and photos are removed for everyone. This cannot be undone.</string>
+    <string name="trip_delete_confirm">Delete</string>
+    <string name="trip_delete_in_progress">Deleting…</string>
+    <string name="trip_delete_cancel">Cancel</string>
+    <string name="trip_delete_failed">The trip could not be deleted. Check your connection and try again.</string>
+    <string name="trip_delete_not_allowed">Only the organiser can delete this trip.</string>
     <string name="trip_details_unavailable">Not available yet</string>
     <string name="trip_details_unavailable_count">—</string>
     <string name="trip_details_back">Back</string>

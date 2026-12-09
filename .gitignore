@@ -11,3 +11,5 @@
 .cxx
 local.properties
 *-debug.log
+# Local emulator port overrides, see docs/testing.md
+/firebase.local.json

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
@@ -274,7 +275,7 @@ class TripMapRouteTest {
         RoamigoTheme {
           TripMapRoute(
               tripId = trip.uid,
-              tripMapViewModelFactory = tripMapFactory,
+              sharedTripModel = viewModel(factory = tripMapFactory),
               locationViewModelFactory = locationFactory,
               permissionChecker = permissionChecker,
               startActivity = { startActivity(it) },
