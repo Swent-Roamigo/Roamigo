@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -119,7 +120,8 @@ class VotesViewModel(
                         finalBallotSources = emptyMap(),
                         suggestionVoting =
                             SuggestionVotingState(
-                                suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds
+                                suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
+                                historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
                             ),
                         activityState =
                             (activityObservation.activityState.value
@@ -217,6 +219,16 @@ class VotesViewModel(
       val payloadChanged = activities.snapshot?.activities != next.snapshot?.activities
       activities = next
       if (payloadChanged) updateLineage()
+      if (voteSnapshot == null && next is TripActivityState.Invalidated) {
+        _uiState.update { state ->
+          if (state is VotesUiState.Ready) {
+            state.copy(
+                activityState = next,
+                suggestionVoting = state.suggestionVoting.copy(suggestions = emptyList()),
+            )
+          } else state
+        }
+      }
       publish()
     }
 
@@ -232,6 +244,18 @@ class VotesViewModel(
           }
         }
     snapshots.collect { snapshot ->
+      val retained = _uiState.value as? VotesUiState.Ready
+      if (
+          voteSnapshot == null &&
+              snapshot.source == VoteSnapshotSource.CACHED &&
+              snapshot.votes.isEmpty() &&
+              retained?.hasVotes == true
+      ) {
+        // An empty cache during reconnection does not supersede the retained vote payload.
+        _uiState.value =
+            retained.copy(syncState = VotesSyncState.SYNCED, voteSource = snapshot.source)
+        return@collect
+      }
       if (voteSnapshot?.votes == snapshot.votes) {
         voteSnapshot = snapshot
         publish()
