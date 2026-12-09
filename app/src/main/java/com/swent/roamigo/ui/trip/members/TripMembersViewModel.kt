@@ -36,16 +36,19 @@ sealed interface TripMembersUiState {
 
 /** Where the owner's deletion of the trip stands. */
 sealed interface TripDeletionUiState {
+  /** Nothing is asked or running. */
   data object Idle : TripDeletionUiState
 
   /** The owner is asked to confirm. */
   data object Confirming : TripDeletionUiState
 
+  /** The deletion was sent and has not answered yet. */
   data object Deleting : TripDeletionUiState
 
   /** The deletion failed; [notAllowed] tells the user is no longer the owner. */
   data class Failed(val notAllowed: Boolean) : TripDeletionUiState
 
+  /** The trip no longer exists; the screen leaves. */
   data object Deleted : TripDeletionUiState
 }
 
