@@ -86,14 +86,14 @@ class VoteViewModel(
   /** Closes only the creator's open vote, claiming the operation before launching the write. */
   fun closeVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
-    if (!state.canClose || !canWrite()) return
+    if (!state.canClose) return
     updateReady { it.copy(closingState = VoteSubmissionState.Submitting) }
     viewModelScope.launch {
+      if (!canWrite()) {
+        updateReady { it.copy(closingState = VoteSubmissionState.Failed) }
+        return@launch
+      }
       try {
-        if (!canWrite()) {
-          updateReady { it.copy(closingState = VoteSubmissionState.Idle) }
-          return@launch
-        }
         voteRepository.closeVote(tripId, voteId)
         loadVote()
       } catch (cancelled: CancellationException) {
@@ -101,14 +101,7 @@ class VoteViewModel(
         throw cancelled
       } catch (_: Exception) {
         // A concurrent close (or an ambiguous write result) is confirmed by reading the backend.
-        val current =
-            try {
-              voteRepository.getVote(tripId, voteId)
-            } catch (cancelled: CancellationException) {
-              throw cancelled
-            } catch (_: Exception) {
-              null
-            }
+        val current = lookupAfterFailedClose()
         if (current?.status == VoteStatus.CLOSED) {
           loadVote()
         } else {
@@ -189,9 +182,23 @@ class VoteViewModel(
     updateReady { it.copy(selectedOptionId = optionId, submissionState = VoteSubmissionState.Idle) }
   }
 
+  private suspend fun lookupAfterFailedClose(): Vote? =
+      try {
+        voteRepository.getVote(tripId, voteId)
+      } catch (cancelled: CancellationException) {
+        updateReady { it.copy(closingState = VoteSubmissionState.Idle) }
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+
   fun submitVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
-    if (!state.canSubmit || !canWrite()) return
+    if (!state.canSubmit) return
+    if (!canWrite()) {
+      updateReady { it.copy(submissionState = VoteSubmissionState.Failed) }
+      return
+    }
     val optionId = requireNotNull(state.selectedOptionId)
     // Claim submission synchronously so repeated taps cannot schedule multiple writes.
     updateReady { it.copy(submissionState = VoteSubmissionState.Submitting) }
@@ -211,7 +218,7 @@ class VoteViewModel(
         val now = clock.instant()
         val ballot = VoteBallot(userId, optionId, Timestamp(now.epochSecond, now.nano))
         if (!canWrite()) {
-          updateReady { it.copy(submissionState = VoteSubmissionState.Idle) }
+          updateReady { it.copy(submissionState = VoteSubmissionState.Failed) }
           return@launch
         }
         voteRepository.submitBallot(tripId, voteId, ballot)

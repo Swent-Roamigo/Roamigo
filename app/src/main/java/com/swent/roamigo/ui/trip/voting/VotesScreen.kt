@@ -70,6 +70,9 @@ import kotlinx.coroutines.launch
  * Connects [voteRepository] state and actions to [VotesScreen].
  *
  * @param onOpenVote Opens the selected exact vote ID in read-only detail.
+ * @param canWrite Checks the current account and trip eligibility at action and submission time.
+ * @param interactionHost Renders entry-owned interactions with a function that rechecks current
+ *   action eligibility for a vote ID whenever invoked.
  * @param clock tells today's date, which decides whether the trip has ended and ties can still be
  *   resolved.
  */
@@ -139,10 +142,16 @@ fun VotesRoute(
   val scope = rememberCoroutineScope()
   val unavailableMessage = stringResource(R.string.vote_tie_action_unavailable)
   val currentCanWrite by rememberUpdatedState(canWrite)
+  val writeUnavailableMessage = stringResource(R.string.vote_write_unavailable)
+  fun canWriteNow() =
+      currentCanWrite() &&
+          activityObservation?.activityState?.value !is TripActivityState.Invalidated
   fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
       { closed ->
         val current =
-            viewModel.uiState.value.confirmedTie(closed.vote.uid).takeIf { currentCanWrite() }
+            viewModel.stateForVote(closed.vote.uid)?.confirmedTie(closed.vote.uid).takeIf {
+              canWriteNow()
+            }
         if (current != null) action(current)
         else scope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
       }
@@ -158,16 +167,18 @@ fun VotesRoute(
       remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
         withCurrentTie { closed ->
           resolution.confirmOwnerDecision(closed) {
-            viewModel.uiState.value.confirmedTie(closed.vote.uid).takeIf { currentCanWrite() }
+            viewModel.stateForVote(closed.vote.uid)?.confirmedTie(closed.vote.uid).takeIf {
+              canWriteNow()
+            }
           }
         }
       }
 
   fun VotesUiState.Ready.canOpen(id: String): Boolean =
-      currentCanWrite() && allowsVoteAction(id, SuggestionOutcome.OPEN)
+      canWriteNow() && allowsVoteAction(id, SuggestionOutcome.OPEN)
 
   fun currentOpenAction(id: String): Boolean {
-    val current = viewModel.uiState.value as? VotesUiState.Ready ?: return false
+    val current = viewModel.stateForVote(id) ?: return false
     return current.canOpen(id)
   }
   val ready = state as? VotesUiState.Ready
@@ -189,7 +200,7 @@ fun VotesRoute(
             onBack = { resolution.dismiss() },
             onVoteCreated = { id ->
               resolution.dismiss()
-              if (currentCanWrite()) onOpenLiveVote(id)
+              if (canWriteNow()) onOpenLiveVote(id)
             },
             revoteSource = source,
             eligibility = resolutionState.eligibility,
@@ -197,13 +208,12 @@ fun VotesRoute(
             beforeSubmit = { retryVoteId ->
               val check =
                   resolution
-                      .validateRevoteSubmission(retryVoteId, viewModel.uiState) {
-                        currentCanWrite()
-                      }
+                      .validateRevoteSubmission(retryVoteId, viewModel.uiState) { canWriteNow() }
                       .await()
+              // Observation can change after the refresh completes but before this caller resumes.
               if (check == RevoteCheck.ALLOWED)
                   resolution.currentRevoteCheck(retryVoteId, viewModel.uiState.value) {
-                    currentCanWrite()
+                    canWriteNow()
                   }
               else check
             },
@@ -229,7 +239,10 @@ fun VotesRoute(
           if (ready.canOpen(id)) onOpenLiveVote(id) else onOpenVote(id)
         }
       },
-      onCreateVote = onCreateVote,
+      onCreateVote = {
+        if (canWriteNow()) onCreateVote()
+        else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
+      },
       onRetry = { viewModel.retry(highlightedVoteId) },
       onRevote =
           if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
@@ -237,8 +250,14 @@ fun VotesRoute(
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
               startOwnerDecision
           else null,
-      onCloseVote = onCloseVote?.let { close -> { id -> if (currentOpenAction(id)) close(id) } },
-      readOnly = readOnly,
+      onCloseVote =
+          onCloseVote?.let { close ->
+            { id ->
+              if (currentOpenAction(id)) close(id)
+              else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
+            }
+          },
+      readOnly = readOnly || !canWriteNow(),
       showHint = hintVisible && highlightedVoteId == null,
       onDismissHint = viewModel::dismissHint,
       modifier = modifier,
@@ -359,6 +378,7 @@ fun VotesScreen(
                   displayState,
                   onOpenVote,
                   onRetry,
+                  mutationsAllowed = !readOnly,
                   onCloseVote = onCloseVote.takeUnless { readOnly },
                   onRevote = onRevote.takeUnless { readOnly },
                   onOwnerDecides = onOwnerDecides.takeUnless { readOnly },

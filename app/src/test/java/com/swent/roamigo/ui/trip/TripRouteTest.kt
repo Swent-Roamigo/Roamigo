@@ -721,7 +721,8 @@ class TripRouteTest {
     composeRule.onNodeWithText("Votes").performClick()
     composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().performClick()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
-    composeRule.onNodeWithText("New vote").performClick()
+    composeRule.onNodeWithText("New vote").assertDoesNotExist()
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
     composeRule.runOnIdle {
       assertEquals(0, created)
       assertTrue(votes.submissions.isEmpty())

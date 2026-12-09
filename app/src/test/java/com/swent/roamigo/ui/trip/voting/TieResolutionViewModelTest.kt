@@ -102,11 +102,19 @@ class TieResolutionViewModelTest {
     gate.complete(trip)
     runCurrent()
     verifyNoInteractions(repository)
+    assertTrue(vm.state.value.failed)
+    assertEquals("a", vm.state.value.selectedOptionId)
     currentTie = closed.copy(result = VoteResult(mapOf("b" to 1, "c" to 1), setOf("b", "c")))
     vm.confirmOwnerDecision(closed) { currentTie }
     advanceUntilIdle()
     verifyNoInteractions(repository)
+    assertNull(vm.state.value.ownerVoteId)
     currentTie = closed
+    vm.confirmOwnerDecision(closed) { currentTie }
+    advanceUntilIdle()
+    verifyNoInteractions(repository)
+    vm.startOwnerDecision(closed)
+    vm.selectOwnerOption("a")
     vm.confirmOwnerDecision(closed) { currentTie }
     advanceUntilIdle()
     verify(repository).resolveByOwner("trip", "original", "a", "alex")

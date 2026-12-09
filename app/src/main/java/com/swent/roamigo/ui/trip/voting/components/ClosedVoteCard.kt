@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.voting.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -40,15 +41,17 @@ import com.swent.roamigo.ui.theme.VoteTieSurface
 internal fun ClosedVoteCard(
     vote: Vote,
     result: VoteResult?,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onRevote: (() -> Unit)? = null,
     onOwnerDecides: (() -> Unit)? = null,
 ) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag(C.Tag.closedVote(vote.uid)),
+        modifier =
+            Modifier.fillMaxWidth()
+                .testTag(C.Tag.closedVote(vote.uid))
+                .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,

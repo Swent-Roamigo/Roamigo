@@ -46,6 +46,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
@@ -62,14 +63,13 @@ import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
 import com.swent.roamigo.ui.trip.itinerary.TripLoadError
 import com.swent.roamigo.ui.trip.voting.PreferencesVotesHintStore
-import com.swent.roamigo.ui.trip.voting.SuggestionOutcome
 import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
 import com.swent.roamigo.ui.trip.voting.VotesUiState
-import com.swent.roamigo.ui.trip.voting.allowsVoteAction
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
+import com.swent.roamigo.ui.trip.voting.invalidatesBallotDraft
 import java.io.File
 import java.time.Clock
 import java.time.Duration
@@ -226,6 +226,7 @@ internal fun TripRoute(
       writableTrip
           ?.takeIf { tab == TripSection.Detail || tab == TripSection.Votes }
           ?.let { { showAdd = true } }
+  val votesReadOnly = fromHistory || loaded?.trip?.isWritableBy(currentUserId, today, zone) == false
   val openTab = { section: TripSection -> if (canUseTrip()) tab = section }
   ShowSuggestionResult(consumeSuggestionResult) { openTab(TripSection.Votes) }
   val showMapTab = { openTab(TripSection.Map) }
@@ -278,17 +279,19 @@ internal fun TripRoute(
             TripVotes(
                 tripId,
                 currentUserId,
-                readOnly,
+                votesReadOnly,
                 voteRepository,
                 tripRepository,
                 tripModel,
                 ::canUseTrip,
-                writeAccess@{
-                  if (!canUseTrip() || fromHistory) return@writeAccess false
-                  val trip =
-                      (tripModel.uiState.value as? TripMapUiState.Loaded)?.trip
-                          ?: return@writeAccess false
-                  currentUserId in trip.memberIds && !trip.isCompletedOn(LocalDate.now(clock), zone)
+                {
+                  hasVoteWriteAccess(
+                      tripModel.uiState.value,
+                      authRepository,
+                      currentUserId,
+                      fromHistory,
+                      clock,
+                  )
                 },
                 onOpenVote,
                 onCreateVote,
@@ -439,6 +442,23 @@ internal fun rememberLocalDate(clock: Clock) =
       }
     }
 
+private fun hasVoteWriteAccess(
+    state: TripMapUiState,
+    auth: AuthRepository,
+    userId: String,
+    fromHistory: Boolean,
+    clock: Clock,
+): Boolean =
+    !fromHistory &&
+        auth.getCurrentUser()?.uid == userId &&
+        (state as? TripMapUiState.Loaded)
+            ?.trip
+            ?.isWritableBy(
+                userId,
+                LocalDate.now(clock),
+                clock.zone,
+            ) == true
+
 @Composable
 private fun TripVotes(
     tripId: String,
@@ -479,7 +499,7 @@ private fun TripVotes(
         confirmClose = true
         selectedVoteId = voteId
       },
-      onCreateVote = { if (canWrite()) onCreateVote() },
+      onCreateVote = onCreateVote,
       readOnly = readOnly,
       hintStore = hintStore,
       snackbarHostState = snackbarHostState,
@@ -490,19 +510,26 @@ private fun TripVotes(
       interactionHost = { state, canAct ->
         val id = selectedVoteId
         val ready = state as? VotesUiState.Ready
-        val valid =
-            id != null && !readOnly && ready?.allowsVoteAction(id, SuggestionOutcome.OPEN) == true
-        LaunchedEffect(id, valid) {
-          if (id != null && !valid && selectedVoteId == id) selectedVoteId = null
+        val invalidated =
+            id != null &&
+                (readOnly ||
+                    ready?.invalidatesBallotDraft(id) == true ||
+                    state == VotesUiState.Empty)
+        LaunchedEffect(id, invalidated) {
+          if (invalidated && selectedVoteId == id) selectedVoteId = null
         }
-        if (valid) {
+        if (id != null && !invalidated) {
           val model: (String) -> VoteViewModel = {
             VoteViewModel(
                 repository,
                 tripId,
                 it,
                 userId,
-                canWrite = { selectedVoteId == id && canAct(id) },
+                canWrite = {
+                  val accountMatches = isCurrentAccount()
+                  if (!accountMatches && selectedVoteId == id) selectedVoteId = null
+                  accountMatches && selectedVoteId == id && canAct(id)
+                },
             )
           }
           if (confirmClose) {
