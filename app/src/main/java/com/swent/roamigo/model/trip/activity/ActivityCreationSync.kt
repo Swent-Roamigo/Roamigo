@@ -23,35 +23,60 @@ internal class ActivityCreationSync(
 ) {
   /** Returns whether another attempt is needed. Durable rows keep their original identity. */
   suspend fun replay(userId: String): Boolean {
-    if (currentUserId() != userId) return false
-    var needsRetry = false
+    if (!stillOwnedBy(userId)) return false
     // Activities with an earlier change still waiting, so their later changes keep their order.
     val blocked = mutableSetOf<QueuedActivityKey>()
+    val creationsNeedRetry = replayCreations(userId, blocked) ?: return false
+    val changesNeedRetry = replayChanges(userId, blocked) ?: return false
+    return creationsNeedRetry || changesNeedRetry
+  }
+
+  /**
+   * Returns whether a creation needs another attempt, or `null` when the pass must stop because
+   * [userId] is no longer signed in.
+   */
+  private suspend fun replayCreations(
+      userId: String,
+      blocked: MutableSet<QueuedActivityKey>,
+  ): Boolean? {
+    var needsRetry = false
     for (entry in queue.observe(userId).first()) {
       if (entry.status != ActivityCreationStatus.Waiting) continue
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       val status =
           try {
             replayCreation(entry)
           } catch (_: ActivityCreationException.NotAuthenticated) {
-            return false
+            return null
           } catch (_: ActivityCreationException.Network) {
             needsRetry = true
             blocked += entry.key
             continue
           }
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       queue.setStatus(entry.key, status)
     }
+    return needsRetry
+  }
+
+  /**
+   * Returns whether a change needs another attempt, or `null` when the pass must stop because
+   * [userId] is no longer signed in.
+   */
+  private suspend fun replayChanges(
+      userId: String,
+      blocked: MutableSet<QueuedActivityKey>,
+  ): Boolean? {
+    var needsRetry = false
     for (entry in queue.observeChanges(userId).first()) {
       if (entry.status != ActivityCreationStatus.Waiting || entry.key in blocked) continue
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       val status =
           try {
             send(userId, entry)
             ActivityCreationStatus.Confirmed
           } catch (_: ActivityChangeException.NotAuthenticated) {
-            return false
+            return null
           } catch (failure: ActivityChangeException) {
             failure.rejection()
           }
@@ -60,11 +85,13 @@ internal class ActivityCreationSync(
         blocked += entry.key
         continue
       }
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       queue.setChangeStatus(entry, status)
     }
     return needsRetry
   }
+
+  private fun stillOwnedBy(userId: String): Boolean = currentUserId() == userId
 
   private suspend fun replayCreation(entry: QueuedActivityCreation): ActivityCreationStatus =
       try {
