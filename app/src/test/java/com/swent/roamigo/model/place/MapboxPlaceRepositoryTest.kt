@@ -150,7 +150,7 @@ class MapboxPlaceRepositoryTest {
   fun suggestLimitsTheSearchToTheCountriesInLowerCaseAndOrder() = runTest {
     val repository = repository { 200 to """{"suggestions":[]}""" }
 
-    repository.searchPlaces("big ben", PlaceProximity(51.5, -0.12), setOf("GB", "FR"))
+    repository.searchPlaces("big ben", londonProximity, setOf("GB", "FR"))
 
     assertEquals("fr,gb", requests.single().url.queryParameter("country"))
   }
@@ -160,7 +160,7 @@ class MapboxPlaceRepositoryTest {
     val places: PlaceRepository = repository { 200 to """{"suggestions":[]}""" }
 
     places.searchPlaces("big ben")
-    places.searchPlaces("big ben", PlaceProximity(51.5, -0.12))
+    places.searchPlaces("big ben", londonProximity)
     places.searchPlaces("big ben", countryCodes = setOf("GB"))
 
     assertEquals(null, requests[0].url.queryParameter("proximity"))

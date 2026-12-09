@@ -15,6 +15,7 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mapbox.maps.CameraState
 import com.swent.roamigo.R
@@ -121,7 +122,7 @@ class TripMapPhotoGesturesTest {
       RoamigoTheme {
         TripMapRoute(
             tripId = trip.uid,
-            tripMapViewModelFactory = factory,
+            sharedTripModel = viewModel(factory = factory),
             locationViewModelFactory = null,
         )
       }

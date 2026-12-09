@@ -29,6 +29,24 @@ interface TripRepository {
   suspend fun getMembersForTrip(tripId: String): List<TripMember>
 
   /**
+   * Reads the current account's trips with their source. Unexpected storage and decoding failures
+   * propagate to the caller, as they do for the corresponding getter.
+   */
+  suspend fun readTrips(): TripReadResult<List<Trip>>
+
+  /** Reads a trip with its source. A confirmed missing trip has a null value. */
+  suspend fun readTrip(tripId: String): TripReadResult<Trip?>
+
+  /** Reads the requested trip's activities and suggestions with their source. */
+  suspend fun readActivitiesForTrip(tripId: String): TripReadResult<List<Activity>>
+
+  /** Reads the requested trip's members with their source. */
+  suspend fun readMembersForTrip(tripId: String): TripReadResult<List<TripMember>>
+
+  /** Refreshes the trip and its itinerary and returns the most recent confirmed plan time. */
+  suspend fun readTripPlan(tripId: String): TripPlanRead
+
+  /**
    * Creates a trip from [draft], owned by the currently authenticated user.
    *
    * The owner is never supplied by the caller. The trip and its [TripMemberRole.OWNER] [TripMember]

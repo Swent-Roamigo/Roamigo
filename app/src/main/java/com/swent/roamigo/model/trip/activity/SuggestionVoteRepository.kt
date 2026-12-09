@@ -41,7 +41,7 @@ fun interface SuggestionVoteRepository {
 internal fun String.matchesSuggestionAuthor(currentUserId: String?): Boolean = this == currentUserId
 
 internal const val SUGGESTION_VOTE_PREFIX = "suggestion-"
-private val suggestionOptions = listOf(VoteOption("YES", "Yes"), VoteOption("NO", "No"))
+internal val suggestionOptions = listOf(VoteOption("YES", "Yes"), VoteOption("NO", "No"))
 
 /** The initial vote ID is the literal prefix `suggestion-` followed by the activity document ID. */
 fun initialSuggestionVoteId(suggestionId: String): String =

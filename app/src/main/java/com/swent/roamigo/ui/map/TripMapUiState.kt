@@ -68,6 +68,8 @@ sealed interface TripMapUiState {
 enum class ActivitiesLoadState {
   LOADING,
   LOADED,
+  UNAVAILABLE,
+  INVALIDATED,
   ERROR,
 }
 
