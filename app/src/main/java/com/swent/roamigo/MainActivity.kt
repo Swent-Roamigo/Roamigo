@@ -29,6 +29,7 @@ import com.swent.roamigo.model.country.GeoNamesCountryCodeLookup
 import com.swent.roamigo.model.country.VisitedCountryRepository
 import com.swent.roamigo.model.friends.FriendRepositoryFirestore
 import com.swent.roamigo.model.notification.NotificationRepositoryFirestore
+import com.swent.roamigo.model.trip.TripDeletionServiceFunctions
 import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.inviting.TripInvitationServiceFunctions
@@ -164,6 +165,7 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
       placePhotoRepository = app.placePhotoRepository,
       popularPlaceRepository = app.popularPlaceRepository,
       invitationService = remember { TripInvitationServiceFunctions() },
+      tripDeletionService = remember { TripDeletionServiceFunctions() },
       accountSignOut = app.accountSignOut,
   )
 }

@@ -63,3 +63,4 @@ export {
   revokeDirectTripInvitation,
 } from "./directTripInvitations.js";
 export {notifyTripVoteCreated} from "./notifications.js";
+export {deleteTrip} from "./tripDeletion.js";

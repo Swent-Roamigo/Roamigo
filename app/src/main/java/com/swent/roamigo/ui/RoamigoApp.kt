@@ -57,6 +57,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
@@ -126,6 +127,7 @@ import kotlinx.coroutines.launch
  * @param photoRepository Takes trip photos and keeps them until they are uploaded.
  * @param connectivityRepository Tells whether the device is online; the device's own by default.
  * @param invitationService Creates, previews and accepts the links that invite people to a trip.
+ * @param tripDeletionService Lets the organiser delete a trip from its Members screen.
  * @param locationRepository Shares the user's location on a trip map, and resumes at startup the
  *   sharing left on by a previous process. It must be the app-wide instance, since sharing must go
  *   through a single instance.
@@ -159,6 +161,7 @@ fun RoamigoApp(
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
+    tripDeletionService: TripDeletionService,
     notificationRepository: NotificationRepository,
     accountSignOut: AccountSignOut = AccountSignOut.Direct,
 ) {
@@ -183,6 +186,7 @@ fun RoamigoApp(
         popularPlaceRepository = popularPlaceRepository,
         countryCounts = countryCounts,
         invitationService = invitationService,
+        tripDeletionService = tripDeletionService,
         notificationRepository = notificationRepository,
         accountSignOut = accountSignOut,
     )
@@ -210,6 +214,7 @@ private fun RoamigoNavigation(
     popularPlaceRepository: PopularPlaceRepository?,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
+    tripDeletionService: TripDeletionService,
     notificationRepository: NotificationRepository,
     accountSignOut: AccountSignOut,
 ) {
@@ -422,6 +427,11 @@ private fun RoamigoNavigation(
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.
             currentUserName = authRepository.getCurrentUser()?.displayName,
+            deletionService = tripDeletionService,
+            onTripDeleted = {
+              requestTripsRefresh(navController)
+              leaveForTrips(navController)
+            },
         )
       }
     }
@@ -857,7 +867,7 @@ private fun SuggestionDestination(
     if (navController.currentBackStackEntry == entry) {
       val returnedToTrip =
           suggestionOrigin(entry, navController) != null && navController.popBackStack()
-      if (!returnedToTrip) leaveSuggestionForTrips(navController)
+      if (!returnedToTrip) leaveForTrips(navController)
     }
   }
   SuggestionFormRoute(
@@ -888,7 +898,7 @@ private fun leaveInvalidSuggestion(
     authRepository: AuthRepository,
 ): () -> Unit = {
   if (authRepository.getCurrentUser() == null) redirectToAuthentication(navController)
-  else leaveSuggestionForTrips(navController)
+  else leaveForTrips(navController)
 }
 
 private fun consumeSuggestionResult(
@@ -912,7 +922,7 @@ private fun suggestionOrigin(entry: NavBackStackEntry, navController: NavControl
               it.destination.route == Route.TRIP_DETAILS_FOR_VOTE)
     }
 
-private fun leaveSuggestionForTrips(navController: NavHostController) {
+private fun leaveForTrips(navController: NavHostController) {
   if (!navController.popBackStack(Route.TRIPS, inclusive = false)) {
     navController.navigate(Route.TRIPS) {
       popUpTo(navController.graph.id)

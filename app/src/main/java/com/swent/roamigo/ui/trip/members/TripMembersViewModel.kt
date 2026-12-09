@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.trip.members
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.swent.roamigo.model.trip.TripDeletionException
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.UserRepository
@@ -28,7 +30,26 @@ sealed interface TripMembersUiState {
   data class Loaded(
       val members: List<TripMemberUiModel>,
       val canInvite: Boolean = false,
+      val canDelete: Boolean = false,
   ) : TripMembersUiState
+}
+
+/** Where the owner's deletion of the trip stands. */
+sealed interface TripDeletionUiState {
+  /** Nothing is asked or running. */
+  data object Idle : TripDeletionUiState
+
+  /** The owner is asked to confirm. */
+  data object Confirming : TripDeletionUiState
+
+  /** The deletion was sent and has not answered yet. */
+  data object Deleting : TripDeletionUiState
+
+  /** The deletion failed; [notAllowed] tells the user is no longer the owner. */
+  data class Failed(val notAllowed: Boolean) : TripDeletionUiState
+
+  /** The trip no longer exists; the screen leaves. */
+  data object Deleted : TripDeletionUiState
 }
 
 /**
@@ -43,9 +64,12 @@ class TripMembersViewModel(
     private val userRepository: UserRepository,
     private val currentUserId: String? = null,
     private val currentUserName: String? = null,
+    private val deletionService: TripDeletionService? = null,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<TripMembersUiState>(TripMembersUiState.Loading)
   val uiState: StateFlow<TripMembersUiState> = _uiState.asStateFlow()
+  private val _deletion = MutableStateFlow<TripDeletionUiState>(TripDeletionUiState.Idle)
+  val deletion: StateFlow<TripDeletionUiState> = _deletion.asStateFlow()
   private var loadJob: Job? = null
 
   init {
@@ -76,11 +100,46 @@ class TripMembersViewModel(
             TripMembersUiState.Loaded(
                 members = ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) },
                 canInvite = trip.isOrganizer(currentUserId),
+                canDelete = deletionService != null && trip.isOrganizer(currentUserId),
             )
           } catch (exception: CancellationException) {
             throw exception
           } catch (exception: Exception) {
             TripMembersUiState.Error
+          }
+    }
+  }
+
+  /** Asks the owner to confirm the deletion of the trip. */
+  fun requestDeletion() {
+    if (_deletion.value == TripDeletionUiState.Idle)
+        _deletion.value = TripDeletionUiState.Confirming
+  }
+
+  /** Closes the confirmation; a deletion already sent goes on. */
+  fun dismissDeletion() {
+    if (
+        _deletion.value == TripDeletionUiState.Confirming ||
+            _deletion.value is TripDeletionUiState.Failed
+    ) {
+      _deletion.value = TripDeletionUiState.Idle
+    }
+  }
+
+  /** Deletes the trip once confirmed, or tries again after a failure the server did not refuse. */
+  fun confirmDeletion() {
+    val service = deletionService ?: return
+    val current = _deletion.value
+    val retryable = current is TripDeletionUiState.Failed && !current.notAllowed
+    if (current != TripDeletionUiState.Confirming && !retryable) return
+    _deletion.value = TripDeletionUiState.Deleting
+    viewModelScope.launch {
+      _deletion.value =
+          try {
+            service.deleteTrip(tripId)
+            TripDeletionUiState.Deleted
+          } catch (exception: TripDeletionException) {
+            TripDeletionUiState.Failed(exception is TripDeletionException.NotAllowed)
           }
     }
   }
@@ -102,6 +161,7 @@ class TripMembersViewModel(
         userRepository: UserRepository,
         currentUserId: String? = null,
         currentUserName: String? = null,
+        deletionService: TripDeletionService? = null,
     ): ViewModelProvider.Factory =
         object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
@@ -113,6 +173,7 @@ class TripMembersViewModel(
                 userRepository,
                 currentUserId,
                 currentUserName,
+                deletionService,
             )
                 as T
           }
