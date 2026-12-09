@@ -506,7 +506,9 @@ class OfflineActivityChangeTest {
       assertEquals(listOf("read:zoo"), attempts)
 
       // The device reports a connection that is lost: the local version is shown instead.
-      failure = { if (it == "read:zoo") IllegalStateException("unreachable") else null }
+      failure = { if (it == "read:zoo") ActivityChangeException.Network() else null }
+      assertEquals("Museum", repository.getAcceptedActivity("trip", "zoo")?.name)
+      failure = { if (it == "read:zoo") ActivityChangeException.Unknown(null) else null }
       assertEquals("Museum", repository.getAcceptedActivity("trip", "zoo")?.name)
       failure = { if (it == "read:zoo") IllegalArgumentException("caller bug") else null }
       val bug = runCatching { repository.getAcceptedActivity("trip", "zoo") }
@@ -528,6 +530,34 @@ class OfflineActivityChangeTest {
       serverRead = { TripReadResult.SignedOut }
       val signedOut = runCatching { repository.getAcceptedActivity("trip", "zoo") }
       assertTrue(signedOut.exceptionOrNull() is ActivityChangeException.NotAuthenticated)
+    }
+  }
+
+  @Test
+  fun theEditFormReportsARefusedServerReadInsteadOfTheLocalVersion() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      // A member removed from the trip must not get an edit form from the local copy.
+      val denied = ActivityChangeException.PermissionDenied()
+      failure = { denied }
+      assertSame(
+          denied,
+          runCatching { repository.getAcceptedActivity("trip", "museum") }.exceptionOrNull(),
+      )
+      val signedOut = ActivityChangeException.NotAuthenticated()
+      failure = { signedOut }
+      assertSame(
+          signedOut,
+          runCatching { repository.getAcceptedActivity("trip", "museum") }.exceptionOrNull(),
+      )
+      val malformed = IllegalStateException("malformed")
+      failure = { malformed }
+      assertSame(
+          malformed,
+          runCatching { repository.getAcceptedActivity("trip", "museum") }.exceptionOrNull(),
+      )
     }
   }
 
