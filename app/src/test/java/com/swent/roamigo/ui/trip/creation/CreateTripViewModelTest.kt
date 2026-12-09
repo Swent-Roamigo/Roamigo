@@ -209,7 +209,7 @@ class CreateTripViewModelTest {
     // The flow no longer asks for these: every new trip is a group trip that members join later.
     assertFalse(draft.flexibleDates)
     assertEquals(TravelMode.GROUP, draft.travelMode)
-    assertEquals(3, draft.travelerCount)
+    assertEquals(DEFAULT_GROUP_SIZE, draft.travelerCount)
     assertTrue(draft.validate().isEmpty())
     assertEquals(id, viewModel.uiState.value.createdTripId)
     assertFalse(viewModel.uiState.value.isSubmitting)
@@ -418,9 +418,10 @@ class CreateTripViewModelTest {
     val saved = SavedStateHandle()
     draftViewModel(repository, saved).toggleDestination(sampleDestination("Lisbon"))
     // Keys written by earlier versions, which also asked for flexible dates and travelers.
-    saved["draft_flexible_dates"] = true
-    saved["draft_travel_mode"] = "SOLO"
-    saved["draft_traveler_count"] = 1
+    val (flexibleDates, travelMode, travelerCount) = CreateTripSavedStateKeys.REMOVED
+    saved[flexibleDates] = true
+    saved[travelMode] = "SOLO"
+    saved[travelerCount] = 1
 
     val restored = draftViewModel(repository, processDeath(saved))
     assertFalse(restored.uiState.value.draftRestoreFailed)
@@ -432,12 +433,12 @@ class CreateTripViewModelTest {
     val draft = repository.requests.single().second
     assertFalse(draft.flexibleDates)
     assertEquals(TravelMode.GROUP, draft.travelMode)
-    assertEquals(3, draft.travelerCount)
+    assertEquals(DEFAULT_GROUP_SIZE, draft.travelerCount)
   }
 
   @Test
   fun clearingADraftAlsoRemovesTheKeysOfRemovedOptions() {
-    val saved = SavedStateHandle(mapOf("draft_travel_mode" to "SOLO"))
+    val saved = SavedStateHandle(CreateTripSavedStateKeys.REMOVED.associateWith { "old" })
     draftViewModel(savedStateHandle = saved).toggleDestination(sampleDestination("Lisbon"))
 
     saved.clearTripDraft()
