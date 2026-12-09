@@ -24,7 +24,7 @@ sealed class TripDeletionException(message: String, cause: Throwable? = null) :
  * Deletes trips. Clients can never delete a trip themselves, so this goes through a trusted
  * function.
  */
-interface TripDeletionService {
+fun interface TripDeletionService {
 
   /**
    * Deletes [tripId] for every member, with its itinerary, votes, photos and pending invitations.
