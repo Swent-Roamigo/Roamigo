@@ -103,6 +103,13 @@ class TieResolutionRouteTest {
         ready.closedVotes.any { vote -> vote.uid == original.uid }
       }
     }
+    openVote?.let { open ->
+      `when`(model.stateForVote(open.uid)).thenAnswer {
+        (state.value as? VotesUiState.Ready)?.takeIf { ready ->
+          ready.liveVotes.any { vote -> vote.uid == open.uid }
+        }
+      }
+    }
     `when`(model.hintVisible).thenReturn(MutableStateFlow(false))
     composeRule.setContent {
       RoamigoTheme {
