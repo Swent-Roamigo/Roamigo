@@ -7,19 +7,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -47,7 +44,6 @@ import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.IncomingTripInvitation
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.TripActionButtonMinHeight
 import com.swent.roamigo.ui.theme.Spacing
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -175,25 +171,19 @@ internal fun IncomingInvitationsScreen(
         contentPadding = PaddingValues(Spacing.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
-      if (state.loadState != InvitationLoadState.SESSION_ENDED) {
-        item { Text(stringResource(R.string.incoming_invites_description)) }
+      if (state.loadState == InvitationLoadState.SESSION_ENDED) {
+        return@LazyColumn
       }
 
-      when (state.loadState) {
-        InvitationLoadState.LOADING -> item { InvitationProgress() }
-        InvitationLoadState.FAILED -> item { InvitationError(R.string.direct_invite_load_failed) }
-        InvitationLoadState.NOT_ALLOWED ->
-            item { InvitationError(R.string.direct_invite_not_allowed) }
-        InvitationLoadState.READY ->
-            if (state.invitations.isEmpty()) {
-              item { Text(stringResource(R.string.incoming_invites_empty)) }
-            }
-        InvitationLoadState.SESSION_ENDED -> return@LazyColumn
-      }
+      item { Text(stringResource(R.string.incoming_invites_description)) }
 
-      state.actionError?.let { error ->
-        item { InvitationError(error, C.Tag.direct_invite_action_error) }
-      }
+      invitationStateItems(
+          loadState = state.loadState,
+          isEmpty = state.invitations.isEmpty(),
+          emptyText = R.string.incoming_invites_empty,
+      )
+
+      invitationActionErrorItem(state.actionError)
 
       state.unconfirmedResponse?.let { request ->
         item {
@@ -205,14 +195,16 @@ internal fun IncomingInvitationsScreen(
         }
       }
 
-      item {
-        InvitationRefresh(
-            state.loadState != InvitationLoadState.LOADING && state.processingKey == null,
-            onRefresh,
-        )
-      }
+      invitationRefreshItem(
+          loadState = state.loadState,
+          isProcessing = state.processingKey != null,
+          onRefresh = onRefresh,
+      )
 
-      items(state.invitations, key = { it.key.invitationId }) { invitation ->
+      items(
+          state.invitations,
+          key = { "incoming/${it.key.invitationId}" },
+      ) { invitation ->
         IncomingInvitationCard(
             invitation = invitation,
             expiresAt = formatter.format(invitation.expiresAt),
@@ -257,28 +249,25 @@ private fun IncomingInvitationCard(
       )
       if (processing) Text(stringResource(R.string.direct_invite_working))
 
-      Button(
+      InvitationButton(
           onClick = onAccept,
           enabled = enabled,
-          shape = MaterialTheme.shapes.small,
           modifier =
-              Modifier.fillMaxWidth()
-                  .heightIn(min = TripActionButtonMinHeight)
-                  .testTag(C.Tag.incoming_invites_accept_prefix + id)
-                  .semantics { contentDescription = acceptLabel },
+              Modifier.testTag(C.Tag.incoming_invites_accept_prefix + id).semantics {
+                contentDescription = acceptLabel
+              },
       ) {
         Text(stringResource(R.string.incoming_invites_accept))
       }
 
-      OutlinedButton(
+      InvitationButton(
           onClick = onDecline,
           enabled = enabled,
-          shape = MaterialTheme.shapes.small,
+          outlined = true,
           modifier =
-              Modifier.fillMaxWidth()
-                  .heightIn(min = TripActionButtonMinHeight)
-                  .testTag(C.Tag.incoming_invites_decline_prefix + id)
-                  .semantics { contentDescription = declineLabel },
+              Modifier.testTag(C.Tag.incoming_invites_decline_prefix + id).semantics {
+                contentDescription = declineLabel
+              },
       ) {
         Text(stringResource(R.string.incoming_invites_decline))
       }
@@ -298,28 +287,22 @@ private fun IncomingResponseRecovery(
         verticalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
       Text(stringResource(R.string.incoming_invites_unconfirmed))
-      Button(
+
+      InvitationButton(
           onClick = onRetry,
           enabled = enabled,
-          shape = MaterialTheme.shapes.small,
-          modifier =
-              Modifier.fillMaxWidth()
-                  .heightIn(min = TripActionButtonMinHeight)
-                  .testTag(C.Tag.incoming_invites_retry),
+          modifier = Modifier.testTag(C.Tag.incoming_invites_retry),
       ) {
         Text(stringResource(R.string.incoming_invites_retry_response))
       }
 
       Text(stringResource(R.string.incoming_invites_dismiss_explanation))
 
-      OutlinedButton(
+      InvitationButton(
           onClick = onDismiss,
           enabled = enabled,
-          shape = MaterialTheme.shapes.small,
-          modifier =
-              Modifier.fillMaxWidth()
-                  .heightIn(min = TripActionButtonMinHeight)
-                  .testTag(C.Tag.incoming_invites_dismiss),
+          outlined = true,
+          modifier = Modifier.testTag(C.Tag.incoming_invites_dismiss),
       ) {
         Text(stringResource(R.string.incoming_invites_dismiss_response))
       }

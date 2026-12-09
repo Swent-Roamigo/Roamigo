@@ -289,20 +289,54 @@ class IncomingInvitationsScreenTest {
 
   @Test
   fun endedSessionHidesInvitationAndRecoveryData() {
-    state.value = ready(first)
+    val request =
+        UnconfirmedInvitationResponse(
+            first.key,
+            IncomingInvitationAction.ACCEPT,
+        )
+
+    state.value =
+        ready(first)
+            .copy(
+                actionError = R.string.direct_invite_action_failed,
+                unconfirmedResponse = request,
+            )
+
     show()
 
+    rule.onNodeWithTag(C.Tag.direct_invite_action_error).assertIsDisplayed()
+
+    scrollTo(C.Tag.incoming_invites_recovery)
+
+    rule.onNodeWithTag(C.Tag.incoming_invites_recovery).assertIsDisplayed()
+
     rule.runOnIdle {
+      // Deliberately retain stale data to verify the screen's session guard.
       state.value =
-          IncomingInvitationsUiState(
+          state.value.copy(
               loadState = InvitationLoadState.SESSION_ENDED,
           )
     }
 
     rule.onNodeWithText("Lisbon").assertDoesNotExist()
     rule.onNodeWithTag(acceptTag(first)).assertDoesNotExist()
+    rule.onNodeWithTag(declineTag(first)).assertDoesNotExist()
+
     rule.onNodeWithTag(C.Tag.incoming_invites_recovery).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.direct_invite_action_error).assertDoesNotExist()
+
     rule.onNodeWithTag(C.Tag.direct_invite_refresh).assertDoesNotExist()
+
+    rule.onNodeWithTag(C.Tag.direct_invite_loading).assertDoesNotExist()
+
+    rule.runOnIdle {
+      assertEquals(0, refreshes)
+      assertEquals(emptyList<DirectInvitationKey>(), accepted)
+      assertEquals(emptyList<DirectInvitationKey>(), declined)
+      assertEquals(emptyList<UnconfirmedInvitationResponse>(), retried)
+      assertEquals(emptyList<UnconfirmedInvitationResponse>(), dismissed)
+    }
   }
 
   @Test

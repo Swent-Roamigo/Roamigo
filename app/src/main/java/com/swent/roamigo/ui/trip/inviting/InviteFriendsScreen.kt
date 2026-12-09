@@ -130,37 +130,23 @@ internal fun InviteFriendsScreen(
       )
     }
 
-    state.actionError?.let { error ->
-      item(key = "action-error") { InvitationError(error, C.Tag.direct_invite_action_error) }
-    }
+    invitationActionErrorItem(state.actionError)
 
-    when (state.loadState) {
-      InvitationLoadState.LOADING -> item(key = "loading") { InvitationProgress() }
-
-      InvitationLoadState.FAILED ->
-          item(key = "load-error") { InvitationError(R.string.direct_invite_load_failed) }
-
-      InvitationLoadState.NOT_ALLOWED ->
-          item(key = "not-allowed") { InvitationError(R.string.direct_invite_not_allowed) }
-
-      InvitationLoadState.READY ->
-          if (state.friends.isEmpty()) {
-            item(key = "empty") { Text(stringResource(R.string.direct_invite_no_friends)) }
-          }
-
-      InvitationLoadState.SESSION_ENDED -> Unit
-    }
+    invitationStateItems(
+        loadState = state.loadState,
+        isEmpty = state.friends.isEmpty(),
+        emptyText = R.string.direct_invite_no_friends,
+    )
 
     if (state.isFull) {
       item(key = "full") { Text(stringResource(R.string.direct_invite_full)) }
     }
 
-    item(key = "refresh") {
-      InvitationRefresh(
-          state.loadState != InvitationLoadState.LOADING && state.processingUserId == null,
-          onRefresh,
-      )
-    }
+    invitationRefreshItem(
+        loadState = state.loadState,
+        isProcessing = state.processingUserId != null,
+        onRefresh = onRefresh,
+    )
 
     items(state.friends, key = { "friend/${it.userId}" }) { friend ->
       InviteFriendItem(
