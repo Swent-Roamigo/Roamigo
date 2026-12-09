@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -72,7 +71,6 @@ class TripMapActivityPopupTest {
     waitForPopup(SOUTH.name)
     composeRule.onNodeWithTag(C.Tag.trip_map_activity_directions).assertIsDisplayed()
     assertPopupHangsBelowMarkerOf(SOUTH)
-    composeRule.onNodeWithTag(C.Tag.trip_map_activity_details).assertIsDisplayed()
 
     // The north marker stands above the south one's popup, which hangs below its own marker.
     tapMarker(NORTH)
@@ -126,17 +124,12 @@ class TripMapActivityPopupTest {
   }
 
   @Test
-  fun detailsKeepsThePlaceholderFeedback() {
+  fun popupOffersNoActionThatIsNotImplemented() {
     setScreen(listOf(SOUTH))
     tapMarker(SOUTH)
     waitForPopup(SOUTH.name)
 
-    composeRule
-        .onNodeWithTag(C.Tag.trip_map_activity_details)
-        .assert(isNotImplemented)
-        .performClick()
-
-    composeRule.runOnIdle { assertEquals(emptyList<Uri>(), attemptedUris) }
+    composeRule.onAllNodes(isNotImplemented).assertCountIs(0)
   }
 
   @Test

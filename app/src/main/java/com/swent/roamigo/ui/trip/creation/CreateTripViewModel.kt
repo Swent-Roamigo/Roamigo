@@ -15,9 +15,6 @@ import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.destination.MAX_DESTINATION_RESULTS
 import com.swent.roamigo.model.destination.MIN_DESTINATION_QUERY_LENGTH
 import com.swent.roamigo.model.destination.PopularDestinations
-import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
-import com.swent.roamigo.model.trip.MIN_GROUP_TRAVELER_COUNT
-import com.swent.roamigo.model.trip.SOLO_TRAVELER_COUNT
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripCreationException
 import com.swent.roamigo.model.trip.TripDraft
@@ -55,9 +52,6 @@ data class CreateTripUiState(
     val startDate: LocalDate = LocalDate.now(),
     val endDate: LocalDate = startDate.plusDays(DEFAULT_TRIP_DURATION_DAYS - 1),
     val isSelectingEndDate: Boolean = false,
-    val flexibleDates: Boolean = false,
-    val travelMode: TravelMode = TravelMode.GROUP,
-    val travelerCount: Int = DEFAULT_GROUP_SIZE,
     val isSubmitting: Boolean = false,
     val creationError: TripCreationException? = null,
     val createdTripId: String? = null,
@@ -80,10 +74,13 @@ data class CreateTripUiState(
             !isSelectingEndDate &&
             !startDate.isBefore(LocalDate.now()) &&
             !endDate.isBefore(startDate) &&
-            selectedDestinations.isNotEmpty() &&
-            travelerCount in travelMode.allowedTravelerCounts
+            selectedDestinations.isNotEmpty()
 }
 
+/**
+ * Traveler count stored on new trips. The flow does not ask for it: members join through
+ * invitations, and the Firestore rules require a count for a group trip.
+ */
 private const val DEFAULT_GROUP_SIZE = 3
 /** Length of the range offered before the user picks dates, in days. */
 internal const val DEFAULT_TRIP_DURATION_DAYS = 3L
@@ -201,9 +198,9 @@ class CreateTripViewModel(
               },
           startDate = startDate.atStartOfDay(zone).toInstant(),
           endDate = endDate.atStartOfDay(zone).toInstant(),
-          flexibleDates = flexibleDates,
-          travelMode = travelMode,
-          travelerCount = travelerCount,
+          flexibleDates = false,
+          travelMode = TravelMode.GROUP,
+          travelerCount = DEFAULT_GROUP_SIZE,
       )
 
   private fun edit(update: (CreateTripUiState) -> CreateTripUiState) {
@@ -376,48 +373,6 @@ class CreateTripViewModel(
         date.isBefore(state.startDate) -> state.copy(startDate = date, endDate = date)
         else -> state.copy(endDate = date, isSelectingEndDate = false)
       }
-    }
-  }
-
-  fun setFlexibleDates(flexible: Boolean) {
-    edit { it.copy(flexibleDates = flexible) }
-  }
-
-  fun selectTravelMode(mode: TravelMode) {
-    edit { state ->
-      if (state.travelMode == mode) {
-        state
-      } else {
-        state.copy(
-            travelMode = mode,
-            travelerCount =
-                if (mode == TravelMode.SOLO) SOLO_TRAVELER_COUNT
-                else {
-                  // Returning to Group starts a fresh group draft at its default size.
-                  DEFAULT_GROUP_SIZE
-                },
-        )
-      }
-    }
-  }
-
-  fun decrementTravelers() {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    updateTravelerCount { (it - 1).coerceAtLeast(MIN_GROUP_TRAVELER_COUNT) }
-  }
-
-  fun incrementTravelers() {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    updateTravelerCount { (it + 1).coerceAtMost(MAX_GROUP_TRAVELER_COUNT) }
-  }
-
-  private fun updateTravelerCount(update: (Int) -> Int) {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    edit { state ->
-      state.copy(
-          travelerCount = update(state.travelerCount),
-          travelMode = TravelMode.GROUP,
-      )
     }
   }
 }
