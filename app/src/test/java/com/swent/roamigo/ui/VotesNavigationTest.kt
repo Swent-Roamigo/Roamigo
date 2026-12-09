@@ -912,7 +912,7 @@ class VotesNavigationTest {
     }
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).performClick()
-    composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
+    composeRule.onNodeWithText("Final results need a server connection.").assertIsDisplayed()
     composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
     composeRule.runOnIdle {
       repository.finalBallotSource(tripId, vote.uid).value =

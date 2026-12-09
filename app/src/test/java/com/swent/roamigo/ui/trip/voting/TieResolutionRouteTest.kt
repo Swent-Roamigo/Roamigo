@@ -199,6 +199,9 @@ class TieResolutionRouteTest {
       assertFalse(resolutionModel.state.value.submitting)
     }
     composeRule.onNodeWithText("Confirm decision").assertIsNotEnabled()
+    composeRule
+        .onNodeWithText("Tie actions are unavailable. Check the latest results.")
+        .assertIsDisplayed()
   }
 
   @Test
@@ -503,13 +506,32 @@ class TieResolutionRouteTest {
     val source = backend.finalBallotSource("trip", "vote")
     composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.CACHED) }
     composeRule.onNodeWithText("Start vote").performClick()
-    composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
+    composeRule
+        .onNodeWithText("Final results need server confirmation. Try again once connected.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertDoesNotExist()
+    composeRule.onNodeWithText("Dinner?").assertIsDisplayed()
+    composeRule.onNodeWithText("Market").assertIsDisplayed()
+    composeRule.onNodeWithText("Restaurant").assertIsDisplayed()
     composeRule.runOnIdle { assertTrue(calls.isEmpty()) }
 
-    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED) }
+    val originalBallots = runBlocking { backend.observeBallots("trip", "vote").first() }
+    composeRule.runOnIdle {
+      source.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+      backend.emitBallots("trip", "vote", originalBallots.take(1))
+    }
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule
+        .onNodeWithText("The tie changed. Return to Votes to check the latest results.")
+        .assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertTrue(calls.isEmpty())
+      backend.emitBallots("trip", "vote", originalBallots)
+    }
     composeRule.onNodeWithText("Start vote").performClick()
     composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(1, calls.size) }
+    composeRule.runOnIdle { source.value = Result.success(VoteSnapshotSource.CACHED) }
     composeRule.onNodeWithText("Start vote").performClick()
     composeRule.runOnIdle {
       assertEquals(2, calls.size)
@@ -567,7 +589,7 @@ class TieResolutionRouteTest {
       assertEquals(
           listOf("a", "b"),
           kotlinx.coroutines
-              .runBlocking { backend.observeFinalBallots("trip", "vote").first() }
+              .runBlocking { backend.observeBallots("trip", "vote").first() }
               .map { it.optionId },
       )
     }

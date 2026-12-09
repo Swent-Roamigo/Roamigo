@@ -15,6 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -132,7 +134,7 @@ class TieResolutionViewModelTest {
             "alex",
             clock,
             source,
-            beforeSubmit = { vm.validateRevoteSubmission().await() },
+            beforeSubmit = { vm.validateRevoteSubmission(it, observedTie()) },
         )
     controlled.response = CompletableDeferred()
     vm.refreshEligibility()
@@ -211,7 +213,7 @@ class TieResolutionViewModelTest {
     val ready = vm.state.value.eligibility
     controlled.response = CompletableDeferred()
     vm.refreshEligibility()
-    val validation = vm.validateRevoteSubmission()
+    val validation = async { vm.validateRevoteSubmission(null, observedTie()) }
     runCurrent()
     assertEquals(2, controlled.reads)
     validation.cancel()
@@ -225,7 +227,7 @@ class TieResolutionViewModelTest {
     assertFalse(vm.state.value.refreshing)
     assertFalse(vm.state.value.failed)
     controlled.response = CompletableDeferred(trip.copy(memberIds = emptyList()))
-    assertFalse(vm.validateRevoteSubmission().await())
+    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()))
     assertEquals(3, controlled.reads)
     assertFalse(vm.state.value.refreshing)
     verifyNoInteractions(repository)
@@ -521,7 +523,7 @@ class TieResolutionViewModelTest {
         ResolutionRestriction.ENDED,
         (vm.state.value.eligibility as ResolutionEligibility.Ready).restriction,
     )
-    assertFalse(vm.validateRevoteSubmission().await())
+    assertEquals(RevoteCheck.NOT_ELIGIBLE, vm.validateRevoteSubmission(null, observedTie()))
     assertNotNull(vm.state.value.revoteSource)
     verifyNoInteractions(repository)
   }
@@ -545,6 +547,58 @@ class TieResolutionViewModelTest {
     assertFalse(cancelled.state.value.failed)
     cancelled.dismiss()
     assertNull(cancelled.state.value.ownerVoteId)
+  }
+
+  private fun observedTie() =
+      MutableStateFlow<VotesUiState>(
+          VotesUiState.Ready(
+              emptyList(),
+              listOf(vote),
+              finalSummaries = mapOf(vote.uid to closed.result),
+          )
+      )
+
+  @Test
+  fun revoteValidationDistinguishesMissingAndChangedResultsAndAllowsExactRetry() = runTest {
+    val vm = model("alex")
+    advanceUntilIdle()
+    val votes = observedTie()
+    val ready = votes.value as VotesUiState.Ready
+    suspend fun assertValidation(expected: RevoteCheck, retry: String? = null) {
+      assertEquals(expected, vm.validateRevoteSubmission(retry, votes))
+    }
+
+    assertValidation(RevoteCheck.RESULT_CHANGED)
+    vm.startRevote(closed)
+    assertValidation(RevoteCheck.ALLOWED)
+    votes.value = VotesUiState.Loading
+    assertValidation(RevoteCheck.RESULT_UNCONFIRMED)
+    votes.value = ready.copy(syncState = VotesSyncState.FAILED)
+    assertValidation(RevoteCheck.RESULT_UNCONFIRMED)
+    votes.value = ready.copy(finalSummaries = emptyMap())
+    assertValidation(RevoteCheck.RESULT_UNCONFIRMED)
+    votes.value = ready.copy(closedVotes = emptyList())
+    assertValidation(RevoteCheck.RESULT_CHANGED)
+    for (changed in
+        listOf(
+            vote.copy(question = "Different question"),
+            vote.copy(round = 2),
+            vote.copy(resolvedOptionId = "a"),
+            vote.copy(options = vote.options.reversed()),
+        )) {
+      votes.value = ready.copy(closedVotes = listOf(changed))
+      assertValidation(RevoteCheck.RESULT_CHANGED)
+    }
+    votes.value =
+        ready.copy(
+            closedVotes = listOf(vote.copy(nextRoundVoteId = "committed")),
+            finalSummaries = emptyMap(),
+        )
+    assertValidation(RevoteCheck.RESULT_CHANGED, "different")
+    assertValidation(RevoteCheck.ALLOWED, "committed")
+    votes.value =
+        ready.copy(finalSummaries = mapOf(vote.uid to VoteResult(mapOf("a" to 1), setOf("a"))))
+    assertValidation(RevoteCheck.RESULT_CHANGED)
   }
 
   @Test

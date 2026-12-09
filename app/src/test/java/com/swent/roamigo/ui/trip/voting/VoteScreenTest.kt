@@ -634,9 +634,14 @@ class VoteScreenTest {
         .assertIsDisplayed()
     assertCount("Market", "0 votes")
     composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.CACHED }
-    composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
+    composeRule.onNodeWithText("Final results need a server connection.").assertIsDisplayed()
     composeRule.onNodeWithText("Winner").assertDoesNotExist()
     composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
+    composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.PENDING_WRITES }
+    composeRule
+        .onNodeWithText("Final results are awaiting server confirmation.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Final results need a server connection.").assertDoesNotExist()
     composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.SERVER_CONFIRMED }
     composeRule
         .onNode(hasText("Restaurant") and hasText("Winner") and hasText("1 vote"))

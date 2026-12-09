@@ -371,7 +371,7 @@ class VotesViewModelTest {
   }
 
   @Test
-  fun resolutionChecksCurrentRoundAndAllowsOnlyAnExactLinkedRetry() {
+  fun confirmedTieRequiresACurrentClosedVoteAndTiedResult() {
     val closed = first.copy(status = VoteStatus.CLOSED)
     val other = second.copy(status = VoteStatus.CLOSED)
     val tie =
@@ -395,12 +395,45 @@ class VotesViewModelTest {
             .copy(finalSummaries = mapOf(closed.uid to VoteResult(emptyMap(), emptySet())))
             .confirmedTie(closed.uid)
     )
-    assertFalse(VotesUiState.Error.canSubmitRevote(closed, null))
-    assertFalse(current.canSubmitRevote(closed.copy(options = closed.options.reversed()), null))
-    assertTrue(current.canSubmitRevote(closed, "retry"))
-    val delegated = current.copy(closedVotes = listOf(other, closed.copy(nextRoundVoteId = "next")))
-    assertFalse(delegated.canSubmitRevote(closed, "another"))
-    assertTrue(delegated.canSubmitRevote(closed, "next"))
+  }
+
+  @Test
+  fun completedVoteCollectionReleasesBallotListenersAndRetryRequiresNewConfirmation() = runTest {
+    val closed = first.copy(status = VoteStatus.CLOSED)
+    val end = CompletableDeferred<Unit>()
+    var starts = 0
+    val source =
+        object : VoteRepository by repository {
+          override fun observeVotes(tripId: String) = flow {
+            emit(listOf(closed, second))
+            if (++starts == 1) end.await() else awaitCancellation()
+          }
+        }
+    setSource(first.uid, SERVER_CONFIRMED)
+    viewModel = VotesViewModel(source, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+    assertEquals(mapOf(first.uid to 1, second.uid to 1), repository.activeBallotObservers)
+
+    end.complete(Unit)
+    runCurrent()
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().finalBallotSources.isEmpty())
+    assertEquals(mapOf(first.uid to 0, second.uid to 0), repository.activeBallotObservers)
+
+    setSource(first.uid, CACHED)
+    viewModel.retry()
+    runCurrent()
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertEquals(CACHED, ready().finalBallotSources[first.uid])
+    setSource(first.uid, SERVER_CONFIRMED)
+    runCurrent()
+    assertTrue(ready().finalSummaries.getValue(first.uid).hasNoVotes)
+    assertEquals(mapOf(first.uid to 2, second.uid to 2), repository.ballotObserverStarts)
+    assertEquals(mapOf(first.uid to 1, second.uid to 1), repository.activeBallotObservers)
   }
 
   @Test

@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -208,12 +207,6 @@ class VoteRepositoryFirestore(
       observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
           .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
-  override fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
-      observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
-          .mapNotNull { snapshot ->
-            withContext(collectionDispatcher) { snapshot.confirmedBallots() }
-          }
-
   override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
       flow {
         var decoded: List<VoteBallot>? = null
@@ -221,13 +214,21 @@ class VoteRepositoryFirestore(
             .collect { snapshot ->
               val update =
                   withContext(collectionDispatcher) {
+                    val source = snapshot.voteSnapshotSource()
                     val previous = decoded
                     val ballots =
                         if (previous != null && snapshot.documentChanges.isEmpty()) previous
-                        else snapshot.decodeBallots()
-                    BallotSnapshot(ballots, snapshot.voteSnapshotSource())
+                        else
+                            try {
+                              snapshot.decodeBallots()
+                            } catch (invalid: IllegalArgumentException) {
+                              if (source == VoteSnapshotSource.SERVER_CONFIRMED) throw invalid
+                              null
+                            }
+                    // A malformed unconfirmed payload is never a reusable decode.
+                    decoded = ballots
+                    BallotSnapshot(ballots.orEmpty(), source)
                   }
-              decoded = update.ballots
               emit(update)
             }
       }

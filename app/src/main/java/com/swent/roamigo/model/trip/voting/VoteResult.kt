@@ -48,6 +48,14 @@ fun calculateVoteResult(
   return VoteResult(counts, winners, ballots.firstOrNull { it.userId == currentUserId }?.optionId)
 }
 
+/** Derives a final result only while the ballot snapshot is server-confirmed. */
+internal fun BallotSnapshot.confirmedResult(
+    options: List<VoteOption>,
+    userId: String,
+): VoteResult? =
+    if (source == VoteSnapshotSource.SERVER_CONFIRMED) calculateVoteResult(options, ballots, userId)
+    else null
+
 enum class VoteSummary {
   UNANIMOUS,
   MAJORITY,

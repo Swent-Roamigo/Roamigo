@@ -25,7 +25,10 @@ sealed interface VotesUiState {
    *   vote ID.
    * @property finalSummaries Currently confirmed results keyed by CLOSED vote ID. A missing entry
    *   means the result is unavailable.
-   * @property finalBallotSources Latest ballot provenance. An absent entry is unknown.
+   * @property finalBallotSources Provenance for presenting unavailable final results, including in
+   *   the future Suggestions section. Entries belong to the current listener and are cleared when
+   *   it ends or its vote changes. An absent entry is unknown. Consumers can use [finalSummaries]
+   *   alone when they only need currently confirmed results.
    * @property syncState Whether the snapshot is current, reconnecting, or retained after failure.
    */
   data class Ready(
@@ -58,18 +61,6 @@ internal fun VotesUiState.confirmedTie(voteId: String): VoteUiState.Closed? {
   val vote = ready.closedVotes.firstOrNull { it.uid == voteId } ?: return null
   val result = ready.finalSummaries[voteId] ?: return null
   return VoteUiState.Closed(vote, result).takeIf { it.isUnresolvedTie }
-}
-
-internal fun VotesUiState.canSubmitRevote(source: Vote, retryVoteId: String?): Boolean {
-  // The backend can acknowledge an already committed retry with the same child ID.
-  val ready = this as? VotesUiState.Ready ?: return false
-  if (
-      retryVoteId != null &&
-          ready.closedVotes.any { it.uid == source.uid && it.nextRoundVoteId == retryVoteId }
-  )
-      return true
-  val current = confirmedTie(source.uid) ?: return false
-  return current.vote.options.filter { it.uid in current.result.winningOptionIds } == source.options
 }
 
 /** Observation status after a non-empty trip vote snapshot has been displayed. */
