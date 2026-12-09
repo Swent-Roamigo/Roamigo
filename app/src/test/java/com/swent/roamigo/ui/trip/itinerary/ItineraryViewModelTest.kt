@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.itinerary
 
 import androidx.lifecycle.ViewModelStore
+import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
@@ -485,9 +486,10 @@ class ItineraryViewModelTest {
         repository.activities.value =
             repository.activities.value.map {
               if (it.uid == "open") {
+                val start = DAY_1.atTime(9, 0).toInstant(ZoneOffset.UTC)
                 it.copy(
                     activityType = ActivityType.ACCEPTED,
-                    startTime = timestamp(DAY_1.atTime(9, 0).toInstant(ZoneOffset.UTC)),
+                    startTime = Timestamp(start.epochSecond, start.nano),
                 )
               } else it
             }
