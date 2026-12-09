@@ -88,7 +88,7 @@ An agent may prepare a review, but the person who approves owns it.
 
 ### 8. Merge
 
-At least one teammate approves and the required checks pass. Closed issues move to their completion sprint automatically (`sync-done-sprint.yml`).
+At least one teammate approves and the required checks pass. Merging goes through GitHub's merge queue: **Merge when ready** adds the pull request to the queue, which runs `CI` again on the pull request combined with the current `main` and the pull requests ahead of it, then merges it if that run passes. The branch does not need to be up to date with `main` first; merge `main` in only to resolve a conflict. Closed issues move to their completion sprint automatically (`sync-done-sprint.yml`).
 
 ## The tooling behind the pipeline
 

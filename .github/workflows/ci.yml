@@ -1,7 +1,8 @@
 # AI assistance was used for implementation support.
 name: CI - Test Runner
 
-# Run the workflow when commits are pushed on main or when a PR is modified
+# Run the workflow when commits are pushed on main, when a PR is modified, and on the merge
+# queue's temporary branches, where the required "CI" check must report before a PR is merged.
 on:
   push:
     branches:
@@ -12,6 +13,8 @@ on:
       - opened
       - synchronize
       - reopened
+
+  merge_group:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -319,7 +322,10 @@ jobs:
       - name: Generate Coverage Report
         run: ./gradlew jacocoTestReport
 
+      # The pull request was already analysed, and each merge queue run is a throwaway branch
+      # that SonarCloud would otherwise list as a new branch.
       - name: Upload report to SonarCloud
+        if: github.event_name != 'merge_group'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
