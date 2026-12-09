@@ -71,6 +71,7 @@ import kotlinx.coroutines.launch
  *
  * @param onOpenVote Opens the selected exact vote ID in read-only detail.
  * @param canWrite Checks the current account and trip eligibility at action and submission time.
+ * @param checkAccount Checks whether a UI action still belongs to the trip account.
  * @param interactionHost Renders entry-owned interactions with a function that rechecks current
  *   action eligibility for a vote ID whenever invoked.
  * @param clock tells today's date, which decides whether the trip has ended and ties can still be
@@ -112,6 +113,7 @@ fun VotesRoute(
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
     canWrite: () -> Boolean = { !readOnly },
+    checkAccount: () -> Boolean = { true },
     interactionHost: @Composable (VotesUiState, (String) -> Boolean) -> Unit = { _, _ -> },
 ) {
   val scopeKey = "$tripId-$currentUserId"
@@ -239,10 +241,11 @@ fun VotesRoute(
           if (ready.canOpen(id)) onOpenLiveVote(id) else onOpenVote(id)
         }
       },
-      onCreateVote = {
-        if (canWriteNow()) onCreateVote()
-        else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
-      },
+      onCreateVote = create@{
+            if (!checkAccount()) return@create
+            if (canWriteNow()) onCreateVote()
+            else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
+          },
       onRetry = { viewModel.retry(highlightedVoteId) },
       onRevote =
           if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,

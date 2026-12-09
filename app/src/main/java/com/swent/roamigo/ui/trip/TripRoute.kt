@@ -507,6 +507,7 @@ private fun TripVotes(
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
       canWrite = canWrite,
+      checkAccount = isCurrentAccount,
       interactionHost = { state, canAct ->
         val id = selectedVoteId
         val ready = state as? VotesUiState.Ready

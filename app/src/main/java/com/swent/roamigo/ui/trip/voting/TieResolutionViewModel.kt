@@ -232,8 +232,9 @@ class TieResolutionViewModel(
           invalidateDraft()
           return@launch
         }
+        if (!eligibility.canResolve) return@launch
         val refreshedTie = currentTie()
-        if (!eligibility.canResolve || refreshedTie == null) {
+        if (refreshedTie == null) {
           _state.update { it.copy(failed = true) }
           return@launch
         }
