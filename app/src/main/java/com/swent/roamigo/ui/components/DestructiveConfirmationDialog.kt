@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
  * @param onDismiss called when the user cancels, including when the dialog is dismissed.
  * @param confirmTestTag the test tag of the destructive button.
  * @param confirmEnabled whether the destructive button can be pressed, e.g. not while it runs.
+ * @param dismissEnabled whether the user can cancel, e.g. not once a request cannot be called back.
  */
 @Composable
 fun DestructiveConfirmationDialog(
@@ -33,9 +34,10 @@ fun DestructiveConfirmationDialog(
     confirmTestTag: String,
     modifier: Modifier = Modifier,
     confirmEnabled: Boolean = true,
+    dismissEnabled: Boolean = true,
 ) {
   AlertDialog(
-      onDismissRequest = onDismiss,
+      onDismissRequest = { if (dismissEnabled) onDismiss() },
       title = { Text(title) },
       text = { Text(message) },
       confirmButton = {
@@ -54,7 +56,9 @@ fun DestructiveConfirmationDialog(
           }
         }
       },
-      dismissButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },
+      dismissButton = {
+        TextButton(onClick = onDismiss, enabled = dismissEnabled) { Text(dismissLabel) }
+      },
       modifier = modifier,
   )
 }

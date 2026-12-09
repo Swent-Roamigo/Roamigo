@@ -221,10 +221,11 @@ private fun TripDeletionDialog(
           ),
       dismissLabel = stringResource(R.string.trip_delete_cancel),
       onConfirm = onConfirm.takeUnless { refused },
-      // A deletion already sent cannot be called back, so the dialog stays until it answers.
-      onDismiss = { if (!deleting) onDismiss() },
+      onDismiss = onDismiss,
       confirmTestTag = C.Tag.trip_delete_confirm,
       confirmEnabled = !deleting,
+      // A deletion already sent cannot be called back, so the dialog stays until it answers.
+      dismissEnabled = !deleting,
   )
 }
 

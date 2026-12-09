@@ -247,12 +247,12 @@ class TripMembersScreenTest {
   }
 
   @Test
-  fun theDeleteButtonIsDisabledWhileTheDeletionRuns() {
+  fun bothButtonsAreDisabledWhileTheDeletionRuns() {
     show(owned, TripDeletionUiState.Deleting)
 
     composeRule.onNodeWithTag(C.Tag.trip_delete_confirm).assertIsNotEnabled()
     composeRule.onNodeWithText("Deleting…").assertIsDisplayed()
-    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithText("Cancel").assertIsNotEnabled().performClick()
 
     composeRule.runOnIdle { assertEquals(0, deleteDismissals) }
   }
