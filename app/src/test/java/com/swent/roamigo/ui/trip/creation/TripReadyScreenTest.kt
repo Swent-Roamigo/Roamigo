@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
@@ -78,6 +79,9 @@ class TripReadyScreenTest {
     rule
         .onNodeWithTag(TripReadyTestTags.LOCATION, useUnmergedTree = true)
         .assertTextEquals("See the trip map")
+    rule
+        .onNodeWithText("Turn location sharing on from the Map tab", useUnmergedTree = true)
+        .assertIsDisplayed()
     rule.onNodeWithTag(TripReadyTestTags.INVITE_CARD).performScrollTo().assertHasClickAction()
     rule.onNodeWithTag(TripReadyTestTags.SUGGEST_CARD).performScrollTo().assertHasClickAction()
     rule.onNodeWithTag(TripReadyTestTags.SHARE).performScrollTo().assertHasClickAction()
