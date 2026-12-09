@@ -4,11 +4,16 @@ package com.swent.roamigo.model.trip.voting
 /**
  * Derived from complete ballot snapshots; never persisted alongside the vote. [currentUserOptionId]
  * is the requested member's persisted ballot choice, when available.
+ *
+ * @property hasInvalidBallots Whether the snapshot contains an unknown option, blank voter ID, or
+ *   repeated voter. Suggestion approval requires valid ballots. This flag leaves the ordinary
+ *   counts and winners intact.
  */
 data class VoteResult(
     val counts: Map<String, Int>,
     val winningOptionIds: Set<String>,
     val currentUserOptionId: String? = null,
+    val hasInvalidBallots: Boolean = false,
 ) {
   val castBallots: Int
     get() = counts.values.sum()
@@ -35,7 +40,12 @@ data class VoteResult(
     get() = winningOptionIds.isEmpty()
 }
 
-/** Each ballot contributes once to its selected option. Unknown options are ignored. */
+/**
+ * Counts each ballot for a known option and excludes ballots for unknown options from the tally.
+ * Unknown options, blank voter IDs and repeated voters set [VoteResult.hasInvalidBallots]. Ballots
+ * for known options still contribute to counts and winners even when voter IDs are blank or
+ * repeated.
+ */
 fun calculateVoteResult(
     options: List<VoteOption>,
     ballots: List<VoteBallot>,
@@ -45,7 +55,15 @@ fun calculateVoteResult(
   val counts = options.associate { it.uid to (ballotCounts[it.uid] ?: 0) }
   val highest = counts.values.maxOrNull() ?: 0
   val winners = if (highest == 0) emptySet() else counts.filterValues { it == highest }.keys
-  return VoteResult(counts, winners, ballots.firstOrNull { it.userId == currentUserId }?.optionId)
+  val voters = mutableSetOf<String>()
+  return VoteResult(
+      counts,
+      winners,
+      ballots.firstOrNull { it.userId == currentUserId }?.optionId,
+      hasInvalidBallots =
+          counts.values.sum() != ballots.size ||
+              ballots.any { it.userId.isBlank() || !voters.add(it.userId) },
+  )
 }
 
 /** Derives a final result only while the ballot snapshot is server-confirmed. */

@@ -17,7 +17,9 @@ sealed interface VotesUiState {
   data object Error : VotesUiState
 
   /**
-   * The last complete trip snapshot, grouped using the existing vote status.
+   * The last complete trip snapshot, grouped using the existing vote status. A ready snapshot may
+   * contain suggestion state while both vote lists are empty. [hasVotes] indicates whether either
+   * vote list contains documents.
    *
    * @property liveVotes OPEN votes, newest first with vote ID tie breaking.
    * @property closedVotes CLOSED votes in the same order.
@@ -30,6 +32,7 @@ sealed interface VotesUiState {
    *   it ends or its vote changes. An absent entry is unknown. Consumers can use [finalSummaries]
    *   alone when they only need currently confirmed results.
    * @property syncState Whether the snapshot is current, reconnecting, or retained after failure.
+   * @property suggestionVoting Derived suggestion lifecycle and approval state for this snapshot.
    */
   data class Ready(
       val liveVotes: List<Vote>,
@@ -38,7 +41,11 @@ sealed interface VotesUiState {
       val liveSummaries: Map<String, LiveVoteSummary> = emptyMap(),
       val finalSummaries: Map<String, VoteResult> = emptyMap(),
       val finalBallotSources: Map<String, VoteSnapshotSource> = emptyMap(),
+      val suggestionVoting: SuggestionVotingState = SuggestionVotingState(),
   ) : VotesUiState {
+    val hasVotes: Boolean
+      get() = liveVotes.isNotEmpty() || closedVotes.isNotEmpty()
+
     /** Final ballot winners and explicit owner outcomes belong under Decided. */
     val decidedVotes: List<Vote>
       get() = closedVotes.filter {
