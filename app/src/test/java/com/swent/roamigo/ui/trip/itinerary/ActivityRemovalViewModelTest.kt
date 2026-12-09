@@ -518,6 +518,60 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
+  fun anotherActivitysWaitingRemovalDoesNotKeepThisSentOneFromBeingHidden() = runTest {
+    val dinner = lunch.copy(activityId = "dinner", name = "Dinner")
+    // Past their deadlines, so they are not restored, but still wait to be sent by the sync.
+    val held =
+        Recording(
+            repository,
+            listOf(
+                HeldActivityRemoval("trip-1", "lunch", "Lunch", now),
+                HeldActivityRemoval("trip-2", "lunch", "Lunch", now),
+            ),
+        )
+    val removals = ActivityRemovalViewModel(held, clock = clock)
+
+    removals.remove(dinner)
+    advanceUntilIdle()
+
+    assertEquals(1, held.deletions)
+    assertEquals(ActivityRemovalUiState(removed = listOf(dinner)), removals.uiState.value)
+  }
+
+  @Test
+  fun anUndoRefusedAfterTheAccountChangedIsNotShownToTheNextAccount() = runTest {
+    val undoing = CompletableDeferred<Boolean>()
+    val refusing =
+        object : ActivityRepository by Recording(repository) {
+          override suspend fun undoRemoval(tripId: String, activityId: String) = undoing.await()
+        }
+    val first = AuthenticatedUser("first", "First", null, null)
+    val auth = FakeAuthRepository(first, initiallySignedIn = true)
+    // The account change is not observed yet when the refused Undo returns.
+    val reported = MutableStateFlow<AuthenticatedUser?>(first)
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = reported
+        }
+    val removals = ActivityRemovalViewModel(refusing, delayedAuth, clock)
+    try {
+      runCurrent()
+      removals.remove(lunch)
+      runCurrent()
+      removals.undo(lunch)
+      runCurrent()
+
+      auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+      undoing.complete(false)
+      runCurrent()
+
+      assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    } finally {
+      removals.viewModelScope.cancel()
+    }
+  }
+
+  @Test
   fun aRemovalThatCannotBeSavedShowsTheActivityAgainWithTheFailure() = runTest {
     val held = Recording(repository, saving = { throw ActivityChangeException.PermissionDenied() })
     val removals = ActivityRemovalViewModel(held, clock = clock)
