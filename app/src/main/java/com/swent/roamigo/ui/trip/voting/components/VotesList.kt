@@ -43,6 +43,7 @@ fun VotesList(
     listState: LazyListState = rememberLazyListState(),
     highlightedVoteId: String? = null,
     extraBottomPadding: Dp = 0.dp,
+    mutationsAllowed: Boolean = true,
 ) {
   val highlighted = highlightedVoteId?.let { id ->
     state.liveVotes.firstOrNull { it.uid == id } ?: state.closedVotes.firstOrNull { it.uid == id }
@@ -56,10 +57,12 @@ fun VotesList(
   val renderVote: @Composable (Vote) -> Unit = { vote ->
     val finalResult = state.finalSummaries[vote.uid]
     val tied = state.confirmedTie(vote.uid)
-    val canVote = state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN)
+    val canVote = mutationsAllowed && state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN)
     VoteCard(
         vote,
-        onClick = { onOpenVote(vote.uid) },
+        onClick =
+            if (state.activityState is TripActivityState.Invalidated) null
+            else ({ onOpenVote(vote.uid) }),
         summary = state.liveSummaries[vote.uid],
         onCloseVote = onCloseVote.takeIf { canVote }?.let { close -> { close(vote.uid) } },
         finalResult = finalResult,

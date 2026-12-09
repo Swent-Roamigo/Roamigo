@@ -718,6 +718,8 @@
     <string name="vote_resolution_ended">This trip has ended. Vote decisions are unavailable.</string>
     <string name="vote_revote_result_unconfirmed">Final results need server confirmation. Try again once connected.</string>
     <string name="vote_revote_result_changed">The tie changed. Return to Votes to check the latest results.</string>
+    <string name="vote_view">View</string>
+    <string name="vote_write_unavailable">Voting actions are unavailable. Check the latest trip and vote status.</string>
     <string name="vote_tie_action_unavailable">Tie actions are unavailable. Check the latest results.</string>
     <string name="vote_final_results_cached">Final results need a server connection.</string>
     <string name="vote_final_results_unconfirmed">Final results are awaiting server confirmation.</string>

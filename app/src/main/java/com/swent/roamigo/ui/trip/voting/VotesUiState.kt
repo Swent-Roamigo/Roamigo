@@ -87,10 +87,22 @@ internal fun VotesUiState.Ready.allowsVoteAction(
           suggestionVoting.suggestions.any { it.currentRound?.uid == id && it.outcome == outcome })
 }
 
+/** True only when observed data positively establishes that a ballot draft is obsolete. */
+internal fun VotesUiState.Ready.invalidatesBallotDraft(id: String): Boolean {
+  if (activityState is TripActivityState.Invalidated) return true
+  if (voteSource == VoteSnapshotSource.SERVER_CONFIRMED && liveVotes.none { it.uid == id })
+      return true
+  if (id !in suggestionVoting.suggestionVoteIds || !suggestionVoting.linksConfirmed) return false
+  return suggestionVoting.suggestions.none {
+    it.currentRound?.uid == id && it.outcome == SuggestionOutcome.OPEN
+  }
+}
+
 internal fun VotesUiState.Ready.allowsResolutionDraft(id: String): Boolean =
     activityState !is TripActivityState.Invalidated &&
         (voteSource != VoteSnapshotSource.SERVER_CONFIRMED || closedVotes.any { it.uid == id }) &&
         (id !in suggestionVoting.suggestionVoteIds ||
+            !suggestionVoting.linksConfirmed ||
             suggestionVoting.suggestions.any { suggestion ->
               val round = suggestion.currentRound
               round != null &&

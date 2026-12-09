@@ -115,7 +115,7 @@ class VoteViewModelTest {
     writable = false
     viewModel.submitVote()
     runCurrent()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Failed, ready().submissionState)
     assertTrue(repository.calls.isEmpty())
     writable = true
     val gate = CompletableDeferred<Unit>()
@@ -126,7 +126,7 @@ class VoteViewModelTest {
     writable = false
     gate.complete(Unit)
     runCurrent()
-    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertEquals(VoteSubmissionState.Failed, ready().submissionState)
     assertTrue(repository.calls.isEmpty())
     writable = true
     viewModel.submitVote()
@@ -145,13 +145,14 @@ class VoteViewModelTest {
     viewModel.closeVote()
     runCurrent()
     assertEquals(0, repository.closeCalls)
+    assertEquals(VoteSubmissionState.Failed, ready().closingState)
 
     writable = true
     viewModel.closeVote()
     assertEquals(VoteSubmissionState.Submitting, ready().closingState)
     writable = false
     runCurrent()
-    assertEquals(VoteSubmissionState.Idle, ready().closingState)
+    assertEquals(VoteSubmissionState.Failed, ready().closingState)
     assertEquals(0, repository.closeCalls)
 
     writable = true

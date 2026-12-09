@@ -123,16 +123,15 @@ class VotesNavigationTest {
       InMemoryVoteRepository(
           listOf(vote, vote.copy(tripId = "other", question = "Other trip vote?"))
       )
-  private val activityAccessDenied = MutableStateFlow(false)
+  private val activityReadFailure = MutableStateFlow<TripReadResult<Nothing>?>(null)
   private val activityPayload = MutableStateFlow<List<Activity>>(emptyList())
   private val activities = FakeActivityRepository(currentUserId = "member")
   private val activitySource =
       object : ActivityRepository by activities {
         override fun observeActivitySnapshots(tripId: String) =
-            activityPayload.combine(activityAccessDenied) { items, denied ->
-              if (denied) TripReadResult.PermissionDenied
-              else
-                  TripReadResult.ServerConfirmed(
+            activityPayload.combine(activityReadFailure) { items, failure ->
+              failure
+                  ?: TripReadResult.ServerConfirmed(
                       ActivitySnapshot(
                           items.filter { it.tripId == tripId },
                           ActivitySnapshotSource.SERVER_CONFIRMED,
@@ -1070,6 +1069,65 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun suggestionDraftSurvivesTemporaryActivityLossAndSubmitsAfterRecovery() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
+    dialogText("Yes").assertIsSelected()
+    dialogText("Submit vote").performClick()
+    dialogText(label(R.string.vote_ballot_submission_error)).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertTrue(repository.submissions.isEmpty())
+      activityReadFailure.value = null
+    }
+    dialogText("Yes").assertIsSelected()
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle { assertEquals("YES", repository.submissions.single().third.optionId) }
+  }
+
+  @Test
+  fun temporarilyUnavailableSuggestionCanBeReadAndThenVotedOn() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    val action = composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid))
+    action.assertHasClickAction()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
+    composeRule.onNodeWithText(label(R.string.vote_view)).performClick()
+    composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(Route.VOTE, navController.currentDestination?.route)
+      assertTrue(navController.currentBackStackEntry?.isReadOnly() == true)
+      activityReadFailure.value = null
+    }
+    composeRule.onNodeWithText("Back").performClick()
+    action.performClick()
+    dialogText("Yes").assertIsDisplayed()
+  }
+
+  @Test
+  fun permissionDeniedDiscardsTheSuggestionDraftEvenAfterRecovery() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.runOnIdle { activityReadFailure.value = null }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Submit vote").assertIsNotEnabled()
+    composeRule.runOnIdle { assertTrue(repository.submissions.isEmpty()) }
+  }
+
+  @Test
   fun replacingTheAccountBeforeSessionDeliveryCannotSubmitTheOpenSuggestionDraft() {
     val pair = marketSuggestion()
     val account = auth.getCurrentUser()
@@ -1086,6 +1144,10 @@ class VotesNavigationTest {
       assertTrue(repository.submissions.isEmpty())
       auth.setCurrentAccount(account)
     }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Submit vote").assertIsNotEnabled()
+    dialogText("Yes").performClick()
     dialogText("Submit vote").performClick()
     composeRule.runOnIdle {
       assertEquals(listOf("member"), repository.submissions.map { it.third.userId })
@@ -1111,11 +1173,11 @@ class VotesNavigationTest {
     openVotes()
     val card = composeRule.onNodeWithText(closed.question).assertHasClickAction()
     val click = card.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-    composeRule.runOnIdle { activityAccessDenied.value = true }
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
     composeRule.runOnIdle {
       click()
       assertEquals(Route.TRIP_DETAILS, navController.currentDestination?.route)
-      activityAccessDenied.value = false
+      activityReadFailure.value = null
     }
     card.performClick()
     composeRule.runOnIdle { assertEquals(Route.VOTE, navController.currentDestination?.route) }
