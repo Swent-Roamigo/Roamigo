@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.swent.roamigo.EmulatorMember
 import com.swent.roamigo.R
 import com.swent.roamigo.emulatorCall
@@ -32,6 +33,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -178,7 +180,15 @@ class JoinTripEndToEndTest {
    */
   private fun membersAsOrganiser(): List<String> = emulatorCall {
     val onTrip = requireNotNull(organiser.trips.getCurrentTrip(tripId)).memberIds
-    val documents = organiser.trips.getMembersForTrip(tripId).map { it.userId }
+    val documents =
+        organiser.db
+            .collection("trips")
+            .document(tripId)
+            .collection("members")
+            .get(Source.SERVER)
+            .await()
+            .documents
+            .map { requireNotNull(it.getString("userId")) }
     assertEquals(onTrip.toSet(), documents.toSet())
     assertEquals("a member is listed twice", documents.size, documents.toSet().size)
     onTrip

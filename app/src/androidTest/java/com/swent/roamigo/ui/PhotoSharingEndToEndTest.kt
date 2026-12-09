@@ -71,6 +71,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -106,6 +107,12 @@ class PhotoSharingEndToEndTest {
   /** What the fake camera writes next; each tap on Take photo uses the first one. */
   private val pictures = ArrayDeque<(File) -> Unit>()
   private val taken = mutableListOf<File>()
+
+  /** The size of each photo as the camera wrote it, before the app could shrink or delete it. */
+  private val takenSizes = mutableListOf<Long>()
+
+  /** Where the fake device is: null means no position is available, as without the permission. */
+  private var deviceFix: PhotoCoordinates? = lausanne
 
   @Before
   fun setUp(): Unit = runBlocking {
@@ -149,7 +156,12 @@ class PhotoSharingEndToEndTest {
     takeAndKeepAPhoto()
 
     val photo = taken.single()
-    assertTrue("the camera's photo is larger than what the rules accept", photo.length() > 800_000)
+    // Measured when the camera wrote it: once Save is pressed the upload may already have deleted
+    // the file.
+    assertTrue(
+        "the camera's photo is larger than what the rules accept",
+        takenSizes.single() > 800_000,
+    )
     // The upload is awaited through the queue, not the screen: the grid may not show a row that is
     // scrolled away or not composed yet, so its absence proves nothing. The server then holds the
     // photo, and it is read through the teammate's client, as the server has it.
@@ -190,6 +202,8 @@ class PhotoSharingEndToEndTest {
   fun aPhotoThatCannotBeReadIsReportedAndDoesNotBlockTheNextOne() {
     pictures += { it.writeBytes("this is not a JPEG".toByteArray()) }
     pictures += { writeNoisyJpeg(it, width = 640, height = 480) }
+    // No position is known, so the photo must be stored without one.
+    deviceFix = null
     openPhotosAsTraveller()
 
     takeAndKeepAPhoto()
@@ -205,12 +219,9 @@ class PhotoSharingEndToEndTest {
     val uploaded = serverPhotos(teammate)
     assertEquals(listOf(good.nameWithoutExtension), uploaded.map { it.id })
     // A photo without a known position is stored without one, never with a made-up position.
-    // This one was taken with a position, so it carries it.
-    assertEquals(
-        lausanne.latitude,
-        uploaded.single().getDouble(PhotoUploaderFirestore.LATITUDE)!!,
-        1e-9,
-    )
+    val stored = uploaded.single()
+    assertFalse("no latitude is stored", stored.contains(PhotoUploaderFirestore.LATITUDE))
+    assertFalse("no longitude is stored", stored.contains(PhotoUploaderFirestore.LONGITUDE))
 
     // The screen tells the traveller about the photo that failed, and shows the one that went up.
     composeRule.waitFor(hasTestTag(C.Tag.photos_failed_banner))
@@ -253,13 +264,15 @@ class PhotoSharingEndToEndTest {
               photoRepository = repository,
               locationRepository =
                   FakeLocationRepository(
-                      hasPermission = true,
+                      hasPermission = deviceFix != null,
                       currentLocation =
-                          DeviceLocation(
-                              lausanne.latitude,
-                              lausanne.longitude,
-                              timestampMillis = System.currentTimeMillis(),
-                          ),
+                          deviceFix?.let {
+                            DeviceLocation(
+                                it.latitude,
+                                it.longitude,
+                                timestampMillis = System.currentTimeMillis(),
+                            )
+                          },
                   ),
           )
         }
@@ -288,6 +301,7 @@ class PhotoSharingEndToEndTest {
           val file = File(photoFolder(), requireNotNull((input as Uri).lastPathSegment))
           pictures.removeFirst()(file)
           taken += file
+          takenSizes += file.length()
           dispatchResult(requestCode, true as O)
         }
         is ActivityResultContracts.RequestPermission -> dispatchResult(requestCode, true as O)

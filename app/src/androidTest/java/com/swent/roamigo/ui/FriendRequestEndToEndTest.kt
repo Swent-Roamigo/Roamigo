@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.EmulatorMember
+import com.swent.roamigo.emulatorCall
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
 import com.swent.roamigo.model.destination.FakeDestinationRepository
 import com.swent.roamigo.model.friends.FriendRequest
@@ -75,7 +76,7 @@ class FriendRequestEndToEndTest {
 
     assertEquals("ACCEPTED", friendshipStatus())
     assertEquals(listOf(recipient.uid), friendIdsAsSender())
-    assertTrue(runBlocking { recipient.friends.getIncomingRequests() }.isEmpty())
+    assertTrue(emulatorCall { recipient.friends.getIncomingRequests() }.isEmpty())
   }
 
   @Test
@@ -88,8 +89,8 @@ class FriendRequestEndToEndTest {
 
     assertEquals("DECLINED", friendshipStatus())
     assertTrue(friendIdsAsSender().isEmpty())
-    assertTrue(runBlocking { recipient.friends.getFriends() }.isEmpty())
-    assertTrue(runBlocking { recipient.friends.getIncomingRequests() }.isEmpty())
+    assertTrue(emulatorCall { recipient.friends.getFriends() }.isEmpty())
+    assertTrue(emulatorCall { recipient.friends.getIncomingRequests() }.isEmpty())
   }
 
   private fun openFriendsAsRecipient() {
@@ -117,20 +118,16 @@ class FriendRequestEndToEndTest {
   private fun String.shownIn(rowTag: String) = hasText(this) and hasAnyAncestor(hasTestTag(rowTag))
 
   /** The status of the one friendship document the two accounts share, as the server holds it. */
-  private fun friendshipStatus(): String? = runBlocking {
-    withTimeout(30_000.milliseconds) {
-      sender.db
-          .collection("friendships")
-          .document(friendshipDocumentId(sender.uid, recipient.uid))
-          .get(Source.SERVER)
-          .await()
-          .getString("status")
-    }
+  private fun friendshipStatus(): String? = emulatorCall {
+    sender.db
+        .collection("friendships")
+        .document(friendshipDocumentId(sender.uid, recipient.uid))
+        .get(Source.SERVER)
+        .await()
+        .getString("status")
   }
 
-  private fun friendIdsAsSender(): List<String> = runBlocking {
-    withTimeout(30_000.milliseconds) {
-      sender.friends.getFriends().mapNotNull { it.otherUserId(sender.uid) }
-    }
+  private fun friendIdsAsSender(): List<String> = emulatorCall {
+    sender.friends.getFriends().mapNotNull { it.otherUserId(sender.uid) }
   }
 }
