@@ -104,7 +104,7 @@ interface ActivityRepository {
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID. This
    *   is a caller bug.
    * @throws IllegalStateException if the stored activity is malformed.
-   * @throws Exception if the server cannot be reached or the current user may not see the trip.
+   * @throws ActivityChangeException if the server cannot be reached or refuses the read.
    */
   suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
 

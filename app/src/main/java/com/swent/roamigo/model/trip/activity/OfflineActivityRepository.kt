@@ -9,7 +9,6 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.validDocumentId
 import java.time.Clock
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
@@ -102,12 +101,10 @@ internal class OfflineActivityRepository(
     if (!hasWaitingWork(key) && connectivity.isOnline.first()) {
       try {
         return remote.getAcceptedActivity(tripId, activityId)
-      } catch (callerBug: IllegalArgumentException) {
-        throw callerBug
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
+      } catch (_: ActivityChangeException.Network) {
         // The connection may be lost although the device reports it: the local version is shown.
+      } catch (_: ActivityChangeException.Unknown) {
+        // An unexpected server failure shows it too, but a refusal of the user is rethrown.
       }
     }
     return localActivity(tripId, activityId)?.takeIf { it.activityType == ActivityType.ACCEPTED }
