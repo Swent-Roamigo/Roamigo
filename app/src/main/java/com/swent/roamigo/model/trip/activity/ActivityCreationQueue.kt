@@ -25,6 +25,7 @@ internal enum class ActivityCreationStatus {
   DraftRejected,
   Conflict,
   ReplayFailed,
+  NotFound,
 }
 
 internal data class QueuedActivityKey(
@@ -49,7 +50,32 @@ internal data class QueuedActivityCreation(
       )
 }
 
-/** Durable activity creations are stored independently of the download cache reset on sign-out. */
+/** A change of an accepted activity, saved until the server confirms or rejects it. */
+internal sealed interface ActivityChange {
+  /** Sends the fields of [draft] that differ from [original], the details the user started from. */
+  data class Edit(val draft: ActivityDraft, val original: ActivityDraft) : ActivityChange
+}
+
+/**
+ * A saved [change] of the activity [key], sent after the earlier changes of that activity.
+ *
+ * @property operationId stays the same across retries, so the server applies the change once.
+ * @property sequence orders the account's changes as they were saved.
+ * @property failures counts the unexpected failures of earlier attempts.
+ */
+internal data class QueuedActivityChange(
+    val key: QueuedActivityKey,
+    val operationId: String,
+    val sequence: Long,
+    val change: ActivityChange,
+    val status: ActivityCreationStatus = ActivityCreationStatus.Waiting,
+    val failures: Int = 0,
+)
+
+/**
+ * Durable activity creations, edits and removals are stored independently of the download cache
+ * reset on sign-out.
+ */
 internal class ActivityCreationQueue(private val store: DataStore<Preferences>) {
   constructor(
       context: Context
@@ -65,12 +91,82 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
             preferences
                 .asMap()
                 .mapNotNull { (key, value) ->
-                  if (key.name.startsWith(accountPrefix(userId))) decode(value as String, userId)
+                  val name = key.name
+                  if (
+                      name.startsWith(accountPrefix(userId)) &&
+                          !name.startsWith(changePrefix(userId))
+                  )
+                      decode(value as String, userId)
                   else null
                 }
                 .sortedBy { it.createdAt }
           }
           .distinctUntilChanged()
+
+  /** The account's saved edits and removals, in the order they were saved. */
+  fun observeChanges(userId: String): Flow<List<QueuedActivityChange>> =
+      store.data.map { changesOf(it, userId) }.distinctUntilChanged()
+
+  /**
+   * The first change saved with an operation ID wins, so saving it again keeps its place in the
+   * order and any outcome it already received.
+   */
+  suspend fun enqueueChange(
+      key: QueuedActivityKey,
+      operationId: String,
+      change: ActivityChange,
+  ): QueuedActivityChange {
+    val preferenceKey = changeKey(key.userId, key.tripId, operationId)
+    val saved = store.edit { preferences ->
+      // A record that can no longer be read is replaced rather than kept forever.
+      if (decodeChange(preferences[preferenceKey], key.userId) == null) {
+        val sequence = (changesOf(preferences, key.userId).maxOfOrNull { it.sequence } ?: 0) + 1
+        preferences[preferenceKey] =
+            encodeChange(QueuedActivityChange(key, operationId, sequence, change))
+      }
+    }
+    return checkNotNull(decodeChange(saved[preferenceKey], key.userId))
+  }
+
+  suspend fun setChangeStatus(change: QueuedActivityChange, status: ActivityCreationStatus) {
+    val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
+    store.edit { preferences ->
+      val saved = decodeChange(preferences[preferenceKey], change.key.userId)
+      if (saved?.status == ActivityCreationStatus.Waiting) {
+        preferences[preferenceKey] = encodeChange(saved.copy(status = status))
+      }
+    }
+  }
+
+  /**
+   * Counts an unexpected failure of a waiting [change], which fails for good after [limit] of them.
+   * Returns whether the change still waits for another attempt.
+   */
+  suspend fun countChangeFailure(change: QueuedActivityChange, limit: Int): Boolean {
+    val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
+    val saved = store.edit { preferences ->
+      val saved = decodeChange(preferences[preferenceKey], change.key.userId)
+      if (saved?.status == ActivityCreationStatus.Waiting) {
+        val failures = saved.failures + 1
+        val status =
+            if (failures < limit) ActivityCreationStatus.Waiting
+            else ActivityCreationStatus.ReplayFailed
+        preferences[preferenceKey] = encodeChange(saved.copy(status = status, failures = failures))
+      }
+    }
+    return decodeChange(saved[preferenceKey], change.key.userId)?.status ==
+        ActivityCreationStatus.Waiting
+  }
+
+  private fun changesOf(preferences: Preferences, userId: String): List<QueuedActivityChange> {
+    val prefix = changePrefix(userId)
+    return preferences
+        .asMap()
+        .mapNotNull { (key, value) ->
+          if (key.name.startsWith(prefix)) decodeChange(value as String, userId) else null
+        }
+        .sortedBy { it.sequence }
+  }
 
   /** The first draft with this identity wins, including when two submissions overlap. */
   suspend fun enqueue(creation: QueuedActivityCreation): QueuedActivityCreation {
@@ -98,14 +194,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
             put("activityId", entry.key.activityId)
             put("createdAt", entry.createdAt.toString())
             put("status", entry.status.name)
-            put("name", entry.draft.name)
-            put("description", entry.draft.description)
-            put("place", entry.draft.location.name)
-            put("latitude", entry.draft.location.latitude)
-            put("longitude", entry.draft.location.longitude)
-            put("country", entry.draft.location.countryCode)
-            put("start", entry.draft.startTime?.toString())
-            put("end", entry.draft.endTime?.toString())
+            putDraft(entry.draft)
           }
           .toString()
 
@@ -115,20 +204,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
       QueuedActivityCreation(
           key =
               QueuedActivityKey(userId, record.getString("tripId"), record.getString("activityId")),
-          draft =
-              ActivityDraft(
-                  name = record.getString("name"),
-                  description = record.stringOrNull("description"),
-                  location =
-                      TripLocation(
-                          name = record.getString("place"),
-                          latitude = record.getDouble("latitude"),
-                          longitude = record.getDouble("longitude"),
-                          countryCode = record.stringOrNull("country"),
-                      ),
-                  startTime = record.stringOrNull("start")?.let(Instant::parse),
-                  endTime = record.stringOrNull("end")?.let(Instant::parse),
-              ),
+          draft = record.getDraft(),
           createdAt = Instant.parse(record.getString("createdAt")),
           status = ActivityCreationStatus.valueOf(record.getString("status")),
       )
@@ -136,10 +212,80 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
         .getOrNull()
   }
 
+  private fun encodeChange(entry: QueuedActivityChange): String =
+      JSONObject()
+          .apply {
+            put("tripId", entry.key.tripId)
+            put("activityId", entry.key.activityId)
+            put("operationId", entry.operationId)
+            put("sequence", entry.sequence)
+            put("status", entry.status.name)
+            put("failures", entry.failures)
+            when (val change = entry.change) {
+              is ActivityChange.Edit -> {
+                put("draft", JSONObject().putDraft(change.draft))
+                put("original", JSONObject().putDraft(change.original))
+              }
+            }
+          }
+          .toString()
+
+  private fun decodeChange(value: String?, userId: String): QueuedActivityChange? = value?.let {
+    runCatching {
+      val record = JSONObject(it)
+      QueuedActivityChange(
+          key =
+              QueuedActivityKey(userId, record.getString("tripId"), record.getString("activityId")),
+          operationId = record.getString("operationId"),
+          sequence = record.getLong("sequence"),
+          change =
+              ActivityChange.Edit(
+                  record.getJSONObject("draft").getDraft(),
+                  record.getJSONObject("original").getDraft(),
+              ),
+          status = ActivityCreationStatus.valueOf(record.getString("status")),
+          failures = record.optInt("failures"),
+      )
+    }
+        .getOrNull()
+  }
+
+  private fun JSONObject.putDraft(draft: ActivityDraft): JSONObject = apply {
+    put("name", draft.name)
+    put("description", draft.description)
+    put("place", draft.location.name)
+    put("latitude", draft.location.latitude)
+    put("longitude", draft.location.longitude)
+    put("country", draft.location.countryCode)
+    put("start", draft.startTime?.toString())
+    put("end", draft.endTime?.toString())
+  }
+
+  private fun JSONObject.getDraft(): ActivityDraft =
+      ActivityDraft(
+          name = getString("name"),
+          description = stringOrNull("description"),
+          location =
+              TripLocation(
+                  name = getString("place"),
+                  latitude = getDouble("latitude"),
+                  longitude = getDouble("longitude"),
+                  countryCode = stringOrNull("country"),
+              ),
+          startTime = stringOrNull("start")?.let(Instant::parse),
+          endTime = stringOrNull("end")?.let(Instant::parse),
+      )
+
   private fun JSONObject.stringOrNull(name: String): String? =
       if (isNull(name)) null else getString(name)
 
   private fun accountPrefix(userId: String): String = "${userId.length}:$userId"
+
+  // Creation keys continue the account prefix with a digit, so they never start with this one.
+  private fun changePrefix(userId: String): String = "${accountPrefix(userId)}~"
+
+  private fun changeKey(userId: String, tripId: String, operationId: String) =
+      stringPreferencesKey("${changePrefix(userId)}${tripId.length}:$tripId$operationId")
 
   private fun entryKey(key: QueuedActivityKey): Preferences.Key<String> =
       stringPreferencesKey(

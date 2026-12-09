@@ -91,6 +91,12 @@ their records on the device. Signing in again as that owner schedules replay thr
 `ActivityCreationWorker` when the device is connected. Network failures retry with backoff.
 Other replay failures are retained as outcomes.
 
+Edits of accepted activities wait in the same file, under a separate key prefix per account, and
+replay in the order they were saved. An edit waits behind an earlier creation or edit of the same
+activity that still needs a retry. Network failures retry with backoff; an unknown failure, which
+can be transient, is retried up to five times and then kept as a failed outcome, so it does not
+hold back the later edits of its activity.
+
 `OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
 the itinerary and map. A matching remote activity takes precedence, and a cache miss still
 reports that the itinerary is unavailable offline. The queue currently retains completed and

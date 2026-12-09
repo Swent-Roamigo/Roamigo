@@ -153,7 +153,7 @@ class OfflineActivityRepositoryTest {
     withQueue { queue ->
       val repository = repository(queue)
       val created = repository.createActivity("trip", "confirmed", draft)
-      for (id in listOf("denied", "invalid", "conflict")) {
+      for (id in listOf("denied", "invalid", "conflict", "missing")) {
         repository.createActivity("trip", id, draft)
       }
       queue.setStatus(
@@ -172,16 +172,21 @@ class OfflineActivityRepositoryTest {
           QueuedActivityKey("owner", "trip", "conflict"),
           ActivityCreationStatus.Conflict,
       )
+      queue.setStatus(
+          QueuedActivityKey("owner", "trip", "missing"),
+          ActivityCreationStatus.NotFound,
+      )
       schedules.clear()
 
       assertEquals(created, repository.createActivity("trip", "confirmed", draft))
       val failures =
-          listOf("denied", "invalid", "conflict").map { id ->
+          listOf("denied", "invalid", "conflict", "missing").map { id ->
             runCatching { repository.createActivity("trip", id, draft) }.exceptionOrNull()
           }
       assertTrue(failures[0] is ActivityCreationException.PermissionDenied)
       assertTrue(failures[1] is ActivityCreationException.Unknown)
       assertTrue(failures[2] is ActivityCreationException.Unknown)
+      assertTrue(failures[3] is ActivityCreationException.Unknown)
       assertTrue(schedules.isEmpty())
     }
   }

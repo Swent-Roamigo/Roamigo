@@ -58,7 +58,8 @@ internal class OfflineActivityRepository(
       ActivityCreationStatus.AccessRejected -> throw ActivityCreationException.PermissionDenied()
       ActivityCreationStatus.ReplayFailed,
       ActivityCreationStatus.DraftRejected,
-      ActivityCreationStatus.Conflict -> throw ActivityCreationException.Unknown(null)
+      ActivityCreationStatus.Conflict,
+      ActivityCreationStatus.NotFound -> throw ActivityCreationException.Unknown(null)
     }
     return saved.toActivity()
   }
@@ -144,7 +145,9 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
         }
     requireOwner(key.userId)
-    if (key.userId !in trip?.memberIds.orEmpty()) throw ActivityCreationException.PermissionDenied()
+    if (trip == null || key.userId !in trip.memberIds) {
+      throw ActivityCreationException.PermissionDenied()
+    }
   }
 
   private fun requireOwner(userId: String) {
