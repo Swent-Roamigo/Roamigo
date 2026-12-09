@@ -81,7 +81,7 @@ data class CreateTripUiState(
  * Traveler count stored on new trips. The flow does not ask for it: members join through
  * invitations, and the Firestore rules require a count for a group trip.
  */
-private const val DEFAULT_GROUP_SIZE = 3
+internal const val DEFAULT_GROUP_SIZE = 3
 /** Length of the range offered before the user picks dates, in days. */
 internal const val DEFAULT_TRIP_DURATION_DAYS = 3L
 
