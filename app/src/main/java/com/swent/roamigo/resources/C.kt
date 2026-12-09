@@ -29,6 +29,7 @@ object C {
     fun unavailableSuggestionVote(id: String) = "unavailableSuggestionVote:$id"
 
     const val votes_decided_heading = "votes_decided_heading"
+    const val votes_suggestions_heading = "votes_suggestions_heading"
     const val votes_unresolved_heading = "votes_unresolved_heading"
 
     fun closedVote(voteId: String) = "closed_vote_${voteId}"

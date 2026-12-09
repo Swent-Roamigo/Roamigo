@@ -109,34 +109,39 @@ fun VotesList(
       VotesSyncState.RETRYING -> item { Text(stringResource(R.string.vote_syncing)) }
       VotesSyncState.FAILED -> item { VoteErrorContent(R.string.votes_sync_error, onRetry) }
     }
-    if (highlightedSuggestion != null) {
-      item(key = highlightedVoteId) { renderSuggestion(highlightedSuggestion) }
-    } else if (highlighted != null) {
-      item(key = highlighted.uid) {
-        when {
-          state.activityState is TripActivityState.Invalidated ->
-              VoteErrorContent(R.string.suggestions_link_unavailable)
-          highlighted.uid !in suggestions.suggestionVoteIds -> renderVote(highlighted)
-          else ->
-              UnavailableSuggestionVote(
-                  highlighted,
-                  onOpenVote,
-                  when {
-                    highlighted.uid in suggestions.historicalVoteIds -> R.string.vote_earlier_round
-                    suggestions.linksConfirmed &&
-                        highlighted.uid in suggestions.votesWithoutLinkedActivity ->
-                        R.string.suggestions_link_invalid
-                    else -> R.string.suggestions_link_unavailable
-                  },
-              )
+    when {
+      highlightedSuggestion != null -> {
+        item(key = highlightedVoteId) { renderSuggestion(highlightedSuggestion) }
+      }
+      highlighted != null -> {
+        item(key = highlighted.uid) {
+          when {
+            state.activityState is TripActivityState.Invalidated ->
+                VoteErrorContent(R.string.suggestions_link_unavailable)
+            highlighted.uid !in suggestions.suggestionVoteIds -> renderVote(highlighted)
+            else ->
+                UnavailableSuggestionVote(
+                    highlighted,
+                    onOpenVote,
+                    when {
+                      highlighted.uid in suggestions.historicalVoteIds ->
+                          R.string.vote_earlier_round
+                      suggestions.linksConfirmed &&
+                          highlighted.uid in suggestions.votesWithoutLinkedActivity ->
+                          R.string.suggestions_link_invalid
+                      else -> R.string.suggestions_link_unavailable
+                    },
+                )
+          }
         }
       }
-    } else if (highlightedVoteId != null && state.syncState == VotesSyncState.SYNCED) {
-      item {
-        when {
-          state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED ->
-              VoteErrorContent(R.string.vote_not_found)
-          else -> VoteErrorContent(R.string.vote_notification_unconfirmed, onRetry)
+      highlightedVoteId != null && state.syncState == VotesSyncState.SYNCED -> {
+        item {
+          when {
+            state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED ->
+                VoteErrorContent(R.string.vote_not_found)
+            else -> VoteErrorContent(R.string.vote_notification_unconfirmed, onRetry)
+          }
         }
       }
     }
@@ -191,7 +196,7 @@ private fun LazyListScope.suggestionSection(
     Text(
         stringResource(R.string.votes_suggestions),
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() },
+        modifier = Modifier.testTag(C.Tag.votes_suggestions_heading).semantics { heading() },
     )
   }
   when (state.activityState) {
@@ -207,7 +212,10 @@ private fun LazyListScope.suggestionSection(
   }
   items(
       suggestions.suggestions
-          .sortedBy { it.activity.uid }
+          .sortedWith(
+              compareByDescending<SuggestionVoting> { it.activity.creationTime }
+                  .thenBy { it.activity.uid }
+          )
           .filterNot { it == highlightedSuggestion },
       key = { it.currentRound?.uid ?: "activity:${it.activity.uid}" },
   ) {
@@ -219,6 +227,15 @@ private fun LazyListScope.suggestionSection(
       },
       key = { it.uid },
   ) {
-    UnavailableSuggestionVote(it, onOpenVote, linkInvalid = suggestions.linksConfirmed)
+    if (state.activityState is TripActivityState.Invalidated) {
+      VoteErrorContent(R.string.suggestions_link_unavailable)
+    } else {
+      UnavailableSuggestionVote(
+          it,
+          onOpenVote,
+          if (suggestions.linksConfirmed) R.string.suggestions_link_invalid
+          else R.string.suggestions_link_unavailable,
+      )
+    }
   }
 }

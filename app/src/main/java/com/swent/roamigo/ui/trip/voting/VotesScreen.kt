@@ -62,6 +62,7 @@ import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.Clock
+import java.time.ZoneId
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -314,7 +315,7 @@ fun VotesScreen(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     highlightedVoteId: String? = null,
     authorNames: Map<String, String> = emptyMap(),
-    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    zone: ZoneId = ZoneId.systemDefault(),
     onRetryActivities: () -> Unit = {},
 ) {
   var snackbarHeight by remember { mutableIntStateOf(0) }
@@ -403,10 +404,10 @@ fun VotesScreen(
       if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
         val canStartFirstVote =
             state is VotesUiState.Empty ||
-                state is VotesUiState.Ready &&
+                (state is VotesUiState.Ready &&
                     state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED &&
                     !state.hasVotes &&
-                    state.suggestionVoting.suggestions.isEmpty()
+                    state.suggestionVoting.suggestions.isEmpty())
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))

@@ -1019,7 +1019,7 @@ class VotesNavigationTest {
     activityPayload.value = listOf(pair.activity)
     repository.snapshots.value = Result.success(listOf(pair.vote))
     openVotes(expectedTitle = pair.activity.name)
-    composeRule.onNodeWithText("Suggestions").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.votes_suggestions_heading).assertIsDisplayed()
     composeRule.onNodeWithText("Suggested by Member").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
     dialogText("Yes").performClick()
@@ -1101,7 +1101,8 @@ class VotesNavigationTest {
     val action = composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid))
     action.assertHasClickAction()
     composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
-    composeRule.onNodeWithText(label(R.string.vote_view)).performClick()
+    composeRule.onNodeWithText(label(R.string.vote_view)).assertIsDisplayed()
+    action.performScrollTo().performClick()
     composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
     composeRule.runOnIdle {
       assertEquals(Route.VOTE, navController.currentDestination?.route)
@@ -1109,7 +1110,7 @@ class VotesNavigationTest {
       activityReadFailure.value = null
     }
     composeRule.onNodeWithText("Back").performClick()
-    action.performClick()
+    action.performScrollTo().performClick()
     dialogText("Yes").assertIsDisplayed()
   }
 

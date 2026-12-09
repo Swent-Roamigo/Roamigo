@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.voting.components
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -13,10 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.TripActivityState
 import com.swent.roamigo.ui.trip.voting.SuggestionOutcome
 import com.swent.roamigo.ui.trip.voting.SuggestionVoting
 import com.swent.roamigo.ui.trip.voting.VoteUiState
@@ -51,21 +55,21 @@ internal fun SuggestionCard(
             outcome == SuggestionOutcome.UNRESOLVED_TIE ||
             outcome == SuggestionOutcome.NO_BALLOTS
       }
-  if (vote == null || outcome != SuggestionOutcome.OPEN && result == null) {
-    val modifier = Modifier.suggestionHighlight(highlighted)
+  val openDetails =
+      vote
+          ?.takeUnless { state.activityState is TripActivityState.Invalidated }
+          ?.let { displayed -> { onOpenVote(displayed.uid) } }
+  if (vote == null || (outcome != SuggestionOutcome.OPEN && result == null)) {
+    val description = stringResource(R.string.vote_from_notification)
+    val modifier =
+        if (highlighted) Modifier.semantics { stateDescription = description } else Modifier
     val border = if (highlighted) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
-    if (vote != null && outcome == SuggestionOutcome.CONVERTED) {
-      Surface(
-          onClick = { onOpenVote(vote.uid) },
-          modifier = modifier,
-          border = border,
-          shape = MaterialTheme.shapes.medium,
+    Surface(modifier, shape = MaterialTheme.shapes.medium, border = border) {
+      Column(
+          (if (openDetails == null) Modifier else Modifier.clickable(onClick = openDetails))
+              .padding(Spacing.medium)
       ) {
-        Column(Modifier.padding(Spacing.medium)) { details() }
-      }
-    } else {
-      Surface(modifier, shape = MaterialTheme.shapes.medium, border = border) {
-        Column(Modifier.padding(Spacing.medium)) { details() }
+        details()
       }
     }
     return
@@ -74,7 +78,7 @@ internal fun SuggestionCard(
   val tie = state.confirmedTie(vote.uid).takeUnless { readOnly }
   VoteCard(
       vote,
-      onClick = { onOpenVote(vote.uid) },
+      onClick = openDetails,
       summary = state.liveSummaries[vote.uid],
       onCloseVote = onCloseVote?.takeIf { canVote }?.let { close -> { close(vote.uid) } },
       finalResult = result,
