@@ -56,19 +56,18 @@ fun VotesList(
   val renderVote: @Composable (Vote) -> Unit = { vote ->
     val finalResult = state.finalSummaries[vote.uid]
     val tied = state.confirmedTie(vote.uid)
+    val canVote = state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN)
     VoteCard(
         vote,
         onClick = { onOpenVote(vote.uid) },
         summary = state.liveSummaries[vote.uid],
-        onCloseVote =
-            onCloseVote
-                ?.takeIf { state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN) }
-                ?.let { close -> { close(vote.uid) } },
+        onCloseVote = onCloseVote.takeIf { canVote }?.let { close -> { close(vote.uid) } },
         finalResult = finalResult,
         onRevote = tied?.let { closed -> onRevote?.let { action -> { action(closed) } } },
         onOwnerDecides =
             tied?.let { closed -> onOwnerDecides?.let { action -> { action(closed) } } },
         highlighted = vote.uid == highlightedVoteId,
+        canVote = canVote,
     )
   }
   LazyColumn(

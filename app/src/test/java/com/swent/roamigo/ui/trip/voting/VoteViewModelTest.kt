@@ -98,6 +98,69 @@ class VoteViewModelTest {
   private fun ballot(optionId: String) = VoteBallot("member", optionId, Timestamp(1, 0))
 
   @Test
+  fun submissionRechecksEligibilityAfterSuspendedVoteLookup() = runTest {
+    var writable = true
+    var lookupGate: CompletableDeferred<Unit>? = null
+    val gatedRepository =
+        object : VoteRepository by repository {
+          override suspend fun getVote(tripId: String, voteId: String): Vote? {
+            lookupGate?.await()
+            return repository.getVote(tripId, voteId)
+          }
+        }
+    viewModel = VoteViewModel(gatedRepository, "trip", "vote", "member", canWrite = { writable })
+    store.put("vote", viewModel)
+    runCurrent()
+    viewModel.selectOption("a")
+    writable = false
+    viewModel.submitVote()
+    runCurrent()
+    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertTrue(repository.calls.isEmpty())
+    writable = true
+    val gate = CompletableDeferred<Unit>()
+    lookupGate = gate
+    viewModel.submitVote()
+    runCurrent()
+    assertEquals(VoteSubmissionState.Submitting, ready().submissionState)
+    writable = false
+    gate.complete(Unit)
+    runCurrent()
+    assertEquals(VoteSubmissionState.Idle, ready().submissionState)
+    assertTrue(repository.calls.isEmpty())
+    writable = true
+    viewModel.submitVote()
+    runCurrent()
+    assertEquals("a", repository.calls.single().third.optionId)
+  }
+
+  @Test
+  fun creatorCannotCloseBeforeOrAfterWritabilityIsLost() = runTest {
+    var writable = false
+    repository.vote = interactionVote().copy(createdByUserId = "member")
+    viewModel = VoteViewModel(repository, "trip", "vote", "member", canWrite = { writable })
+    store.put("vote", viewModel)
+    runCurrent()
+    assertTrue(ready().canClose)
+    viewModel.closeVote()
+    runCurrent()
+    assertEquals(0, repository.closeCalls)
+
+    writable = true
+    viewModel.closeVote()
+    assertEquals(VoteSubmissionState.Submitting, ready().closingState)
+    writable = false
+    runCurrent()
+    assertEquals(VoteSubmissionState.Idle, ready().closingState)
+    assertEquals(0, repository.closeCalls)
+
+    writable = true
+    viewModel.closeVote()
+    runCurrent()
+    assertEquals(1, repository.closeCalls)
+  }
+
+  @Test
   fun unchangedBallotCannotSubmitAndSwitchingBackDisablesUpdate() = runTest {
     repository.ballots.value = listOf(ballot("a"))
     createViewModel()

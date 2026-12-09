@@ -26,10 +26,7 @@ internal fun OwnerDecisionHost(
     onRetryEligibility: () -> Unit,
 ) {
   val ready = votes as? VotesUiState.Ready
-  val ownerVote = ready?.closedVotes?.firstOrNull { it.uid == state.ownerVoteId }
-  val ownerClosed = ownerVote?.let { vote ->
-    ready.finalSummaries[vote.uid]?.let { VoteUiState.Closed(vote, it) }
-  }
+  val ownerClosed = state.ownerVoteId?.let(votes::confirmedTie)
   LaunchedEffect(
       ready,
       state.eligibility,
@@ -60,7 +57,7 @@ internal fun OwnerDecisionHost(
         onDismiss,
         canConfirm =
             ready?.syncState == VotesSyncState.SYNCED &&
-                ownerClosed?.isUnresolvedTie == true &&
+                ownerClosed != null &&
                 state.canResolve &&
                 state.isOwner &&
                 (state.selectedOptionId == null ||

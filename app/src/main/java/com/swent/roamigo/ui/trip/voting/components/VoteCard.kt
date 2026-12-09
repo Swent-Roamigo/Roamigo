@@ -57,6 +57,7 @@ fun VoteCard(
     onRevote: (() -> Unit)? = null,
     onOwnerDecides: (() -> Unit)? = null,
     highlighted: Boolean = false,
+    canVote: Boolean = true,
 ) {
   val cardModifier =
       if (highlighted) {
@@ -64,7 +65,16 @@ fun VoteCard(
         modifier.semantics { stateDescription = description }
       } else modifier
   when (vote.status) {
-    VoteStatus.OPEN -> LiveVoteCard(vote, onClick, summary, cardModifier, onCloseVote, highlighted)
+    VoteStatus.OPEN ->
+        LiveVoteCard(
+            vote,
+            onClick,
+            summary,
+            cardModifier,
+            onCloseVote,
+            highlighted,
+            canVote,
+        )
     VoteStatus.CLOSED -> {
       val outlined =
           if (highlighted) {
@@ -88,6 +98,7 @@ private fun LiveVoteCard(
     modifier: Modifier,
     onCloseVote: (() -> Unit)?,
     highlighted: Boolean,
+    canVote: Boolean,
 ) {
   val colors = MaterialTheme.colorScheme
   val foreground = if (highlighted) colors.onSurface else colors.onPrimary
@@ -141,17 +152,18 @@ private fun LiveVoteCard(
           horizontalArrangement = Arrangement.spacedBy(Spacing.small),
           verticalArrangement = Arrangement.spacedBy(Spacing.small),
       ) {
-        VoteCardPrimaryButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(C.Tag.voteAction(vote.uid)),
-        ) {
-          Text(
-              stringResource(
-                  if (summary?.hasPersistedBallot == true) R.string.votes_change_vote
-                  else R.string.votes_cast_vote
-              ),
-          )
-        }
+        if (canVote)
+            VoteCardPrimaryButton(
+                onClick = onClick,
+                modifier = Modifier.testTag(C.Tag.voteAction(vote.uid)),
+            ) {
+              Text(
+                  stringResource(
+                      if (summary?.hasPersistedBallot == true) R.string.votes_change_vote
+                      else R.string.votes_cast_vote
+                  ),
+              )
+            }
         if (summary?.isCreator == true && onCloseVote != null) {
           OutlinedButton(
               onClick = onCloseVote,

@@ -87,6 +87,17 @@ internal fun VotesUiState.Ready.allowsVoteAction(
           suggestionVoting.suggestions.any { it.currentRound?.uid == id && it.outcome == outcome })
 }
 
+internal fun VotesUiState.Ready.allowsResolutionDraft(id: String): Boolean =
+    activityState !is TripActivityState.Invalidated &&
+        (voteSource != VoteSnapshotSource.SERVER_CONFIRMED || closedVotes.any { it.uid == id }) &&
+        (id !in suggestionVoting.suggestionVoteIds ||
+            suggestionVoting.suggestions.any { suggestion ->
+              val round = suggestion.currentRound
+              round != null &&
+                  suggestion.outcome != SuggestionOutcome.CONVERTED &&
+                  (round.uid == id || round.parentVoteId == id)
+            })
+
 internal fun VotesUiState.confirmedTie(voteId: String): VoteUiState.Closed? {
   val ready = this as? VotesUiState.Ready ?: return null
   if (!ready.allowsVoteAction(voteId, SuggestionOutcome.UNRESOLVED_TIE)) return null

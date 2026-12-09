@@ -49,6 +49,7 @@ import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TripPlanRead
 import com.swent.roamigo.model.trip.TripReadResult
@@ -1010,6 +1011,84 @@ class VotesNavigationTest {
       val arguments = navController.currentBackStackEntry?.arguments
       assertEquals(historical.uid, arguments?.getString("voteId"))
       assertTrue(navController.currentBackStackEntry?.isReadOnly() == true)
+    }
+  }
+
+  @Test
+  fun suggestionReusesVotingDialogAndClosesItWhenTheLinkedActivityBecomesConverted() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    dialogText("Submit vote").performClick()
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed().performClick()
+    dialogText("No").performClick()
+    dialogText("Update vote").performClick()
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed().performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf("YES", "NO"), repository.submissions.map { it.third.optionId })
+      activityPayload.value =
+          listOf(
+              pair.activity.copy(
+                  activityType = ActivityType.ACCEPTED,
+                  startTime = Timestamp(3, 0),
+              )
+          )
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).assertDoesNotExist()
+    composeRule.runOnIdle { activityPayload.value = listOf(pair.activity) }
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, activityPayload.subscriptionCount.value) }
+  }
+
+  @Test
+  fun suggestionCloseRequiresTheLinkAndDoesNotReviveAnInvalidatedDialog() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithText("Close vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsDisplayed()
+
+    composeRule.runOnIdle { activityPayload.value = emptyList() }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Close vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(VoteStatus.OPEN, repository.snapshots.value.getOrThrow().single().status)
+      activityPayload.value = listOf(pair.activity)
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Close vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).performClick()
+    composeRule.runOnIdle {
+      assertEquals(VoteStatus.CLOSED, repository.snapshots.value.getOrThrow().single().status)
+    }
+  }
+
+  @Test
+  fun replacingTheAccountBeforeSessionDeliveryCannotSubmitTheOpenSuggestionDraft() {
+    val pair = marketSuggestion()
+    val account = auth.getCurrentUser()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(authRepository = authBeforeObserverUpdate(), expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("replacement", "Replacement", null, null))
+    }
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle {
+      assertTrue(repository.submissions.isEmpty())
+      auth.setCurrentAccount(account)
+    }
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf("member"), repository.submissions.map { it.third.userId })
     }
   }
 
