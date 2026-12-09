@@ -3,6 +3,7 @@ package com.swent.roamigo.model.trip.inviting
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctionsException
+import com.swent.roamigo.EMULATOR_CALL_TIMEOUT
 import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.model.FUNCTIONS_REGION
 import java.net.HttpURLConnection
@@ -10,6 +11,7 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,7 +28,10 @@ internal class EmulatorCallableInvoker(private val auth: FirebaseAuth) : Callabl
   override suspend fun call(name: String, arguments: Map<String, String>): Any? =
       withContext(Dispatchers.IO) {
         val user = requireNotNull(auth.currentUser)
-        val token = requireNotNull(user.getIdToken(true).await().token)
+        val token =
+            requireNotNull(
+                withTimeout(EMULATOR_CALL_TIMEOUT) { user.getIdToken(true).await() }.token
+            )
         val endpoint =
             "http://${FirebaseEmulators.HOST}:${FirebaseEmulators.FUNCTIONS_PORT}" +
                 "/${FirebaseEmulators.PROJECT_ID}/$FUNCTIONS_REGION/$name"

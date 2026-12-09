@@ -63,7 +63,9 @@ import java.util.Date
  * @param onRetryAllClick invoked when the user asks to queue every failed photo again.
  * @param onPendingRetryClick invoked when the user asks to read the waiting photos again.
  * @param onGalleryRetryClick invoked when the user asks to read the uploaded photos again.
- * @param summary the photo and member counts of the trip, shown above the gallery when known.
+ * @param memberCount the trip's member count, shown with its photo count once both are known.
+ * @param readOnly whether the trip has ended: no new photo can be taken, but the ones still waiting
+ *   on this device stay visible and can be retried, so that none is lost.
  */
 @Composable
 fun PhotosScreen(
@@ -76,9 +78,10 @@ fun PhotosScreen(
     onPhotoClick: (String) -> Unit,
     onGalleryRetryClick: () -> Unit,
     modifier: Modifier = Modifier,
-    summary: String? = null,
+    memberCount: Int? = null,
     readOnly: Boolean = false,
 ) {
+  val photoCount = state.photoCount
   Scaffold(
       modifier = modifier.testTag(C.Tag.photos_screen),
       containerColor = MaterialTheme.colorScheme.background,
@@ -89,17 +92,21 @@ fun PhotosScreen(
             .padding(horizontal = Spacing.screenPadding, vertical = Spacing.medium),
         verticalArrangement = Arrangement.spacedBy(Spacing.large),
     ) {
-      summary?.let {
+      if (photoCount != null && memberCount != null) {
         Text(
-            it,
+            stringResource(
+                R.string.trip_photo_summary,
+                pluralStringResource(R.plurals.trip_photo_count, photoCount, photoCount),
+                pluralStringResource(R.plurals.trip_person_count, memberCount, memberCount),
+            ),
             modifier = Modifier.testTag(C.Tag.photos_summary),
             style = MaterialTheme.typography.bodyMedium,
         )
       }
-      if (!readOnly) PhotosBanner(state)
-      if (!readOnly) FailedUploadsBanner(state, onRetryAllClick)
+      PhotosBanner(state, canTakePhotos = !readOnly)
+      FailedUploadsBanner(state, onRetryAllClick)
       PhotosContent(
-          if (readOnly) state.copy(photos = emptyList()) else state,
+          state,
           fileOf,
           onRetryClick,
           onPendingRetryClick,
@@ -164,15 +171,18 @@ private fun FailedUploadsBanner(state: PhotosUiState, onRetryAllClick: () -> Uni
 /**
  * Tells whether the photos are waiting for a connection, being uploaded, or nothing is pending.
  * Failed photos are not counted: the list shows them with their own retry.
+ *
+ * @param canTakePhotos whether new photos can be taken, the only ones the offline notice is about.
  */
 @Composable
-private fun PhotosBanner(state: PhotosUiState) {
+private fun PhotosBanner(state: PhotosUiState, canTakePhotos: Boolean) {
   val pending = state.photos.filter { it.status != PhotoUploadStatus.FAILED }
   val count = pending.size
   val uploading = pending.any { it.status == PhotoUploadStatus.UPLOADING }
   val (text, color) =
       when {
-        count == 0 && !state.isOnline -> stringResource(R.string.photos_offline_empty) to Warning
+        count == 0 && !state.isOnline && canTakePhotos ->
+            stringResource(R.string.photos_offline_empty) to Warning
         count == 0 -> return
         !state.isOnline ->
             pluralStringResource(R.plurals.photos_waiting_offline, count, count) to Warning

@@ -20,7 +20,9 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Keep file names and line numbers so the stack traces of the minified release build can be
-# decoded with the mapping file (app/build/outputs/mapping/release/mapping.txt).
+# Keep line numbers so the stack traces of the minified release build can be decoded with the
+# mapping file of the same build (app/build/outputs/mapping/release/mapping.txt, which CI keeps as
+# the "release-mapping" artifact). The source file name is replaced by "SourceFile" on purpose: the
+# line numbers are enough to retrace, and the original file names are not shipped in the APK.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

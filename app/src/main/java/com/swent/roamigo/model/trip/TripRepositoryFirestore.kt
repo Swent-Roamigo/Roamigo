@@ -270,21 +270,25 @@ private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timesta
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.
 // IDs come from the document path, so they are not stored as fields.
 
-internal fun Trip.toFirestoreData(): Map<String, Any?> =
-    mapOf(
-        "name" to name,
-        "description" to description,
-        "destinations" to destinations.map { it.toFirestoreData() },
-        "startDate" to startDate,
-        "endDate" to endDate,
-        "flexibleDates" to flexibleDates,
-        "travelMode" to travelMode.name,
-        "travelerCount" to travelerCount,
-        "ownerId" to ownerId,
-        "memberIds" to memberIds,
-        "status" to status.name,
-        "createdAt" to createdAt,
-    )
+internal fun Trip.toFirestoreData(): Map<String, Any?> = buildMap {
+  put("name", name)
+  put("description", description)
+  put("destinations", destinations.map { it.toFirestoreData() })
+  // The ids of the destinations' cities, one per destination, kept apart from them because the
+  // rules check each destination against a limit that a longer destination no longer fits.
+  if (destinations.any { it.destinationId != null }) {
+    put("destinationIds", destinations.map { it.destinationId.orEmpty() })
+  }
+  put("startDate", startDate)
+  put("endDate", endDate)
+  put("flexibleDates", flexibleDates)
+  put("travelMode", travelMode.name)
+  put("travelerCount", travelerCount)
+  put("ownerId", ownerId)
+  put("memberIds", memberIds)
+  put("status", status.name)
+  put("createdAt", createdAt)
+}
 
 /**
  * The data of a trip being created. The server sets `createdAt` when the write commits, which
@@ -298,7 +302,7 @@ internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
         uid = id,
         name = data.requiredString("name"),
         description = data.optionalString("description"),
-        destinations = data.requiredList("destinations").map { tripLocationFromFirestore(it) },
+        destinations = destinationsFromFirestore(data),
         startDate = data.requiredTimestamp("startDate"),
         endDate = data.requiredTimestamp("endDate"),
         flexibleDates = data.requiredBoolean("flexibleDates"),
@@ -312,6 +316,17 @@ internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
         status = data.requiredEnum<TripStatus>("status"),
         createdAt = data.requiredTimestamp("createdAt"),
     )
+
+/** The destinations, each with the id of its city when the trip has one stored for it. */
+private fun destinationsFromFirestore(data: Map<String, Any?>): List<TripLocation> {
+  val ids = data["destinationIds"] as? List<*>
+  return data.requiredList("destinations").mapIndexed { index, value ->
+    // A missing, empty or oversized id is ignored, so it can never stop a trip from loading.
+    val id =
+        (ids?.getOrNull(index) as? String)?.takeIf { it.length in 1..MAX_DESTINATION_ID_LENGTH }
+    tripLocationFromFirestore(value).copy(destinationId = id)
+  }
+}
 
 internal fun TripMember.toFirestoreData(): Map<String, Any?> =
     mapOf("userId" to userId, "role" to role.name, "joinTime" to joinTime)

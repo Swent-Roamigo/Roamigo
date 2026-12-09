@@ -75,3 +75,6 @@ const val MAX_DESTINATIONS = 10
  * so that no member can store a larger name in a shared document.
  */
 const val MAX_LOCATION_NAME_LENGTH = 256
+
+/** The longest destination id stored with a location. */
+const val MAX_DESTINATION_ID_LENGTH = 128

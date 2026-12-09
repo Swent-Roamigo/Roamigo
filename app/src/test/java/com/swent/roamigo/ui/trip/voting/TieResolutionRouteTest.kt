@@ -14,6 +14,9 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.*
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -355,6 +358,30 @@ class TieResolutionRouteTest {
 
   @Test
   fun endedTripListNeverOffersResolution() = assertResolutionUnavailable(false, Timestamp(1, 0))
+
+  @Test
+  fun tiesStayResolvableOnTheTripsLastDayAsToldByTheGivenClock() {
+    // The test trip ends on 19 October 2026, a day the system clock has already passed.
+    val trip = votingTestTrip().copy(memberIds = listOf("alex", "member"))
+    val lastDay = Clock.fixed(Instant.parse("2026-10-19T12:00:00Z"), ZoneOffset.UTC)
+    runBlocking { `when`(trips.getTrip("trip")).thenReturn(trip) }
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            backend,
+            "trip",
+            "alex",
+            {},
+            {},
+            {},
+            tripRepository = trips,
+            clock = lastDay,
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("Revote").assertIsDisplayed()
+  }
 
   @Test
   fun revoteOpensPrefilledCreateFlowAndPersistsOnlyAfterStart() {

@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.swent.roamigo.EmulatorMember
 import com.swent.roamigo.R
+import com.swent.roamigo.emulatorCall
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
 import com.swent.roamigo.model.destination.FakeDestinationRepository
@@ -84,10 +85,8 @@ class JoinTripEndToEndTest {
 
   @Test
   fun pastingTheInvitationLinkJoinsTheTripAndTripsHomeShowsIt() {
-    val link = runBlocking {
-      withTimeout(30_000.milliseconds) {
-        InvitationLinks.linkFor(organiser.invitations.createLink(tripId).token)
-      }
+    val link = emulatorCall {
+      InvitationLinks.linkFor(organiser.invitations.createLink(tripId).token)
     }
     launchAppAsJoiner()
     openJoinDialog()
@@ -109,16 +108,14 @@ class JoinTripEndToEndTest {
     composeRule.waitUntilGone(hasTestTag(C.Tag.join_screen))
     composeRule.waitFor(hasText(tripName))
     assertEquals(setOf(organiser.uid, joiner.uid), membersAsOrganiser().toSet())
-    assertEquals(tripId, runBlocking { joiner.trips.getTrip(tripId)?.uid })
+    assertEquals(tripId, emulatorCall { joiner.trips.getCurrentTrip(tripId)?.uid })
 
     // Going back reaches Trips home, which loads the trip it did not know before.
     composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
     composeRule.waitFor(hasTestTag(C.Tag.trips_main_trip_card))
 
     // Using the same link again changes nothing: nobody is added twice.
-    val again = runBlocking {
-      withTimeout(30_000.milliseconds) { joiner.invitations.accept(linkToken(link)) }
-    }
+    val again = emulatorCall { joiner.invitations.accept(linkToken(link)) }
     assertEquals(tripId, again)
     assertEquals(setOf(organiser.uid, joiner.uid), membersAsOrganiser().toSet())
     assertEquals(2, membersAsOrganiser().size)
@@ -126,12 +123,10 @@ class JoinTripEndToEndTest {
 
   @Test
   fun aRevokedInvitationIsRefusedAndNobodyJoins() {
-    val token = runBlocking {
-      withTimeout(30_000.milliseconds) {
-        organiser.invitations.createLink(tripId).token.also {
-          // The organiser changes their mind after sharing the link.
-          organiser.invitations.revokeLinks(tripId)
-        }
+    val token = emulatorCall {
+      organiser.invitations.createLink(tripId).token.also {
+        // The organiser changes their mind after sharing the link.
+        organiser.invitations.revokeLinks(tripId)
       }
     }
     launchAppAsJoiner()
@@ -143,7 +138,7 @@ class JoinTripEndToEndTest {
     composeRule.onAllNodes(hasTestTag(C.Tag.join_button)).assertCountEquals(0)
     assertEquals(listOf(organiser.uid), membersAsOrganiser())
     // The trip stays closed to them: the rules refuse the read, the screen does not just hide it.
-    val refusal = runCatching { runBlocking { joiner.trips.getTrip(tripId) } }.exceptionOrNull()
+    val refusal = runCatching { emulatorCall { joiner.trips.getTrip(tripId) } }.exceptionOrNull()
     assertEquals(
         FirebaseFirestoreException.Code.PERMISSION_DENIED,
         generateSequence(refusal) { it.cause }
@@ -151,6 +146,8 @@ class JoinTripEndToEndTest {
             .firstOrNull()
             ?.code,
     )
+    // The explicit server read reports the same: a trip the rules refuse is not found.
+    assertEquals(null, emulatorCall { joiner.trips.getCurrentTrip(tripId) })
   }
 
   private fun launchAppAsJoiner() {
@@ -174,9 +171,17 @@ class JoinTripEndToEndTest {
     composeRule.waitFor(hasTestTag(C.Tag.join_code_dialog))
   }
 
-  /** The members of the trip as the server holds them, read by the organiser. */
-  private fun membersAsOrganiser(): List<String> = runBlocking {
-    withTimeout(30_000.milliseconds) { requireNotNull(organiser.trips.getTrip(tripId)).memberIds }
+  /**
+   * The members of the trip as the server holds them, read by the organiser from the server (not
+   * from the cache or a pending write). The trip's member list and the member documents are two
+   * representations of membership, so both are read and must agree.
+   */
+  private fun membersAsOrganiser(): List<String> = emulatorCall {
+    val onTrip = requireNotNull(organiser.trips.getCurrentTrip(tripId)).memberIds
+    val documents = organiser.trips.getMembersForTrip(tripId).map { it.userId }
+    assertEquals(onTrip.toSet(), documents.toSet())
+    assertEquals("a member is listed twice", documents.size, documents.toSet().size)
+    onTrip
   }
 
   private fun linkToken(link: String): String = requireNotNull(InvitationLinks.tokenFrom(link))
