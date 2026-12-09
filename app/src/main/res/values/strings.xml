@@ -907,6 +907,17 @@
     <string name="suggestion_submit">Submit suggestion</string>
     <string name="suggestion_saving">Submitting suggestion…</string>
     <string name="suggestion_retry">Retry submission</string>
+    <string name="votes_suggestions">Suggestions</string>
+    <string name="suggestions_author">Suggested by %1$s</string>
+    <string name="suggestions_author_unknown">Suggestion author unavailable</string>
+    <string name="suggestions_proposed">Proposed · %1$s</string>
+    <string name="suggestions_proposed_range">Proposed · %1$s – %2$s</string>
+    <string name="suggestions_approved">Approved · Yes</string>
+    <string name="suggestions_rejected">Rejected · No</string>
+    <string name="suggestions_unavailable">Waiting for suggestion data or confirmed results.</string>
+    <string name="suggestions_loading">Loading suggestions…</string>
     <string name="suggestions_link_unavailable">Linked suggestion unavailable</string>
     <string name="suggestions_link_invalid">Suggestion vote link is invalid</string>
+    <string name="suggestions_result_invalid">Suggestion result is inconsistent</string>
+    <string name="suggestions_converted">Added to the itinerary</string>
 </resources>

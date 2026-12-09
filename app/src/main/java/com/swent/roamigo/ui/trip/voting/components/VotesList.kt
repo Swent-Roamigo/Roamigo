@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,11 +26,13 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityState
 import com.swent.roamigo.ui.trip.voting.SuggestionOutcome
+import com.swent.roamigo.ui.trip.voting.SuggestionVoting
 import com.swent.roamigo.ui.trip.voting.VoteUiState
 import com.swent.roamigo.ui.trip.voting.VotesSyncState
 import com.swent.roamigo.ui.trip.voting.VotesUiState
 import com.swent.roamigo.ui.trip.voting.allowsVoteAction
 import com.swent.roamigo.ui.trip.voting.confirmedTie
+import java.time.ZoneId
 
 @Composable
 fun VotesList(
@@ -43,21 +46,43 @@ fun VotesList(
     listState: LazyListState = rememberLazyListState(),
     highlightedVoteId: String? = null,
     extraBottomPadding: Dp = 0.dp,
-    mutationsAllowed: Boolean = true,
+    authorNames: Map<String, String> = emptyMap(),
+    zone: ZoneId = ZoneId.systemDefault(),
+    onRetryActivities: () -> Unit = {},
+    readOnly: Boolean = false,
 ) {
   val highlighted = highlightedVoteId?.let { id ->
     state.liveVotes.firstOrNull { it.uid == id } ?: state.closedVotes.firstOrNull { it.uid == id }
   }
   val suggestions = state.suggestionVoting
-  fun remaining(votes: List<Vote>): List<Vote> =
-      if (highlighted == null) votes else votes.filterNot { it.uid == highlighted.uid }
+  val highlightedSuggestion =
+      suggestions.suggestions.firstOrNull {
+        highlightedVoteId != null && it.currentRound?.uid == highlightedVoteId
+      }
+  fun remaining(votes: List<Vote>): List<Vote> = votes.filterNot {
+    it.uid == highlighted?.uid || it.uid in suggestions.suggestionVoteIds
+  }
+  val renderSuggestion: @Composable (SuggestionVoting) -> Unit = {
+    SuggestionCard(
+        suggestion = it,
+        state = state,
+        authorName = authorNames[it.activity.createdByUserId],
+        zone = zone,
+        readOnly = readOnly,
+        onOpenVote = onOpenVote,
+        onCloseVote = onCloseVote,
+        onRevote = onRevote,
+        onOwnerDecides = onOwnerDecides,
+        highlighted = it == highlightedSuggestion,
+    )
+  }
   val liveVotes = remaining(state.liveVotes)
   val unresolvedVotes = remaining(state.unresolvedClosedVotes)
   val decidedVotes = remaining(state.decidedVotes)
   val renderVote: @Composable (Vote) -> Unit = { vote ->
     val finalResult = state.finalSummaries[vote.uid]
     val tied = state.confirmedTie(vote.uid)
-    val canVote = mutationsAllowed && state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN)
+    val canVote = !readOnly && state.allowsVoteAction(vote.uid, SuggestionOutcome.OPEN)
     VoteCard(
         vote,
         onClick =
@@ -84,13 +109,14 @@ fun VotesList(
       VotesSyncState.RETRYING -> item { Text(stringResource(R.string.vote_syncing)) }
       VotesSyncState.FAILED -> item { VoteErrorContent(R.string.votes_sync_error, onRetry) }
     }
-    if (highlighted != null) {
+    if (highlightedSuggestion != null) {
+      item(key = highlightedVoteId) { renderSuggestion(highlightedSuggestion) }
+    } else if (highlighted != null) {
       item(key = highlighted.uid) {
-        val current = suggestions.suggestions.any { it.currentRound?.uid == highlighted.uid }
         when {
           state.activityState is TripActivityState.Invalidated ->
               VoteErrorContent(R.string.suggestions_link_unavailable)
-          highlighted.uid !in suggestions.suggestionVoteIds || current -> renderVote(highlighted)
+          highlighted.uid !in suggestions.suggestionVoteIds -> renderVote(highlighted)
           else ->
               UnavailableSuggestionVote(
                   highlighted,
@@ -115,6 +141,14 @@ fun VotesList(
       }
     }
     items(liveVotes, key = { it.uid }) { renderVote(it) }
+    suggestionSection(
+        state,
+        highlightedSuggestion,
+        highlightedVoteId,
+        onRetryActivities,
+        onOpenVote,
+        renderSuggestion,
+    )
     if (unresolvedVotes.isNotEmpty()) {
       item {
         Text(
@@ -135,5 +169,56 @@ fun VotesList(
       }
       items(decidedVotes, key = { it.uid }) { renderVote(it) }
     }
+  }
+}
+
+private fun LazyListScope.suggestionSection(
+    state: VotesUiState.Ready,
+    highlightedSuggestion: SuggestionVoting?,
+    highlightedVoteId: String?,
+    onRetryActivities: () -> Unit,
+    onOpenVote: (String) -> Unit,
+    renderSuggestion: @Composable (SuggestionVoting) -> Unit,
+) {
+  val suggestions = state.suggestionVoting
+  if (
+      suggestions.suggestions.isEmpty() &&
+          suggestions.votesWithoutLinkedActivity.isEmpty() &&
+          (state.activityState == null || suggestions.linksConfirmed)
+  )
+      return
+  item {
+    Text(
+        stringResource(R.string.votes_suggestions),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+  }
+  when (state.activityState) {
+    is TripActivityState.Failed,
+    is TripActivityState.Unavailable ->
+        item { VoteErrorContent(R.string.suggestions_unavailable, onRetryActivities) }
+    TripActivityState.Loading,
+    is TripActivityState.Retrying -> item { Text(stringResource(R.string.suggestions_loading)) }
+    else ->
+        if (!suggestions.linksConfirmed && suggestions.suggestions.isEmpty()) {
+          item { Text(stringResource(R.string.suggestions_unavailable)) }
+        }
+  }
+  items(
+      suggestions.suggestions
+          .sortedBy { it.activity.uid }
+          .filterNot { it == highlightedSuggestion },
+      key = { it.currentRound?.uid ?: "activity:${it.activity.uid}" },
+  ) {
+    renderSuggestion(it)
+  }
+  items(
+      (state.liveVotes + state.closedVotes).filter {
+        it.uid in suggestions.votesWithoutLinkedActivity && it.uid != highlightedVoteId
+      },
+      key = { it.uid },
+  ) {
+    UnavailableSuggestionVote(it, onOpenVote, linkInvalid = suggestions.linksConfirmed)
   }
 }

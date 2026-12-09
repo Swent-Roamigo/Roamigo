@@ -69,6 +69,11 @@ for the linked activity, vote collection and terminal round's final ballots. Ind
 queries do not establish an atomic cross-document snapshot. Conversion must validate current
 approval, membership and trip writability on the server.
 
+The Suggestions section displays the derived current round and keeps historical vote IDs available
+for read-only notification navigation. Voting and resolution use the existing dialogs. The trip
+entry rechecks account, writability and current-round eligibility before submitting, using the
+same observations that drive the cards.
+
 ### Firestore session ownership and sign-out
 
 `RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`

@@ -3,11 +3,13 @@ package com.swent.roamigo.ui.trip.voting
 
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -31,8 +33,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteResult
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
@@ -45,6 +54,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class VotesScreenTest {
@@ -305,12 +315,223 @@ class VotesScreenTest {
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
   }
 
+  private val suggestion =
+      Activity(
+          "place",
+          "trip",
+          ActivityType.SUGGESTION,
+          "Time Out Market",
+          "Lunch by the river",
+          TripLocation(38.71, -9.14, "Lisbon"),
+          null,
+          null,
+          "owner",
+          Timestamp(0, 0),
+          live.uid,
+      )
+
   @Test
-  fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheExistingEmptyList() {
-    content(VotesUiState.Ready(emptyList(), emptyList()))
-    composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
-    composeRule.onNodeWithText("Start a vote").assertIsDisplayed()
-    composeRule.onNodeWithText("New vote").assertDoesNotExist()
+  fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheSuggestionVisible() {
+    content(
+        VotesUiState.Ready(
+            emptyList(),
+            emptyList(),
+            suggestionVoting =
+                SuggestionVotingState(
+                    listOf(SuggestionVoting(suggestion, null, SuggestionOutcome.AWAITING_DATA))
+                ),
+        )
+    )
+    composeRule.onNodeWithText("Suggestions").assertIsDisplayed()
+    composeRule.onNodeWithText("Time Out Market").assertIsDisplayed()
+    composeRule.onNodeWithText("Lisbon").assertIsDisplayed()
+    composeRule.onNodeWithText("Lunch by the river").assertIsDisplayed()
+    composeRule.onNodeWithText("Suggestion author unavailable").assertIsDisplayed()
+    composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+    composeRule.onNodeWithText("New vote").assertIsDisplayed()
+    composeRule.onNodeWithText("Proposed", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun highlightedCurrentSuggestionAppearsOnceAndHistoricalRoundStaysOutOfVotingGroups() {
+    val history = closed.copy(uid = "history", question = "First round")
+    val linked = live.copy(question = "Should we go?")
+    val state =
+        VotesUiState.Ready(
+            listOf(linked, other),
+            listOf(history),
+            liveSummaries = mapOf(linked.uid to LiveVoteSummary(mapOf("a" to 2), true)),
+            suggestionVoting =
+                SuggestionVotingState(
+                    listOf(SuggestionVoting(suggestion, linked, SuggestionOutcome.OPEN)),
+                    setOf(linked.uid, history.uid),
+                ),
+        )
+    val opened = mutableListOf<String>()
+    content(state, highlightedVoteId = linked.uid, onOpenVote = opened::add)
+    composeRule.onAllNodesWithText("Time Out Market").assertCountEquals(1)
+    composeRule.onNodeWithText("First round").assertDoesNotExist()
+    composeRule.onNodeWithText("Should we go?").assertDoesNotExist()
+    composeRule.onNodeWithText("Change vote").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(linked.uid), opened) }
+  }
+
+  @Test
+  fun highlightedHistoricalSuggestionOpensOnlyTheRequestedRound() {
+    val historical =
+        closed.copy(uid = "history", question = "First round", nextRoundVoteId = live.uid)
+    val current = live.copy(parentVoteId = historical.uid)
+    val opened = mutableListOf<String>()
+    content(
+        VotesUiState.Ready(
+            listOf(current),
+            listOf(historical),
+            suggestionVoting =
+                SuggestionVotingState(
+                    listOf(SuggestionVoting(suggestion, current, SuggestionOutcome.OPEN)),
+                    setOf(current.uid, historical.uid),
+                ),
+        ),
+        onOpenVote = opened::add,
+        highlightedVoteId = historical.uid,
+    )
+    composeRule.onNodeWithText("First round").performClick()
+    composeRule.onAllNodesWithText(suggestion.name).assertCountEquals(1)
+    composeRule.onNodeWithTag(C.Tag.voteAction(historical.uid)).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf(historical.uid), opened) }
+  }
+
+  @Test
+  fun unverifiedSuggestionDoesNotRenderTheOrdinaryWinnerFromRetainedBallots() {
+    val vote = closed.copy(resolvedOptionId = "a")
+    content(
+        VotesUiState.Ready(
+            emptyList(),
+            listOf(vote),
+            finalSummaries = mapOf(vote.uid to VoteResult(mapOf("a" to 1), setOf("a"))),
+            suggestionVoting =
+                SuggestionVotingState(
+                    listOf(SuggestionVoting(suggestion, vote, SuggestionOutcome.AWAITING_DATA)),
+                    setOf(vote.uid),
+                ),
+        )
+    )
+    composeRule
+        .onNodeWithText("Waiting for suggestion data or confirmed results.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Owner decided").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.decidedVote(vote.uid)).assertDoesNotExist()
+    composeRule.onNodeWithText("Approved", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun closedSuggestionPresentsOnlyItsCurrentOutcomeAndOffersTieActions() {
+    val tie = VoteResult(mapOf("a" to 1, "b" to 1), setOf("a", "b"))
+    val noBallots = VoteResult(mapOf("a" to 0, "b" to 0), emptySet())
+    var outcome by mutableStateOf(SuggestionOutcome.APPROVED)
+    var result by mutableStateOf<VoteResult?>(VoteResult(mapOf("a" to 1), setOf("a")))
+    var source by mutableStateOf(VoteSnapshotSource.SERVER_CONFIRMED)
+    val revotes = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state =
+                VotesUiState.Ready(
+                    emptyList(),
+                    listOf(closed),
+                    finalSummaries = result?.let { mapOf(closed.uid to it) }.orEmpty(),
+                    finalBallotSources = mapOf(closed.uid to source),
+                    suggestionVoting =
+                        SuggestionVotingState(
+                            listOf(SuggestionVoting(suggestion, closed, outcome)),
+                            setOf(closed.uid),
+                            linksConfirmed = true,
+                        ),
+                ),
+            tripName = "Lisbon & Porto",
+            onOpenVote = {},
+            onCreateVote = {},
+            onRetry = {},
+            onRevote = { revotes.add(it.vote.uid) },
+            onOwnerDecides = {},
+        )
+      }
+    }
+    composeRule.onNodeWithText("Approved · Yes").assertIsDisplayed()
+    composeRule.runOnIdle {
+      outcome = SuggestionOutcome.REJECTED
+      result = VoteResult(mapOf("b" to 1), setOf("b"))
+    }
+    composeRule.onNodeWithText("Rejected · No").assertIsDisplayed()
+    composeRule.onNodeWithText("Approved · Yes").assertDoesNotExist()
+    composeRule.runOnIdle {
+      outcome = SuggestionOutcome.UNRESOLVED_TIE
+      result = tie
+    }
+    composeRule.onNodeWithText("Revote").performScrollTo().performClick()
+    composeRule.onNodeWithText("Owner decides").performScrollTo().assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(listOf(closed.uid), revotes)
+      outcome = SuggestionOutcome.NO_BALLOTS
+      result = noBallots
+    }
+    composeRule.onAllNodesWithText("Vote closed · no votes")[0].assertIsDisplayed()
+    composeRule.onNodeWithText("Owner decides").assertDoesNotExist()
+    composeRule.runOnIdle {
+      outcome = SuggestionOutcome.AWAITING_DATA
+      result = null
+      source = VoteSnapshotSource.CACHED
+    }
+    composeRule.onNodeWithText("Final results need a server connection.").assertIsDisplayed()
+    composeRule.onNodeWithText("Vote closed · no votes").assertDoesNotExist()
+    composeRule.runOnIdle {
+      outcome = SuggestionOutcome.INVALID_RESULT
+      source = VoteSnapshotSource.SERVER_CONFIRMED
+    }
+    composeRule.onNodeWithText("Suggestion result is inconsistent").assertIsDisplayed()
+  }
+
+  @Test
+  fun unconfirmedAbsenceWaitsAndSharedActivityFailureOffersRetry() {
+    var activityState by mutableStateOf<TripActivityState>(TripActivityState.Loading)
+    var voteSource by mutableStateOf(VoteSnapshotSource.CACHED)
+    var retries = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state =
+                VotesUiState.Ready(
+                    emptyList(),
+                    emptyList(),
+                    activityState = activityState,
+                    voteSource = voteSource,
+                ),
+            tripName = "Lisbon & Porto",
+            onOpenVote = {},
+            onCreateVote = {},
+            onRetry = {},
+            highlightedVoteId = "not-yet-observed",
+            onRetryActivities = { retries++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("Loading suggestions…").assertIsDisplayed()
+    composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
+    val missingMessage = RuntimeEnvironment.getApplication().getString(R.string.vote_not_found)
+    composeRule.onNodeWithText(missingMessage).assertDoesNotExist()
+    composeRule.runOnIdle {
+      voteSource = VoteSnapshotSource.SERVER_CONFIRMED
+      activityState = TripActivityState.Failed(null)
+    }
+    composeRule.onNodeWithText(missingMessage).assertIsDisplayed()
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.runOnIdle {
+      assertEquals(1, retries)
+      activityState = TripActivityState.Retrying(null)
+    }
+    composeRule.onNodeWithText("Loading suggestions…").assertIsDisplayed()
+    composeRule.onNodeWithText("Retry").assertDoesNotExist()
   }
 
   @Test
@@ -322,6 +543,159 @@ class VotesScreenTest {
     )
     composeRule.onNodeWithText("Retry").performClick()
     composeRule.runOnIdle { assertEquals(1, retries) }
+  }
+
+  @Test
+  fun unavailableAndConvertedCardsKeepTheirStatusAndExactHistoricalLink() {
+    val activity =
+        suggestion.copy(
+            description = " ",
+            startTime = Timestamp(3600, 0),
+            endTime = Timestamp(7200, 0),
+        )
+    val pending = SuggestionVoting(activity, closed, SuggestionOutcome.AWAITING_DATA)
+    fun snapshot(row: SuggestionVoting) =
+        VotesUiState.Ready(
+            emptyList(),
+            listOf(closed),
+            finalBallotSources = mapOf(closed.uid to VoteSnapshotSource.PENDING_WRITES),
+            suggestionVoting = SuggestionVotingState(listOf(row), setOf(closed.uid)),
+        )
+    var state by mutableStateOf(snapshot(pending))
+    val opened = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state = state,
+            tripName = "Lisbon",
+            onOpenVote = opened::add,
+            onCreateVote = {},
+            onRetry = {},
+            authorNames = mapOf(activity.createdByUserId to " "),
+            highlightedVoteId = closed.uid,
+        )
+      }
+    }
+    val resources = RuntimeEnvironment.getApplication().resources
+    composeRule
+        .onNodeWithText(resources.getString(R.string.vote_final_results_unconfirmed))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Suggestion author unavailable").assertIsDisplayed()
+    composeRule.onNodeWithText("Proposed", substring = true).assertIsDisplayed()
+    composeRule.runOnIdle {
+      state =
+          snapshot(pending.copy(currentRound = null, outcome = SuggestionOutcome.INVALID_LINEAGE))
+    }
+    composeRule.onNodeWithText("Suggestion vote link is invalid").assertIsDisplayed()
+    composeRule.runOnIdle {
+      state =
+          snapshot(
+              pending.copy(
+                  activity = activity.copy(activityType = ActivityType.ACCEPTED),
+                  outcome = SuggestionOutcome.CONVERTED,
+              )
+          )
+    }
+    composeRule.onNodeWithText("Added to the itinerary").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(closed.uid), opened) }
+  }
+
+  @Test
+  fun orphanVoteShowsUnavailableLinkBeforeConfirmationAndRetryForUnavailableActivities() {
+    val state =
+        VotesUiState.Ready(
+            emptyList(),
+            listOf(closed),
+            suggestionVoting =
+                SuggestionVotingState(
+                    suggestionVoteIds = setOf(closed.uid),
+                    votesWithoutLinkedActivity = setOf(closed.uid),
+                ),
+            activityState = TripActivityState.Unavailable(null),
+        )
+    var shown by mutableStateOf(state)
+    var retries = 0
+    val opened = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesScreen(
+            state = shown,
+            tripName = "Lisbon",
+            onOpenVote = opened::add,
+            onCreateVote = {},
+            onRetry = {},
+            onRetryActivities = { retries++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.onNodeWithText("Linked suggestion unavailable").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(1, retries)
+      shown =
+          state.copy(
+              suggestionVoting = state.suggestionVoting.copy(linksConfirmed = true),
+              activityState =
+                  TripActivityState.Current(
+                      ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                  ),
+              voteSource = VoteSnapshotSource.SERVER_CONFIRMED,
+          )
+    }
+    composeRule.onNodeWithText("Suggestion vote link is invalid").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(closed.uid), opened) }
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w640dp-h360dp-land-mdpi")
+  fun landscapeKeepsLongSuggestionAndNewVoteActionsReachable() = checkConstrainedSuggestion()
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp-port-mdpi")
+  fun narrowPortraitKeepsLongSuggestionAndNewVoteActionsReachable() = checkConstrainedSuggestion()
+
+  private fun checkConstrainedSuggestion() {
+    val opened = mutableListOf<String>()
+    var newVotes = 0
+    val name = "A long afternoon walking tour through the historic waterfront district"
+    val location =
+        suggestion.location.copy(name = "Northern entrance to the historic waterfront gardens")
+    val row =
+        SuggestionVoting(
+            suggestion.copy(name = name, location = location),
+            live,
+            SuggestionOutcome.OPEN,
+        )
+    composeRule.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+        RoamigoTheme {
+          VotesScreen(
+              state =
+                  VotesUiState.Ready(
+                      listOf(live),
+                      emptyList(),
+                      suggestionVoting = SuggestionVotingState(listOf(row), setOf(live.uid)),
+                  ),
+              tripName = "Lisbon",
+              onOpenVote = opened::add,
+              onCreateVote = { newVotes++ },
+              onRetry = {},
+          )
+        }
+      }
+    }
+    val list = composeRule.onNode(hasScrollAction())
+    list.performScrollToNode(hasText(name))
+    composeRule.onNodeWithText(name).assertIsDisplayed()
+    list.performScrollToNode(hasText(location.name))
+    composeRule.onNodeWithText(location.name).assertIsDisplayed()
+    list.performScrollToNode(hasTestTag(C.Tag.voteAction(live.uid)))
+    composeRule.onNodeWithTag(C.Tag.voteAction(live.uid)).assertIsDisplayed().performClick()
+    composeRule.onNodeWithText("New vote").assertIsDisplayed().performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf(live.uid), opened)
+      assertEquals(1, newVotes)
+    }
   }
 
   @Test

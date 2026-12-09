@@ -283,6 +283,7 @@ internal fun TripRoute(
                 voteRepository,
                 tripRepository,
                 tripModel,
+                loaded?.members.orEmpty().mapValues { it.value.displayName },
                 ::canUseTrip,
                 {
                   hasVoteWriteAccess(
@@ -467,6 +468,7 @@ private fun TripVotes(
     repository: VoteRepository,
     tripRepository: TripRepository,
     activityObservation: TripActivityObservation,
+    authorNames: Map<String, String>,
     isCurrentAccount: () -> Boolean,
     canWrite: () -> Boolean,
     onOpenVote: (String, Boolean) -> Unit,
@@ -506,6 +508,7 @@ private fun TripVotes(
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
+      authorNames = authorNames,
       canWrite = canWrite,
       checkAccount = isCurrentAccount,
       interactionHost = { state, canAct ->

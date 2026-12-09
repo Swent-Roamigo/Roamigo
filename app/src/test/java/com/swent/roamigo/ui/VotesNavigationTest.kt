@@ -1019,6 +1019,8 @@ class VotesNavigationTest {
     activityPayload.value = listOf(pair.activity)
     repository.snapshots.value = Result.success(listOf(pair.vote))
     openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithText("Suggestions").assertIsDisplayed()
+    composeRule.onNodeWithText("Suggested by Member").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
     dialogText("Yes").performClick()
     dialogText("Submit vote").performClick()
@@ -1037,8 +1039,8 @@ class VotesNavigationTest {
           )
     }
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
-    composeRule.onNodeWithText("Change vote").assertDoesNotExist()
-    composeRule.onNodeWithText(label(R.string.vote_view)).assertIsDisplayed()
+    composeRule.onNodeWithText("Added to the itinerary").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).assertDoesNotExist()
     composeRule.runOnIdle { activityPayload.value = listOf(pair.activity) }
     composeRule.onNodeWithText("Change vote").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
