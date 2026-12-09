@@ -18,6 +18,7 @@ import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.trip.TravelMode
@@ -33,6 +34,7 @@ import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreDat
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -644,6 +646,19 @@ class ActivityRepositoryFirestoreEmulatorTest {
     val merged = alice.tripRepository.getActivitiesForTrip(tripId).single()
     assertEquals("Renamed", merged.name)
     assertEquals("Moved", merged.description)
+    val marker =
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .collection("activityChanges")
+            .document("alice-edit")
+            .get(Source.SERVER)
+            .await()
+    val createdAt = marker.getTimestamp("createdAt")!!.toDomainInstant()
+    val expiresAt = marker.getTimestamp("expiresAt")!!.toDomainInstant()
+    // The emulator and the device share a clock, so the expiry is the retention after creation.
+    val clockGap = Duration.between(createdAt, expiresAt).minus(ACTIVITY_CHANGE_RETENTION).abs()
+    assertTrue(clockGap.toString(), clockGap < Duration.ofMinutes(1))
 
     // The same field: the last committed edit wins, and a replay of the first edit changes nothing.
     bob.repository.updateActivity(tripId, original.uid, draft.copy(name = "Bob's"), renamed)
