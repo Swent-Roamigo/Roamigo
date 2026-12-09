@@ -164,7 +164,7 @@ fun VotesRoute(
           else null,
       onCloseVote = onCloseVote,
       readOnly = readOnly,
-      showHint = hintVisible && highlightedVoteId == null,
+      showHint = hintVisible,
       onDismissHint = viewModel::dismissHint,
       onShowHint = viewModel::showHint,
       modifier = modifier,
@@ -234,11 +234,14 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      if (showHint && !readOnly && state is VotesUiState.Ready) {
+      // The hint, and the way to read it again, are kept away while a vote from a notification is
+      // highlighted. Decided here once, so the card and the "?" cannot disagree.
+      val canEdit = !readOnly && state is VotesUiState.Ready
+      val hintAllowed = canEdit && highlightedVoteId == null
+      if (hintAllowed && showHint) {
         VotesHintCard(onDismiss = onDismissHint)
-      } else if (!readOnly && state is VotesUiState.Ready && highlightedVoteId == null) {
-        // Anyone who dismissed the hint can read it again. Not offered while a vote from a
-        // notification is highlighted, where the hint is deliberately kept away.
+      } else if (hintAllowed) {
+        // Anyone who dismissed the hint can read it again.
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
           IconButton(onClick = onShowHint, modifier = Modifier.testTag(C.Tag.votes_hint_show)) {
             Icon(
@@ -301,7 +304,7 @@ fun VotesScreen(
               )
         }
       }
-      if (!readOnly && state is VotesUiState.Ready) {
+      if (canEdit) {
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
