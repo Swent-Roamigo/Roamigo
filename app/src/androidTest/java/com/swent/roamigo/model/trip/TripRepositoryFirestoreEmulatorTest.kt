@@ -203,7 +203,7 @@ class TripRepositoryFirestoreEmulatorTest {
       assertNull(cache.lastConfirmedPlanRefresh(firstUid, tripId))
       val secondPlan = secondTrips.readTripPlan(tripId)
       assertEquals(TripReadResult.UnavailableOffline, secondPlan.trip)
-      assertEquals(TripReadResult.UnavailableOffline, secondPlan.activities)
+      assertNull(secondPlan.activities)
       assertNull(secondPlan.lastConfirmedAt)
 
       secondDb.enableNetwork().await()
