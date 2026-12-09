@@ -44,6 +44,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -382,6 +383,47 @@ class ProfileRouteTest {
     composeRule.runOnIdle {
       assertNull(auth.getCurrentUser())
       assertEquals(0, navigations)
+    }
+  }
+
+  @Test
+  fun signingOutLookupReadsTheViewModelOfProfileRoute() {
+    val owner =
+        object : ViewModelStoreOwner {
+          override val viewModelStore = ViewModelStore()
+        }
+    val removal = CompletableDeferred<Unit>()
+    locations.stopAllSharingGate = removal
+    var signOutEvents = 0
+    fun lookup() = isProfileSigningOut(owner, auth, emptyInbox, locations)
+    try {
+      composeRule.setContent {
+        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+          RoamigoTheme {
+            ProfileRoute(
+                locationRepository = locations,
+                authRepository = auth,
+                notificationRepository = emptyInbox,
+                onSignedOut = { signOutEvents++ },
+            )
+          }
+        }
+      }
+
+      composeRule.onNodeWithTag(C.Tag.profile_name).assertTextEquals("Sam")
+      composeRule.runOnIdle { assertFalse(lookup()) }
+      composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+      composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+      composeRule.waitUntil { locations.stopAllSharingCalls == 1 }
+      // A lookup with another key or factory would create a fresh ViewModel that is not signing
+      // out.
+      composeRule.runOnIdle { assertTrue(lookup()) }
+
+      composeRule.runOnIdle { removal.complete(Unit) }
+      composeRule.waitUntil { signOutEvents == 1 }
+      composeRule.runOnIdle { assertTrue(lookup()) }
+    } finally {
+      composeRule.runOnUiThread { owner.viewModelStore.clear() }
     }
   }
 }

@@ -28,7 +28,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
@@ -84,7 +83,7 @@ import com.swent.roamigo.ui.notifications.NotificationsRoute
 import com.swent.roamigo.ui.notifications.inboxViewModel
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
-import com.swent.roamigo.ui.profile.ProfileViewModel
+import com.swent.roamigo.ui.profile.isProfileSigningOut
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
@@ -792,9 +791,8 @@ private fun navigateRoot(navController: NavHostController, route: String) {
 }
 
 /**
- * Whether Profile is on screen with a sign-out in progress or just completed. Reads the state held
- * by Profile's own ViewModel: the same factory and default key as [ProfileRoute] return its
- * instance, so the sign-out state has a single source of truth.
+ * Whether Profile is on screen with a sign-out in progress or just completed. The state itself is
+ * read by [isProfileSigningOut], which owns the coupling to Profile's ViewModel.
  */
 private fun isSigningOutFromProfile(
     navController: NavHostController,
@@ -802,12 +800,10 @@ private fun isSigningOutFromProfile(
     notificationRepository: NotificationRepository,
     locationRepository: LocationRepository,
 ): Boolean {
-  // NavHost sets the graph first, and a pop that empties the back stack navigates right after.
-  val entry = navController.currentBackStackEntry!!
+  // NavHost sets the graph first, so an entry is expected; without one, opening Join is safe.
+  val entry = navController.currentBackStackEntry ?: return false
   if (entry.destination.route != Route.PROFILE) return false
-  val factory = ProfileViewModel.factory(authRepository, notificationRepository, locationRepository)
-  val state = ViewModelProvider.create(entry, factory)[ProfileViewModel::class].uiState.value
-  return state.signingOut || state.signedOut
+  return isProfileSigningOut(entry, authRepository, notificationRepository, locationRepository)
 }
 
 /** Makes the signed-in account's pending request indicator available across app destinations. */

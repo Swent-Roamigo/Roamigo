@@ -50,6 +50,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -94,8 +96,9 @@ fun ProfileRoute(
   val viewModel =
       viewModel(
           ProfileViewModel::class,
+          key = PROFILE_VIEW_MODEL_KEY,
           factory =
-              ProfileViewModel.factory(authRepository, notificationRepository, locationRepository),
+              profileViewModelFactory(authRepository, notificationRepository, locationRepository),
       )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val unreadCount by viewModel.unreadCount.collectAsStateWithLifecycle()
@@ -112,6 +115,39 @@ fun ProfileRoute(
       unreadCount = unreadCount,
       onNotificationsClick = onNotificationsClick,
   )
+}
+
+/**
+ * Key under which [ProfileRoute] stores its ViewModel, so [isProfileSigningOut] finds the same one.
+ */
+private const val PROFILE_VIEW_MODEL_KEY = "com.swent.roamigo.ui.profile.ProfileViewModel"
+
+private fun profileViewModelFactory(
+    authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
+) = ProfileViewModel.factory(authRepository, notificationRepository, locationRepository)
+
+/**
+ * Whether the Profile shown by [owner] has a sign-out in progress or just completed.
+ *
+ * Reads the state held by Profile's own ViewModel, so the sign-out state has a single source of
+ * truth. It shares [ProfileRoute]'s key and factory: a lookup that drifted from them would create a
+ * second ViewModel that is never signing out. [owner] must be the store Profile's ViewModel lives
+ * in, such as its back stack entry; the repositories are only used if no ViewModel exists yet.
+ */
+internal fun isProfileSigningOut(
+    owner: ViewModelStoreOwner,
+    authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
+): Boolean {
+  val factory = profileViewModelFactory(authRepository, notificationRepository, locationRepository)
+  val state =
+      ViewModelProvider.create(owner, factory)[PROFILE_VIEW_MODEL_KEY, ProfileViewModel::class]
+          .uiState
+          .value
+  return state.signingOut || state.signedOut
 }
 
 /**
