@@ -279,6 +279,7 @@ internal fun TripRoute(
                 readOnly,
                 voteRepository,
                 tripRepository,
+                tripModel,
                 onAuthenticationRequired,
                 onOpenVote,
                 createVote,
@@ -438,6 +439,7 @@ private fun TripVotes(
     readOnly: Boolean,
     repository: VoteRepository,
     tripRepository: TripRepository,
+    activityObservation: TripActivityObservation,
     onAuthenticationRequired: () -> Unit,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
@@ -456,6 +458,7 @@ private fun TripVotes(
   VotesRoute(
       voteRepository = repository,
       tripRepository = tripRepository,
+      activityObservation = activityObservation,
       tripId = tripId,
       currentUserId = userId.orEmpty(),
       tripName = tripName,

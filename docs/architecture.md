@@ -63,6 +63,12 @@ The trip navigation entry owns a ViewModel that clears its child store when the 
 
 `ActivityRepository.observeActivitySnapshots` returns the shared read result with payload provenance. Cached data carries its original cache, pending-write or unknown provenance. An offline cache miss can keep the previous payload visible and immediately revokes server confirmation while the listener stays open. Permission denial and sign-out discard the payload and its map and Plan presentation. A retry or unexpected failure can keep the last usable payload for browsing without confirming it.
 
+The Votes tab reads the same entry-owned activity observer and uses its existing vote and ballot
+listeners to derive suggestion state. A verified Yes or No requires current server confirmation
+for the linked activity, vote collection and terminal round's final ballots. Independent Firestore
+queries do not establish an atomic cross-document snapshot. Conversion must validate current
+approval, membership and trip writability on the server.
+
 ### Firestore session ownership and sign-out
 
 `RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`
@@ -78,6 +84,7 @@ does not wait for an already-running photo worker to exit, so that worker may st
 upload against the closed client; the photo syncer reports that upload as failed. Clearing
 persistence also discards Firestore's pending offline writes. Preserving queued offline edits is a
 separate concern tracked by issue #480.
+
 
 ## Where data lives
 

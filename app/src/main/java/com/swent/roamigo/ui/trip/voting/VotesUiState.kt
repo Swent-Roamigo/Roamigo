@@ -38,7 +38,11 @@ sealed interface VotesUiState {
       val liveSummaries: Map<String, LiveVoteSummary> = emptyMap(),
       val finalSummaries: Map<String, VoteResult> = emptyMap(),
       val finalBallotSources: Map<String, VoteSnapshotSource> = emptyMap(),
+      val suggestionVoting: SuggestionVotingState = SuggestionVotingState(),
   ) : VotesUiState {
+    val hasVotes: Boolean
+      get() = liveVotes.isNotEmpty() || closedVotes.isNotEmpty()
+
     /** Final ballot winners and explicit owner outcomes belong under Decided. */
     val decidedVotes: List<Vote>
       get() = closedVotes.filter {
