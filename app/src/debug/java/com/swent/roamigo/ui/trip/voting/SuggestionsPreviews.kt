@@ -92,7 +92,6 @@ private fun SuggestionsPreview(state: VotesUiState.Ready) {
   RoamigoTheme {
     VotesScreen(
         state,
-        "Lisbon & Porto",
         {},
         {},
         {},

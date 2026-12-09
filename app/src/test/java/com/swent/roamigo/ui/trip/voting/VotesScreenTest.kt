@@ -348,7 +348,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Lisbon",
             {},
             {},
             {},
@@ -491,7 +490,7 @@ class VotesScreenTest {
                 ),
         )
     var state by mutableStateOf(initial)
-    composeRule.setContent { RoamigoTheme { VotesScreen(state, "Lisbon", opened::add, {}, {}) } }
+    composeRule.setContent { RoamigoTheme { VotesScreen(state, opened::add, {}, {}) } }
     composeRule
         .onNodeWithText("Waiting for suggestion data or confirmed results.")
         .assertIsDisplayed()
@@ -544,7 +543,6 @@ class VotesScreenTest {
                             linksConfirmed = true,
                         ),
                 ),
-            tripName = "Lisbon & Porto",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},
@@ -602,7 +600,6 @@ class VotesScreenTest {
                     activityState = activityState,
                     voteSource = voteSource,
                 ),
-            tripName = "Lisbon & Porto",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},
@@ -664,7 +661,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = state,
-            tripName = "Lisbon",
             onOpenVote = opened::add,
             onCreateVote = {},
             onRetry = {},
@@ -717,7 +713,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = shown,
-            tripName = "Lisbon",
             onOpenVote = opened::add,
             onCreateVote = {},
             onRetry = {},
@@ -773,7 +768,6 @@ class VotesScreenTest {
                       emptyList(),
                       suggestionVoting = SuggestionVotingState(listOf(row), setOf(live.uid)),
                   ),
-              tripName = "Lisbon",
               onOpenVote = opened::add,
               onCreateVote = { newVotes++ },
               onRetry = {},
