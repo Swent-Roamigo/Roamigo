@@ -297,4 +297,76 @@ class TripMembersViewModelTest {
         assertEquals(TripDeletionUiState.Idle, model.deletion.value)
         assertEquals(emptyList<String>(), service.deleted)
       }
+
+  @Test
+  fun askingAgainWhileTheDeletionRunsChangesNothing() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService().apply { gate = CompletableDeferred() }
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        model.requestDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Deleting, model.deletion.value)
+        service.gate?.complete(Unit)
+      }
+
+  @Test
+  fun aFailureCanBeDismissed() =
+      runTest(dispatcher) {
+        val model =
+            viewModel(
+                currentUserId = "alex",
+                deletionService = FakeTripDeletionService(TripDeletionException.Unavailable()),
+            )
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        model.dismissDeletion()
+
+        assertEquals(TripDeletionUiState.Idle, model.deletion.value)
+      }
+
+  @Test
+  fun withoutADeletionServiceConfirmingDoesNothing() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Confirming, model.deletion.value)
+      }
+
+  @Test
+  fun theFactoryPassesTheDeletionService() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService()
+        val model =
+            TripMembersViewModel.factory(
+                    "trip",
+                    FakeTripRepository(
+                        trips = listOf(trip),
+                        membersByTripId = mapOf("trip" to members),
+                    ),
+                    FakeUserRepository(
+                        User("alex", "Alex", null),
+                        listOf(User("sam", "Sam", null)),
+                    ),
+                    currentUserId = "alex",
+                    deletionService = service,
+                )
+                .create(TripMembersViewModel::class.java)
+        advanceUntilIdle()
+
+        assertEquals(true, (model.uiState.value as TripMembersUiState.Loaded).canDelete)
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        assertEquals(listOf("trip"), service.deleted)
+      }
 }
