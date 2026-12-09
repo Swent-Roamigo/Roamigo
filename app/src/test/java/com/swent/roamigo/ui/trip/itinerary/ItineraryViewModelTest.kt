@@ -13,6 +13,7 @@ import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
+import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.ui.trip.TripActivityObservation
@@ -353,7 +354,7 @@ class ItineraryViewModelTest {
         // 23:30 UTC on day 1 is already 00:30 on day 2 in Lisbon summer time (UTC+1).
         val lateUtc = DAY_1.atTime(23, 30).toInstant(ZoneOffset.UTC)
         observation.activities =
-            listOf(activity("night", DAY_1.atTime(0, 0)).copy(startTime = timestamp(lateUtc)))
+            listOf(sampleActivity("night", tripId = TRIP_ID, startTime = lateUtc))
         createViewModel()
         viewModel.setTripDates(DAY_1, DAY_2)
         viewModel.selectDay(DAY_2)
@@ -504,6 +505,17 @@ class ItineraryViewModelTest {
         runCurrent()
         assertEquals(2, ready().waitingSuggestions)
 
+        viewModel.selectDay(DAY_2)
+        runCurrent()
+        assertEquals(DAY_2, ready().selectedDay)
+        assertEquals(2, ready().waitingSuggestions)
+        assertEquals(1, observation.activityState.subscriptionCount.value)
+        assertEquals(1, votes.activeObservers)
+        assertEquals(1, votes.maximumObservers)
+
+        viewModel.selectDay(DAY_1)
+        runCurrent()
+
         // Closing the second round settles the revoted suggestion.
         votes.snapshots.value =
             Result.success(
@@ -514,25 +526,83 @@ class ItineraryViewModelTest {
         runCurrent()
         assertEquals(1, ready().waitingSuggestions)
 
-        // An accepted suggestion no longer waits, whatever its vote says.
+        // The activity update may arrive before the vote update from a different listener.
         observation.activities =
             observation.activities.map {
-              if (it.uid == "open") it.copy(activityType = ActivityType.ACCEPTED) else it
+              if (it.uid == "open") {
+                val start = DAY_1.atTime(9, 0).toInstant(ZoneOffset.UTC)
+                it.copy(
+                    activityType = ActivityType.ACCEPTED,
+                    startTime = Timestamp(start.epochSecond, start.nano),
+                )
+              } else it
             }
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+        assertEquals(listOf("open"), ready().activities.map { it.id })
+      }
+
+  @Test
+  fun hidingActivitiesDoesNotChangeWhichVoteLineagesAreValid() =
+      runTest(dispatcher) {
+        val open = suggestion("open")
+        val conflict =
+            activity("conflict", DAY_1.atTime(9, 0)).copy(linkedVoteId = open.linkedVoteId)
+        observation.activities = listOf(open, conflict)
+        votes.snapshots.value = Result.success(listOf(suggestionVote("open")))
+        val hidden = MutableStateFlow(setOf(conflict.uid))
+        createViewModel(hidden = hidden)
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+
+        observation.activities = listOf(open)
+        runCurrent()
+        assertEquals(1, ready().waitingSuggestions)
+
+        hidden.value = setOf(open.uid)
         runCurrent()
         assertEquals(0, ready().waitingSuggestions)
       }
 
+  @Test
+  fun anOpenRoundWithAMissingSuccessorOrUnacknowledgedChildDoesNotCount() =
+      runTest(dispatcher) {
+        val initial = suggestionVote("broken")
+        val child = laterRound("broken", "round-2")
+        observation.activities = listOf(suggestion("broken"))
+        votes.snapshots.value = Result.success(listOf(initial.copy(nextRoundVoteId = child.uid)))
+        createViewModel()
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+
+        votes.snapshots.value = Result.success(listOf(initial, child))
+        runCurrent()
+        assertEquals(0, ready().waitingSuggestions)
+
+        votes.snapshots.value =
+            Result.success(
+                listOf(initial.copy(status = VoteStatus.CLOSED, nextRoundVoteId = child.uid), child)
+            )
+        runCurrent()
+        assertEquals(1, ready().waitingSuggestions)
+
+        observation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+        runCurrent()
+        assertEquals(ItineraryUiState.TripNotFound, viewModel.uiState.value)
+      }
+
   // The timeout turns an endless walk of the rounds into a failure instead of a hung build.
   @Test(timeout = CYCLE_TIMEOUT_MILLIS)
-  fun roundsThatPointBackToEachOtherStillGiveACount() =
+  fun cyclicRoundsDoNotCountAsWaiting() =
       runTest(dispatcher) {
         votes.snapshots.value =
             Result.success(
                 listOf(
                     suggestionVote("loop", VoteStatus.CLOSED, nextRound = "round-2"),
                     laterRound("loop", "round-2")
-                        .copy(nextRoundVoteId = initialSuggestionVoteId("loop")),
+                        .copy(
+                            nextRoundVoteId = initialSuggestionVoteId("loop"),
+                        ),
                 )
             )
         observation.activities = listOf(suggestion("loop"))
@@ -540,7 +610,7 @@ class ItineraryViewModelTest {
         viewModel.setTripDates(DAY_1, DAY_2)
         runCurrent()
 
-        assertEquals(1, ready().waitingSuggestions)
+        assertEquals(0, ready().waitingSuggestions)
       }
 
   @Test
@@ -565,6 +635,9 @@ class ItineraryViewModelTest {
         viewModel.retry()
         runCurrent()
         assertEquals(1, ready().waitingSuggestions)
+        assertEquals(1, observation.retries)
+        assertEquals(1, votes.activeObservers)
+        assertEquals(1, votes.maximumObservers)
       }
 
   @Test
@@ -585,19 +658,7 @@ class ItineraryViewModelTest {
       id: String,
       start: LocalDateTime,
       type: ActivityType = ActivityType.ACCEPTED,
-  ) =
-      Activity(
-          uid = id,
-          tripId = TRIP_ID,
-          activityType = type,
-          name = id,
-          description = null,
-          location = TripLocation(38.7, -9.1, "Lisbon"),
-          startTime = timestamp(start.atZone(ZONE).toInstant()),
-          endTime = null,
-          createdByUserId = "alex",
-          creationTime = Timestamp(0, 0),
-      )
+  ) = sampleActivity(id, tripId = TRIP_ID, startTime = start.atZone(ZONE).toInstant(), type = type)
 
   /** A suggestion and its initial vote, built exactly as suggestion creation stores them. */
   private fun suggestionPair(id: String) =
@@ -622,8 +683,6 @@ class ItineraryViewModelTest {
               round = 2,
               suggestionId = null,
           )
-
-  private fun timestamp(instant: java.time.Instant) = Timestamp(instant.epochSecond, instant.nano)
 
   private class ControlledActivityObservation : TripActivityObservation {
     override val activityState =

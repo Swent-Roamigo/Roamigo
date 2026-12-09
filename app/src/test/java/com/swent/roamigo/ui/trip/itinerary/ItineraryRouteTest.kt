@@ -15,17 +15,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.FakePlacePhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
-import com.swent.roamigo.model.trip.Activity
-import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -33,7 +31,6 @@ import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.runBlocking
@@ -158,20 +155,13 @@ class ItineraryRouteTest {
   fun theRoutePassesEachRowsPlaceAndCoordinatesToThePhotoRepository() {
     val start = LocalDate.of(2030, 7, 10)
     val dinner =
-        Activity(
-            uid = "dinner",
+        sampleActivity(
+            id = "dinner",
             tripId = "trip-id",
-            activityType = ActivityType.ACCEPTED,
             name = "Dinner",
-            description = null,
             location = TripLocation(38.7, -9.1, "Time Out Market"),
-            startTime =
-                Timestamp(
-                    Date.from(start.atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant())
-                ),
-            endTime = null,
+            startTime = start.atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant(),
             createdByUserId = "member",
-            creationTime = Timestamp.now(),
         )
     val photos = FakePlacePhotoRepository()
 

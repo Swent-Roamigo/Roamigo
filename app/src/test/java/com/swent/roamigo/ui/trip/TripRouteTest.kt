@@ -1313,7 +1313,7 @@ class TripRouteTest {
     composeRule.runOnIdle { assertEquals(listOf<LocalDate?>(tomorrow), days) }
   }
 
-  /** A sunny forecast for every day of the trip [showRoute] opens. */
+  /** A sunny forecast for the remaining days of the trip [showRoute] opens. */
   private fun sunnyTrip(): FakeWeatherRepository {
     val destinationToday = today()
     return FakeWeatherRepository(
