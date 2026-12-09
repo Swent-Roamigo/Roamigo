@@ -22,6 +22,7 @@ data class SuggestionVotingState(
     val suggestionVoteIds: Set<String> = emptySet(),
     val votesWithoutLinkedActivity: Set<String> = emptySet(),
     val linksConfirmed: Boolean = false,
+    val historicalVoteIds: Set<String> = emptySet(),
 )
 
 data class SuggestionVoting(
@@ -91,6 +92,7 @@ internal fun deriveSuggestionVoting(
       lineage.suggestionVoteIds,
       lineage.votesWithoutLinkedActivity,
       linksConfirmed,
+      lineage.historicalVoteIds,
   )
 }
 

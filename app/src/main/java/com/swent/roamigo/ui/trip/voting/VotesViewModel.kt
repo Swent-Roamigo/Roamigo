@@ -54,12 +54,18 @@ class VotesViewModel(
     observeVotes()
   }
 
-  /** Restarts a failed observation once, keeping any previously displayed votes visible. */
-  fun retry() {
+  /** Restarts a failed or unconfirmed observation, keeping displayed votes visible. */
+  fun retry(missingVoteId: String? = null) {
     val state = _uiState.value
     if (
         state == VotesUiState.Error ||
-            state is VotesUiState.Ready && state.syncState == VotesSyncState.FAILED
+            (state is VotesUiState.Ready &&
+                (state.syncState == VotesSyncState.FAILED ||
+                    (missingVoteId != null &&
+                        state.syncState == VotesSyncState.SYNCED &&
+                        state.voteSource != VoteSnapshotSource.SERVER_CONFIRMED &&
+                        state.liveVotes.none { it.uid == missingVoteId } &&
+                        state.closedVotes.none { it.uid == missingVoteId })))
     ) {
       observeVotes()
     }
@@ -81,6 +87,7 @@ class VotesViewModel(
 
   /** Returns the current state for a displayed vote, ignoring stale or unknown selections. */
   internal fun stateForVote(voteId: String): VotesUiState.Ready? {
+    if (activityObservation?.activityState?.value is TripActivityState.Invalidated) return null
     val state = _uiState.value as? VotesUiState.Ready ?: return null
     return state.takeIf {
       it.liveVotes.any { vote -> vote.uid == voteId } ||
@@ -104,12 +111,20 @@ class VotesViewModel(
             try {
               observeTripVotes()
             } catch (cancelled: CancellationException) {
-              if (activityObservation != null && _uiState.value is VotesUiState.Ready) {
+              val latest = _uiState.value as? VotesUiState.Ready
+              if (latest != null && activityObservation != null) {
                 _uiState.value =
-                    VotesUiState.Ready(
-                        emptyList(),
-                        emptyList(),
-                        activityState = TripActivityState.Loading,
+                    latest.copy(
+                        finalSummaries = emptyMap(),
+                        finalBallotSources = emptyMap(),
+                        suggestionVoting =
+                            SuggestionVotingState(
+                                suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds
+                            ),
+                        activityState =
+                            (activityObservation.activityState.value
+                                as? TripActivityState.Invalidated) ?: TripActivityState.Loading,
+                        voteSource = VoteSnapshotSource.UNKNOWN,
                     )
               }
               throw cancelled
@@ -152,6 +167,12 @@ class VotesViewModel(
       val suggestionVoting =
           lineage?.let { deriveSuggestionVoting(activities, source, it, finalSummaries) }
               ?: SuggestionVotingState()
+      if (
+          voteSnapshot == null &&
+              (suggestionVoting.suggestions.isEmpty() ||
+                  (_uiState.value as? VotesUiState.Ready)?.hasVotes == true)
+      )
+          return
       val ready =
           VotesUiState.Ready(
               open,
@@ -179,7 +200,9 @@ class VotesViewModel(
           ready.takeIf {
             it.hasVotes ||
                 suggestionVoting.suggestions.isNotEmpty() ||
-                activityObservation != null && !suggestionVoting.linksConfirmed
+                source == VoteSnapshotSource.CACHED ||
+                // A missing suggestion in unconfirmed data is not evidence of an empty trip.
+                (activityObservation != null && !suggestionVoting.linksConfirmed)
           } ?: VotesUiState.Empty
     }
 
@@ -203,8 +226,10 @@ class VotesViewModel(
 
     val snapshots =
         voteRepository.observeVoteSnapshots(tripId).distinctUntilChanged().onCompletion {
-          voteSnapshot = voteSnapshot?.copy(source = VoteSnapshotSource.UNKNOWN)
-          publish()
+          if (it !is CancellationException) {
+            voteSnapshot = voteSnapshot?.copy(source = VoteSnapshotSource.UNKNOWN)
+            publish()
+          }
         }
     snapshots.collect { snapshot ->
       if (voteSnapshot?.votes == snapshot.votes) {

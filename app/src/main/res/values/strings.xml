@@ -348,6 +348,8 @@
     <string name="vote_syncing">Reconnecting…</string>
     <string name="vote_loading">Loading vote…</string>
     <string name="vote_closed">This vote is closed.</string>
+    <string name="vote_earlier_round">Earlier round</string>
+    <string name="vote_notification_unconfirmed">This vote is unavailable until votes can be confirmed.</string>
     <string name="vote_not_found">This vote could not be found.</string>
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
