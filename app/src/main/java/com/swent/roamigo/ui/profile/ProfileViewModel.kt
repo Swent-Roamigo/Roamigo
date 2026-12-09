@@ -42,6 +42,10 @@ data class ProfileUiState(
 /**
  * Exposes the profile and unread notifications for the account that opened it, and handles
  * sign-out. The friend count is a placeholder until friends have a source.
+ *
+ * @param locationRepository The app-wide instance, so that sign-out stops the sharings it runs.
+ *   Sharing is stopped before signing out because only a signed-in user can remove their published
+ *   positions; otherwise they stay visible to trip members until the server purges them as stale.
  */
 class ProfileViewModel(
     private val authRepository: AuthRepository,

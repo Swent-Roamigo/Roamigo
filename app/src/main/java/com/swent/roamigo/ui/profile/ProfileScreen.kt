@@ -118,6 +118,11 @@ fun ProfileRoute(
 /**
  * Shows the signed-in account. A null [onEditNameClick] or [onChangePictureClick] hides its button,
  * so the screen never offers an action that does nothing.
+ *
+ * While [ProfileUiState.signingOut] is true, which can last several seconds offline while the
+ * downloaded data is cleared, the bottom bar, Back and the rows that open other screens do nothing
+ * or are hidden. Leaving Profile would either cancel the sign-out, leaving the user signed in with
+ * location sharing silently stopped, or let it finish unseen in the background.
  */
 @Composable
 fun ProfileScreen(
@@ -134,7 +139,6 @@ fun ProfileScreen(
 ) {
   var confirmingLogOut by rememberSaveable { mutableStateOf(false) }
   val canLeave = !state.signingOut
-  // Reset may take several seconds offline; keep navigation blocked after sharing has stopped.
   BackHandler(enabled = state.signingOut) {}
   Scaffold(
       modifier = modifier,
