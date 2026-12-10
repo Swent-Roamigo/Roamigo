@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,6 +35,28 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CreateVoteScreenTest {
   @get:Rule val composeRule = createComposeRule()
+
+  @Test
+  fun newVoteLeavesThroughTheCloseButtonOnly() {
+    var closed = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        CreateVoteScreen(
+            state = CreateVoteUiState(),
+            onQuestionChange = {},
+            onAddOption = {},
+            onOptionChange = { _, _ -> },
+            onRemoveOption = {},
+            onSubmit = {},
+            onBack = { closed++ },
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("Cancel").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Close").performClick()
+    composeRule.runOnIdle { assertEquals(1, closed) }
+  }
 
   @Test
   fun invalidInputShowsTheValidationError() {
@@ -103,7 +126,7 @@ class CreateVoteScreenTest {
     composeRule.runOnIdle { assertEquals(listOf(repository.created.single().uid), successes) }
     composeRule.onNodeWithTag(C.Tag.vote_question).assertIsNotEnabled()
     composeRule.onNodeWithTag(C.Tag.vote_submit).assertIsNotEnabled()
-    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithContentDescription("Close").performClick()
     composeRule.runOnIdle { assertTrue(cancelled) }
   }
 
@@ -135,6 +158,8 @@ class CreateVoteScreenTest {
     composeRule.onNodeWithText("Creating vote…").assertIsDisplayed()
 
     composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+    // Let the back press and any recomposition finish before checking that nothing happened.
+    composeRule.waitForIdle()
 
     composeRule.runOnIdle {
       assertEquals(0, backRequests)
@@ -162,7 +187,7 @@ class CreateVoteScreenTest {
     composeRule.onNodeWithTag(C.Tag.vote_question).assertIsNotEnabled()
     composeRule.onNodeWithContentDescription("Remove option 1").assertIsNotEnabled()
     composeRule.onNodeWithText("+ Add option").assertIsNotEnabled()
-    composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
     composeRule.onNodeWithText("Creating vote…").assertIsDisplayed()
     composeRule
         .onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
@@ -223,5 +248,99 @@ class CreateVoteScreenTest {
     composeRule.setContent {
       RoamigoTheme { CreateVoteScreen(state, {}, {}, { _, _ -> }, {}, {}, {}) }
     }
+  }
+
+  private fun setRouteContent(onBack: () -> Unit) {
+    composeRule.setContent {
+      RoamigoTheme {
+        CreateVoteRoute(
+            voteRepository = FakeVoteRepository(),
+            tripId = "trip",
+            currentUserId = "member",
+            onBack = onBack,
+            onVoteCreated = {},
+        )
+      }
+    }
+  }
+
+  @Test
+  fun closingAnEmptyFormLeavesWithoutAsking() {
+    var closed = 0
+    setRouteContent { closed++ }
+
+    composeRule.onNodeWithContentDescription("Close").performClick()
+
+    composeRule.onNodeWithText("Discard this vote?").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, closed) }
+  }
+
+  @Test
+  fun closingAfterTypingAQuestionAsksBeforeDiscarding() {
+    var closed = 0
+    setRouteContent { closed++ }
+    composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
+
+    composeRule.onNodeWithContentDescription("Close").performClick()
+
+    composeRule.onNodeWithText("Discard this vote?").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(0, closed) }
+  }
+
+  @Test
+  fun closingAfterTypingAnOptionAsksBeforeDiscarding() {
+    var closed = 0
+    setRouteContent { closed++ }
+    composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Market")
+
+    composeRule.onNodeWithContentDescription("Close").performClick()
+
+    composeRule.onNodeWithText("Discard this vote?").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(0, closed) }
+  }
+
+  @Test
+  fun keepEditingKeepsTheDraftAndDiscardLeaves() {
+    var closed = 0
+    setRouteContent { closed++ }
+    composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
+    composeRule.onNodeWithContentDescription("Close").performClick()
+
+    composeRule.onNodeWithText("Keep editing").performClick()
+
+    composeRule.onNodeWithText("Discard this vote?").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.vote_question).assertTextContains("Dinner?")
+    composeRule.runOnIdle { assertEquals(0, closed) }
+
+    composeRule.onNodeWithContentDescription("Close").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_discard_confirm).performClick()
+
+    composeRule.runOnIdle { assertEquals(1, closed) }
+  }
+
+  @Test
+  fun systemBackAfterTypingAsksBeforeDiscarding() {
+    var closed = 0
+    lateinit var backDispatcher: OnBackPressedDispatcher
+    composeRule.setContent {
+      backDispatcher =
+          requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+      RoamigoTheme {
+        CreateVoteRoute(
+            voteRepository = FakeVoteRepository(),
+            tripId = "trip",
+            currentUserId = "member",
+            onBack = { closed++ },
+            onVoteCreated = {},
+        )
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
+
+    composeRule.waitForIdle()
+    composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+
+    composeRule.onNodeWithText("Discard this vote?").assertExists()
+    composeRule.runOnIdle { assertEquals(0, closed) }
   }
 }

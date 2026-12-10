@@ -783,7 +783,7 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.vote_question).assertIsDisplayed()
 
     composeRule.mainClock.autoAdvance = false
-    repeat(2) { composeRule.onNodeWithText("Cancel").performClick() }
+    repeat(2) { composeRule.onNodeWithContentDescription("Close").performClick() }
     composeRule.mainClock.autoAdvance = true
 
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
@@ -1360,7 +1360,7 @@ class VotesNavigationTest {
     openVotes()
     composeRule.onNodeWithText("New vote").performClick()
     composeRule.onNodeWithTag(C.Tag.vote_question).assertTextEquals("Question", "")
-    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithContentDescription("Close").performClick()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
     releasePlanListener()
     composeRule.runOnIdle {

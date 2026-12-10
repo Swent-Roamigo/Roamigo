@@ -213,6 +213,9 @@
     <string name="vote_start">Start vote</string>
     <string name="vote_creating">Creating vote…</string>
     <string name="vote_cancel">Cancel</string>
+    <string name="vote_form_close">Close</string>
+    <string name="vote_discard_title">Discard this vote?</string>
+    <string name="vote_discard_message">What you typed will not be saved.</string>
     <string name="vote_invalid">Enter a question and 2–10 non-empty options.</string>
     <string name="vote_submission_error">Unable to create the vote. Please try again.</string>
 

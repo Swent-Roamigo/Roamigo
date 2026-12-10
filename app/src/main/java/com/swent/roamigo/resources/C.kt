@@ -120,6 +120,7 @@ object C {
     const val trip_members_remove_confirm = "trip_members_remove_confirm"
     const val trip_members_removing = "trip_members_removing"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
+    const val vote_discard_confirm = "vote_discard_confirm"
     const val friends_search = "friends_search"
     const val friends_search_back = "friends_search_back"
     const val friends_directory_query = "friends_directory_query"
