@@ -21,7 +21,7 @@ class AddToTripSheetTest {
   @get:Rule val composeRule = createComposeRule()
   private val events = mutableListOf<String>()
 
-  private fun show() {
+  private fun show(tripName: String? = null) {
     composeRule.setContent {
       RoamigoTheme {
         AddToTripSheet(
@@ -29,6 +29,7 @@ class AddToTripSheetTest {
             onActivity = { events += "activity" },
             onSuggestion = { events += "suggestion" },
             onVote = { events += "vote" },
+            tripName = tripName,
         )
       }
     }
@@ -47,6 +48,27 @@ class AddToTripSheetTest {
           composeRule.onNodeWithText(title).assertIsDisplayed()
           composeRule.onNodeWithText(hint).assertIsDisplayed()
         }
+  }
+
+  @Test
+  fun titleNamesTheTripWhenItIsKnown() {
+    show(tripName = "Lisbon → Porto")
+
+    composeRule.onNodeWithText("Add to Lisbon → Porto").assertIsDisplayed()
+  }
+
+  @Test
+  fun titleFallsBackWhenTheTripHasNoNameYet() {
+    show(tripName = null)
+
+    composeRule.onNodeWithText("Add to this trip").assertIsDisplayed()
+  }
+
+  @Test
+  fun titleFallsBackWhenTheTripNameIsBlank() {
+    show(tripName = "  ")
+
+    composeRule.onNodeWithText("Add to this trip").assertIsDisplayed()
   }
 
   @Test

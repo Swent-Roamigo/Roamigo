@@ -558,6 +558,7 @@
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>
+    <string name="trip_add_menu_named">Add to %1$s</string>
     <string name="trip_add_activity">Add an activity</string>
     <!-- Itinerary (Plan tab) -->
     <string name="itinerary_photo_credit">Photo of %1$s. Open its source and license</string>
