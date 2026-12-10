@@ -65,7 +65,7 @@ internal fun TripHistoryCard(
         )
         // A trip named after its only destination would otherwise show the same word twice.
         val destinations = trip.destinations.joinToString(" · ")
-        if (!destinations.equals(trip.name, ignoreCase = true)) {
+        if (destinations.isBlank() || !destinations.equals(trip.name, ignoreCase = true)) {
           Text(
               text =
                   destinations.ifBlank {

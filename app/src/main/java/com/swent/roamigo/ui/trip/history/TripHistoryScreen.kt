@@ -149,7 +149,8 @@ fun TripHistoryScreen(
               }
             }
           } else {
-            // The list arrives newest first, so each year forms one run of trips.
+            // Trips arrive newest first (selectCompletedTrips), which keeps the year headings in
+            // descending order.
             state.trips
                 .groupBy { it.endDate.year }
                 .forEach { (year, trips) ->
@@ -188,10 +189,7 @@ private fun ExploredSummary(countries: Int) {
     )
     Text(
         text =
-            stringResource(
-                R.string.trip_history_explored,
-                pluralStringResource(R.plurals.heatmap_country_count, countries, countries),
-            ),
+            pluralStringResource(R.plurals.trip_history_countries_explored, countries, countries),
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.testTag(C.Tag.trip_history_explored),
     )

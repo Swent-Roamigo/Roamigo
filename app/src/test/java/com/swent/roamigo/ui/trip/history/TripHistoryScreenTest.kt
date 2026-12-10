@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.history
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,6 +16,7 @@ import com.swent.roamigo.ui.heatmap.TravelHeatmapUiState
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
 import org.junit.Assert
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,7 +115,12 @@ class TripHistoryScreenTest {
     show(TripHistoryUiState.Success(listOf(newer, sameYear, older)))
 
     composeRule.onAllNodesWithText("2026").assertCountEquals(1)
-    composeRule.onNodeWithText("2024").assertIsDisplayed()
+    fun top(text: String) = composeRule.onNodeWithText(text).getBoundsInRoot().top
+    // Each trip sits under its own year heading, and the newest year comes first.
+    assertTrue(top("2026") < top("Berlin"))
+    assertTrue(top("Berlin") < top("Seville"))
+    assertTrue(top("Seville") < top("2024"))
+    assertTrue(top("2024") < top("Madrid"))
   }
 
   @Test
@@ -142,8 +149,8 @@ class TripHistoryScreenTest {
   }
 
   @Test
-  fun stillShowsTheFallbackWhenATripHasNoDestination() {
-    show(TripHistoryUiState.Success(listOf(rome.copy(destinations = emptyList()))))
+  fun stillShowsTheFallbackWhenATripHasNeitherNameNorDestination() {
+    show(TripHistoryUiState.Success(listOf(rome.copy(name = "", destinations = emptyList()))))
 
     composeRule.onNodeWithText("Destination unavailable").assertIsDisplayed()
   }
@@ -163,6 +170,16 @@ class TripHistoryScreenTest {
     show(
         TripHistoryUiState.Success(listOf(rome)),
         heatmapUiState = TravelHeatmapUiState.Success(emptyMap()),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.trip_history_explored).assertDoesNotExist()
+  }
+
+  @Test
+  fun leavesOutTheExploredSummaryWhileTheHeatmapLoads() {
+    show(
+        TripHistoryUiState.Success(listOf(rome)),
+        heatmapUiState = TravelHeatmapUiState.Loading,
     )
 
     composeRule.onNodeWithTag(C.Tag.trip_history_explored).assertDoesNotExist()
@@ -294,6 +311,7 @@ class TripHistoryScreenTest {
         onOpenTrip = { openedTrip = it },
     )
 
+    composeRule.onNodeWithTag(C.Tag.trip_history_explored).assertDoesNotExist()
     composeRule
         .onNodeWithText(
             "Explored world unavailable",
