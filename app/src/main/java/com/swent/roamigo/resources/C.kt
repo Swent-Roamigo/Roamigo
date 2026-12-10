@@ -9,6 +9,7 @@ object C {
     const val vote_dialog = "vote_dialog"
     const val votes_hint = "votes_hint"
     const val votes_hint_dismiss = "votes_hint_dismiss"
+    const val votes_hint_show = "votes_hint_show"
     const val votes_snackbar = "votes_snackbar"
     const val trip_ended_banner = "trip_ended_banner"
     const val trip_sharing_stop_error = "trip_sharing_stop_error"

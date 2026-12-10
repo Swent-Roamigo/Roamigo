@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
@@ -57,10 +59,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
+/**
+ * How far below the explanation the Start a vote button may sit: close, not pinned to the bottom.
+ */
+private val MAX_GAP_UNDER_TEXT = 48.dp
+
 @RunWith(AndroidJUnit4::class)
 class VotesScreenTest {
   @get:Rule val composeRule = createComposeRule()
   private val live = interactionVote()
+  private val ready = VotesUiState.Ready(listOf(live), emptyList())
   private val other = live.copy(uid = "other", question = "Where next?")
   private val closed = live.copy(uid = "closed", question = "Museum?", status = VoteStatus.CLOSED)
 
@@ -72,6 +80,7 @@ class VotesScreenTest {
       readOnly: Boolean = false,
       showHint: Boolean = false,
       onDismissHint: () -> Unit = {},
+      onShowHint: () -> Unit = {},
       highlightedVoteId: String? = null,
   ) {
     composeRule.setContent {
@@ -84,6 +93,7 @@ class VotesScreenTest {
             readOnly = readOnly,
             showHint = showHint,
             onDismissHint = onDismissHint,
+            onShowHint = onShowHint,
             highlightedVoteId = highlightedVoteId,
         )
       }
@@ -130,7 +140,7 @@ class VotesScreenTest {
               VotesUiState.Loading,
               VotesUiState.Empty,
               VotesUiState.Error,
-              VotesUiState.Ready(listOf(live), emptyList()),
+              ready,
               initial.copy(finalSummaries = emptyMap()),
               initial.copy(
                   finalSummaries =
@@ -912,7 +922,7 @@ class VotesScreenTest {
   fun firstVisitHintExplainsTheStepsAndIsDismissedWithGotIt() {
     var dismissals = 0
     content(
-        VotesUiState.Ready(listOf(live), emptyList()),
+        ready,
         showHint = true,
         onDismissHint = { dismissals++ },
     )
@@ -934,14 +944,76 @@ class VotesScreenTest {
   }
 
   @Test
+  fun emptyStateButtonSitsRightUnderTheExplanation() {
+    content(VotesUiState.Empty)
+
+    val explanation =
+        composeRule
+            .onNodeWithText("Can't agree on lunch or a day trip", substring = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+    val button = composeRule.onNodeWithText("Start a vote").fetchSemanticsNode().boundsInRoot
+    // Right under the text, not pinned to the bottom of the screen.
+    assertTrue(button.top >= explanation.bottom)
+    val maxGap = with(composeRule.density) { MAX_GAP_UNDER_TEXT.toPx() }
+    assertTrue(button.top - explanation.bottom < maxGap)
+  }
+
+  @Test
+  fun emptyStateOffersNoButtonInReadOnlyTrips() {
+    content(VotesUiState.Empty, readOnly = true)
+
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+  }
+
+  @Test
+  fun aDismissedHintCanBeReopenedWithTheHelpButton() {
+    var shown = 0
+    content(
+        ready,
+        showHint = false,
+        onShowHint = { shown++ },
+    )
+
+    composeRule.onNodeWithContentDescription("How voting works").performClick()
+
+    assertEquals(1, shown)
+  }
+
+  @Test
+  fun theHelpButtonIsHiddenWhileTheHintIsShown() {
+    content(ready, showHint = true)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHintIsKeptAwayWhileAVoteFromANotificationIsHighlighted() {
+    content(ready, showHint = true, highlightedVoteId = live.uid)
+    composeRule.onNodeWithTag(C.Tag.votes_hint).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHelpButtonIsNotOfferedWhileAVoteFromANotificationIsHighlighted() {
+    content(ready, highlightedVoteId = live.uid)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHelpButtonIsNotOfferedInReadOnlyTrips() {
+    content(ready, readOnly = true)
+    composeRule.onNodeWithTag(C.Tag.votes_hint_show).assertDoesNotExist()
+  }
+
+  @Test
   fun hintIsHiddenOnceSeen() {
-    content(VotesUiState.Ready(listOf(live), emptyList()), showHint = false)
+    content(ready, showHint = false)
     composeRule.onNodeWithTag(C.Tag.votes_hint).assertDoesNotExist()
   }
 
   @Test
   fun hintIsNotShownInReadOnlyTrips() {
-    content(VotesUiState.Ready(listOf(live), emptyList()), showHint = true, readOnly = true)
+    content(ready, showHint = true, readOnly = true)
     composeRule.onNodeWithTag(C.Tag.votes_hint).assertDoesNotExist()
   }
 
@@ -1014,7 +1086,7 @@ class VotesScreenTest {
 
   @Test
   fun liveOnlySnapshotShowsOptionsAndOmitsDecidedSection() {
-    content(VotesUiState.Ready(listOf(live), emptyList()))
+    content(ready)
     composeRule.onNodeWithText("Market").assertIsDisplayed()
     composeRule.onNodeWithText("Restaurant").assertIsDisplayed()
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
@@ -1062,7 +1134,7 @@ class VotesScreenTest {
       }
     }
     composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
-    composeRule.runOnIdle { state = VotesUiState.Ready(listOf(live), emptyList()) }
+    composeRule.runOnIdle { state = ready }
     composeRule.onNodeWithText(live.question).assertIsDisplayed()
     composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
     composeRule.runOnIdle { state = VotesUiState.Ready(emptyList(), listOf(closed)) }

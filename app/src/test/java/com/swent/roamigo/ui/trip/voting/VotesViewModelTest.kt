@@ -74,6 +74,36 @@ class VotesViewModelTest {
   }
 
   @Test
+  fun theHintCanBeShownAgainAfterItWasDismissedWithoutForgettingItWasSeen() = runTest {
+    val hints = MemoryHintStore()
+    viewModel = VotesViewModel(repository, "trip", "member", hints)
+    store.put("votes", viewModel)
+    viewModel.dismissHint()
+
+    viewModel.showHint()
+
+    assertTrue(viewModel.hintVisible.value)
+    assertTrue(hints.seen)
+  }
+
+  @Test
+  fun aReopenedHintSurvivesAResumeAndGoesWhenDismissedAgain() = runTest {
+    val hints = MemoryHintStore()
+    viewModel = VotesViewModel(repository, "trip", "member", hints)
+    store.put("votes", viewModel)
+    viewModel.dismissHint()
+    viewModel.showHint()
+
+    // The screen refreshes the hint on every resume.
+    viewModel.refreshHint()
+    assertTrue(viewModel.hintVisible.value)
+
+    viewModel.dismissHint()
+    viewModel.refreshHint()
+    assertFalse(viewModel.hintVisible.value)
+  }
+
+  @Test
   fun showsTheHintUntilItIsDismissedAndRemembersThat() = runTest {
     val hints = MemoryHintStore()
     viewModel = VotesViewModel(repository, "trip", "member", hints)
