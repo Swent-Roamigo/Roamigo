@@ -117,17 +117,7 @@ class TripMapViewModel(
         observeActivities()
         if (photosRequested) observePhotos()
 
-        val profiles = loadProfiles(trip.memberIds)
-        currentCoroutineContext().ensureActive()
-        val members =
-            trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, profiles[userId]) }
-        val photographerNames =
-            profiles
-                .mapNotNull { (userId, user) ->
-                  user.displayName.trim().takeIf { it.isNotEmpty() }?.let { userId to it }
-                }
-                .toMap()
-        updateLoaded { it.copy(members = members, photographerNames = photographerNames) }
+        refreshMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -154,7 +144,17 @@ class TripMapViewModel(
             } ?: return@launch
         currentCoroutineContext().ensureActive()
         _lastConfirmedAt.value = plan.lastConfirmedAt
-        updateLoaded { loaded -> loaded.copy(trip = trip) }
+        updateLoaded { loaded ->
+          loaded.copy(
+              trip = trip,
+              members =
+                  trip.memberIds.associateWith {
+                    loaded.members[it] ?: memberDisplayInfo(it, null)
+                  },
+              photographerNames = loaded.photographerNames.filterKeys { it in trip.memberIds },
+          )
+        }
+        refreshMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -331,6 +331,31 @@ class TripMapViewModel(
   ) {
     _uiState.update { state ->
       if (state is TripMapUiState.Loaded && state.trip.uid == tripId) transform(state) else state
+    }
+  }
+
+  private suspend fun refreshMemberProfiles(memberIds: List<String>) {
+    val profiles = loadProfiles(memberIds)
+    currentCoroutineContext().ensureActive()
+    updateLoaded { loaded ->
+      val members = memberIds.associateWith { id ->
+        profiles[id]?.let { memberDisplayInfo(id, it) }
+            ?: loaded.members[id]
+            ?: memberDisplayInfo(id, null)
+      }
+      val names =
+          profiles
+              .mapNotNull { (id, user) ->
+                user.displayName.trim().takeIf { it.isNotEmpty() }?.let { id to it }
+              }
+              .toMap()
+      loaded.copy(
+          members = members,
+          photographerNames =
+              (loaded.photographerNames.filterKeys { it !in profiles } + names).filterKeys {
+                it in memberIds
+              },
+      )
     }
   }
 

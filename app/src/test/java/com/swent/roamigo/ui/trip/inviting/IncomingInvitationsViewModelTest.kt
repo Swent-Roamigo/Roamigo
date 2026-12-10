@@ -75,6 +75,7 @@ class IncomingInvitationsViewModelTest {
       currentUserId: String = bob.uid,
       load: Boolean = true,
       authRepository: AuthRepository = auth,
+      onMembershipMayHaveChanged: () -> Unit = {},
   ): IncomingInvitationsViewModel =
       ViewModelProvider(
               models,
@@ -82,6 +83,7 @@ class IncomingInvitationsViewModelTest {
                   currentUserId,
                   service,
                   authRepository,
+                  onMembershipMayHaveChanged,
               ),
           )[IncomingInvitationsViewModel::class.java]
           .also { if (load) it.refreshOnResume() }
@@ -95,6 +97,123 @@ class IncomingInvitationsViewModelTest {
     )
     assertFalse(vm.isSessionActive())
   }
+
+  @Test
+  fun acceptanceInvalidatesTripsBeforeReloadAndRetainsItsOrigin() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+        val reloadGate = CompletableDeferred<Unit>()
+        var refreshes = 0
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+                return fake.acceptDirectInvitation(key).also { fake.gate = reloadGate }
+              }
+            }
+        val vm = model(service = service, onMembershipMayHaveChanged = { refreshes++ })
+        runCurrent()
+        vm.accept(first.key, "original-screen")
+        runCurrent()
+        assertEquals(1, refreshes)
+        assertEquals("original-screen", vm.uiState.value.responseOrigin)
+        assertEquals(
+            IncomingInvitationResponse.Accepted(first.key, first.tripId),
+            vm.uiState.value.response,
+        )
+        assertEquals(InvitationLoadState.LOADING, vm.uiState.value.loadState)
+        reloadGate.complete(Unit)
+        runCurrent()
+        vm.acknowledgeResponse(requireNotNull(vm.uiState.value.response))
+        assertNull(vm.uiState.value.responseOrigin)
+        assertEquals(1, refreshes)
+      }
+
+  @Test
+  fun uncertainAcceptanceInvalidatesTripsAgainWhenRecoveryIsDismissed() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+        var refreshes = 0
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+                fake.acceptDirectInvitation(key)
+                throw java.io.IOException("response lost")
+              }
+            }
+        val vm = model(service = service, onMembershipMayHaveChanged = { refreshes++ })
+        runCurrent()
+        vm.accept(first.key, "old-screen")
+        runCurrent()
+        assertEquals(1, refreshes)
+        assertTrue(vm.uiState.value.invitations.isEmpty())
+        val recovery = requireNotNull(vm.uiState.value.unconfirmedResponse)
+        vm.dismissUnconfirmedResponse(recovery)
+        runCurrent()
+        assertEquals(2, refreshes)
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertEquals(listOf(first.key), fake.directAccepted)
+      }
+
+  @Test
+  fun dismissingUnconfirmedDeclineDoesNotInvalidateTrips() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+        var refreshes = 0
+        val service =
+            object : TripInvitationService by fake {
+              override suspend fun declineDirectInvitation(key: DirectInvitationKey) {
+                fake.declineDirectInvitation(key)
+                throw java.io.IOException("response lost")
+              }
+            }
+        val vm = model(service = service, onMembershipMayHaveChanged = { refreshes++ })
+        runCurrent()
+        vm.decline(first.key)
+        runCurrent()
+        val recovery = requireNotNull(vm.uiState.value.unconfirmedResponse)
+        assertEquals(IncomingInvitationAction.DECLINE, recovery.action)
+        assertEquals(0, refreshes)
+        vm.dismissUnconfirmedResponse(recovery)
+        runCurrent()
+        assertNull(vm.uiState.value.unconfirmedResponse)
+        assertNull(vm.uiState.value.actionError)
+        assertEquals(listOf(first.key), fake.directDeclined)
+        assertTrue(fake.directAccepted.isEmpty())
+        assertEquals(0, refreshes)
+      }
+
+  @Test
+  fun declineDoesNotInvalidateTrips() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+        var refreshes = 0
+        val vm = model(onMembershipMayHaveChanged = { refreshes++ })
+        runCurrent()
+        vm.decline(first.key, "screen")
+        runCurrent()
+        assertEquals(0, refreshes)
+        assertEquals("screen", vm.uiState.value.responseOrigin)
+        assertEquals(IncomingInvitationResponse.Declined(first.key), vm.uiState.value.response)
+      }
+
+  @Test
+  fun accountChangeDuringAcceptanceDoesNotInvalidateAnotherAccountsTrips() =
+      runTest(dispatcher) {
+        fake.incomingInvitations += first
+        var refreshes = 0
+        val vm = model(onMembershipMayHaveChanged = { refreshes++ })
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        fake.gate = gate
+        vm.accept(first.key, "screen")
+        runCurrent()
+        auth.setCurrentAccount(carol)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertSessionEnded(vm)
+        assertEquals(0, refreshes)
+      }
 
   @Test
   fun loadsInvitationsOnResumeAndRefreshesToAnEmptyList() =
@@ -657,7 +776,14 @@ class IncomingInvitationsViewModelTest {
                   }
                 }
 
-            val vm = model(service, load = false, authRepository = laggingAuth)
+            var refreshes = 0
+            val vm =
+                model(
+                    service,
+                    load = false,
+                    authRepository = laggingAuth,
+                    onMembershipMayHaveChanged = { refreshes++ },
+                )
 
             val leakedStates = mutableListOf<IncomingInvitationsUiState>()
             val collector =
@@ -686,6 +812,7 @@ class IncomingInvitationsViewModelTest {
             assertTrue(leakedStates.isEmpty())
 
             assertSessionEnded(vm)
+            assertEquals(0, refreshes)
             assertEquals(1, delegate.incomingInvitationsRequested)
 
             collector.cancel()
