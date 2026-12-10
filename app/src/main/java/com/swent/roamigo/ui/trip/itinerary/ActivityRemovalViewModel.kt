@@ -68,7 +68,10 @@ data class ActivityRemovalUiState(
    */
   fun messageFor(tripId: String): RemovalMessage? =
       pending.lastOrNull { it.tripId == tripId }?.let { RemovalMessage.Undoable(it) }
-          ?: failedRemoval?.takeIf { it.tripId == tripId }?.let { RemovalMessage.Failed(it) }
+          ?: failedRemoval
+              ?.takeIf { it.tripId == tripId }
+              // A failed Undo keeps its activity removed, while a failed removal shows it again.
+              ?.let { RemovalMessage.Failed(it, undo = it in removed) }
 }
 
 /** What the plan tells about a removed activity. */
@@ -79,8 +82,9 @@ sealed interface RemovalMessage {
   /** The removal of [removal] can still be undone. */
   data class Undoable(override val removal: PendingActivityRemoval) : RemovalMessage
 
-  /** The removal of [removal] could not be stored, so its activity is back in the plan. */
-  data class Failed(override val removal: PendingActivityRemoval) : RemovalMessage
+  /** [removal] could not be stored and is shown again, or, when [undo], could not be undone. */
+  data class Failed(override val removal: PendingActivityRemoval, val undo: Boolean = false) :
+      RemovalMessage
 }
 
 /**
@@ -198,11 +202,13 @@ class ActivityRemovalViewModel(
           withContext(NonCancellable) {
             timer?.join()
             runCatching { repository.undoRemoval(removal.tripId, removal.activityId) }
-                .getOrDefault(true)
           }
-      // Undo reached the saved removal after its deadline, so the sync still removes it.
-      if (!restored && isCurrentAccount()) {
-        _uiState.update { it.copy(removed = it.removed + removal) }
+      // Undo reached the saved removal after its deadline, or failed and may have left it saved:
+      // either way the sync still removes it, so the activity stays hidden.
+      if (restored.getOrDefault(false) || !isCurrentAccount()) return@launch
+      val failed = removal.takeIf { restored.isFailure }
+      _uiState.update {
+        it.copy(removed = it.removed + removal, failedRemoval = failed ?: it.failedRemoval)
       }
     }
   }

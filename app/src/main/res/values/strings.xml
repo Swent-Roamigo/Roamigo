@@ -836,6 +836,7 @@
     <string name="itinerary_activity_removed">Removed “%1$s”</string>
     <string name="itinerary_undo">Undo</string>
     <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
+    <string name="itinerary_undo_failed">Couldn\'t undo removing “%1$s”, so it stays removed.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>

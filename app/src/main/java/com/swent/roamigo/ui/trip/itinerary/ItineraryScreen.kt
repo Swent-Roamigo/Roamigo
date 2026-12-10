@@ -195,6 +195,7 @@ fun ItineraryScreen(
   val removalText = removalMessage?.let { message ->
     val text =
         if (message is RemovalMessage.Undoable) R.string.itinerary_activity_removed
+        else if ((message as RemovalMessage.Failed).undo) R.string.itinerary_undo_failed
         else R.string.itinerary_removal_failed
     stringResource(text, message.removal.name)
   }
