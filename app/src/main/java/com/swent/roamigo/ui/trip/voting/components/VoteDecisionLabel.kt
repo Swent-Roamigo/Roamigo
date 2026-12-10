@@ -8,6 +8,7 @@ import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteResult
 import com.swent.roamigo.model.trip.voting.VoteSummary
 
+/** Says how the vote was decided, or returns `null` when it was not or the result is not clear. */
 @Composable
 internal fun voteDecisionLabel(vote: Vote, result: VoteResult?): String? {
   if (vote.resolvedOptionId != null) return stringResource(R.string.vote_owner_decided)

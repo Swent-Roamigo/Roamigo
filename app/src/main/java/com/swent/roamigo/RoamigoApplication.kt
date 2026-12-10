@@ -41,6 +41,10 @@ import com.swent.roamigo.model.weather.OpenMeteoWeatherRepository
 import com.swent.roamigo.model.weather.WeatherRepository
 import okhttp3.OkHttpClient
 
+/**
+ * Owns what must exist once for the whole app: the Firestore session, the repositories every screen
+ * shares and the WorkManager setup of the background syncs.
+ */
 class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Provider {
   // One instance for the whole app, as the repository requires.
   val locationRepository: LocationRepository by lazy { DefaultLocationRepository(this) }
@@ -89,6 +93,10 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
     ActivityCreationWork { WorkManager.getInstance(this) }
   }
 
+  /**
+   * The signed-in user's ID, or `null` when nobody is signed in or the Firestore session is
+   * closing, so background work never writes for an account that has left.
+   */
   internal fun activeUserId(): String? =
       if (firestoreSession.isResetting) null else authRepository.getCurrentUser()?.uid
 
@@ -142,6 +150,10 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
           }
           .build()
 
+  /**
+   * The HTTP client that loads destination photos. It sends the app's `User-Agent`, which Wikimedia
+   * requires.
+   */
   internal fun destinationImageHttpClient(): OkHttpClient =
       OkHttpClient.Builder()
           .addInterceptor { chain ->

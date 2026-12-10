@@ -5,6 +5,7 @@ package com.swent.roamigo.model.trip.voting
 const val MIN_VOTE_OPTIONS = 2
 const val MAX_VOTE_OPTIONS = 10
 
+/** One of the answers a vote offers. */
 data class VoteOption(
     val uid: String,
     val name: String,

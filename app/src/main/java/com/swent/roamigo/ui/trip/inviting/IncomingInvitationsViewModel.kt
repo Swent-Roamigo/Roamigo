@@ -22,9 +22,11 @@ import kotlinx.coroutines.flow.update
 internal sealed interface IncomingInvitationResponse {
   val key: DirectInvitationKey
 
+  /** The invitation was accepted and the user can open the trip [tripId]. */
   data class Accepted(override val key: DirectInvitationKey, val tripId: String) :
       IncomingInvitationResponse
 
+  /** The invitation was declined. */
   data class Declined(override val key: DirectInvitationKey) : IncomingInvitationResponse
 }
 

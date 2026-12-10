@@ -18,6 +18,10 @@ internal val NotImplemented = SemanticsPropertyKey<Boolean>("notImplemented")
 internal fun Modifier.markNotImplemented(action: Any?): Modifier =
     if (action is NotImplementedAction) semantics { this[NotImplemented] = true } else this
 
+/**
+ * Tells the user, with a toast, that an action is not available yet, so a visible button never does
+ * nothing silently.
+ */
 internal class NotImplementedAction(private val toast: Toast) : () -> Unit, (Any?) -> Unit {
   override fun invoke() = toast.show()
 

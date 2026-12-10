@@ -266,6 +266,7 @@ private fun requireDocumentId(id: String) {
 }
 
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.
+/** The Firestore fields of the vote, after checking its round. */
 internal fun Vote.toFirestoreData(): Map<String, Any?> {
   requireValidRound()
   return mapOf(
@@ -321,6 +322,10 @@ private fun Map<*, *>.voteRound(parentId: String?): Int {
   return number.toInt()
 }
 
+/**
+ * Builds the vote of the trip [tripId] from the document, or throws if a field is missing or
+ * invalid.
+ */
 internal fun DocumentSnapshot.toVote(tripId: String): Vote {
   val data = requireNotNull(data) { "Missing vote data at $reference" }
   val options = requireNotNull(data["options"] as? List<*>) { "Missing or invalid vote options" }

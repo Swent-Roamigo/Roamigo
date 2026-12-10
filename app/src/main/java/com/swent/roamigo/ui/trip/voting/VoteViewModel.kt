@@ -43,6 +43,7 @@ class VoteViewModel(
     loadVote()
   }
 
+  /** Loads the vote again after a failure. */
   fun retryLoad() {
     when (val state = _uiState.value) {
       is VoteUiState.LoadError -> if (state.canRetry) loadVote()
@@ -176,6 +177,7 @@ class VoteViewModel(
     }
   }
 
+  /** Chooses the option the user votes for. */
   fun selectOption(optionId: String) {
     val state = _uiState.value as? VoteUiState.Ready ?: return
     if (!state.canSelect || state.vote.options.none { it.uid == optionId }) return
@@ -192,6 +194,7 @@ class VoteViewModel(
         null
       }
 
+  /** Sends the user's ballot. */
   fun submitVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
     if (!state.canSubmit) return

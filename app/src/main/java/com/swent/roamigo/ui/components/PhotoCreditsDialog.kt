@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import com.swent.roamigo.R
 
+/** Test tags of the photo credits dialog. */
 internal object PhotoCreditsDialogTestTags {
   const val TITLE = "trip_ready_photo_title"
   const val CREATOR = "trip_ready_photo_creator"
@@ -22,6 +23,7 @@ internal object PhotoCreditsDialogTestTags {
   const val CLOSE = "trip_ready_photo_close"
 }
 
+/** Shows who took a photo and links to its source, as its licence requires. */
 @Composable
 internal fun PhotoCreditsDialog(
     title: String?,

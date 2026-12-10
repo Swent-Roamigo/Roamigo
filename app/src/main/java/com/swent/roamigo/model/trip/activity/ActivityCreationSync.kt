@@ -17,6 +17,10 @@ import java.time.Clock
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
+/**
+ * Sends the activity creations and changes that were saved offline, in order, once the server can
+ * be reached.
+ */
 internal class ActivityCreationSync(
     private val queue: ActivityCreationQueue,
     private val remote: (String) -> ActivityRepository,
@@ -148,7 +152,12 @@ internal fun ActivityChangeException.rejection(): ActivityCreationStatus? =
       is ActivityChangeException.Unknown -> null
     }
 
+/** Schedules and cancels the background run of [ActivityCreationSync] for one account. */
 internal class ActivityCreationWork(private val manager: () -> WorkManager) {
+  /**
+   * Runs the sync for [userId] as unique work. It starts once the network is available and a run in
+   * progress is followed by another, so writes saved meanwhile are not missed.
+   */
   suspend fun schedule(userId: String) {
     val request =
         OneTimeWorkRequestBuilder<ActivityCreationWorker>()
@@ -164,6 +173,7 @@ internal class ActivityCreationWork(private val manager: () -> WorkManager) {
         .await()
   }
 
+  /** Cancels the sync work of [userId], for example on sign-out. */
   suspend fun cancel(userId: String) {
     manager().cancelUniqueWork(workName(userId)).await()
   }
@@ -171,6 +181,10 @@ internal class ActivityCreationWork(private val manager: () -> WorkManager) {
   private fun workName(userId: String): String = "offline-activity-creation-$userId"
 }
 
+/**
+ * The WorkManager job that replays one account's queue and asks for another run while something is
+ * still waiting.
+ */
 internal class ActivityCreationWorker(
     context: Context,
     parameters: WorkerParameters,
@@ -182,6 +196,7 @@ internal class ActivityCreationWorker(
   }
 }
 
+/** Gives [ActivityCreationWorker] its sync, which WorkManager cannot create by itself. */
 internal class ActivityCreationWorkerFactory(private val sync: () -> ActivityCreationSync) :
     WorkerFactory() {
   override fun createWorker(

@@ -32,9 +32,11 @@ import java.time.ZoneId
 
 /** Test tags for identifying trip markers in UI tests. */
 object TripMarkerTestTags {
+  /** The test tag of the marker with the ID [id]. */
   fun markerFor(id: String): String = "trip_marker_$id"
 }
 
+/** What a marker on the trip map stands for. */
 enum class TripMarkerKind {
   DESTINATION,
   ACTIVITY,

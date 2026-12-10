@@ -48,6 +48,7 @@ internal val LightColorScheme =
     )
 
 // Use only the light palette until a dark design is provided.
+/** Applies the Roamigo colours, typography and shapes to [content]. */
 @Composable
 fun RoamigoTheme(content: @Composable () -> Unit) {
   val colorScheme = LightColorScheme

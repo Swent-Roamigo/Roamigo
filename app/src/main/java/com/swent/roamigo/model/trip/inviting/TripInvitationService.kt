@@ -121,6 +121,7 @@ interface TripInvitationService {
 
 /** Calls a Cloud Function by name and returns the data it answered with. */
 internal fun interface CallableInvoker {
+  /** Calls a Cloud Function by [name] with string [arguments] and returns its decoded result. */
   suspend fun call(name: String, arguments: Map<String, String>): Any?
 }
 

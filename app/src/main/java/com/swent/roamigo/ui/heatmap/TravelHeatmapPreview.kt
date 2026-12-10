@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 
+/** A small card with the user's travel heatmap that opens the full map when clicked. */
 @Composable
 fun TravelHeatmapPreview(
     uiState: TravelHeatmapUiState,

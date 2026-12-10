@@ -11,19 +11,25 @@ import kotlinx.coroutines.launch
 
 /** Contract for loading visits without depending on a concrete repository. */
 fun interface VisitedCountryCounts {
+  /** How often the user has been to each country, by country code. */
   suspend fun visitCounts(): Map<String, Int>
 }
 
+/** What the travel heatmap shows: loading, an error, or the visit count of each country. */
 sealed interface TravelHeatmapUiState {
+  /** The counts are being loaded. */
   data object Loading : TravelHeatmapUiState
 
+  /** The [visitCounts] by country code. */
   data class Success(
       val visitCounts: Map<String, Int>,
   ) : TravelHeatmapUiState
 
+  /** The counts could not be loaded. */
   data object Error : TravelHeatmapUiState
 }
 
+/** Counts how often the user has been to each country, from the completed trips. */
 class TravelHeatmapViewModel(
     private val source: VisitedCountryCounts,
 ) : ViewModel() {
@@ -38,6 +44,7 @@ class TravelHeatmapViewModel(
     refresh()
   }
 
+  /** Loads the counts again. */
   fun refresh() {
     loadJob?.cancel()
     _uiState.value = TravelHeatmapUiState.Loading

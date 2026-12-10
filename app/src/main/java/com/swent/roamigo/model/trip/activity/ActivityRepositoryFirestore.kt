@@ -518,6 +518,7 @@ private fun FirebaseFirestoreException.toActivityChangeException(): ActivityChan
       else -> ActivityChangeException.Unknown(this)
     }
 
+/** The activity this draft describes, created by [authorId] at [createdAt]. */
 internal fun ActivityDraft.toActivity(
     activityId: String,
     tripId: String,

@@ -282,6 +282,7 @@ internal fun ActivityFormContent(
   }
 }
 
+/** A formatter for the day of an activity that follows the device's locale. */
 @Composable
 internal fun rememberFormDayFormatter(): DateTimeFormatter {
   val locale = LocalConfiguration.current.locales[0]

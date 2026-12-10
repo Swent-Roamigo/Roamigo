@@ -2,6 +2,7 @@
 // Co-author : ChatGPT-Codex
 package com.swent.roamigo.ui.trip.creation.components
 
+/** Test tags of the destination step. */
 internal object DestinationScreenTestTags {
   const val LOADING = "destination_search_loading"
   const val EMPTY = "destination_search_empty"

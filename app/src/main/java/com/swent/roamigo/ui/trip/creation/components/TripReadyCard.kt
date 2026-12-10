@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.ui.components.markNotImplemented
 
+/** A card of the trip-ready screen with a [title] and its [detail]. */
 @Composable
 internal fun TripReadyCard(
     title: String,

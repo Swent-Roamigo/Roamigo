@@ -74,8 +74,10 @@ internal class InviteFriendsViewModel(
   /** Checks whether invitation actions still belong to the original account. */
   fun isSessionActive(): Boolean = session.isCurrent()
 
+  /** Loads the friends and invitations again and clears the last error. */
   fun refresh() = refresh(clearActionError = true)
 
+  /** Loads them again when the screen returns, keeping the last error shown. */
   fun refreshOnResume() = refresh(clearActionError = false)
 
   private fun refresh(clearActionError: Boolean) = session.runExclusive {
@@ -85,6 +87,7 @@ internal class InviteFriendsViewModel(
     reload()
   }
 
+  /** Invites the friend [userId] to the trip. */
   fun send(userId: String) {
     val state = uiState.value
     if (!state.canAct || state.isFull) return
@@ -99,6 +102,7 @@ internal class InviteFriendsViewModel(
     }
   }
 
+  /** Withdraws the invitation [key] sent to [userId]. */
   fun revoke(userId: String, key: DirectInvitationKey) {
     val state = uiState.value
     if (!state.canAct) return

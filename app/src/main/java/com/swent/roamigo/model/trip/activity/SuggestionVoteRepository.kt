@@ -16,6 +16,7 @@ import java.time.temporal.ChronoUnit
  */
 data class SuggestionWithVote(val activity: Activity, val vote: Vote)
 
+/** Creates a suggestion together with the vote on it. */
 fun interface SuggestionVoteRepository {
   /**
    * Creates both documents atomically for the signed-in trip member. Generate [suggestionId] once
@@ -38,6 +39,7 @@ fun interface SuggestionVoteRepository {
   ): SuggestionWithVote
 }
 
+/** Whether the user who sent the request, [currentUserId], is the one who wrote the suggestion. */
 internal fun String.matchesSuggestionAuthor(currentUserId: String?): Boolean = this == currentUserId
 
 internal const val SUGGESTION_VOTE_PREFIX = "suggestion-"
@@ -50,6 +52,7 @@ internal val suggestionOptions =
 fun initialSuggestionVoteId(suggestionId: String): String =
     validateFirestoreDocumentId(SUGGESTION_VOTE_PREFIX + validateFirestoreDocumentId(suggestionId))
 
+/** Returns [id] if it is a valid Firestore document ID and throws otherwise. */
 internal fun validateFirestoreDocumentId(id: String): String {
   validDocumentId(id)
   require(
@@ -61,6 +64,10 @@ internal fun validateFirestoreDocumentId(id: String): String {
   return id
 }
 
+/**
+ * The suggestion and its initial vote, both created by [authorId], with the IDs [suggestionId] and
+ * [voteId].
+ */
 internal fun ActivityDraft.newSuggestionPair(
     tripId: String,
     suggestionId: String,
@@ -97,6 +104,10 @@ internal fun ActivityDraft.newSuggestionPair(
   return SuggestionWithVote(activity, vote)
 }
 
+/**
+ * Checks that the stored [activity] and [vote] are the pair this draft would create, so a retry
+ * returns them instead of creating a second pair.
+ */
 internal fun storedSuggestionPair(
     activity: Activity?,
     vote: Vote?,

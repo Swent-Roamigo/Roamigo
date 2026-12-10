@@ -31,6 +31,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
 import java.util.Locale
 
+/** Shows the countries the user has visited on a world map, with the number of completed trips. */
 @Composable
 fun ExploredWorldScreen(
     uiState: TravelHeatmapUiState,
@@ -147,6 +148,10 @@ fun ExploredWorldScreen(
   }
 }
 
+/**
+ * The name of the country with the ISO [code], in the user's language, or the code itself when it
+ * is not valid.
+ */
 internal fun countryName(code: String): String {
   if (code.length != 2 || !code.all { it in 'A'..'Z' }) return code
 

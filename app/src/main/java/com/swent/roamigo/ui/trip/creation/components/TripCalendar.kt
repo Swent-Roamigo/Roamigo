@@ -42,13 +42,16 @@ import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
 
+/** Test tags of the trip calendar. */
 internal object TripCalendarTestTags {
   const val PREVIOUS_MONTH = "c2_month_previous"
   const val NEXT_MONTH = "c2_month_next"
 
+  /** The tag of the calendar cell of [date]. */
   fun dayFor(date: LocalDate): String = "c2_calendar_day_$date"
 }
 
+/** A month calendar in which the user chooses the first and the last day of the trip. */
 @Composable
 internal fun CalendarCard(
     state: CreateTripUiState,

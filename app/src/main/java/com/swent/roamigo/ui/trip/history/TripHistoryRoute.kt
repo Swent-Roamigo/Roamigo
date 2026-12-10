@@ -10,6 +10,7 @@ import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.heatmap.TravelHeatmapViewModel
 import com.swent.roamigo.ui.heatmap.VisitedCountryCounts
 
+/** Connects the trip history to its ViewModel and the visited-country counts. */
 @Composable
 fun TripHistoryRoute(
     tripRepository: TripRepository,

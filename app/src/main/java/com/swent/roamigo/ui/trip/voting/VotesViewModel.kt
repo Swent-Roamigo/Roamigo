@@ -96,6 +96,7 @@ class VotesViewModel(
     }
   }
 
+  /** Hides the hint for good. */
   fun dismissHint() {
     setHint(HintState.Hidden)
     hintStore.markSeen()

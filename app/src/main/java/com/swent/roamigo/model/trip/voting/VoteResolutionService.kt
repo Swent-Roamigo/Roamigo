@@ -7,11 +7,14 @@ import kotlinx.coroutines.tasks.await
 
 /** Trusted tie validation and atomic persistence; callers never supply counts or owner identity. */
 interface VoteResolutionService {
+  /** Opens a new vote [voteId] under [parentVoteId] to break a tie. */
   suspend fun createRevote(tripId: String, parentVoteId: String, voteId: String)
 
+  /** Resolves the tied vote [voteId] by the trip owner's choice [optionId]. */
   suspend fun resolveByOwner(tripId: String, voteId: String, optionId: String)
 }
 
+/** [VoteResolutionService] backed by the Cloud Functions. */
 internal class VoteResolutionServiceFunctions(
     private val functions: () -> FirebaseFunctions = {
       FirebaseFunctions.getInstance(FUNCTIONS_REGION)

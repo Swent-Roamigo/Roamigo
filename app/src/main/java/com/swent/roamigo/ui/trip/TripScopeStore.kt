@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
  */
 internal class TripScopeStore(auth: AuthRepository) : ViewModel() {
   // Identity distinguishes a new session even if the same user signs out and back in.
+  /** The account the store belongs to. Each sign-in is a new session, even for the same user. */
   class Session(val userId: String?)
 
   private val _session = MutableStateFlow(Session(auth.getCurrentUser()?.uid))
@@ -37,6 +38,10 @@ internal class TripScopeStore(auth: AuthRepository) : ViewModel() {
     }
   }
 
+  /**
+   * The owner of the models of trip [tripId], created on first use. Opening another trip clears the
+   * previous one.
+   */
   fun ownerFor(tripId: String, entry: ViewModelStoreOwner): TripScopeOwner {
     val account = checkNotNull(_session.value.userId)
     owner
@@ -65,6 +70,7 @@ internal class TripScopeStore(auth: AuthRepository) : ViewModel() {
   }
 }
 
+/** Owns what is scoped to one trip screen and clears it when the screen's entry is removed. */
 internal class TripScopeOwner(
     val tripId: String,
     val saveKey: String,
