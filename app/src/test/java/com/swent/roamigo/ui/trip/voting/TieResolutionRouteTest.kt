@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
+import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.*
@@ -30,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.*
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(AndroidJUnit4::class)
 class TieResolutionRouteTest {
@@ -74,6 +76,7 @@ class TieResolutionRouteTest {
       readOnly: () -> Boolean = { false },
       canWrite: () -> Boolean = { !readOnly() },
       openVote: Vote? = null,
+      onCreateVote: () -> Unit = {},
       onCloseVote: ((String) -> Unit)? = null,
   ): MutableStateFlow<VotesUiState> {
     val result =
@@ -119,7 +122,7 @@ class TieResolutionRouteTest {
             "alex",
             {},
             {},
-            {},
+            onCreateVote,
             tripRepository = tripRepository,
             readOnly = readOnly(),
             canWrite = canWrite,
@@ -238,6 +241,29 @@ class TieResolutionRouteTest {
     }
     composeRule.onNodeWithText("Close vote").performClick()
     composeRule.runOnIdle { assertEquals(listOf(vote.uid, vote.uid), closed) }
+  }
+
+  @Test
+  fun staleCreationActionExplainsLostWritabilityAndWorksAfterRecovery() {
+    var writable = true
+    var creations = 0
+    controlledList(canWrite = { writable }, onCreateVote = { creations++ })
+    val button = composeRule.onNodeWithText("New vote").assertIsDisplayed()
+    val click = checkNotNull(button.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      click()
+      assertEquals(1, creations)
+      writable = false
+      click()
+      assertEquals(1, creations)
+    }
+    val message = RuntimeEnvironment.getApplication().getString(R.string.vote_write_unavailable)
+    composeRule.onNodeWithText(message).assertIsDisplayed()
+    composeRule.runOnIdle {
+      writable = true
+      click()
+      assertEquals(2, creations)
+    }
   }
 
   @Test
@@ -439,7 +465,6 @@ class TieResolutionRouteTest {
             repository,
             "trip",
             "member",
-            "Lisbon",
             {},
             opened::add,
             {},
