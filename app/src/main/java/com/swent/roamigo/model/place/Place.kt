@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.model.place
 
 import com.swent.roamigo.model.TripLocation

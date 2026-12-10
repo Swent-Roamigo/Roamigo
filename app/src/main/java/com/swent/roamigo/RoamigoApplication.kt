@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 // Author : Constantin Dunoyer de Segonzac
 // Co-author : ChatGPT-Codex
 package com.swent.roamigo

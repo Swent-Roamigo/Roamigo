@@ -1,3 +1,4 @@
+<!-- AI assistance was used for implementation support. -->
 # Offline mode
 
 This page explains how Roamigo works without a connection: what is stored on the phone, how a

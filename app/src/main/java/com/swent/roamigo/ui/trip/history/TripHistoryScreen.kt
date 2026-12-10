@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.history
 
 import androidx.compose.foundation.layout.Arrangement

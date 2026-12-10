@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.heatmap
 
 import androidx.compose.foundation.clickable

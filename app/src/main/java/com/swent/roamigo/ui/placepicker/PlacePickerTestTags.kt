@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.placepicker
 
 /** Stable semantics for picker interactions, shared by local and device tests. */
