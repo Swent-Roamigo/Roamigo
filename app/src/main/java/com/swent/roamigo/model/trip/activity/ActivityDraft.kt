@@ -1,11 +1,8 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
-import com.swent.roamigo.model.MAX_LATITUDE
-import com.swent.roamigo.model.MAX_LONGITUDE
-import com.swent.roamigo.model.MIN_LATITUDE
-import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.hasValidCoordinates
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import java.time.Instant
 
@@ -82,10 +79,6 @@ data class ActivityDraft(
     }
   }
 }
-
-// Coordinates can be NaN, which no range check accepts.
-private fun TripLocation.hasValidCoordinates(): Boolean =
-    latitude in MIN_LATITUDE..MAX_LATITUDE && longitude in MIN_LONGITUDE..MAX_LONGITUDE
 
 /** A reason why an [ActivityDraft] cannot be turned into an activity. */
 sealed interface ActivityDraftError {

@@ -34,6 +34,7 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.theme.Spacing
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.time.LocalDateTime
 import java.util.Date
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -46,7 +47,12 @@ class TripMapScreenPreviews {
   private fun ActivityPopupPreview() {
     RoamigoTheme {
       ActivityPopup(
-          name = "Pastéis de Belém",
+          marker =
+              previewPopupMarker(
+                  title = "Pastéis de Belém",
+                  locationName = "Rua de Belém 84",
+                  kind = TripMarkerKind.ACTIVITY,
+              ),
           onDirectionsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
@@ -58,12 +64,36 @@ class TripMapScreenPreviews {
   private fun ActivityPopupLongNamePreview() {
     RoamigoTheme {
       ActivityPopup(
-          name = "Guided sunset walking tour through Alfama and the Castelo de São Jorge",
+          marker =
+              previewPopupMarker(
+                  title = "Guided sunset walking tour through Alfama and the Castelo de São Jorge",
+                  locationName = "Castelo de São Jorge",
+                  kind = TripMarkerKind.SUGGESTION,
+                  snippet = "Meet at the miradouro, then walk up to the castle walls for sunset.",
+              ),
           onDirectionsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
     }
   }
+
+  private fun previewPopupMarker(
+      title: String,
+      locationName: String,
+      kind: TripMarkerKind,
+      snippet: String? = null,
+  ) =
+      TripMarkerUiState(
+          id = "preview",
+          tripId = "trip",
+          title = title,
+          locationName = locationName,
+          latitude = 38.7,
+          longitude = -9.14,
+          snippet = snippet,
+          kind = kind,
+          start = LocalDateTime.of(2026, 12, 12, 17, 30),
+      )
 
   @Preview(showBackground = true, widthDp = 390, heightDp = 844)
   @Composable

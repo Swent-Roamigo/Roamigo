@@ -27,6 +27,8 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -533,6 +535,45 @@ class TripMapViewModelTest {
         ),
         (viewModel.uiState.value as TripMapUiState.Loaded).viewport,
     )
+  }
+
+  @Test
+  fun suggestionWithInvalidCoordinates_isLeftOutOfMarkersAndViewport() = runTest {
+    val invalid =
+        activity("invalid", ActivityType.SUGGESTION)
+            .copy(location = TripLocation(latitude = Double.NaN, longitude = 0.0, name = "?"))
+    val suggestion = activity("suggestion", ActivityType.SUGGESTION).copy(location = LONDON)
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(invalid, suggestion)),
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(listOf(suggestion.toTripMarkerUiState()), state.activityMarkers)
+    assertEquals(TripMapViewport.Centered(LONDON.latitude, LONDON.longitude), state.viewport)
+    assertEquals(ActivitiesLoadState.LOADED, state.activitiesLoadState)
+  }
+
+  @Test
+  fun activityStart_isShownInTheGivenZone() = runTest {
+    // Its quarter-hour offset matches no developer's or CI's zone, so the default cannot pass.
+    val kathmandu = ZoneId.of("Asia/Kathmandu")
+    // 1 January 2026 at 12:00 UTC.
+    val lunch = activity("lunch").copy(startTime = Timestamp(1_767_268_800, 0))
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(lunch)),
+            zone = kathmandu,
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(LocalDateTime.of(2026, 1, 1, 17, 45), state.activityMarkers.single().start)
   }
 
   @Test
@@ -1637,6 +1678,7 @@ class TripMapViewModelTest {
       userRepository: UserRepository = FakeUserRepository(ALICE),
       activityRepository: ActivityRepository = FakeActivityRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(),
+      zone: ZoneId = ZoneId.systemDefault(),
   ): TripMapViewModel =
       TripMapViewModel(
               tripId = TRIP_ID,
@@ -1644,6 +1686,7 @@ class TripMapViewModelTest {
               activityRepository = activityRepository,
               userRepository = userRepository,
               photoRepository = photoRepository,
+              zone = zone,
           )
           .also {
             store.put("map", it)
