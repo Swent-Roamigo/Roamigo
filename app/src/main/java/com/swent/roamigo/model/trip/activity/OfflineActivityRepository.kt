@@ -303,7 +303,7 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
         }
     requireOwner(key.userId)
-    if (trip == null || key.userId !in trip.memberIds) {
+    if (trip?.memberIds?.contains(key.userId) != true) {
       throw ActivityCreationException.PermissionDenied()
     }
   }
@@ -355,7 +355,7 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
         }
     requireChangeOwner(userId)
-    if (trip == null || userId !in trip.memberIds) throw ActivityChangeException.PermissionDenied()
+    if (trip?.memberIds?.contains(userId) != true) throw ActivityChangeException.PermissionDenied()
   }
 
   private fun requireOwner(userId: String) {

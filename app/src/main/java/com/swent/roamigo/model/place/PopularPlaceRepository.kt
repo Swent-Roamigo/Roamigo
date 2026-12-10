@@ -192,7 +192,7 @@ class WikipediaPopularPlaceRepository(
       batch?.keys()?.forEach { id ->
         val page = batch.optJSONObject(id) ?: return@forEach
         val merged = pages.getOrPut(id) { JSONObject() }
-        page.keys().forEach { key -> if (!merged.has(key)) merged.put(key, page.get(key)) }
+        page.keys().forEach { key -> if (!merged.has(key)) merged.put(key, page[key]) }
       }
       next = answer.optJSONObject("continue")
     } while (next != null && ++batches < maxBatches)

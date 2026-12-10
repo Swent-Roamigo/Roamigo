@@ -278,9 +278,9 @@ class CreateTripViewModel(
     if (query.length < MIN_DESTINATION_QUERY_LENGTH) return
     searchJob?.cancel()
     searchJob =
-        viewModelScope.launch(requestDispatcher) {
+        viewModelScope.launch(requestDispatcher) { // NOSONAR: tests inject the dispatcher
           searchDestinations(query)
-        } // NOSONAR: injected so tests control it
+        }
   }
 
   fun requestDestinationPhoto(destination: Destination) {
