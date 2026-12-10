@@ -97,10 +97,18 @@ activity that still needs a retry. Network failures retry with backoff; an unkno
 can be transient, is retried up to five times and then kept as a failed outcome, so it does not
 hold back the later edits of its activity.
 
+Removals of accepted activities wait there too, each with its Undo deadline, so Undo still works
+after a restart. `undoRemoval` forgets a removal only before its deadline, and the sync never sends
+a removal before its deadline or once it is undone. Otherwise it is replayed like an edit. The
+deadline is compared with the device wall clock: moving the clock back delays the removal, and
+moving it forward shortens the Undo window offered after a restart. With the app closed, the sync
+only learns that a deadline passed on its next attempt, so WorkManager's retry backoff can send a
+removal some time after its deadline.
+
 `OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
 the itinerary and map. A matching remote activity takes precedence, and a cache miss still
 reports that the itinerary is unavailable offline. The queue currently retains completed and
-failed records for follow-up sync feedback (#275). Offline edits and removals are tracked in #592.
+failed records for follow-up sync feedback (#275).
 
 ## Where data lives
 
