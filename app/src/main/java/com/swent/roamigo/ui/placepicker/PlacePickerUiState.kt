@@ -35,14 +35,22 @@ data class PlacePickerUiState(
     val popularCity: String? = null,
     /** The best-known places of [popularCity], once they are found. */
     val popularPlaces: List<PopularPlace> = emptyList(),
+    /**
+     * True while the places of [popularCity] are being looked up, which can take several seconds.
+     */
+    val popularPlacesLoading: Boolean = false,
 ) {
+  /** Nothing was searched or chosen yet, so suggestions are what the picker shows. */
+  private val suggestsPlaces: Boolean
+    get() = !finished && selectedLocation == null && searchStatus == PlaceSearchStatus.INITIAL
+
   /** Whether the popular places are suggested: nothing was searched or chosen yet. */
   val showPopularPlaces: Boolean
-    get() =
-        popularPlaces.isNotEmpty() &&
-            !finished &&
-            selectedLocation == null &&
-            searchStatus == PlaceSearchStatus.INITIAL
+    get() = popularPlaces.isNotEmpty() && suggestsPlaces
+
+  /** Whether a placeholder stands in for the popular places that are still being looked up. */
+  val showPopularPlacesLoading: Boolean
+    get() = popularPlacesLoading && suggestsPlaces
 
   val canConfirm: Boolean
     get() =

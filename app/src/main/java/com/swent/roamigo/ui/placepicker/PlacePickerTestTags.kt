@@ -23,6 +23,7 @@ object PlacePickerTestTags {
   const val CANCEL = "place_picker_cancel"
   const val ATTRIBUTION = "place_picker_attribution"
   const val POPULAR = "place_picker_popular"
+  const val POPULAR_LOADING = "place_picker_popular_loading"
 
   /** The tag of the search result with the ID [id]. */
   fun candidate(id: String) = "place_picker_candidate_$id"

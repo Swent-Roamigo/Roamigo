@@ -166,16 +166,7 @@ private fun SearchContent(
   }
   when (state.searchStatus) {
     PlaceSearchStatus.INITIAL ->
-        InitialHint(state) {
-          if (state.showPopularPlaces) {
-            PopularPlaces(
-                state.popularCity,
-                state.popularPlaces,
-                !state.finished,
-                onPopularPlaceClick,
-            )
-          }
-        }
+        InitialHint(state) { PopularSuggestions(state, onPopularPlaceClick) }
     PlaceSearchStatus.LOADING -> {
       CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
       Text(stringResource(R.string.place_picker_searching))
@@ -442,28 +433,60 @@ private fun distanceText(meters: Int): String =
 
 private const val METERS_PER_KILOMETER = 1000
 
+/** The popular places once found, or a placeholder while they are looked up. */
+@Composable
+private fun PopularSuggestions(state: PlacePickerUiState, onClick: (PopularPlace) -> Unit) {
+  if (state.showPopularPlaces) {
+    PopularPlaces(state.popularCity, state.popularPlaces, onClick)
+  } else if (state.showPopularPlacesLoading) {
+    PopularPlacesLoading(state.popularCity)
+  }
+}
+
+/** Holds the place of the popular places while they are looked up, which can take seconds. */
+@Composable
+private fun PopularPlacesLoading(city: String?) {
+  Column(
+      Modifier.fillMaxWidth().testTag(PlacePickerTestTags.POPULAR_LOADING).semantics {
+        // Announced when it appears, so a screen-reader user hears that places are being looked up.
+        liveRegion = LiveRegionMode.Polite
+      },
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    PopularHeading(city)
+    CircularProgressIndicator()
+    Text(
+        stringResource(R.string.place_picker_popular_loading),
+        style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
+
+@Composable
+private fun PopularHeading(city: String?) {
+  Text(
+      if (city == null) stringResource(R.string.place_picker_popular)
+      else stringResource(R.string.place_picker_popular_in, city),
+      style = MaterialTheme.typography.titleMedium,
+      modifier = Modifier.semantics { heading() },
+  )
+}
+
 /** The best-known places of the trip's city, shown while the search box is still empty. */
 @Composable
 private fun PopularPlaces(
     city: String?,
     places: List<PopularPlace>,
-    enabled: Boolean,
     onClick: (PopularPlace) -> Unit,
 ) {
   Column(
       Modifier.fillMaxWidth().testTag(PlacePickerTestTags.POPULAR),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
-    Text(
-        if (city == null) stringResource(R.string.place_picker_popular)
-        else stringResource(R.string.place_picker_popular_in, city),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() },
-    )
+    PopularHeading(city)
     places.forEach { popular ->
       OutlinedButton(
           onClick = { onClick(popular) },
-          enabled = enabled,
           modifier =
               Modifier.fillMaxWidth().testTag(PlacePickerTestTags.popular(popular.place.name)),
       ) {
