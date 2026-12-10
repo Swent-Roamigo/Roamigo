@@ -5,14 +5,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.swent.roamigo.model.trip.voting.SuggestionVoteLineage
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.trip.voting.confirmedResult
+import com.swent.roamigo.model.trip.voting.resolveSuggestionVoteLineages
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +28,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +42,7 @@ class VotesViewModel(
     val tripId: String,
     private val userId: String,
     private val hintStore: VotesHintStore = NoVotesHint,
+    private val activityObservation: TripActivityObservation? = null,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VotesUiState>(VotesUiState.Loading)
   val uiState: StateFlow<VotesUiState> = _uiState.asStateFlow()
@@ -67,12 +79,18 @@ class VotesViewModel(
     observeVotes()
   }
 
-  /** Restarts a failed observation once, keeping any previously displayed votes visible. */
-  fun retry() {
+  /** Restarts a failed or unconfirmed observation, keeping displayed votes visible. */
+  fun retry(missingVoteId: String? = null) {
     val state = _uiState.value
     if (
         state == VotesUiState.Error ||
-            state is VotesUiState.Ready && state.syncState == VotesSyncState.FAILED
+            (state is VotesUiState.Ready &&
+                (state.syncState == VotesSyncState.FAILED ||
+                    (missingVoteId != null &&
+                        state.syncState == VotesSyncState.SYNCED &&
+                        state.voteSource != VoteSnapshotSource.SERVER_CONFIRMED &&
+                        state.liveVotes.none { it.uid == missingVoteId } &&
+                        state.closedVotes.none { it.uid == missingVoteId })))
     ) {
       observeVotes()
     }
@@ -98,10 +116,14 @@ class VotesViewModel(
     if (hintState == HintState.FirstVisit && hintStore.isSeen()) setHint(HintState.Hidden)
   }
 
-  /** Returns a displayed vote's ID for navigation, ignoring stale or unknown selections. */
-  fun selectVote(voteId: String): String? {
+  /** Returns the current state for a displayed vote, ignoring stale or unknown selections. */
+  internal fun stateForVote(voteId: String): VotesUiState.Ready? {
+    if (activityObservation?.activityState?.value is TripActivityState.Invalidated) return null
     val state = _uiState.value as? VotesUiState.Ready ?: return null
-    return (state.liveVotes + state.closedVotes).firstOrNull { it.uid == voteId }?.uid
+    return state.takeIf {
+      it.liveVotes.any { vote -> vote.uid == voteId } ||
+          it.closedVotes.any { vote -> vote.uid == voteId }
+    }
   }
 
   private fun observeVotes() {
@@ -120,30 +142,181 @@ class VotesViewModel(
             try {
               observeTripVotes()
             } catch (cancelled: CancellationException) {
+              val latest = _uiState.value as? VotesUiState.Ready
+              if (latest != null && activityObservation != null) {
+                _uiState.value =
+                    latest.copy(
+                        finalSummaries = emptyMap(),
+                        finalBallotSources = emptyMap(),
+                        suggestionVoting =
+                            SuggestionVotingState(
+                                suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
+                                historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
+                            ),
+                        activityState =
+                            (activityObservation.activityState.value
+                                as? TripActivityState.Invalidated) ?: TripActivityState.Loading,
+                        voteSource = VoteSnapshotSource.UNKNOWN,
+                    )
+              }
               throw cancelled
             } catch (_: Exception) {
-              val latest = _uiState.value as? VotesUiState.Ready
-              _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+              markObservationFailed()
+              return@collectLatest
             }
+            // A completed stream cannot supply current ballot results. Retry may start it again.
+            markObservationFailed()
           }
     }
   }
 
+  private fun markObservationFailed() {
+    val latest =
+        (_uiState.value as? VotesUiState.Ready)?.takeIf {
+          it.hasVotes || it.suggestionVoting.suggestions.isNotEmpty()
+        }
+    _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+  }
+
   private suspend fun observeTripVotes() = coroutineScope {
-    var votes = emptyList<Vote>()
+    TripVotesObservation(this).collect()
+    // Cancel the ballot and shared-state collectors before joining the completed scope.
+    coroutineContext.cancelChildren()
+  }
+
+  private inner class TripVotesObservation(private val scope: CoroutineScope) {
+    private var votes = emptyList<Vote>()
+    private var voteSnapshot: VoteSnapshot? = null
+    private var activities: TripActivityState = TripActivityState.Loading
+    private var lineage: SuggestionVoteLineage? = null
     // Mutations stay on the ViewModel Main dispatcher in this structured scope and its
     // children, so ordinary mutable maps are safe without synchronization.
-    val listeners = mutableMapOf<String, Job>()
-    val results = mutableMapOf<String, VoteResult>()
+    private val listeners = mutableMapOf<String, Job>()
+    private val results = mutableMapOf<String, VoteResult>()
+    private val finalBallotSources = mutableMapOf<String, VoteSnapshotSource>()
 
-    fun publish() {
-      if (votes.isEmpty()) {
-        _uiState.value = VotesUiState.Empty
+    private val sharedActivities = activityObservation?.takeIf { userId.isNotBlank() }
+
+    suspend fun collect() {
+      sharedActivities?.let { observation ->
+        scope.launch { observation.activityState.collect(::updateActivities) }
+      }
+      voteRepository
+          .observeVoteSnapshots(tripId)
+          .distinctUntilChanged()
+          .onCompletion {
+            if (it !is CancellationException) {
+              voteSnapshot = voteSnapshot?.copy(source = VoteSnapshotSource.UNKNOWN)
+              publish()
+            }
+          }
+          .collect { snapshot -> updateVotes(snapshot) }
+    }
+
+    private suspend fun updateVotes(snapshot: VoteSnapshot) {
+      val retained = _uiState.value as? VotesUiState.Ready
+      if (
+          voteSnapshot == null &&
+              snapshot.source == VoteSnapshotSource.CACHED &&
+              snapshot.votes.isEmpty() &&
+              retained?.hasVotes == true
+      ) {
+        // An empty cache during reconnection does not supersede the retained vote payload.
+        _uiState.value =
+            retained.copy(syncState = VotesSyncState.SYNCED, voteSource = snapshot.source)
         return
       }
+      if (voteSnapshot?.votes == snapshot.votes) {
+        voteSnapshot = snapshot
+        publish()
+        return
+      }
+      val next =
+          snapshot.votes.sortedWith(compareByDescending<Vote> { it.creationTime }.thenBy { it.uid })
+      val cancelled = removeObsoleteBallotListeners(next)
+      votes = next
+      voteSnapshot = snapshot
+      updateLineage()
+      publish()
+      cancelled.forEach { it.cancel() }
+      cancelled.joinAll()
+      startMissingBallotListeners()
+    }
+
+    private fun removeObsoleteBallotListeners(next: List<Vote>): List<Job> {
+      val byId = next.associateBy { it.uid }
+      val previousById = votes.associateBy { it.uid }
+      // Retain unchanged listeners. At closure, discard the live snapshot and wait for a fresh
+      // ballot observation rather than announcing its potentially stale leader as the winner.
+      val obsolete =
+          listeners.keys.filter { id ->
+            val previous = previousById.getValue(id)
+            val current = byId[id]
+            current == null ||
+                previous.status != current.status ||
+                previous.options != current.options
+          }
+      return obsolete.map { id ->
+        results.remove(id)
+        finalBallotSources.remove(id)
+        listeners.getValue(id).also { listeners.remove(id) }
+      }
+    }
+
+    private fun startMissingBallotListeners() {
+      votes
+          .filter { it.uid !in listeners }
+          .forEach { vote ->
+            listeners[vote.uid] = scope.launch {
+              observeVoteBallots(vote) { result, source ->
+                results.storeOrRemove(vote.uid, result)
+                finalBallotSources.storeOrRemove(vote.uid, source)
+                publish()
+              }
+            }
+          }
+    }
+
+    private fun updateLineage() {
+      lineage = sharedActivities?.let {
+        resolveSuggestionVoteLineages(tripId, activities.snapshot?.activities.orEmpty(), votes)
+      }
+    }
+
+    private fun updateActivities(next: TripActivityState) {
+      val payloadChanged = activities.snapshot?.activities != next.snapshot?.activities
+      activities = next
+      if (payloadChanged) updateLineage()
+      if (voteSnapshot == null && next is TripActivityState.Invalidated) {
+        _uiState.update { state ->
+          if (state is VotesUiState.Ready) {
+            state.copy(
+                activityState = next,
+                suggestionVoting = state.suggestionVoting.copy(suggestions = emptyList()),
+            )
+          } else state
+        }
+      }
+      publish()
+    }
+
+    private fun publish() {
+      val source = voteSnapshot?.source ?: VoteSnapshotSource.UNKNOWN
+      if (voteSnapshot == null && activityObservation == null) return
       val open = votes.filter { it.status == VoteStatus.OPEN }
       val closed = votes.filter { it.status == VoteStatus.CLOSED }
-      _uiState.value =
+      val finalSummaries =
+          closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap()
+      val suggestionVoting =
+          lineage?.let { deriveSuggestionVoting(activities, source, it, finalSummaries) }
+              ?: SuggestionVotingState()
+      if (
+          voteSnapshot == null &&
+              (suggestionVoting.suggestions.isEmpty() ||
+                  (_uiState.value as? VotesUiState.Ready)?.hasVotes == true)
+      )
+          return
+      val ready =
           VotesUiState.Ready(
               open,
               closed,
@@ -160,47 +333,38 @@ class VotesViewModel(
                         }
                       }
                       .toMap(),
-              finalSummaries =
-                  closed.mapNotNull { vote -> results[vote.uid]?.let { vote.uid to it } }.toMap(),
+              finalSummaries = finalSummaries,
+              finalBallotSources = finalBallotSources.toMap(),
+              suggestionVoting = suggestionVoting,
+              activityState = activities.takeIf { activityObservation != null },
+              voteSource = source,
           )
+      _uiState.value =
+          ready.takeIf {
+            it.hasVotes ||
+                suggestionVoting.suggestions.isNotEmpty() ||
+                source == VoteSnapshotSource.CACHED ||
+                // A missing suggestion in unconfirmed data is not evidence of an empty trip.
+                (activityObservation != null && !suggestionVoting.linksConfirmed)
+          } ?: VotesUiState.Empty
     }
+  }
 
-    voteRepository.observeVotes(tripId).distinctUntilChanged().collect { snapshot ->
-      val next =
-          snapshot.sortedWith(compareByDescending<Vote> { it.creationTime }.thenBy { it.uid })
-      val byId = next.associateBy { it.uid }
-      val previousById = votes.associateBy { it.uid }
-      // Retain unchanged listeners. At closure, discard the live snapshot and wait for a fresh
-      // ballot observation rather than announcing its potentially stale leader as the winner.
-      listeners.keys.toList().forEach { id ->
-        val previous = previousById[id]
-        val current = byId[id]
-        if (
-            current == null ||
-                previous == null ||
-                previous.status != current.status ||
-                previous.options != current.options
-        ) {
-          listeners.remove(id)?.cancelAndJoin()
-          results.remove(id)
-        }
-      }
-      votes = next
-      publish()
-      votes
-          .filter { it.uid !in listeners }
-          .forEach { vote ->
-            listeners[vote.uid] = launch {
-              val ballotsFlow =
-                  if (vote.status == VoteStatus.CLOSED)
-                      voteRepository.observeFinalBallots(tripId, vote.uid)
-                  else voteRepository.observeBallots(tripId, vote.uid)
-              ballotsFlow.collect { ballots ->
-                results[vote.uid] = calculateVoteResult(vote.options, ballots, userId)
-                publish()
-              }
-            }
+  private suspend fun observeVoteBallots(
+      vote: Vote,
+      publish: (VoteResult?, VoteSnapshotSource?) -> Unit,
+  ) {
+    if (vote.status == VoteStatus.CLOSED) {
+      voteRepository
+          .observeFinalBallotSnapshots(tripId, vote.uid)
+          .onCompletion { publish(null, null) }
+          .collect { snapshot ->
+            publish(snapshot.confirmedResult(vote.options, userId), snapshot.source)
           }
+    } else {
+      voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
+        publish(calculateVoteResult(vote.options, ballots, userId), null)
+      }
     }
   }
 
@@ -210,6 +374,13 @@ class VotesViewModel(
         tripId: String,
         userId: String,
         hintStore: VotesHintStore,
-    ) = viewModelFactory { initializer { VotesViewModel(repository, tripId, userId, hintStore) } }
+        activityObservation: TripActivityObservation?,
+    ) = viewModelFactory {
+      initializer { VotesViewModel(repository, tripId, userId, hintStore, activityObservation) }
+    }
   }
+}
+
+private fun <T> MutableMap<String, T>.storeOrRemove(id: String, value: T?) {
+  if (value == null) remove(id) else put(id, value)
 }

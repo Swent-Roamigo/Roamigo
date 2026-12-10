@@ -14,6 +14,8 @@ object C {
     const val trip_ended_banner = "trip_ended_banner"
     const val trip_sharing_stop_error = "trip_sharing_stop_error"
     const val trip_sharing_stop_retry = "trip_sharing_stop_retry"
+    const val trip_sync_status = "trip_sync_status"
+    const val trip_sync_last = "trip_sync_last"
     const val vote_close_dialog = "vote_close_dialog"
     const val vote_close_confirm = "vote_close_confirm"
     const val vote_question = "vote_question"
@@ -25,7 +27,10 @@ object C {
 
     fun closeVote(voteId: String) = "close_vote_" + voteId
 
+    fun unavailableSuggestionVote(id: String) = "unavailableSuggestionVote:$id"
+
     const val votes_decided_heading = "votes_decided_heading"
+    const val votes_suggestions_heading = "votes_suggestions_heading"
     const val votes_unresolved_heading = "votes_unresolved_heading"
 
     fun closedVote(voteId: String) = "closed_vote_${voteId}"
@@ -111,6 +116,9 @@ object C {
     const val trip_members_delete = "trip_members_delete"
     const val trip_delete_confirm = "trip_delete_confirm"
     const val trip_members_row_prefix = "trip_members_row_"
+    const val trip_members_remove_prefix = "trip_members_remove_"
+    const val trip_members_remove_confirm = "trip_members_remove_confirm"
+    const val trip_members_removing = "trip_members_removing"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
     const val friends_search = "friends_search"
     const val friends_search_back = "friends_search_back"
@@ -240,7 +248,6 @@ object C {
     const val trip_map_retry_photos = "trip_map_retry_photos"
     const val trip_map_activity_popup = "trip_map_activity_popup"
     const val trip_map_activity_directions = "trip_map_activity_directions"
-    const val trip_map_activity_details = "trip_map_activity_details"
     const val photos_screen = "photos_screen"
     const val photos_title = "photos_title"
     const val photos_banner = "photos_banner"

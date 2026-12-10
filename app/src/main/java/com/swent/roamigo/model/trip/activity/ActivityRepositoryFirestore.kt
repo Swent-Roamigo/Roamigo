@@ -6,6 +6,7 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
@@ -27,6 +28,8 @@ import com.swent.roamigo.model.trip.toTripReadResult
 import com.swent.roamigo.model.trip.validDocumentId
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toVote
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,18 +48,26 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 /**
+ * How long the marker of an applied edit is kept, so that any realistic replay of the edit, even
+ * after weeks offline, still finds it. The rules accept one day of device clock error around it.
+ */
+internal val ACTIVITY_CHANGE_RETENTION: Duration = Duration.ofDays(30)
+
+/**
  * Firestore activity, snapshot, and suggestion repository, following
  * `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
  * @param queryCache remembers server-confirmed empty activity queries for offline reads.
  * @param observationDispatcher decodes activity snapshots off the UI thread.
+ * @param clock returns the device time, from which the expiry of edit markers is set.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class ActivityRepositoryFirestore(
     private val db: FirebaseFirestore,
     private val queryCache: TripQueryCache? = null,
     private val observationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val clock: () -> Instant = Instant::now,
     private val currentUserId: () -> String?,
 ) : ActivityRepository, SuggestionVoteRepository {
 
@@ -114,18 +125,27 @@ class ActivityRepositoryFirestore(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
-    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val userId = currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
     val document = activities(tripId).document(validDocumentId(activityId))
-    // Reading and writing in one transaction makes concurrent edits replace each other whole, and
-    // never recreates an activity another member removed meanwhile.
+    val marker = operationId?.let { changes(tripId).document(validDocumentId(it)) }
+    // Reading and writing in one transaction applies the patch to the latest committed version,
+    // and never recreates an activity another member removed meanwhile.
     return try {
       changeInTransaction { transaction ->
         val existing = transaction.get(document)
+        val applied = marker != null && transaction.get(marker).exists()
         if (!existing.exists()) throw ActivityChangeException.NotFound()
-        val updated =
-            activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
-        transaction.set(document, updated.toFirestoreData())
+        val current = activityFromFirestore(existing.id, tripId, existing.requireData())
+        // The marker commits with the edit, so a retry after a lost answer changes nothing.
+        if (applied) return@changeInTransaction current
+        val updated = current.withDetailsOf(patch(current.toDraft(), draft, original))
+        val before = current.toFirestoreData()
+        val changed = updated.toFirestoreData().filter { (field, value) -> before[field] != value }
+        if (changed.isNotEmpty()) transaction.update(document, changed)
+        marker?.let { transaction.set(it, changeMarker(activityId, userId)) }
         updated
       }
     } catch (denied: ActivityChangeException.PermissionDenied) {
@@ -134,6 +154,19 @@ class ActivityRepositoryFirestore(
       throw if (isMissingOnServer(document)) ActivityChangeException.NotFound() else denied
     }
   }
+
+  /**
+   * The marker of an applied edit. A TTL policy on `expiresAt` deletes it some time after
+   * [ACTIVITY_CHANGE_RETENTION], long after any replay of a lost answer.
+   */
+  private fun changeMarker(activityId: String, userId: String): Map<String, Any> =
+      mapOf(
+          "activityId" to activityId,
+          "userId" to userId,
+          "createdAt" to FieldValue.serverTimestamp(),
+          // Clients cannot add a duration to the server time, so the device time is used.
+          "expiresAt" to (clock() + ACTIVITY_CHANGE_RETENTION).toFirebaseTimestamp(),
+      )
 
   /** Whether the server confirms that [document] does not exist; `false` if it cannot be read. */
   private suspend fun isMissingOnServer(document: DocumentReference): Boolean =
@@ -158,7 +191,12 @@ class ActivityRepositoryFirestore(
   override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
     val document = activities(tripId).document(validDocumentId(activityId))
     // A server read, so a cached copy is never shown for editing as if it were current.
-    val snapshot = document.get(Source.SERVER).await()
+    val snapshot =
+        try {
+          document.get(Source.SERVER).await()
+        } catch (error: FirebaseFirestoreException) {
+          throw error.toActivityChangeException()
+        }
     if (!snapshot.exists()) return null
     // IllegalArgumentException means a bad ID from the caller, so malformed data is reported as a
     // read failure instead.
@@ -431,6 +469,10 @@ class ActivityRepositoryFirestore(
 
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")
+
+  /** Markers of the edits already applied, keyed by their operation ID. */
+  private fun changes(tripId: String): CollectionReference =
+      db.collection("trips").document(validDocumentId(tripId)).collection("activityChanges")
 }
 
 private data class PairCreationOutcome(val result: Result<SuggestionWithVote>)

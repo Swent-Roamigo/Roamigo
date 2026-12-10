@@ -14,6 +14,8 @@ import com.swent.roamigo.model.trip.activity.suggestionOptions
 internal class SuggestionVoteLineage(
     val suggestionVoteIds: Set<String>,
     val currentRoundsByActivityId: Map<String, Vote>,
+    val votesWithoutLinkedActivity: Set<String>,
+    val historicalVoteIds: Set<String>,
 )
 
 /**
@@ -53,31 +55,35 @@ internal fun resolveSuggestionVoteLineages(
       if (current != null) put(activity.uid, current)
     }
   }
+  val activityRoots = activities.mapNotNull { it.linkedVoteId }
+  val claimedRoots =
+      votes
+          .filter {
+            it.suggestionId != null ||
+                it.uid.startsWith(SUGGESTION_VOTE_PREFIX) ||
+                it.parentVoteId?.startsWith(SUGGESTION_VOTE_PREFIX) == true
+          }
+          .map { it.uid }
+  val classified = reachableVoteIds(activityRoots + claimedRoots, byId, children)
   return SuggestionVoteLineage(
-      classifySuggestionVoteIds(activities, votes, byId, children),
+      classified,
       currentRounds,
+      classified - reachableVoteIds(activityRoots, byId, children),
+      currentRounds.values
+          .flatMap { current ->
+            generateSequence(current.parentVoteId) { id -> byId[id]?.singleOrNull()?.parentVoteId }
+                .toList()
+          }
+          .toSet(),
   )
 }
 
-private fun classifySuggestionVoteIds(
-    activities: List<Activity>,
-    votes: List<Vote>,
+private fun reachableVoteIds(
+    roots: List<String>,
     byId: Map<String, List<Vote>>,
     children: Map<String?, List<Vote>>,
 ): Set<String> {
-  // Follow either direction of a claimed edge from known roots toward descendants, even when
-  // only one of the two records is present. A child with an unknown ordinary-looking parent
-  // has no positive suggestion evidence.
-  val pending = ArrayDeque(activities.mapNotNull { it.linkedVoteId })
-  for (vote in votes) {
-    if (
-        vote.suggestionId != null ||
-            vote.uid.startsWith(SUGGESTION_VOTE_PREFIX) ||
-            vote.parentVoteId?.startsWith(SUGGESTION_VOTE_PREFIX) == true
-    ) {
-      pending.addLast(vote.uid)
-    }
-  }
+  val pending = ArrayDeque(roots)
   val classified = mutableSetOf<String>()
   while (pending.isNotEmpty()) {
     val id = pending.removeFirst()

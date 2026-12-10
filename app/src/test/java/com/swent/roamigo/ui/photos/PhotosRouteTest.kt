@@ -124,7 +124,6 @@ class PhotosRouteTest {
               connectivityRepository = connectivity,
               locationRepository = locationRepository,
               tripId = "trip",
-              tripName = "Lisbon",
               currentUserId = null,
               onOpenMap = { openMapCalls++ },
               // Keep camera-flow tests independent of the host filesystem's path separators.

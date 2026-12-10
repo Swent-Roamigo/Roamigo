@@ -53,7 +53,6 @@ fun PhotosRoute(
     connectivityRepository: ConnectivityRepository,
     locationRepository: LocationRepository,
     tripId: String,
-    tripName: String,
     currentUserId: String?,
     onOpenMap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -169,7 +168,6 @@ fun PhotosRoute(
   } else {
     PhotosScreen(
         state = state,
-        tripName = tripName,
         fileOf = photoRepository::fileOf,
         onTakePhotoClick = {
           viewModel.onTakePhotoClick(
@@ -215,7 +213,7 @@ private fun photosViewModelFactory(
 }
 
 @Composable
-private fun rememberPhotoUri(): (File) -> Uri {
+internal fun rememberPhotoUri(): (File) -> Uri {
   val context = LocalContext.current
   return remember(context) {
     { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) }

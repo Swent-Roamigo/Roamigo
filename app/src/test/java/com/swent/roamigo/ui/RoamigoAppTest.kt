@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.credentials.exceptions.ClearCredentialUnknownException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
@@ -41,12 +42,14 @@ import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags
 import com.swent.roamigo.ui.theme.RoamigoTheme
-import com.swent.roamigo.ui.trip.creation.DatesTravelersScreenTestTags
+import com.swent.roamigo.ui.trip.creation.DatesScreenTestTags
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffoldTestTags
+import com.swent.roamigo.ui.trip.creation.components.DateSummaryTestTags
 import com.swent.roamigo.ui.trip.creation.components.DestinationCardTestTags
-import com.swent.roamigo.ui.trip.creation.components.TripTypeSelectorTestTags
+import com.swent.roamigo.ui.trip.creation.components.TripCalendarTestTags
 import com.swent.roamigo.ui.trip.creation.searchSampleDestinations
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -66,10 +69,11 @@ class RoamigoAppTest {
   private val authRepository =
       FakeAuthRepository(AuthenticatedUser("alex", "Alex", null, null), initiallySignedIn = true)
   private val locations = FakeLocationRepository()
+  private lateinit var credentialManager: FakeCredentialManager
 
   @Before
   fun setUp() {
-    val credentialManager = FakeCredentialManager(composeRule.activity)
+    credentialManager = FakeCredentialManager(composeRule.activity)
     composeRule.setContent {
       RoamigoTheme {
         TestRoamigoApp(
@@ -113,6 +117,21 @@ class RoamigoAppTest {
     assertNull(authRepository.getCurrentUser())
     pressBack()
     assertTrue(composeRule.activity.isFinishing)
+  }
+
+  @Test
+  fun signOutOpensAuthenticationEvenWhenCredentialsCannotBeCleared() {
+    credentialManager.clearFailure = ClearCredentialUnknownException("No provider")
+    waitForTrips()
+    waitForTag(C.Tag.trips_profile_avatar)
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).performClick()
+    composeRule.onNodeWithTag(C.Tag.profile_log_out_confirm).performClick()
+    waitForTag(AuthenticationScreenTestTags.heading)
+    composeRule.runOnIdle {
+      assertNull(authRepository.getCurrentUser())
+      assertEquals(1, credentialManager.clearRequests)
+    }
   }
 
   @Test
@@ -272,7 +291,7 @@ class RoamigoAppTest {
   }
 
   @Test
-  fun datesBackPreservesDestinationsAndOptionsAndCloseDiscardsDraft() {
+  fun datesBackPreservesDestinationsAndDatesAndCloseDiscardsDraft() {
     waitForTrips()
     composeRule.onNodeWithTag(C.Tag.trips_new_trip_button).performClick()
     composeRule.searchSampleDestinations()
@@ -281,15 +300,20 @@ class RoamigoAppTest {
         .onNodeWithTag(DestinationCardTestTags.forDestination(sampleDestination("Lisbon").stableId))
         .performClick()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertIsDisplayed()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).performScrollTo().performClick()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertIsDisplayed()
+    // Picking a start date leaves the range waiting for its end date.
+    composeRule
+        .onNodeWithTag(TripCalendarTestTags.dayFor(LocalDate.now()))
+        .performScrollTo()
+        .performClick()
+    composeRule.onAllNodesWithTag(DateSummaryTestTags.DATE_RANGE).assertCountEquals(0)
 
     pressBack()
     composeRule
         .onNodeWithTag(DestinationCardTestTags.forDestination(sampleDestination("Lisbon").stableId))
         .assertIsSelected()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
-    composeRule.onNodeWithTag(TripTypeSelectorTestTags.SOLO).performScrollTo().assertIsSelected()
+    composeRule.onAllNodesWithTag(DateSummaryTestTags.DATE_RANGE).assertCountEquals(0)
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.CLOSE).performClick()
     composeRule.onNodeWithTag(C.Tag.create_trip_discard_confirm).performClick()
     waitForTrips()
@@ -315,7 +339,7 @@ class RoamigoAppTest {
     waitForTag("trip_ready")
     composeRule.onNodeWithText("Open trip detail").performScrollTo().performClick()
     waitForTag("itinerary_screen")
-    composeRule.onAllNodesWithTag(DatesTravelersScreenTestTags.SCREEN).assertCountEquals(0)
+    composeRule.onAllNodesWithTag(DatesScreenTestTags.SCREEN).assertCountEquals(0)
     pressBack()
     waitForTag(C.Tag.trips_main_trip_card)
 

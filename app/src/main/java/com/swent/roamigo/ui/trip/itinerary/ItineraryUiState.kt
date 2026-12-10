@@ -23,6 +23,9 @@ sealed interface ItineraryUiState {
   /** The trip doesn't exist or isn't visible to the user, so there is no plan to retry. */
   data object TripNotFound : ItineraryUiState
 
+  /** The trip has no locally available copy while offline. */
+  data object TripUnavailableOffline : ItineraryUiState
+
   /**
    * The plan is available, possibly with an outdated or empty day.
    *

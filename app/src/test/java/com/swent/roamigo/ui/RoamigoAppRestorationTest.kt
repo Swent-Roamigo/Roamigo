@@ -33,7 +33,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
-import com.swent.roamigo.ui.trip.creation.DatesTravelersScreenTestTags
+import com.swent.roamigo.ui.trip.creation.DatesScreenTestTags
 import com.swent.roamigo.ui.trip.creation.components.CreateTripScaffoldTestTags
 import com.swent.roamigo.ui.trip.creation.components.DestinationCardTestTags
 import com.swent.roamigo.ui.trip.creation.searchSampleDestinations
@@ -213,7 +213,7 @@ class RoamigoAppRestorationTest {
 
     restoration.emulateSavedInstanceStateRestore()
 
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertIsDisplayed()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertIsDisplayed()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.BACK).performClick()
     composeRule
         .onNodeWithTag(DestinationCardTestTags.forDestination(sampleDestination("Porto").stableId))

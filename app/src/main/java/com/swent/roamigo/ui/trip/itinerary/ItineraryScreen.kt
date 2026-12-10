@@ -134,6 +134,7 @@ fun ItineraryRoute(
   ItineraryScreen(
       when (tripError) {
         TripLoadError.NOT_FOUND -> ItineraryUiState.TripNotFound
+        TripLoadError.UNAVAILABLE_OFFLINE -> ItineraryUiState.TripUnavailableOffline
         TripLoadError.FAILED -> ItineraryUiState.Error
         null -> state
       },
@@ -141,7 +142,8 @@ fun ItineraryRoute(
       onRetry = {
         model.retry()
         // Reloading the trip also restarts the map's listeners, so only do it when the trip failed.
-        if (tripError == TripLoadError.FAILED) onRetryTrip()
+        if (tripError == TripLoadError.FAILED || tripError == TripLoadError.UNAVAILABLE_OFFLINE)
+            onRetryTrip()
       },
       onAddActivity = onAddActivity,
       onOpenVotes = onOpenVotes,
@@ -161,6 +163,9 @@ enum class TripLoadError {
 
   /** Loading failed, for example while offline, so retrying can help. */
   FAILED,
+
+  /** The trip has no locally available copy while offline. */
+  UNAVAILABLE_OFFLINE,
 }
 
 /**
@@ -190,6 +195,7 @@ fun ItineraryScreen(
   val removalText = removalMessage?.let { message ->
     val text =
         if (message is RemovalMessage.Undoable) R.string.itinerary_activity_removed
+        else if ((message as RemovalMessage.Failed).undo) R.string.itinerary_undo_failed
         else R.string.itinerary_removal_failed
     stringResource(text, message.removal.name)
   }
@@ -239,6 +245,12 @@ fun ItineraryScreen(
           PlanUnavailable(
               stringResource(R.string.itinerary_trip_not_found),
               onRetry = null,
+              Modifier.align(Alignment.Center),
+          )
+      ItineraryUiState.TripUnavailableOffline ->
+          PlanUnavailable(
+              stringResource(R.string.trip_unavailable_offline),
+              onRetry,
               Modifier.align(Alignment.Center),
           )
       is ItineraryUiState.Ready ->

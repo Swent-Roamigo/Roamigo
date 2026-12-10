@@ -90,6 +90,7 @@ import com.swent.roamigo.ui.notifications.NotificationsRoute
 import com.swent.roamigo.ui.notifications.inboxViewModel
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
+import com.swent.roamigo.ui.profile.isProfileSigningOut
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
@@ -232,9 +233,18 @@ private fun RoamigoNavigation(
   val activityRemovals: ActivityRemovalViewModel =
       viewModel(factory = ActivityRemovalViewModel.factory(activityRepository, authRepository))
   val scope = rememberCoroutineScope()
+  // Profile and the new-intent listener's lookup of Profile's ViewModel share this, so both build
+  // that ViewModel the same way.
+  val endProfileSession = accountSessionEnd(accountSignOut, authRepository, manager)
   // MainActivity is singleTop, so a link opened while the app is running arrives as a new intent
   // on the same activity. The navigation graph only follows it when it is told about it.
   val hostActivity = LocalActivity.current as? ComponentActivity
+  // An invitation opened while signed out, or received while signing out, is kept and followed
+  // once the user has signed in. If that sign-out fails, or the process dies during it, Profile
+  // settles back in the signed-in state and the invitation opens then, so it never waits for a
+  // sign-in that could be by another account. A sign-out can fail after the account was already
+  // signed out; the invitation is then dropped rather than kept for whoever signs in next.
+  var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   DisposableEffect(navController, hostActivity) {
     val listener =
         Consumer<Intent> { intent ->
@@ -251,7 +261,21 @@ private fun RoamigoNavigation(
                 ?.lastPathSegment
                 ?.takeIf { it.isNotBlank() }
                 ?.let { token ->
-                  navController.navigate(Route.join(token)) { launchSingleTop = true }
+                  // Opening Join over Profile while signing out would stop Profile from reacting
+                  // when the sign-out completes, leaving the user signed out on Join.
+                  if (
+                      isSigningOutFromProfile(
+                          navController,
+                          authRepository,
+                          notificationRepository,
+                          locationRepository,
+                          endProfileSession,
+                      )
+                  ) {
+                    pendingJoinToken = token
+                  } else {
+                    navController.navigate(Route.join(token)) { launchSingleTop = true }
+                  }
                 }
           }
         }
@@ -261,8 +285,6 @@ private fun RoamigoNavigation(
   // The trip whose invitation sheet is open, and whether the "join with a code" dialog is.
   var inviteTripId by rememberSaveable { mutableStateOf<String?>(null) }
   var joinCodeOpen by rememberSaveable { mutableStateOf(false) }
-  // An invitation opened while signed out is kept, and followed once the user has signed in.
-  var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   LaunchedEffect(authRepository, userRepository) {
     if (authRepository.getCurrentUser() != null) {
       publishProfileSafely(userRepository)
@@ -375,6 +397,7 @@ private fun RoamigoNavigation(
             onActivitySaved = { leave() },
             placePhotos = placePhotoRepository,
             popularPlaces = popularPlaceRepository,
+            connectivityRepository = connectivityRepository,
         )
       }
     }
@@ -423,6 +446,7 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             tripRepository = tripRepository,
             userRepository = userRepository,
+            invitationService = invitationService,
             onBack = dropUnlessResumed { navController.popBackStack() },
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.
@@ -471,21 +495,19 @@ private fun RoamigoNavigation(
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
               },
-          endSession = {
-            accountSignOut.end {
-              authRepository.signOut().getOrThrow()
-              try {
-                manager.clearCredentialState(ClearCredentialStateRequest())
-              } catch (e: ClearCredentialException) {
-                Log.w("RoamigoApp", "Could not clear credential state", e)
-              }
-            }
-          },
+          endSession = endProfileSession,
           onSignedOut = {
-            pendingJoinToken = null
             navController.navigate(Route.AUTHENTICATION) {
               popUpTo(navController.graph.id)
               launchSingleTop = true
+            }
+          },
+          onStillSignedIn = {
+            pendingJoinToken?.let { token ->
+              pendingJoinToken = null
+              if (authRepository.getCurrentUser() != null) {
+                navController.navigate(Route.join(token)) { launchSingleTop = true }
+              }
             }
           },
           onTripsClick = onTripsClick,
@@ -991,11 +1013,50 @@ private fun redirectToAuthentication(navController: NavHostController) {
   }
 }
 
+/** Signs the account out, then clears its saved credentials, within [accountSignOut]. */
+private fun accountSessionEnd(
+    accountSignOut: AccountSignOut,
+    authRepository: AuthRepository,
+    credentialManager: CredentialManager,
+): suspend () -> Result<Unit> = {
+  accountSignOut.end {
+    authRepository.signOut().getOrThrow()
+    try {
+      credentialManager.clearCredentialState(ClearCredentialStateRequest())
+    } catch (e: ClearCredentialException) {
+      Log.w("RoamigoApp", "Could not clear credential state", e)
+    }
+  }
+}
+
 private fun navigateRoot(navController: NavHostController, route: String) {
   navController.navigate(route) {
     popUpTo(Route.TRIPS)
     launchSingleTop = true
   }
+}
+
+/**
+ * Whether Profile is on screen with a sign-out in progress or just completed. The state itself is
+ * read by [isProfileSigningOut], which owns the coupling to Profile's ViewModel.
+ */
+private fun isSigningOutFromProfile(
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
+    endSession: suspend () -> Result<Unit>,
+): Boolean {
+  // NavHost sets the graph first, so an entry is expected; without one, opening Join is safe.
+  val entry = navController.currentBackStackEntry ?: return false
+  if (entry.destination.route != Route.PROFILE) return false
+  return isProfileSigningOut(
+      entry,
+      authRepository,
+      notificationRepository,
+      locationRepository,
+      endSession,
+  )
 }
 
 /** Makes the signed-in account's pending request indicator available across app destinations. */
