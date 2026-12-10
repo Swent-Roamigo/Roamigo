@@ -314,12 +314,11 @@ internal class ConfirmedEditTracker {
 /** Applies the waiting [changes] in their saved order, as the server will once they are sent. */
 private fun List<Activity>.withChanges(changes: List<QueuedActivityChange>): List<Activity> =
     changes.fold(this) { activities, entry ->
-      val id = entry.key.activityId
-      when (val change = entry.change) {
-        is ActivityChange.Edit ->
-            activities.map { activity ->
-              if (activity.uid != id) activity
-              else
+      activities.map { activity ->
+        if (activity.uid != entry.key.activityId) activity
+        else
+            when (val change = entry.change) {
+              is ActivityChange.Edit ->
                   runCatching {
                         activity.withDetailsOf(
                             patch(activity.toDraft(), change.draft, change.original)
