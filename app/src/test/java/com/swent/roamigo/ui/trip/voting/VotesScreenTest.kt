@@ -353,7 +353,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = current,
-            tripName = "Lisbon",
             onOpenVote = opened::add,
             onCreateVote = {},
             onRetry = {},
