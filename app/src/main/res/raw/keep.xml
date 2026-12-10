@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Mapbox SDK reads mapbox_access_token (generated from the Gradle build) by its name, which
+  lint cannot see, so it would report the string as unused.
+-->
+<resources
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/mapbox_access_token" />

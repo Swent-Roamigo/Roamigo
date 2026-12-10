@@ -10,7 +10,7 @@ import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
 /** Asks for the waiting photos to be uploaded as soon as the device is online. */
-interface PhotoScheduler {
+fun interface PhotoScheduler {
   fun schedule()
 }
 

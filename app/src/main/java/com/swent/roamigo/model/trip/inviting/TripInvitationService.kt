@@ -255,7 +255,8 @@ internal class TripInvitationServiceFunctions(
   private suspend fun <T> directOperation(block: suspend (FirebaseUser) -> T): T {
     val user = currentUser() ?: throw InvitationException.NotAllowed()
 
-    val result = withContext(dispatcher) { block(user) }
+    val result =
+        withContext(dispatcher) { block(user) } // NOSONAR: keeps parsing off the main thread
 
     // The account may have changed while returning to the caller's dispatcher.
     ensureSession(user)

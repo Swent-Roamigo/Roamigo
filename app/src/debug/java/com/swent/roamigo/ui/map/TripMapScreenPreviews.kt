@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.Timestamp
@@ -449,7 +450,7 @@ private fun previewPhoto(
     color: Int,
     minutesAgo: Long,
 ): TripPhoto {
-  val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+  val bitmap = createBitmap(64, 64).apply { eraseColor(color) }
   val image =
       ByteArrayOutputStream().use { output ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)

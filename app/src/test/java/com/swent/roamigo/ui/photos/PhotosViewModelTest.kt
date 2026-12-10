@@ -68,7 +68,15 @@ class PhotosViewModelTest {
   fun setUp() {
     Dispatchers.setMain(dispatcher)
     repository = TestPhotoRepository(folder.newFolder())
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator, clock = clock)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+            clock = clock,
+        )
     viewModel.effects
         .onEach { effects += it }
         .launchIn(kotlinx.coroutines.CoroutineScope(dispatcher))
@@ -94,7 +102,15 @@ class PhotosViewModelTest {
   @Test
   fun survivesAnErrorReadingTheWaitingPhotos() {
     repository.pendingError = java.io.IOException("disk")
-    val model = PhotosViewModel(repository, connectivity, "trip", locator, clock = clock)
+    val model =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+            clock = clock,
+        )
 
     assertTrue(model.uiState.value.pendingFailed)
     assertEquals(emptyList<PendingPhoto>(), model.uiState.value.photos)
@@ -109,7 +125,15 @@ class PhotosViewModelTest {
   @Test
   fun keepsTheWaitingPhotosAlreadyReadWhenALaterReadFails() {
     repository.photos.value = listOf(failedPhoto("a"))
-    val model = PhotosViewModel(repository, connectivity, "trip", locator, clock = clock)
+    val model =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+            clock = clock,
+        )
     assertEquals(listOf("a"), model.uiState.value.photos.map { it.id })
 
     // The disk fails the next time the list changes.
@@ -125,7 +149,15 @@ class PhotosViewModelTest {
   fun readsTheWaitingPhotosAgainOnRetryAfterAnError() {
     repository.pendingError = java.io.IOException("disk")
     repository.photos.value = listOf(failedPhoto("a"))
-    val model = PhotosViewModel(repository, connectivity, "trip", locator, clock = clock)
+    val model =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+            clock = clock,
+        )
     assertTrue(model.uiState.value.pendingFailed)
 
     repository.pendingError = null
@@ -628,7 +660,14 @@ class PhotosViewModelTest {
   fun isLoadingTheGalleryUntilThePhotosAreRead() {
     val gate = CompletableDeferred<Unit>()
     repository.galleryGate = gate
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+        )
 
     assertTrue(state.galleryLoading)
 
@@ -640,7 +679,14 @@ class PhotosViewModelTest {
   @Test
   fun stopsLoadingTheGalleryWhenThePhotosCouldNotBeRead() {
     repository.galleryError = IllegalStateException("denied")
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+        )
 
     assertFalse(state.galleryLoading)
   }
@@ -648,7 +694,14 @@ class PhotosViewModelTest {
   @Test
   fun loadsTheGalleryAgainOnRetry() {
     repository.galleryError = IllegalStateException("denied")
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+        )
     repository.galleryError = null
     repository.galleryGate = CompletableDeferred()
 
@@ -668,7 +721,15 @@ class PhotosViewModelTest {
 
   @Test
   fun knowsTheSignedInUser() {
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator, currentUserId = "me")
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            currentUserId = "me",
+            savedStateHandle = SavedStateHandle(),
+        )
 
     assertEquals("me", state.currentUserId)
   }
@@ -676,7 +737,14 @@ class PhotosViewModelTest {
   @Test
   fun reportsThatThePhotosCouldNotBeRead() {
     repository.galleryError = IllegalStateException("denied")
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+        )
 
     assertTrue(state.galleryFailed)
     assertEquals(emptyList<Any>(), state.uploaded)
@@ -685,7 +753,14 @@ class PhotosViewModelTest {
   @Test
   fun readsThePhotosAgainOnRetry() {
     repository.galleryError = IllegalStateException("denied")
-    viewModel = PhotosViewModel(repository, connectivity, "trip", locator)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            locator,
+            savedStateHandle = SavedStateHandle(),
+        )
     repository.galleryError = null
     repository.uploaded.value = listOf(tripPhoto("a"))
     val before = repository.galleryObservations
@@ -862,7 +937,15 @@ class PhotosViewModelTest {
             error("unreachable")
           }
         }
-    viewModel = PhotosViewModel(repository, connectivity, "trip", stuck, clock = clock)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            stuck,
+            clock = clock,
+            savedStateHandle = SavedStateHandle(),
+        )
     viewModel.effects.onEach { effects += it }.launchIn(CoroutineScope(dispatcher))
     takePicture()
     advanceTimeBy(1.seconds)
@@ -889,7 +972,15 @@ class PhotosViewModelTest {
             awaitCancellation()
           }
         }
-    viewModel = PhotosViewModel(repository, connectivity, "trip", failingFallback, clock = clock)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            failingFallback,
+            clock = clock,
+            savedStateHandle = SavedStateHandle(),
+        )
     viewModel.effects.onEach { effects += it }.launchIn(CoroutineScope(dispatcher))
     takePicture()
     assertEquals(PhotoLocationStatus.Locating, state.previewLocation)
@@ -921,7 +1012,15 @@ class PhotosViewModelTest {
           override suspend fun locate(timeout: kotlin.time.Duration): PhotoLocationResult =
               throw IllegalStateException("broken")
         }
-    viewModel = PhotosViewModel(repository, connectivity, "trip", failing, clock = clock)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            failing,
+            clock = clock,
+            savedStateHandle = SavedStateHandle(),
+        )
     viewModel.effects.onEach { effects += it }.launchIn(CoroutineScope(dispatcher))
     takePicture()
     assertEquals(PhotoLocationStatus.Unavailable, state.previewLocation)
@@ -1011,6 +1110,7 @@ class PhotosViewModelTest {
             "trip",
             DefaultPhotoLocator(repository),
             clock = clock,
+            savedStateHandle = SavedStateHandle(),
         )
     viewModel.effects.onEach { effects += it }.launchIn(CoroutineScope(dispatcher))
     val statuses = mutableListOf<PhotoLocationStatus>()
@@ -1182,7 +1282,15 @@ class PhotosViewModelTest {
             awaitCancellation()
           }
         }
-    viewModel = PhotosViewModel(repository, connectivity, "trip", stubborn, clock = clock)
+    viewModel =
+        PhotosViewModel(
+            repository,
+            connectivity,
+            "trip",
+            stubborn,
+            clock = clock,
+            savedStateHandle = SavedStateHandle(),
+        )
     viewModel.effects.onEach { effects += it }.launchIn(CoroutineScope(dispatcher))
     takePicture()
     viewModel.onRetake()

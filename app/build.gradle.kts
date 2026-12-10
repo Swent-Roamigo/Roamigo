@@ -183,6 +183,7 @@ configurations.configureEach {
 }
 
 dependencies {
+  // ------------- Firebase and Google ------------------
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.functions)
@@ -192,27 +193,21 @@ dependencies {
   implementation(libs.androidx.credentials.play.services.auth)
   implementation(libs.google.id)
   implementation(libs.coroutines.play.services)
-  testImplementation(libs.mockito.core)
   implementation(libs.kotlinx.coroutines.play.services)
+
+  // ------------- Storage, network and background work ------------------
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.okhttp)
   implementation(libs.coil)
   implementation(libs.coil.compose)
   implementation(libs.androidx.work.runtime)
-  testImplementation(libs.androidx.work.testing)
 
+  // ------------- AndroidX ------------------
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.appcompat)
   implementation(libs.material)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
-  implementation(platform(libs.compose.bom))
-  testImplementation(libs.junit)
-  testImplementation(libs.mockito.core)
-  testImplementation(libs.kotlinx.coroutines.test)
-  globalTestImplementation(libs.androidx.junit)
-  globalTestImplementation(libs.androidx.espresso.core)
-  androidTestImplementation(libs.androidx.espresso.intents)
 
   // ------------- Mapbox ------------------
   implementation(libs.mapbox.maps)
@@ -221,13 +216,10 @@ dependencies {
   // ------------- Jetpack Compose ------------------
   val composeBom = platform(libs.compose.bom)
   implementation(composeBom)
-  globalTestImplementation(composeBom)
-
   implementation(libs.compose.ui)
   implementation(libs.compose.ui.graphics)
   // Material Design 3
   implementation(libs.compose.material3)
-
   implementation(libs.compose.material.icons.extended)
   // Integration with activities
   implementation(libs.compose.activity)
@@ -237,17 +229,30 @@ dependencies {
   implementation(libs.compose.navigation)
   // Android Studio Preview support
   implementation(libs.compose.preview)
+
+  // ------------- Debug tooling ------------------
   debugImplementation(libs.compose.tooling)
-  // UI Tests
-  globalTestImplementation(libs.compose.test.junit)
   debugImplementation(libs.compose.test.manifest)
 
-  // --------- Kaspresso test framework ----------
+  // ------------- Unit tests (including Robolectric) ------------------
+  testImplementation(libs.junit)
+  testImplementation(libs.mockito.core)
+  testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.work.testing)
+  testImplementation(libs.robolectric)
+
+  // ------------- Unit and instrumented tests ------------------
+  globalTestImplementation(composeBom)
+  globalTestImplementation(libs.androidx.junit)
+  globalTestImplementation(libs.androidx.espresso.core)
+  // UI Tests
+  globalTestImplementation(libs.compose.test.junit)
+  // Kaspresso test framework
   globalTestImplementation(libs.kaspresso)
   globalTestImplementation(libs.kaspresso.compose)
 
-  // ----------       Robolectric     ------------
-  testImplementation(libs.robolectric)
+  // ------------- Instrumented tests ------------------
+  androidTestImplementation(libs.androidx.espresso.intents)
 }
 
 tasks.withType<Test> {
@@ -262,6 +267,8 @@ tasks.withType<Test> {
 }
 
 tasks.register("jacocoTestReport", JacocoReport::class) {
+  group = "verification"
+  description = "Generates the Jacoco coverage report of the unit and instrumented tests."
   mustRunAfter("testDebugUnitTest", "connectedDebugAndroidTest")
 
   reports {
