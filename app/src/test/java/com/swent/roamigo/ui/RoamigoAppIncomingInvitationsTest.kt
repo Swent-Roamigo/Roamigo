@@ -11,9 +11,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
 import com.swent.roamigo.model.destination.sampleDestinationRepository
@@ -21,14 +23,21 @@ import com.swent.roamigo.model.friends.FakeFriendRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
+import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.TravelMode
+import com.swent.roamigo.model.trip.TripDraft
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.IncomingTripInvitation
+import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -63,7 +72,10 @@ class RoamigoAppIncomingInvitationsTest {
 
   private lateinit var navController: NavHostController
 
-  private fun start() {
+  private fun start(
+      invitationService: TripInvitationService = service,
+      tripRepository: TripRepository = FakeTripRepository(),
+  ) {
     rule.setContent {
       navController = rememberNavController()
       RoamigoTheme {
@@ -72,7 +84,8 @@ class RoamigoAppIncomingInvitationsTest {
             friendRepository = FakeFriendRepository("alex"),
             destinationRepository = sampleDestinationRepository(),
             authRepository = auth,
-            invitationService = service,
+            invitationService = invitationService,
+            tripRepository = tripRepository,
             notificationRepository = notifications,
             navController = navController,
         )
@@ -80,22 +93,157 @@ class RoamigoAppIncomingInvitationsTest {
     }
   }
 
-  private fun openFromProfile() {
+  private fun openFromProfile(expectInvitation: Boolean = true) {
     rule.waitUntil {
       rule.onAllNodesWithTag(C.Tag.trips_profile_avatar).fetchSemanticsNodes().isNotEmpty()
     }
-    rule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
-    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
 
+    rule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    waitForRoute(Route.PROFILE)
+
+    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
     rule.onNodeWithText("Trip invitations").assertIsDisplayed()
 
     rule.onNodeWithTag(C.Tag.incoming_invites_profile).performClick()
+
+    waitForRoute(Route.INCOMING_INVITATIONS)
+
+    if (!expectInvitation) {
+      rule.waitUntil {
+        rule.onAllNodesWithTag(C.Tag.incoming_invites_screen).fetchSemanticsNodes().isNotEmpty()
+      }
+      return
+    }
 
     rule.waitUntil {
       rule
           .onAllNodesWithTag(C.Tag.incoming_invites_accept_prefix + invitation.key.invitationId)
           .fetchSemanticsNodes()
           .isNotEmpty()
+    }
+  }
+
+  @Test
+  fun acceptanceFinishingAfterBackRefreshesTripsWithoutUnexpectedNavigation() {
+    interruptedAcceptance(loseResponse = false)
+  }
+
+  @Test
+  fun uncertainAcceptanceSurvivesBackAndCanBeRetriedFromNewDestination() {
+    interruptedAcceptance(loseResponse = true)
+  }
+
+  private fun interruptedAcceptance(loseResponse: Boolean) {
+    val trips = FakeTripRepository(currentUserId = "alex")
+    val started = CompletableDeferred<Unit>()
+    val commit = CompletableDeferred<Unit>()
+    val attempts = mutableListOf<DirectInvitationKey>()
+    val delayedService =
+        object : TripInvitationService by service {
+          override suspend fun acceptDirectInvitation(key: DirectInvitationKey): String {
+            attempts += key
+            // The real callable is idempotent for this exact accepted generation.
+            if (attempts.size > 1) {
+              check(key == invitation.key)
+              return invitation.tripId
+            }
+            started.complete(Unit)
+            commit.await()
+            val id = service.acceptDirectInvitation(key)
+            val start = Instant.now().plus(1, ChronoUnit.DAYS)
+            trips.createTrip(
+                id,
+                TripDraft(
+                    name = invitation.tripName,
+                    destinations = listOf(TripLocation(38.7223, -9.1393, "Lisbon", "PT")),
+                    startDate = start,
+                    endDate = start.plus(3, ChronoUnit.DAYS),
+                    flexibleDates = false,
+                    travelMode = TravelMode.GROUP,
+                    travelerCount = 2,
+                ),
+            )
+            if (loseResponse) throw java.io.IOException("response lost after commit")
+            return id
+          }
+        }
+    start(delayedService, trips)
+    openFromProfile()
+    val tag = C.Tag.incoming_invites_accept_prefix + invitation.key.invitationId
+    rule.onNodeWithTag(C.Tag.incoming_invites_list).performScrollToNode(hasTestTag(tag))
+    rule.onNodeWithTag(tag).performClick()
+    rule.waitUntil(5_000) { started.isCompleted }
+    backTo(Route.PROFILE)
+    backTo(Route.TRIPS)
+    rule.onNodeWithTag(C.Tag.trips_main_trip_card).assertDoesNotExist()
+    commit.complete(Unit)
+    rule.waitUntil(5_000) {
+      rule.onAllNodesWithTag(C.Tag.trips_main_trip_card).fetchSemanticsNodes().isNotEmpty()
+    }
+    rule.onNodeWithText(invitation.tripName).assertIsDisplayed()
+    rule.runOnIdle { assertEquals(Route.TRIPS, navController.currentDestination?.route) }
+    openFromProfile(expectInvitation = false)
+    rule.runOnIdle {
+      assertEquals(Route.INCOMING_INVITATIONS, navController.currentDestination?.route)
+      assertEquals(listOf(invitation.key), service.directAccepted)
+    }
+    if (loseResponse) {
+      rule
+          .onNodeWithTag(C.Tag.incoming_invites_list)
+          .performScrollToNode(hasTestTag(C.Tag.incoming_invites_retry))
+      rule.onNodeWithTag(C.Tag.incoming_invites_retry).performClick()
+      rule.waitUntil(5_000) {
+        rule.runOnUiThread { navController.currentDestination?.route == Route.TRIP_DETAILS }
+      }
+      rule.runOnIdle { assertEquals(listOf(invitation.key, invitation.key), attempts) }
+    } else {
+      rule.onNodeWithText("You have no pending trip invitations.").assertIsDisplayed()
+      rule.runOnIdle { assertEquals(listOf(invitation.key), attempts) }
+    }
+  }
+
+  private fun waitForRoute(route: String) {
+    rule.waitUntil(5_000) {
+      rule.runOnUiThread {
+        navController.currentDestination?.route == route &&
+            navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
+      }
+    }
+  }
+
+  private fun backTo(route: String) {
+    rule.waitUntil(5_000) {
+      rule.runOnUiThread {
+        navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
+      }
+    }
+    rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+    waitForRoute(route)
+  }
+
+  @Test
+  fun incomingDestinationWithoutTripsRedirectsSafely() {
+    start()
+    rule.waitUntil(5_000) {
+      rule.runOnUiThread { navController.currentDestination?.route == Route.TRIPS }
+    }
+    rule.runOnUiThread {
+      navController.navigate(Route.INCOMING_INVITATIONS) {
+        popUpTo(Route.TRIPS) { inclusive = true }
+      }
+    }
+    rule.waitUntil(5_000) {
+      rule.runOnUiThread { navController.currentDestination?.route == Route.TRIPS }
+    }
+    rule.onNodeWithTag(C.Tag.incoming_invites_screen).assertDoesNotExist()
+    rule.runOnIdle {
+      assertTrue(service.directAccepted.isEmpty())
+      assertTrue(service.directDeclined.isEmpty())
+      assertTrue(
+          navController.currentBackStack.value.none {
+            it.destination.route == Route.INCOMING_INVITATIONS
+          }
+      )
     }
   }
 

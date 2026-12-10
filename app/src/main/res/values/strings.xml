@@ -221,7 +221,10 @@
 
     <!-- Trip History -->
     <string name="trip_history_title">History</string>
-    <string name="trip_history_completed">Completed</string>
+    <plurals name="trip_history_countries_explored">
+        <item quantity="one">%1$d country explored</item>
+        <item quantity="other">%1$d countries explored</item>
+    </plurals>
     <string name="trip_history_empty">No completed trips yet</string>
     <string name="trip_history_unknown_destination">Destination unavailable</string>
     <string name="trip_history_back">Back</string>
@@ -579,6 +582,7 @@
     <string name="trip_add_vote_hint">Ask the group to decide between options</string>
     <string name="trip_members_title">Members</string>
     <string name="trip_members_invite">Invite</string>
+    <string name="trip_members_refresh">Refresh</string>
     <string name="trip_members_you">%1$s (you)</string>
     <string name="trip_members_organiser">Organiser</string>
     <string name="trip_members_member">Member</string>
