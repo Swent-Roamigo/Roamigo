@@ -437,7 +437,7 @@ private const val METERS_PER_KILOMETER = 1000
 @Composable
 private fun PopularSuggestions(state: PlacePickerUiState, onClick: (PopularPlace) -> Unit) {
   if (state.showPopularPlaces) {
-    PopularPlaces(state.popularCity, state.popularPlaces, !state.finished, onClick)
+    PopularPlaces(state.popularCity, state.popularPlaces, onClick)
   } else if (state.showPopularPlacesLoading) {
     PopularPlacesLoading(state.popularCity)
   }
@@ -477,7 +477,6 @@ private fun PopularHeading(city: String?) {
 private fun PopularPlaces(
     city: String?,
     places: List<PopularPlace>,
-    enabled: Boolean,
     onClick: (PopularPlace) -> Unit,
 ) {
   Column(
@@ -488,7 +487,6 @@ private fun PopularPlaces(
     places.forEach { popular ->
       OutlinedButton(
           onClick = { onClick(popular) },
-          enabled = enabled,
           modifier =
               Modifier.fillMaxWidth().testTag(PlacePickerTestTags.popular(popular.place.name)),
       ) {

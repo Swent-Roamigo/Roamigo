@@ -894,6 +894,44 @@ class PlacePickerScreenTest {
   }
 
   @Test
+  fun theSuggestionsAreOnlyShownWhileNothingWasChosenOrFinished() {
+    val state = mutableStateOf(PlacePickerUiState(popularPlaces = listOf(sagradaFamilia)))
+    compose.setContent { RoamigoTheme { PlacePickerScreen(state.value, {}, {}, {}, {}, {}) } }
+
+    // Without a city the heading is the plain one.
+    compose.onNodeWithText("Popular places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertExists()
+
+    compose.runOnIdle {
+      state.value =
+          state.value.copy(selectedLocation = TripLocation(41.4036, 2.1744, "Sagrada Família"))
+    }
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+
+    compose.runOnIdle { state.value = state.value.copy(selectedLocation = null, finished = true) }
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun thePlaceholderAlsoHasThePlainHeadingWithoutACity() {
+    compose.setContent {
+      RoamigoTheme {
+        PlacePickerScreen(
+            PlacePickerUiState(popularPlacesLoading = true),
+            {},
+            {},
+            {},
+            {},
+            {},
+        )
+      }
+    }
+
+    compose.onNodeWithText("Popular places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR_LOADING).assertExists()
+  }
+
+  @Test
   fun typingReplacesThePopularPlacesWithTheSearch() {
     showPopular(
         FakePopular(listOf(sagradaFamilia)),
