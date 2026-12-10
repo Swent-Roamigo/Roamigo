@@ -16,6 +16,7 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.*
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -536,6 +537,80 @@ class TieResolutionRouteTest {
       assertEquals(2, calls.size)
       assertEquals(calls[0], calls[1])
       assertEquals(listOf(calls[0].uid), opened)
+    }
+  }
+
+  @Test
+  fun previousFrameRevoteRejectsAMissingSourceAndRecoversWithTheTie() {
+    val state = controlledList()
+    val available = state.value
+    val revote = composeRule.onNodeWithText("Revote").assertIsDisplayed()
+    val click = checkNotNull(revote.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      state.value = VotesUiState.Error
+      click()
+      assertNull(resolutionModel.state.value.revoteSource)
+      state.value = available
+    }
+    composeRule
+        .onNodeWithText("Tie actions are unavailable. Check the latest results.")
+        .assertIsDisplayed()
+    revote.performClick()
+    composeRule.runOnIdle {
+      assertEquals(original.uid, resolutionModel.state.value.revoteSource?.uid)
+    }
+  }
+
+  @Test
+  fun previousFrameCloseRechecksTheCurrentVoteAndAuthorization() {
+    val vote = interactionVote()
+    val available =
+        VotesUiState.Ready(
+            listOf(vote),
+            emptyList(),
+            liveSummaries = mapOf(vote.uid to LiveVoteSummary(emptyMap(), false, true)),
+        )
+    val model = mock(VotesViewModel::class.java)
+    var current: VotesUiState.Ready? = available
+    `when`(model.uiState).thenReturn(MutableStateFlow<VotesUiState>(available))
+    `when`(model.hintVisible).thenReturn(MutableStateFlow(false))
+    `when`(model.stateForVote(vote.uid)).thenAnswer { current }
+    val closed = mutableListOf<String>()
+    val opened = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            backend,
+            "trip",
+            "alex",
+            "Lisbon",
+            opened::add,
+            opened::add,
+            {},
+            tripRepository = trips,
+            onCloseVote = closed::add,
+            votesViewModelFactory = viewModelFactory { initializer { model } },
+        )
+      }
+    }
+    val button = composeRule.onNodeWithTag(C.Tag.closeVote(vote.uid)).assertIsDisplayed()
+    val click = checkNotNull(button.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    val voteAction = composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid))
+    val open = checkNotNull(voteAction.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      open()
+      click()
+      assertEquals(listOf(vote.uid), closed)
+      current = null
+      click()
+      current = available.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)
+      click()
+      open()
+      assertEquals(listOf(vote.uid), opened)
+      assertEquals(listOf(vote.uid), closed)
+      current = available
+      click()
+      assertEquals(listOf(vote.uid, vote.uid), closed)
     }
   }
 
