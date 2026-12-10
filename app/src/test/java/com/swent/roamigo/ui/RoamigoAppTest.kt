@@ -11,9 +11,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -101,6 +98,19 @@ class RoamigoAppTest {
 
   private fun pressBack() {
     composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+  }
+
+  @Test
+  fun profileBackArrowReturnsToTrips() {
+    waitForTrips()
+    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    waitForTag(C.Tag.profile_title)
+
+    composeRule.onNodeWithTag(C.Tag.profile_back).performClick()
+
+    waitForTrips()
+    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
+    composeRule.onAllNodesWithTag(C.Tag.profile_title).assertCountEquals(0)
   }
 
   @Test
@@ -474,28 +484,6 @@ class RoamigoAppTest {
 
     // Verify that Android Back returns to Trips.
     pressBack()
-    waitForTrips()
-    composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
-  }
-
-  @Test
-  fun profileViewFriendsOpensFriendsAndBackReturnsToTrips() {
-    waitForTrips()
-
-    composeRule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
-    waitForTag(C.Tag.profile_title)
-
-    composeRule
-        .onNode(hasText("View") and hasAnyAncestor(hasTestTag(C.Tag.profile_friends_row)))
-        .performScrollTo()
-        .performClick()
-
-    waitForTag(C.Tag.friends_screen)
-    composeRule.onNodeWithTag(C.Tag.friends_screen).assertIsDisplayed()
-    composeRule.onNodeWithTag(C.Tag.trips_navigation_friends).assertIsSelected()
-
-    pressBack()
-
     waitForTrips()
     composeRule.onNodeWithTag(C.Tag.trips_screen).assertIsDisplayed()
   }
