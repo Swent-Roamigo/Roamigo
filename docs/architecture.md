@@ -144,6 +144,7 @@ Source in `functions/src`, region `europe-west1`, Node 24. Deploy with `firebase
 | Function | Kind | Purpose |
 |---|---|---|
 | `createTripInvitation`, `previewTripInvitation`, `acceptTripInvitation`, `revokeTripInvitations` | callable | Invitation links: create, preview, join, revoke. Joining is the only way a user becomes a member through a link. |
+| `removeTripMember` | callable | Lets the trip organiser remove a member: drops them from `memberIds` and the members collection, and revokes the trip's pending invitation links and that person's friend invitation so they cannot rejoin. Their live location is cleared by `syncTripMember`. Votes and photos stay. |
 | `sendDirectTripInvitation`, `listIncomingDirectTripInvitations`, `listSentDirectTripInvitations`, `acceptDirectTripInvitation`, `declineDirectTripInvitation`, `revokeDirectTripInvitation` | callable | Invitations sent to a friend. |
 | `deleteTrip` | callable | Lets the trip owner delete the trip: revokes its pending invitations, removes the trip with all its sub-collections, then its Realtime Database entries. Clients can never delete a trip themselves. |
 | `reclaimEmailLookup` | callable | Lets a user with a verified email take over the lookup entry that friend search uses to find them by email. |

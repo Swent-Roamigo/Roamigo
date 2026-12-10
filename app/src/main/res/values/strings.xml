@@ -582,6 +582,14 @@
     <string name="trip_members_organiser">Organiser</string>
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
+    <string name="trip_members_remove">Remove</string>
+    <string name="trip_members_remove_title">Remove %1$s?</string>
+    <string name="trip_members_remove_message">They lose access to the trip and stop sharing their location. Their votes and photos stay, and the invite links you shared stop working.</string>
+    <string name="trip_members_remove_named">Remove %1$s</string>
+    <string name="trip_members_removing">Removing %1$s</string>
+    <string name="trip_members_remove_cancel">Keep</string>
+    <string name="trip_members_remove_error">Could not remove that person. Please try again.</string>
+    <string name="trip_members_remove_dismiss">Dismiss</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
     <string name="trip_delete_action">Delete trip</string>
     <string name="trip_delete_title">Delete this trip?</string>

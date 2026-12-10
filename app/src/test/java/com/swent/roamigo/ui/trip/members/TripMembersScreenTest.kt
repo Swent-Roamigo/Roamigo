@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.members
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,6 +34,9 @@ class TripMembersScreenTest {
   private var deleteConfirms = 0
   private var deleteDismissals = 0
 
+  private val removed = mutableListOf<String>()
+  private var failureShown = 0
+
   private fun show(
       state: TripMembersUiState,
       deletion: TripDeletionUiState = TripDeletionUiState.Idle,
@@ -44,6 +49,8 @@ class TripMembersScreenTest {
             onBack = { backs++ },
             onRetry = { retries++ },
             onInviteClick = { invites++ },
+            onRemoveMember = { removed += it },
+            onRemovalFailureShown = { failureShown++ },
             deletion = deletion,
             onDeleteClick = { deleteRequests++ },
             onConfirmDelete = { deleteConfirms++ },
@@ -209,6 +216,118 @@ class TripMembersScreenTest {
         .performScrollToNode(hasTestTag(C.Tag.trip_members_row_prefix + "m29"))
     composeRule.onNodeWithTag(C.Tag.trip_members_row_prefix + "m29").assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.trip_members_invite).assertIsDisplayed()
+  }
+
+  private val team =
+      listOf(
+          TripMemberUiModel("alex", "Alex", isOrganiser = true),
+          TripMemberUiModel("sam", "Sam", isOrganiser = false),
+      )
+
+  @Test
+  fun theOrganiserSeesRemoveOnOtherMembersButNotOnThemselves() {
+    show(TripMembersUiState.Loaded(team, canRemove = true))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "alex").assertDoesNotExist()
+  }
+
+  @Test
+  fun otherMembersSeeNoRemoveButtons() {
+    show(TripMembersUiState.Loaded(team, canRemove = false))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").assertDoesNotExist()
+  }
+
+  @Test
+  fun removingAsksFirstAndOnlyConfirmingRemoves() {
+    show(TripMembersUiState.Loaded(team, canRemove = true))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").performClick()
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
+    composeRule.onNodeWithText("Keep").performClick()
+    assertEquals(emptyList<String>(), removed)
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_confirm).performClick()
+    assertEquals(listOf("sam"), removed)
+  }
+
+  @Test
+  fun aRemovalInProgressShowsProgressAndDisablesTheOtherButtons() {
+    val third = TripMemberUiModel("kim", "Kim", isOrganiser = false)
+    show(TripMembersUiState.Loaded(team + third, canRemove = true, removingUserId = "sam"))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_removing).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "kim").assertIsNotEnabled()
+  }
+
+  @Test
+  fun eachRemoveButtonNamesTheMemberItRemoves() {
+    show(TripMembersUiState.Loaded(team, canRemove = true))
+
+    composeRule.onNodeWithContentDescription("Remove Sam").assertIsDisplayed()
+  }
+
+  @Test
+  fun aFailedRemovalIsExplainedAndCanBeDismissed() {
+    show(TripMembersUiState.Loaded(team, canRemove = true, removalFailed = true))
+
+    composeRule
+        .onNodeWithText("Could not remove that person. Please try again.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Dismiss").performClick()
+    assertEquals(1, failureShown)
+  }
+
+  @Test
+  fun aMemberWithoutANameIsAskedAboutAsAnUnknownTraveler() {
+    val unnamed = TripMemberUiModel("kim", "", isOrganiser = false)
+    show(TripMembersUiState.Loaded(listOf(unnamed), canRemove = true))
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "kim").performClick()
+    composeRule.onNodeWithText("Remove Unknown traveler?").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_confirm).performClick()
+    assertEquals(listOf("kim"), removed)
+  }
+
+  @Test
+  fun theQuestionSurvivesUpdatesAndFollowsAMemberWhoIsRenamedWhileItIsOpen() {
+    val state =
+        mutableStateOf<TripMembersUiState>(TripMembersUiState.Loaded(team, canRemove = true))
+    composeRule.setContent {
+      RoamigoTheme {
+        TripMembersScreen(
+            state.value,
+            currentUserId = "alex",
+            onBack = {},
+            onRetry = {},
+            onInviteClick = {},
+            onRemoveMember = { removed += it },
+            onRemovalFailureShown = {},
+        )
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_prefix + "sam").performClick()
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
+
+    // Another removal fails while the question is open: the question stays and still names Sam.
+    composeRule.runOnIdle {
+      state.value = TripMembersUiState.Loaded(team, canRemove = true, removalFailed = true)
+    }
+    composeRule.onNodeWithText("Remove Sam?").assertIsDisplayed()
+
+    // The profile loads a fuller name while the question is open; confirming still removes Sam.
+    composeRule.runOnIdle {
+      state.value =
+          TripMembersUiState.Loaded(
+              team.map { if (it.userId == "sam") it.copy(name = "Samuel") else it },
+              canRemove = true,
+          )
+    }
+    composeRule.onNodeWithText("Remove Samuel?").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_members_remove_confirm).performClick()
+    assertEquals(listOf("sam"), removed)
   }
 
   @Test
