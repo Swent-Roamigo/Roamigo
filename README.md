@@ -86,7 +86,7 @@ Develop each task on its own branch, from an issue on the [Scrum board](https://
 | [Wiki](https://github.com/Swent-Roamigo/Roamigo/wiki) | Find team processes and conventions |
 
 ## Design Mockups
-The application's UI/UX mockups are available on [Figma](https://www.figma.com/design/MBdvemRiwWcgU1ELe5FVE6/Roamigo-%25E2%2580%2593-UX-Mockup--Copy-?node-id=0-1&p=f&t=ogY45RA5UUrANx5v-0).
+The application's UI/UX mockups and the M3 overview are available on [Figma](https://www.figma.com/design/MBdvemRiwWcgU1ELe5FVE6/Roamigo-%E2%80%93-UX-Mockup--Copy-?node-id=3270-5726&p=f).
 
 ## Download the latest APK
 How the CI workflow is arranged to stay fast, with timings, is described in [docs/ci-performance.md](docs/ci-performance.md).
