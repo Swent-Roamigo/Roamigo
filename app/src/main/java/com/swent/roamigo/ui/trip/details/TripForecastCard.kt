@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -161,12 +162,13 @@ private fun ReadyBody(state: ForecastUiState.Ready, now: Instant) {
   val age = ageOf(state.fetchedAt, now)
   if (state.fromCache) StaleNotice(age)
   Text(summaryOf(state.days), style = MaterialTheme.typography.bodyMedium)
-  val configuration = LocalConfiguration.current
+  val windowWidth = LocalWindowInfo.current.containerDpSize.width
+  val fontScale = LocalConfiguration.current.fontScale
   // Tiles of five days do not fit a narrow screen, nor a large font, so they scroll instead.
   val scrolls =
       state.days.size > MAX_FITTING_DAYS ||
-          configuration.screenWidthDp < NARROW_SCREEN_DP ||
-          configuration.fontScale > MAX_FONT_SCALE_THAT_FITS
+          windowWidth < NARROW_SCREEN_DP.dp ||
+          fontScale > MAX_FONT_SCALE_THAT_FITS
   val scroll = rememberScrollState()
   Row(
       Modifier.fillMaxWidth().then(if (scrolls) Modifier.horizontalScroll(scroll) else Modifier),
@@ -175,7 +177,7 @@ private fun ReadyBody(state: ForecastUiState.Ready, now: Instant) {
     state.days.forEach { day ->
       DayTile(
           day,
-          if (scrolls) Modifier.width(DAY_TILE_WIDTH * configuration.fontScale.coerceIn(1f, 2f))
+          if (scrolls) Modifier.width(DAY_TILE_WIDTH * fontScale.coerceIn(1f, 2f))
           else Modifier.weight(1f),
       )
     }

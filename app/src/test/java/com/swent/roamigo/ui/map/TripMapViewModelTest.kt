@@ -27,6 +27,8 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -182,6 +184,119 @@ class TripMapViewModelTest {
         ),
         viewModel.uiState.value,
     )
+  }
+
+  @Test
+  fun refreshAddsNewMemberProfilesAndRemovesOldOnes() = runTest {
+    val original = trip(TRIP_ID, listOf(PARIS))
+    val mia = User("mia", "Mia", null)
+    var snapshot = original
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(original)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            return TripPlanRead(TripReadResult.ServerConfirmed(snapshot))
+          }
+        }
+    val model = createViewModel(repository, FakeUserRepository(ALICE, listOf(mia)))
+    advanceUntilIdle()
+    assertEquals(1, reads)
+    snapshot = original.copy(memberIds = listOf(ALICE.uid, mia.uid))
+    model.refreshTrip()
+    advanceUntilIdle()
+    val joined = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(snapshot.memberIds.toSet(), joined.members.keys)
+    assertEquals(MemberDisplayInfo("Mia", "M", null), joined.members[mia.uid])
+    assertEquals("Mia", joined.photographerNames[mia.uid])
+    snapshot = original
+    model.refreshTrip()
+    advanceUntilIdle()
+    val removed = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(setOf(ALICE.uid), removed.members.keys)
+    assertEquals(setOf(ALICE.uid), removed.photographerNames.keys)
+  }
+
+  @Test
+  fun refreshPreservesUnavailableProfilesAndReplacesChangedNames() = runTest {
+    val original = trip(TRIP_ID, listOf(PARIS))
+    val mia = User("mia", "Mia", null)
+    var snapshot = original
+    var profiles = listOf(ALICE)
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(original)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.ServerConfirmed(snapshot))
+        }
+    val model = createViewModel(repository, userRepository { profiles })
+    advanceUntilIdle()
+    snapshot = original.copy(memberIds = listOf(ALICE.uid, mia.uid))
+    model.refreshTrip()
+    advanceUntilIdle()
+    val missing = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(snapshot.memberIds.toSet(), missing.members.keys)
+    assertNull(missing.photographerNames[mia.uid])
+    profiles = listOf(ALICE, mia)
+    model.refreshTrip()
+    advanceUntilIdle()
+    val known = model.uiState.value as TripMapUiState.Loaded
+    assertEquals("Mia", known.photographerNames[mia.uid])
+    profiles = listOf(ALICE)
+    model.refreshTrip()
+    advanceUntilIdle()
+    val unavailable = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(known.members[mia.uid], unavailable.members[mia.uid])
+    assertEquals("Mia", unavailable.photographerNames[mia.uid])
+    profiles = listOf(ALICE, User("mia", "Maria", null))
+    model.refreshTrip()
+    advanceUntilIdle()
+    val renamed = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(MemberDisplayInfo("Maria", "M", null), renamed.members[mia.uid])
+    assertEquals("Maria", renamed.photographerNames[mia.uid])
+    profiles = listOf(ALICE, User("mia", "", null))
+    model.refreshTrip()
+    advanceUntilIdle()
+    val blank = model.uiState.value as TripMapUiState.Loaded
+    assertNull(blank.photographerNames[mia.uid])
+    assertTrue(mia.uid in blank.members)
+  }
+
+  @Test
+  fun lateProfileRefreshCannotOverwriteNewerNames() = runTest {
+    val original = trip(TRIP_ID, listOf(PARIS))
+    val oldRead = CompletableDeferred<Unit>()
+    var reads = 0
+    val model =
+        createViewModel(
+            FakeTripRepository(trips = listOf(original)),
+            userRepository {
+              when (++reads) {
+                1 -> listOf(ALICE)
+                2 -> {
+                  withContext(NonCancellable) { oldRead.await() }
+                  listOf(User(ALICE.uid, "Old", null))
+                }
+                else -> listOf(User(ALICE.uid, "New", null))
+              }
+            },
+        )
+    advanceUntilIdle()
+    model.refreshTrip()
+    runCurrent()
+    assertEquals(2, reads)
+    try {
+      model.refreshTrip()
+      advanceUntilIdle()
+      assertEquals(
+          "New",
+          (model.uiState.value as TripMapUiState.Loaded).photographerNames[ALICE.uid],
+      )
+    } finally {
+      oldRead.complete(Unit)
+    }
+    advanceUntilIdle()
+    assertEquals("New", (model.uiState.value as TripMapUiState.Loaded).photographerNames[ALICE.uid])
+    assertEquals(3, reads)
   }
 
   @Test
@@ -420,6 +535,45 @@ class TripMapViewModelTest {
         ),
         (viewModel.uiState.value as TripMapUiState.Loaded).viewport,
     )
+  }
+
+  @Test
+  fun suggestionWithInvalidCoordinates_isLeftOutOfMarkersAndViewport() = runTest {
+    val invalid =
+        activity("invalid", ActivityType.SUGGESTION)
+            .copy(location = TripLocation(latitude = Double.NaN, longitude = 0.0, name = "?"))
+    val suggestion = activity("suggestion", ActivityType.SUGGESTION).copy(location = LONDON)
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(invalid, suggestion)),
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(listOf(suggestion.toTripMarkerUiState()), state.activityMarkers)
+    assertEquals(TripMapViewport.Centered(LONDON.latitude, LONDON.longitude), state.viewport)
+    assertEquals(ActivitiesLoadState.LOADED, state.activitiesLoadState)
+  }
+
+  @Test
+  fun activityStart_isShownInTheGivenZone() = runTest {
+    // Its quarter-hour offset matches no developer's or CI's zone, so the default cannot pass.
+    val kathmandu = ZoneId.of("Asia/Kathmandu")
+    // 1 January 2026 at 12:00 UTC.
+    val lunch = activity("lunch").copy(startTime = Timestamp(1_767_268_800, 0))
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            activityRepository = FakeActivityRepository(listOf(lunch)),
+            zone = kathmandu,
+        )
+
+    advanceUntilIdle()
+
+    val state = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(LocalDateTime.of(2026, 1, 1, 17, 45), state.activityMarkers.single().start)
   }
 
   @Test
@@ -1524,6 +1678,7 @@ class TripMapViewModelTest {
       userRepository: UserRepository = FakeUserRepository(ALICE),
       activityRepository: ActivityRepository = FakeActivityRepository(),
       photoRepository: PhotoRepository = FakePhotoRepository(),
+      zone: ZoneId = ZoneId.systemDefault(),
   ): TripMapViewModel =
       TripMapViewModel(
               tripId = TRIP_ID,
@@ -1531,6 +1686,7 @@ class TripMapViewModelTest {
               activityRepository = activityRepository,
               userRepository = userRepository,
               photoRepository = photoRepository,
+              zone = zone,
           )
           .also {
             store.put("map", it)

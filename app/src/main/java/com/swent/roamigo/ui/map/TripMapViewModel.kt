@@ -16,6 +16,7 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
  * @param activityRepository the repository providing live activity and suggestion updates.
  * @param userRepository the repository providing the members' profiles.
  * @param photoRepository the repository providing the trip's gallery photos.
+ * @param zone time zone in which activity and suggestion times are shown.
  */
 class TripMapViewModel(
     private val tripId: String,
@@ -49,6 +51,7 @@ class TripMapViewModel(
     private val activityRepository: ActivityRepository,
     private val userRepository: UserRepository,
     private val photoRepository: PhotoRepository,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel(), TripActivityObservation {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
@@ -117,17 +120,7 @@ class TripMapViewModel(
         observeActivities()
         if (photosRequested) observePhotos()
 
-        val profiles = loadProfiles(trip.memberIds)
-        currentCoroutineContext().ensureActive()
-        val members =
-            trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, profiles[userId]) }
-        val photographerNames =
-            profiles
-                .mapNotNull { (userId, user) ->
-                  user.displayName.trim().takeIf { it.isNotEmpty() }?.let { userId to it }
-                }
-                .toMap()
-        updateLoaded { it.copy(members = members, photographerNames = photographerNames) }
+        refreshMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -154,7 +147,17 @@ class TripMapViewModel(
             } ?: return@launch
         currentCoroutineContext().ensureActive()
         _lastConfirmedAt.value = plan.lastConfirmedAt
-        updateLoaded { loaded -> loaded.copy(trip = trip) }
+        updateLoaded { loaded ->
+          loaded.copy(
+              trip = trip,
+              members =
+                  trip.memberIds.associateWith {
+                    loaded.members[it] ?: memberDisplayInfo(it, null)
+                  },
+              photographerNames = loaded.photographerNames.filterKeys { it in trip.memberIds },
+          )
+        }
+        refreshMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -229,7 +232,7 @@ class TripMapViewModel(
     updateLoaded { loaded ->
       if (activities == previous) loaded.copy(activitiesLoadState = status)
       else {
-        val markers = activities.orEmpty().toTripMarkerUiStates()
+        val markers = activities.orEmpty().toTripMarkerUiStates(zone)
         val coordinates =
             (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
                     markers.map { MapCoordinate(it.latitude, it.longitude) })
@@ -331,6 +334,31 @@ class TripMapViewModel(
   ) {
     _uiState.update { state ->
       if (state is TripMapUiState.Loaded && state.trip.uid == tripId) transform(state) else state
+    }
+  }
+
+  private suspend fun refreshMemberProfiles(memberIds: List<String>) {
+    val profiles = loadProfiles(memberIds)
+    currentCoroutineContext().ensureActive()
+    updateLoaded { loaded ->
+      val members = memberIds.associateWith { id ->
+        profiles[id]?.let { memberDisplayInfo(id, it) }
+            ?: loaded.members[id]
+            ?: memberDisplayInfo(id, null)
+      }
+      val names =
+          profiles
+              .mapNotNull { (id, user) ->
+                user.displayName.trim().takeIf { it.isNotEmpty() }?.let { id to it }
+              }
+              .toMap()
+      loaded.copy(
+          members = members,
+          photographerNames =
+              (loaded.photographerNames.filterKeys { it !in profiles } + names).filterKeys {
+                it in memberIds
+              },
+      )
     }
   }
 

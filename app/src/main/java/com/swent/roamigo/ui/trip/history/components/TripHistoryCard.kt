@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CardTravel
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,12 +52,6 @@ internal fun TripHistoryCard(
         modifier = Modifier.padding(Spacing.cardPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-      Icon(
-          imageVector = Icons.Outlined.CardTravel,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-      )
-      Spacer(Modifier.width(Spacing.medium))
       Column(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -69,16 +63,20 @@ internal fun TripHistoryCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text =
-                trip.destinations.joinToString(" · ").ifBlank {
-                  stringResource(R.string.trip_history_unknown_destination)
-                },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // A trip named after its only destination would otherwise show the same word twice.
+        val destinations = trip.destinations.joinToString(" · ")
+        if (destinations.isBlank() || !destinations.equals(trip.name, ignoreCase = true)) {
+          Text(
+              text =
+                  destinations.ifBlank {
+                    stringResource(R.string.trip_history_unknown_destination)
+                  },
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+          )
+        }
         Text(
             text =
                 "${formatTripHistoryDateRange(trip.startDate, trip.endDate)} · " +
@@ -92,16 +90,11 @@ internal fun TripHistoryCard(
         )
       }
       Spacer(Modifier.width(Spacing.small))
-      Surface(
-          color = MaterialTheme.colorScheme.secondaryContainer,
-          shape = MaterialTheme.shapes.small,
-      ) {
-        Text(
-            text = stringResource(R.string.trip_history_completed),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelSmall,
-        )
-      }
+      Icon(
+          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

@@ -161,7 +161,11 @@ fun TripOverviewMapScreen(
               onRetry,
               Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.screenPadding),
           )
-          TripRows(uiState.markers, onMarkerClick)
+          TripRows(
+              uiState.markers,
+              onMarkerClick,
+              modifier = Modifier.heightIn(max = TRIP_ROWS_MAX_HEIGHT),
+          )
         }
       }
     }
@@ -248,7 +252,7 @@ private fun OverviewMapCard(
 internal fun TripRows(
     markers: List<TripMarkerUiState>,
     onTripClick: (String) -> Unit,
-    modifier: Modifier = Modifier.heightIn(max = TRIP_ROWS_MAX_HEIGHT),
+    modifier: Modifier = Modifier,
     today: LocalDate = LocalDate.now(),
 ) {
   val trips = markers.groupBy { it.tripId }

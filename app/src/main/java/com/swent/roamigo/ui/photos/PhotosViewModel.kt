@@ -52,7 +52,7 @@ class PhotosViewModel(
     val tripId: String,
     private val locator: PhotoLocator,
     private val currentUserId: String? = null,
-    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
