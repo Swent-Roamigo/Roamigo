@@ -74,6 +74,7 @@ internal fun BallotSnapshot.confirmedResult(
     if (source == VoteSnapshotSource.SERVER_CONFIRMED) calculateVoteResult(options, ballots, userId)
     else null
 
+/** How strongly the group agrees on the winning option. */
 enum class VoteSummary {
   UNANIMOUS,
   MAJORITY,

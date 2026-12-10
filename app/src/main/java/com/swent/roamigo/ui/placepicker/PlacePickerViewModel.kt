@@ -128,6 +128,7 @@ class PlacePickerViewModel(
         search(debounce = false)
   }
 
+  /** Searches for [input], shortened to the maximum length. */
   fun updateQuery(input: String) {
     val query = input.take(MAX_PLACE_QUERY_LENGTH)
     if (uiState.value.finished || uiState.value.isMapMode) return
@@ -262,6 +263,7 @@ class PlacePickerViewModel(
     }
   }
 
+  /** Chooses a search result and resolves it into a place. */
   fun selectCandidate(candidate: PlaceCandidate) {
     val state = uiState.value
     if (
@@ -340,6 +342,7 @@ class PlacePickerViewModel(
     }
   }
 
+  /** Switches to the map, where the user can pick any point. */
   fun enterMap() {
     val state = uiState.value
     if (state.finished || state.isMapMode) return
@@ -366,6 +369,7 @@ class PlacePickerViewModel(
     }
   }
 
+  /** Goes back from the map to the search. */
   fun backToSearch() {
     val state = uiState.value
     if (state.finished || !state.isMapMode) return
@@ -374,6 +378,7 @@ class PlacePickerViewModel(
     resumeActiveSearch()
   }
 
+  /** Puts the map pin at the given point. */
   fun selectMapPoint(latitude: Double, longitude: Double) {
     val state = uiState.value
     if (!state.isMapMode || state.finished || !validCoordinates(latitude, longitude)) return
@@ -385,6 +390,7 @@ class PlacePickerViewModel(
     _uiState.update { it.copy(manualDraft = draft) }
   }
 
+  /** Names the place chosen on the map. */
   fun updateMapName(name: String) {
     val state = uiState.value
     if (!state.isMapMode || state.finished || state.manualDraft.point == null) return
@@ -393,16 +399,19 @@ class PlacePickerViewModel(
     _uiState.update { it.copy(manualDraft = draft) }
   }
 
+  /** The map could not be loaded. */
   fun mapLoadingFailed() {
     if (!uiState.value.isMapMode || uiState.value.finished) return
     _uiState.update { it.copy(mapError = true) }
   }
 
+  /** The map has been loaded. */
   fun mapLoaded() {
     if (!uiState.value.isMapMode || uiState.value.finished) return
     _uiState.update { it.copy(mapError = false) }
   }
 
+  /** Tries to load the map again. */
   fun retryMap() {
     if (!uiState.value.isMapMode || uiState.value.finished) return
     _uiState.update { it.copy(mapError = false, mapLoadAttempt = it.mapLoadAttempt + 1) }
@@ -429,6 +438,9 @@ class PlacePickerViewModel(
     )
   }
 
+  /**
+   * Confirms the selected place and finishes; the result is delivered once with [consumeResult].
+   */
   fun confirm() {
     val state = uiState.value
     if (!state.canConfirm) return
@@ -448,6 +460,7 @@ class PlacePickerViewModel(
     savedStateHandle["resultPending"] = false
   }
 
+  /** Cancels the picker. Returns `false` if it has already finished. */
   fun cancel(): Boolean {
     if (uiState.value.finished) return false
     finish()
@@ -545,6 +558,7 @@ private class PickerSession {
   var revision = 0L
 }
 
+/** Whether the point lies on Earth: both values finite and within the valid range. */
 internal fun validCoordinates(latitude: Double, longitude: Double) =
     latitude.isFinite() &&
         longitude.isFinite() &&

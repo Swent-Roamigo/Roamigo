@@ -169,8 +169,13 @@ interface ActivityRepository {
   fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
 }
 
+/** The activities of a trip together with where they come from. */
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
 
+/**
+ * Where the activities of an [ActivitySnapshot] come from: unknown, the local cache, the cache
+ * including writes the server has not confirmed yet, or the server itself.
+ */
 enum class ActivitySnapshotSource {
   UNKNOWN,
   CACHED,
@@ -263,6 +268,10 @@ internal fun patch(current: ActivityDraft, draft: ActivityDraft, original: Activ
             endTime = if (draft.endTime != original.endTime) draft.endTime else current.endTime,
         )
 
+/**
+ * Returns this activity if [authorId] created it and it is of [type]; otherwise throws, since the
+ * document cannot be the one that was asked for.
+ */
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
   if (createdByUserId != authorId) throw ActivityCreationException.PermissionDenied()
   if (activityType != type) throw ActivityCreationException.TypeConflict(type, activityType)

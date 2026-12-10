@@ -34,6 +34,7 @@ import com.swent.roamigo.ui.trip.voting.allowsVoteAction
 import com.swent.roamigo.ui.trip.voting.confirmedTie
 import java.time.ZoneId
 
+/** The list of the votes and suggestions of a trip. */
 @Composable
 fun VotesList(
     state: VotesUiState.Ready,
@@ -59,6 +60,7 @@ fun VotesList(
       suggestions.suggestions.firstOrNull {
         highlightedVoteId != null && it.currentRound?.uid == highlightedVoteId
       }
+  /** The votes that are not highlighted and not the vote of a suggestion. */
   fun remaining(votes: List<Vote>): List<Vote> = votes.filterNot {
     it.uid == highlighted?.uid || it.uid in suggestions.suggestionVoteIds
   }

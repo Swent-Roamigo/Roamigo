@@ -5,6 +5,10 @@ import kotlinx.coroutines.CancellationException
 
 /** Ends an account's data session before signing out its authentication and credentials. */
 fun interface AccountSignOut {
+  /**
+   * Runs [signOut] once the data session is closed. Failures come back in the [Result];
+   * cancellation is rethrown.
+   */
   suspend fun end(signOut: suspend () -> Unit): Result<Unit>
 
   companion object {

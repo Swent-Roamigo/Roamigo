@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.history
 
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.history.components.TripHistoryCard
 import com.swent.roamigo.ui.trip.history.components.TripHistoryHeader
 
+/** Lists the trips that are over. */
 @Composable
 fun TripHistoryScreen(
     uiState: TripHistoryUiState,

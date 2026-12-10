@@ -212,6 +212,7 @@ private fun photosViewModelFactory(
   }
 }
 
+/** Returns a function that turns a file into a content URI that the camera app may write to. */
 @Composable
 internal fun rememberPhotoUri(): (File) -> Uri {
   val context = LocalContext.current

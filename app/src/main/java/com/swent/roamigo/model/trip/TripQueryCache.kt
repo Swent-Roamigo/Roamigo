@@ -29,6 +29,7 @@ class TripQueryCache(
       canRecord: (String) -> Boolean = { true },
   ) : this(context.applicationContext.tripQueryDataStore, canRecord)
 
+  /** Whether the server confirmed that [query] has no results for [userId]. */
   internal suspend fun wasConfirmedEmpty(userId: String, query: TripReadQuery): Boolean =
       try {
         store.data.first()[emptyQueriesKey(userId)]?.contains(query.cacheKey) == true
@@ -37,6 +38,10 @@ class TripQueryCache(
         false
       }
 
+  /**
+   * Records whether the server's answer to [query] was [empty], unless the account has changed
+   * meanwhile.
+   */
   internal suspend fun recordServerResult(
       userId: String,
       query: TripReadQuery,
@@ -54,6 +59,9 @@ class TripQueryCache(
     }
   }
 
+  /**
+   * When the plan of [tripId] was last confirmed by the server for [userId], or `null` if never.
+   */
   internal suspend fun lastConfirmedPlanRefresh(userId: String, tripId: String): Instant? =
       try {
         store.data.first()[planRefreshKey(userId, tripId)]?.let(Instant::ofEpochMilli)
@@ -62,6 +70,10 @@ class TripQueryCache(
         null
       }
 
+  /**
+   * Records that the server confirmed the plan of [tripId] at [confirmedAt], with whether the
+   * itinerary was empty. Returns the stored time, or `null` if the account changed meanwhile.
+   */
   internal suspend fun recordPlanRefresh(
       userId: String,
       tripId: String,
@@ -112,11 +124,18 @@ class TripQueryCache(
   }
 }
 
+/**
+ * The reads whose empty answers [TripQueryCache] remembers. [cacheKey] identifies the query within
+ * an account.
+ */
 internal sealed class TripReadQuery(val cacheKey: String, val tripId: String?) {
+  /** The trips of the account. */
   data object Trips : TripReadQuery("trips", null)
 
+  /** The members of the trip [tripId]. */
   class Members(tripId: String) : TripReadQuery("members/$tripId", tripId)
 
+  /** The activities of the trip [tripId]. */
   class Activities(tripId: String) : TripReadQuery("activities/$tripId", tripId)
 }
 

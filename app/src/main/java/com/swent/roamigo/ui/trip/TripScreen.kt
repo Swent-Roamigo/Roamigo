@@ -48,6 +48,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 
+/** What the header of a trip shows. */
 internal data class TripHeaderUiState(
     val name: String,
     val startDate: LocalDate,
@@ -56,6 +57,7 @@ internal data class TripHeaderUiState(
     val members: List<MemberDisplayInfo> = emptyList(),
 )
 
+/** The sections of the trip screen, with the string resource of each tab label. */
 internal enum class TripSection(val label: Int) {
   Detail(R.string.trip_details_tab),
   Map(R.string.trips_nav_map),

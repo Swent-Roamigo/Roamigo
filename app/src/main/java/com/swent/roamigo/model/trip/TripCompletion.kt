@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip
 
 import com.google.firebase.Timestamp
@@ -5,6 +6,10 @@ import com.swent.roamigo.model.toLocalDate
 import java.time.LocalDate
 import java.time.ZoneId
 
+/**
+ * Whether the trip's last day is before [today] in [zone]. A completed trip is read-only in the
+ * app.
+ */
 internal fun Trip.isCompletedOn(
     today: LocalDate,
     zone: ZoneId,

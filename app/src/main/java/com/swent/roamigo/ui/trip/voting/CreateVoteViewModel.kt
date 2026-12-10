@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What the form for a new vote or a revote shows. */
 data class CreateVoteUiState(
     val isRevote: Boolean = false,
     val question: String = "",
@@ -54,6 +55,7 @@ data class CreateVoteUiState(
             (question.isNotBlank() || options.any { it.isNotBlank() })
 }
 
+/** Why a vote could not be created. */
 enum class CreateVoteError {
   INVALID_INPUT,
   SUBMISSION_FAILED,
@@ -101,21 +103,26 @@ class CreateVoteViewModel(
     _uiState.value = updated
   }
 
+  /** Sets the question of the vote. */
   fun updateQuestion(question: String) = edit { it.copy(question = question) }
 
+  /** Adds an empty option, up to the maximum. */
   fun addOption() {
     if (!uiState.value.canAddOption) return
     edit { it.copy(options = it.options + "") }
   }
 
+  /** Sets the text of the option at [index]. */
   fun updateOption(index: Int, text: String) = edit { state ->
     state.copy(options = state.options.mapIndexed { i, option -> if (i == index) text else option })
   }
 
+  /** Removes the option at [index]. */
   fun removeOption(index: Int) = edit { state ->
     state.copy(options = state.options.filterIndexed { i, _ -> i != index })
   }
 
+  /** Creates the vote, or the revote, from the form. */
   fun submitVote() {
     val draft = _uiState.value
     if (draft.isSubmitting || draft.createdVoteId != null) return

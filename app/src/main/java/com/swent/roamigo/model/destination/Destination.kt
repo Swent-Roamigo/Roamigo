@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 // Author : Constantin Dunoyer de Segonzac
 // Co-author : ChatGPT-Codex
 package com.swent.roamigo.model.destination
@@ -25,10 +26,15 @@ data class Destination(
     val geonameId: Int,
 )
 
+/** The kind of place a [Destination] is. Only cities can be chosen today. */
 enum class DestinationKind {
   CITY,
 }
 
+/**
+ * A photo of a destination with what the licence requires to show: the [creator], the [sourceUrl]
+ * of the page it comes from and the [license].
+ */
 data class DestinationPhoto(
     val imageUrl: String,
     val creator: String?,

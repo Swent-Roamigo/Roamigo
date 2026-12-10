@@ -82,6 +82,7 @@ private suspend fun MapViewportState.apply(viewport: TripMapViewport) {
 /** Zoom showing a whole city around a single point, instead of the closest the map allows. */
 internal const val SINGLE_POINT_ZOOM = 11.0
 
+/** The Mapbox camera that shows this viewport. */
 internal fun TripMapViewport.Centered.toCameraOptions(): CameraOptions =
     CameraOptions.Builder()
         .center(Point.fromLngLat(longitude, latitude))
