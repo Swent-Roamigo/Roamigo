@@ -213,6 +213,9 @@
     <string name="vote_start">Start vote</string>
     <string name="vote_creating">Creating vote…</string>
     <string name="vote_cancel">Cancel</string>
+    <string name="vote_form_close">Close</string>
+    <string name="vote_discard_title">Discard this vote?</string>
+    <string name="vote_discard_message">What you typed will not be saved.</string>
     <string name="vote_invalid">Enter a question and 2–10 non-empty options.</string>
     <string name="vote_submission_error">Unable to create the vote. Please try again.</string>
 
@@ -457,6 +460,7 @@
     <string name="votes_hint_title">How the group decides</string>
     <string name="votes_hint_steps">1 Someone suggests a place · 2 Everyone votes · 3 The winner joins the plan</string>
     <string name="votes_hint_got_it">Got it</string>
+    <string name="votes_hint_show">How voting works</string>
     <string name="votes_load_error">Unable to load votes. Please try again.</string>
     <string name="votes_sync_error">Unable to update votes. Showing the last available votes.</string>
     <string name="trip_ready_title">Your trip is ready!</string>
@@ -558,6 +562,7 @@
     <string name="trip_details_votes">Votes</string>
     <string name="trip_details_members">Members</string>
     <string name="trip_add_menu">Add to this trip</string>
+    <string name="trip_add_menu_named">Add to %1$s</string>
     <string name="trip_add_activity">Add an activity</string>
     <!-- Itinerary (Plan tab) -->
     <string name="itinerary_photo_credit">Photo of %1$s. Open its source and license</string>

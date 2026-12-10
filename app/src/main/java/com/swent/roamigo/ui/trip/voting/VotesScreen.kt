@@ -7,15 +7,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -53,6 +59,8 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.components.IconTile
+import com.swent.roamigo.ui.components.IconTileDefaults
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityObservation
@@ -263,8 +271,9 @@ fun VotesRoute(
             }
           },
       readOnly = readOnly || !canWriteNow(),
-      showHint = hintVisible && highlightedVoteId == null,
+      showHint = hintVisible,
       onDismissHint = viewModel::dismissHint,
+      onShowHint = viewModel::showHint,
       modifier = modifier,
       listState = listState,
       highlightedVoteId = highlightedVoteId,
@@ -307,6 +316,7 @@ fun VotesScreen(
     readOnly: Boolean = false,
     showHint: Boolean = false,
     onDismissHint: () -> Unit = {},
+    onShowHint: () -> Unit = {},
     onRevote: ((VoteUiState.Closed) -> Unit)? = null,
     onOwnerDecides: ((VoteUiState.Closed) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
@@ -340,8 +350,22 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      if (showHint && !readOnly && state is VotesUiState.Ready) {
+      // The hint, and the way to read it again, are kept away while a vote from a notification is
+      // highlighted. Decided here once, so the card and the "?" cannot disagree.
+      val canEdit = !readOnly && state is VotesUiState.Ready
+      val hintAllowed = canEdit && highlightedVoteId == null
+      if (hintAllowed && showHint) {
         VotesHintCard(onDismiss = onDismissHint)
+      } else if (hintAllowed) {
+        // Anyone who dismissed the hint can read it again.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+          IconButton(onClick = onShowHint, modifier = Modifier.testTag(C.Tag.votes_hint_show)) {
+            Icon(
+                Icons.AutoMirrored.Outlined.HelpOutline,
+                contentDescription = stringResource(R.string.votes_hint_show),
+            )
+          }
+        }
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         when (state) {
@@ -357,10 +381,13 @@ fun VotesScreen(
               if (highlightedVoteId != null) {
                 VoteErrorContent(R.string.vote_not_found)
               } else {
+                // Scrolls so the button stays reachable on a small display or in landscape.
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Spacing.small),
                 ) {
+                  IconTile(Icons.Outlined.CheckBox, tileSize = IconTileDefaults.EmptyStateSize)
                   Text(
                       stringResource(R.string.votes_empty_title),
                       style = MaterialTheme.typography.titleLarge,
@@ -371,6 +398,13 @@ fun VotesScreen(
                       textAlign = TextAlign.Center,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                  if (!readOnly) {
+                    // Right under the explanation, so nobody has to look for it.
+                    Spacer(Modifier.height(Spacing.small))
+                    TripActionButton(onClick = onCreateVote) {
+                      Text(stringResource(R.string.votes_empty_start))
+                    }
+                  }
                 }
               }
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
@@ -401,13 +435,15 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+      if (canEdit) {
+        // The empty state has its own button under the explanation, so this one only needs the
+        // first-vote wording when the list is ready but still has nothing to open.
         val canStartFirstVote =
-            state is VotesUiState.Empty ||
-                (state is VotesUiState.Ready &&
-                    state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED &&
-                    !state.hasVotes &&
-                    state.suggestionVoting.suggestions.isEmpty())
+            (state as? VotesUiState.Ready)?.let {
+              it.voteSource == VoteSnapshotSource.SERVER_CONFIRMED &&
+                  !it.hasVotes &&
+                  it.suggestionVoting.suggestions.isEmpty()
+            } == true
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))

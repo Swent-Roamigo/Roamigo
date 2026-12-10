@@ -46,10 +46,33 @@ class VotesViewModel(
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VotesUiState>(VotesUiState.Loading)
   val uiState: StateFlow<VotesUiState> = _uiState.asStateFlow()
-  private val _hintVisible = MutableStateFlow(!hintStore.isSeen())
 
-  /** Whether to explain how votes work: until the user dismisses the hint once. */
+  /**
+   * One state instead of a "visible" flag and a "reopened" flag, so a hint that is hidden but
+   * reopened cannot exist.
+   */
+  private enum class HintState {
+    Hidden,
+    /** Shown because the user has not seen it yet. A dismissal elsewhere hides it. */
+    FirstVisit,
+    /** Shown because the user asked for it. It stays until they dismiss it. */
+    Reopened,
+  }
+
+  private var hintState = if (hintStore.isSeen()) HintState.Hidden else HintState.FirstVisit
+  private val _hintVisible = MutableStateFlow(hintState != HintState.Hidden)
+
+  /**
+   * Whether to explain how votes work: on the first visit, and again whenever the user asks for it.
+   */
   val hintVisible: StateFlow<Boolean> = _hintVisible.asStateFlow()
+
+  /** The only place that changes the hint, so the state and what the screen sees cannot differ. */
+  private fun setHint(state: HintState) {
+    hintState = state
+    _hintVisible.value = state != HintState.Hidden
+  }
+
   private var observationJob: Job? = null
 
   init {
@@ -74,8 +97,13 @@ class VotesViewModel(
   }
 
   fun dismissHint() {
-    _hintVisible.value = false
+    setHint(HintState.Hidden)
     hintStore.markSeen()
+  }
+
+  /** Shows the hint again on request. It does not clear the "seen" flag. */
+  fun showHint() {
+    setHint(HintState.Reopened)
   }
 
   /**
@@ -84,7 +112,8 @@ class VotesViewModel(
    * is not undone.
    */
   fun refreshHint() {
-    if (hintStore.isSeen()) _hintVisible.value = false
+    // A hint the user asked for stays until they dismiss it, whatever the stored flag says.
+    if (hintState == HintState.FirstVisit && hintStore.isSeen()) setHint(HintState.Hidden)
   }
 
   /** Returns the current state for a displayed vote, ignoring stale or unknown selections. */
