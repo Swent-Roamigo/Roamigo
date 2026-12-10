@@ -88,7 +88,15 @@ fun VoteScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
-        is VoteUiState.Closed -> VoteResultContent(state.vote, state.result)
+        is VoteUiState.Closed ->
+            if (state.result.isConsistentWith(state.vote)) {
+              VoteResultContent(state.vote, state.result)
+            } else {
+              Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+                Text(state.vote.question, style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.vote_result_inconsistent))
+              }
+            }
         is VoteUiState.LoadError ->
             VoteErrorContent(
                 messageResource =

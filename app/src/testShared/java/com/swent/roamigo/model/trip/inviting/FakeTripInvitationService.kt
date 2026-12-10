@@ -28,6 +28,7 @@ class FakeTripInvitationService(
   val previewed = mutableListOf<String>()
   val accepted = mutableListOf<String>()
   val revokedFor = mutableListOf<String>()
+  val removedMembers = mutableListOf<Pair<String, String>>()
   val incomingInvitations = mutableListOf<IncomingTripInvitation>()
   val sentInvitations = mutableListOf<OutgoingTripInvitation>()
 
@@ -69,6 +70,11 @@ class FakeTripInvitationService(
 
   override suspend fun revokeLinks(tripId: String) {
     revokedFor += tripId
+    enter()
+  }
+
+  override suspend fun removeMember(tripId: String, memberId: String) {
+    removedMembers += tripId to memberId
     enter()
   }
 

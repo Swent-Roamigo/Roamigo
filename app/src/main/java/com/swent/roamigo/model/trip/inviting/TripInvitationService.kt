@@ -78,6 +78,15 @@ interface TripInvitationService {
   suspend fun revokeLinks(tripId: String)
 
   /**
+   * Takes [memberId] off [tripId]; only the organiser may, and never themselves. Removing someone
+   * who is already gone succeeds, so a retry is safe. Their votes and photos stay.
+   *
+   * Throws [InvitationException.NotAllowed] for anyone but the organiser and
+   * [InvitationException.Conflict] when [memberId] is the organiser.
+   */
+  suspend fun removeMember(tripId: String, memberId: String)
+
+  /**
    * Sends or retrieves the current eligible invitation for this friend and trip.
    *
    * Callers should only offer invitations to established friends who are not already trip members,
@@ -164,6 +173,10 @@ internal class TripInvitationServiceFunctions(
 
   override suspend fun revokeLinks(tripId: String) {
     call("revokeTripInvitations", mapOf("tripId" to tripId))
+  }
+
+  override suspend fun removeMember(tripId: String, memberId: String) {
+    call("removeTripMember", mapOf("tripId" to tripId, "memberId" to memberId))
   }
 
   override suspend fun sendDirectInvitation(

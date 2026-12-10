@@ -1392,15 +1392,20 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
-  fun getAccepted_reportsReadFailuresAndInvalidIds() = runTest {
+  fun getAccepted_reportsReadFailuresAsChangeFailuresAndInvalidIds() = runTest {
     val denied = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
-    val failedRead = failedTask<DocumentSnapshot>(denied)
-    `when`(document.get(Source.SERVER)).thenReturn(failedRead)
-
+    val deniedRead = failedTask<DocumentSnapshot>(denied)
+    `when`(document.get(Source.SERVER)).thenReturn(deniedRead)
     val failure = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
+    val offlineRead =
+        failedTask<DocumentSnapshot>(FirebaseFirestoreException("offline", Code.UNAVAILABLE))
+    `when`(document.get(Source.SERVER)).thenReturn(offlineRead)
+    val offline = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
     val invalid = runCatching { repository.getAcceptedActivity("trip-1", "a/b") }
 
-    assertSame(denied, failure.exceptionOrNull())
+    assertTrue(failure.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+    assertSame(denied, failure.exceptionOrNull()?.cause)
+    assertTrue(offline.exceptionOrNull() is ActivityChangeException.Network)
     assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
   }
 

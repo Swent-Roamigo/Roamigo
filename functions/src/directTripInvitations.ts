@@ -22,7 +22,7 @@ function previewName(value: unknown): string | null {
   return typeof value === "string" ? value.trim() || null : null;
 }
 
-function invitationId(tripId: string, inviteeId: string): string {
+export function invitationId(tripId: string, inviteeId: string): string {
   return hash(JSON.stringify([tripId, inviteeId]));
 }
 

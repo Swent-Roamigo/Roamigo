@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.trip.TripRepository
-import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -53,7 +53,7 @@ class TieResolutionViewModel(
     private val tripRepository: TripRepository,
     private val tripId: String,
     private val userId: String,
-    private val readOnly: Boolean,
+    private var readOnly: Boolean,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
   private val _state = MutableStateFlow(TieResolutionState())
@@ -62,6 +62,13 @@ class TieResolutionViewModel(
   private var eligibilityRequest: Deferred<ResolutionEligibility>? = null
 
   init {
+    refreshEligibility()
+  }
+
+  internal fun updateReadOnly(value: Boolean) {
+    if (readOnly == value) return
+    readOnly = value
+    if (value) invalidateDraft()
     refreshEligibility()
   }
 
@@ -87,10 +94,10 @@ class TieResolutionViewModel(
                                 restriction =
                                     when {
                                       readOnly -> ResolutionRestriction.READ_ONLY
+                                      trip.isWritableBy(userId, LocalDate.now(clock), clock.zone) ->
+                                          null
                                       userId !in trip.memberIds -> ResolutionRestriction.NOT_MEMBER
-                                      trip.isCompletedOn(LocalDate.now(clock), clock.zone) ->
-                                          ResolutionRestriction.ENDED
-                                      else -> null
+                                      else -> ResolutionRestriction.ENDED
                                     },
                             )
                       } catch (cancelled: CancellationException) {
@@ -110,17 +117,24 @@ class TieResolutionViewModel(
   fun validateRevoteSubmission(
       retryVoteId: String?,
       votesState: StateFlow<VotesUiState>,
-  ): Deferred<RevoteCheck> = viewModelScope.async { checkRevoteSubmission(retryVoteId, votesState) }
+      canWrite: () -> Boolean = { true },
+  ): Deferred<RevoteCheck> = viewModelScope.async {
+    if (!reloadEligibility().canResolve) RevoteCheck.NOT_ELIGIBLE
+    else currentRevoteCheck(retryVoteId, votesState.value, canWrite)
+  }
 
-  private suspend fun checkRevoteSubmission(
+  /** Rechecks observed eligibility at the write boundary after the refresh has been awaited. */
+  internal fun currentRevoteCheck(
       retryVoteId: String?,
-      votesState: StateFlow<VotesUiState>,
+      votesState: VotesUiState,
+      canWrite: () -> Boolean,
   ): RevoteCheck {
-    if (!reloadEligibility().canResolve) return RevoteCheck.NOT_ELIGIBLE
+    if (!_state.value.canResolve || !canWrite()) return RevoteCheck.NOT_ELIGIBLE
     val source = _state.value.revoteSource ?: return RevoteCheck.RESULT_CHANGED
-    val state = votesState.value as? VotesUiState.Ready ?: return RevoteCheck.RESULT_UNCONFIRMED
+    val state = votesState as? VotesUiState.Ready ?: return RevoteCheck.RESULT_UNCONFIRMED
     val vote =
         state.closedVotes.firstOrNull { it.uid == source.uid } ?: return RevoteCheck.RESULT_CHANGED
+    if (!state.allowsResolutionDraft(vote.uid)) return RevoteCheck.RESULT_CHANGED
     // The backend can acknowledge an already committed retry with the same child ID.
     if (retryVoteId != null && vote.nextRoundVoteId == retryVoteId) return RevoteCheck.ALLOWED
     if (state.syncState != VotesSyncState.SYNCED) return RevoteCheck.RESULT_UNCONFIRMED
@@ -132,7 +146,14 @@ class TieResolutionViewModel(
     ) {
       return RevoteCheck.RESULT_CHANGED
     }
+    if (
+        vote.uid in state.suggestionVoting.suggestionVoteIds &&
+            !state.suggestionVoting.linksConfirmed
+    )
+        return RevoteCheck.RESULT_UNCONFIRMED
     val result = state.finalSummaries[vote.uid] ?: return RevoteCheck.RESULT_UNCONFIRMED
+    if (!state.allowsVoteAction(vote.uid, SuggestionOutcome.UNRESOLVED_TIE))
+        return RevoteCheck.RESULT_CHANGED
     val tiedOptions = vote.options.filter { it.uid in result.winningOptionIds }
     return if (result.isTie && tiedOptions == source.options) RevoteCheck.ALLOWED
     else RevoteCheck.RESULT_CHANGED
@@ -176,19 +197,25 @@ class TieResolutionViewModel(
   }
 
   fun dismiss() {
-    if (!_state.value.submitting)
-        _state.update {
-          it.copy(
-              revoteSource = null,
-              ownerVoteId = null,
-              ownerOptions = emptyList(),
-              selectedOptionId = null,
-              failed = false,
-          )
-        }
+    if (!_state.value.submitting) invalidateDraft()
   }
 
-  fun confirmOwnerDecision(closed: VoteUiState.Closed) {
+  internal fun invalidateDraft() {
+    _state.update {
+      it.copy(
+          revoteSource = null,
+          ownerVoteId = null,
+          ownerOptions = emptyList(),
+          selectedOptionId = null,
+          failed = false,
+      )
+    }
+  }
+
+  fun confirmOwnerDecision(
+      closed: VoteUiState.Closed,
+      currentTie: () -> VoteUiState.Closed? = { closed },
+  ) {
     val selected = _state.value.selectedOptionId ?: return
     if (closed.vote.uid != _state.value.ownerVoteId) return
     if (!eligible(closed) || !_state.value.isOwner || selected !in closed.result.winningOptionIds)
@@ -197,12 +224,7 @@ class TieResolutionViewModel(
     viewModelScope.launch {
       try {
         val eligibility = reloadEligibility()
-        if (
-            !eligibility.canResolve ||
-                eligibility !is ResolutionEligibility.Ready ||
-                !eligibility.isOwner
-        )
-            return@launch
+        if (!canConfirmOwnerDecision(closed, eligibility, currentTie)) return@launch
         repository.resolveByOwner(tripId, closed.vote.uid, selected, userId)
         _state.update {
           it.copy(
@@ -221,6 +243,32 @@ class TieResolutionViewModel(
         _state.update { it.copy(submitting = false) }
       }
     }
+  }
+
+  private fun canConfirmOwnerDecision(
+      closed: VoteUiState.Closed,
+      eligibility: ResolutionEligibility,
+      currentTie: () -> VoteUiState.Closed?,
+  ): Boolean {
+    if (_state.value.ownerVoteId != closed.vote.uid) return false
+    if (
+        eligibility is ResolutionEligibility.Ready &&
+            (!eligibility.canResolve || !eligibility.isOwner)
+    ) {
+      invalidateDraft()
+      return false
+    }
+    if (!eligibility.canResolve) return false
+    val refreshedTie = currentTie()
+    if (refreshedTie == null) {
+      _state.update { it.copy(failed = true) }
+      return false
+    }
+    if (refreshedTie.result.winningOptionIds != closed.result.winningOptionIds) {
+      invalidateDraft()
+      return false
+    }
+    return true
   }
 
   companion object {

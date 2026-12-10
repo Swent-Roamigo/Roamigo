@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.trip.voting
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -11,11 +12,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
+import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.*
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -28,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.*
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(AndroidJUnit4::class)
 class TieResolutionRouteTest {
@@ -68,7 +72,12 @@ class TieResolutionRouteTest {
   private lateinit var resolutionModel: TieResolutionViewModel
 
   private fun controlledList(
-      tripRepository: TripRepository = trips
+      tripRepository: TripRepository = trips,
+      readOnly: () -> Boolean = { false },
+      canWrite: () -> Boolean = { !readOnly() },
+      openVote: Vote? = null,
+      onCreateVote: () -> Unit = {},
+      onCloseVote: ((String) -> Unit)? = null,
   ): MutableStateFlow<VotesUiState> {
     val result =
         calculateVoteResult(
@@ -81,13 +90,29 @@ class TieResolutionRouteTest {
     val state =
         MutableStateFlow<VotesUiState>(
             VotesUiState.Ready(
-                emptyList(),
+                listOfNotNull(openVote),
                 listOf(original),
+                liveSummaries =
+                    openVote
+                        ?.let { mapOf(it.uid to LiveVoteSummary(emptyMap(), false, true)) }
+                        .orEmpty(),
                 finalSummaries = mapOf(original.uid to result),
             )
         )
     val model = mock(VotesViewModel::class.java)
     `when`(model.uiState).thenReturn(state)
+    `when`(model.stateForVote(original.uid)).thenAnswer {
+      (state.value as? VotesUiState.Ready)?.takeIf { ready ->
+        ready.closedVotes.any { vote -> vote.uid == original.uid }
+      }
+    }
+    openVote?.let { open ->
+      `when`(model.stateForVote(open.uid)).thenAnswer {
+        (state.value as? VotesUiState.Ready)?.takeIf { ready ->
+          ready.liveVotes.any { vote -> vote.uid == open.uid }
+        }
+      }
+    }
     `when`(model.hintVisible).thenReturn(MutableStateFlow(false))
     composeRule.setContent {
       RoamigoTheme {
@@ -97,8 +122,11 @@ class TieResolutionRouteTest {
             "alex",
             {},
             {},
-            {},
+            onCreateVote,
             tripRepository = tripRepository,
+            readOnly = readOnly(),
+            canWrite = canWrite,
+            onCloseVote = onCloseVote,
             votesViewModelFactory = viewModelFactory { initializer { model } },
             resolutionViewModelFactory =
                 viewModelFactory {
@@ -175,6 +203,131 @@ class TieResolutionRouteTest {
     }
     composeRule.onNodeWithText("Cancel").performClick()
     composeRule.onNodeWithText("Confirm decision").assertDoesNotExist()
+  }
+
+  @Test
+  fun readOnlyTransitionDismissesResolutionAndDoesNotReopenItOnRecovery() {
+    val readOnly = mutableStateOf(false)
+    controlledList(readOnly = { readOnly.value })
+    composeRule.onNodeWithText("Owner decides").performClick()
+    composeRule.onNode(hasText("Market") and isSelectable()).performClick()
+    composeRule.onNodeWithText("Confirm decision").assertIsEnabled()
+
+    composeRule.runOnIdle { readOnly.value = true }
+    composeRule.onNodeWithText("Confirm decision").assertDoesNotExist()
+    composeRule.runOnIdle { readOnly.value = false }
+    composeRule.onNodeWithText("Confirm decision").assertDoesNotExist()
+    composeRule.onNodeWithText("Owner decides").performClick()
+    composeRule.onNode(hasText("Market") and isSelectable()).performClick()
+    composeRule.onNodeWithText("Confirm decision").assertIsEnabled()
+  }
+
+  @Test
+  fun oldCloseCallbackCannotActAfterItsVoteListBecomesUnavailable() {
+    val vote = original.copy(uid = "open", status = VoteStatus.OPEN)
+    val closed = mutableListOf<String>()
+    val state = controlledList(openVote = vote, onCloseVote = closed::add)
+    val initial = state.value
+    val button = composeRule.onNodeWithText("Close vote").assertIsDisplayed()
+    button.performClick()
+    val oldClose =
+        checkNotNull(button.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action)
+    composeRule.runOnIdle {
+      assertEquals(listOf(vote.uid), closed)
+      state.value = VotesUiState.Error
+      oldClose()
+      assertEquals(listOf(vote.uid), closed)
+      state.value = initial
+    }
+    composeRule.onNodeWithText("Close vote").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(vote.uid, vote.uid), closed) }
+  }
+
+  @Test
+  fun staleCreationActionExplainsLostWritabilityAndWorksAfterRecovery() {
+    var writable = true
+    var creations = 0
+    controlledList(canWrite = { writable }, onCreateVote = { creations++ })
+    val button = composeRule.onNodeWithText("New vote").assertIsDisplayed()
+    val click = checkNotNull(button.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      click()
+      assertEquals(1, creations)
+      writable = false
+      click()
+      assertEquals(1, creations)
+    }
+    val message = RuntimeEnvironment.getApplication().getString(R.string.vote_write_unavailable)
+    composeRule.onNodeWithText(message).assertIsDisplayed()
+    composeRule.runOnIdle {
+      writable = true
+      click()
+      assertEquals(2, creations)
+    }
+  }
+
+  @Test
+  fun staleOwnerCallbackAndSuspendedConfirmationRecheckWritability() {
+    val trip = votingTestTrip().copy(endDate = Timestamp(4102444800L, 0))
+    backend.tripOwnerIds["trip"] = "alex"
+    val gate = CompletableDeferred<Trip?>()
+    var holdRefresh = false
+    var writable = true
+    val repository =
+        object : TripRepository by trips {
+          override suspend fun getTrip(tripId: String): Trip? =
+              if (holdRefresh) gate.await() else trip
+        }
+    controlledList(tripRepository = repository, canWrite = { writable })
+    val oldOpen =
+        checkNotNull(
+            composeRule
+                .onNodeWithText("Owner decides")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.OnClick)
+                ?.action
+        )
+    composeRule.runOnIdle {
+      writable = false
+      oldOpen()
+    }
+    composeRule.onNodeWithText("Confirm decision").assertDoesNotExist()
+    composeRule.runOnIdle { writable = true }
+    composeRule.onNodeWithText("Owner decides").performClick()
+    composeRule.onNode(hasText("Market") and isSelectable()).performClick()
+    composeRule.runOnIdle { holdRefresh = true }
+    composeRule.onNodeWithText("Confirm decision").performClick()
+    composeRule.waitUntil { resolutionModel.state.value.refreshing }
+    composeRule.runOnIdle {
+      writable = false
+      gate.complete(trip)
+    }
+    composeRule.waitUntil { !resolutionModel.state.value.submitting }
+    composeRule.runOnIdle {
+      assertNull(runBlocking { backend.getVote("trip", original.uid) }?.resolvedOptionId)
+      writable = true
+    }
+    composeRule.onNodeWithText("Confirm decision").performClick()
+    composeRule.waitUntil {
+      runBlocking { backend.getVote("trip", original.uid) }?.resolvedOptionId == "a"
+    }
+  }
+
+  @Test
+  fun authorizationLossDismissesAnOpenRevoteDraft() {
+    val state = controlledList()
+    val initial = state.value as VotesUiState.Ready
+    composeRule.onNodeWithText("Revote").performClick()
+    composeRule.onNodeWithText("Start vote").assertIsDisplayed()
+    composeRule.runOnIdle {
+      state.value = initial.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)
+    }
+    composeRule.onNodeWithText("Start vote").assertDoesNotExist()
+    composeRule.runOnIdle { state.value = initial }
+    composeRule.onNodeWithText("Start vote").assertDoesNotExist()
+    composeRule.onNodeWithText("Revote").performClick()
+    composeRule.onNodeWithText("Start vote").assertIsDisplayed()
   }
 
   @Test
@@ -293,6 +446,49 @@ class TieResolutionRouteTest {
   }
 
   @Test
+  fun aCommittedRevoteDoesNotOpenAVotingDialogAfterWritabilityIsLost() {
+    val started = CompletableDeferred<Vote>()
+    val gate = CompletableDeferred<Unit>()
+    var writable = true
+    val opened = mutableListOf<String>()
+    val repository =
+        object : VoteRepository by backend {
+          override suspend fun createRevote(vote: Vote) {
+            started.complete(vote)
+            gate.await()
+            backend.createRevote(vote)
+          }
+        }
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            repository,
+            "trip",
+            "member",
+            {},
+            opened::add,
+            {},
+            tripRepository = trips,
+            canWrite = { writable },
+        )
+      }
+    }
+    composeRule.onNodeWithText("Revote").performClick()
+    composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.waitUntil { started.isCompleted }
+    composeRule.runOnIdle {
+      writable = false
+      gate.complete(Unit)
+    }
+    composeRule.onNodeWithText("Start vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      val created = runBlocking { started.await() }
+      assertEquals(created.uid, runBlocking { backend.getVote("trip", created.uid) }?.uid)
+      assertTrue(opened.isEmpty())
+    }
+  }
+
+  @Test
   fun cancellingRevoteRestoresScrolledListAndReopeningGetsAFreshDraft() {
     val preceding =
         (0..10).map {
@@ -337,14 +533,14 @@ class TieResolutionRouteTest {
     composeRule.onNodeWithText("Revote").performClick()
     composeRule.onNodeWithText("Start vote").performClick()
     composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertIsDisplayed()
-    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithContentDescription("Close").performClick()
     composeRule.onNodeWithText("Revote").assertIsDisplayed().performClick()
     composeRule.onNodeWithText("Unable to create the vote. Please try again.").assertDoesNotExist()
     composeRule.runOnIdle { fail = false }
     composeRule.onNodeWithText("Start vote").performClick()
-    composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
     composeRule.runOnUiThread { backDispatcher.onBackPressed() }
-    composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
     composeRule.onNodeWithTag(C.Tag.vote_submit).assertIsNotEnabled()
     composeRule.runOnIdle { gate.complete(Unit) }
     composeRule.runOnIdle {
@@ -531,6 +727,79 @@ class TieResolutionRouteTest {
       assertEquals(2, calls.size)
       assertEquals(calls[0], calls[1])
       assertEquals(listOf(calls[0].uid), opened)
+    }
+  }
+
+  @Test
+  fun previousFrameRevoteRejectsAMissingSourceAndRecoversWithTheTie() {
+    val state = controlledList()
+    val available = state.value
+    val revote = composeRule.onNodeWithText("Revote").assertIsDisplayed()
+    val click = checkNotNull(revote.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      state.value = VotesUiState.Error
+      click()
+      assertNull(resolutionModel.state.value.revoteSource)
+      state.value = available
+    }
+    composeRule
+        .onNodeWithText("Tie actions are unavailable. Check the latest results.")
+        .assertIsDisplayed()
+    revote.performClick()
+    composeRule.runOnIdle {
+      assertEquals(original.uid, resolutionModel.state.value.revoteSource?.uid)
+    }
+  }
+
+  @Test
+  fun previousFrameCloseRechecksTheCurrentVoteAndAuthorization() {
+    val vote = interactionVote()
+    val available =
+        VotesUiState.Ready(
+            listOf(vote),
+            emptyList(),
+            liveSummaries = mapOf(vote.uid to LiveVoteSummary(emptyMap(), false, true)),
+        )
+    val model = mock(VotesViewModel::class.java)
+    var current: VotesUiState.Ready? = available
+    `when`(model.uiState).thenReturn(MutableStateFlow<VotesUiState>(available))
+    `when`(model.hintVisible).thenReturn(MutableStateFlow(false))
+    `when`(model.stateForVote(vote.uid)).thenAnswer { current }
+    val closed = mutableListOf<String>()
+    val opened = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            backend,
+            "trip",
+            "alex",
+            opened::add,
+            opened::add,
+            {},
+            tripRepository = trips,
+            onCloseVote = closed::add,
+            votesViewModelFactory = viewModelFactory { initializer { model } },
+        )
+      }
+    }
+    val button = composeRule.onNodeWithTag(C.Tag.closeVote(vote.uid)).assertIsDisplayed()
+    val click = checkNotNull(button.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    val voteAction = composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid))
+    val open = checkNotNull(voteAction.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      open()
+      click()
+      assertEquals(listOf(vote.uid), closed)
+      current = null
+      click()
+      current = available.copy(activityState = TripActivityState.Invalidated.PERMISSION_DENIED)
+      click()
+      open()
+      assertEquals(listOf(vote.uid), opened)
+      assertEquals(listOf(vote.uid), closed)
+      current = available
+      click()
+      assertEquals(listOf(vote.uid, vote.uid), closed)
     }
   }
 

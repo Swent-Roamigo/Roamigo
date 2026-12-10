@@ -6,7 +6,9 @@ import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -103,7 +105,7 @@ interface ActivityRepository {
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID. This
    *   is a caller bug.
    * @throws IllegalStateException if the stored activity is malformed.
-   * @throws Exception if the server cannot be reached or the current user may not see the trip.
+   * @throws ActivityChangeException if the server cannot be reached or refuses the read.
    */
   suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
 
@@ -134,6 +136,37 @@ interface ActivityRepository {
       observeActivities(tripId).map {
         TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
       }
+
+  /**
+   * Hides the accepted activity [activityId] at once and saves that it is removed at [deadline],
+   * unless [undoRemoval] is called first. The removal is completed by [deleteActivity] at the
+   * deadline, or by the background sync when the app was closed meanwhile.
+   *
+   * By default nothing is saved, so the caller alone holds the removal until it calls
+   * [deleteActivity].
+   *
+   * @param name the activity name, shown again by [observeHeldRemovals] after a restart.
+   */
+  suspend fun holdRemoval(tripId: String, activityId: String, name: String, deadline: Instant) {
+    // Nothing to save: without a saved removal, the caller holds it until deleteActivity.
+  }
+
+  /**
+   * Cancels the held removal of [activityId] before its deadline.
+   *
+   * @return whether the activity is restored: `false` once the deadline has passed.
+   */
+  suspend fun undoRemoval(tripId: String, activityId: String): Boolean = true
+
+  /** The removals of the current user that can still be undone or are waiting to be sent. */
+  fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flowOf(emptyList())
+
+  /**
+   * Observes the current user's itinerary changes of the trip [tripId] saved on this device: those
+   * waiting to be sent, and those the server confirmed or rejected. Emits an empty state when no
+   * user is signed in, or when this repository saves no changes.
+   */
+  fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
 }
 
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
@@ -143,6 +176,62 @@ enum class ActivitySnapshotSource {
   CACHED,
   PENDING_WRITES,
   SERVER_CONFIRMED,
+}
+
+/** A removal saved by [ActivityRepository.holdRemoval], completed at [deadline] unless undone. */
+data class HeldActivityRemoval(
+    val tripId: String,
+    val activityId: String,
+    val name: String,
+    val deadline: Instant,
+)
+
+/**
+ * The itinerary changes of one trip saved on this device.
+ *
+ * @property pendingCount the changes waiting to be sent, or to be confirmed or rejected, including
+ *   held removals.
+ * @property outcomes the changes the server confirmed or rejected: creations first, then edits and
+ *   removals, each in the order they were saved.
+ */
+data class ActivitySyncState(
+    val pendingCount: Int = 0,
+    val outcomes: List<ActivitySyncOutcome> = emptyList(),
+)
+
+/**
+ * What happened to a saved change of the activity [activityId].
+ *
+ * @property operationId the stable ID of the change. A creation uses its activity ID.
+ * @property kind what the change does.
+ * @property failure why the server rejected the change, or `null` when it was confirmed.
+ */
+data class ActivitySyncOutcome(
+    val operationId: String,
+    val activityId: String,
+    val kind: ActivityChangeKind,
+    val failure: ActivitySyncFailure?,
+)
+
+/** The kind of a saved itinerary change. */
+enum class ActivityChangeKind {
+  Create,
+  Edit,
+  Remove,
+}
+
+/** Why the server rejected a saved itinerary change. */
+enum class ActivitySyncFailure {
+  /** The user is not allowed to change the trip, for example after leaving it. */
+  PermissionDenied,
+  /** The resulting details are invalid. */
+  InvalidDetails,
+  /** The activity no longer exists, for example because another member removed it. */
+  NotFound,
+  /** The activity cannot be changed this way, for example because it is a suggestion. */
+  Conflict,
+  /** The server failed for another reason, so the change is kept but not sent again. */
+  Unknown,
 }
 
 /** The details of this activity, as a draft an edit starts from. */
