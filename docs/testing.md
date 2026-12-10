@@ -53,11 +53,12 @@ firebase emulators:exec --only auth,database,firestore,functions --project demo-
   'node --test tests/firestore/*.test.mjs'
 ```
 
-Instrumented and end-to-end tests run inside the same emulators, with an Android emulator or device already running (see above). This is the command CI runs for each shard, without the sharding options:
+Instrumented and end-to-end tests run inside the same emulators, with an Android emulator or device already running (see above). Rebuild Functions before starting the emulators because they load the compiled JavaScript in `functions/lib`. A stale build can allow sending an invitation without creating its inbox entry. CI builds Functions before running the connected tests:
 
 ```
+npm --prefix functions run build
 firebase emulators:exec --only auth,database,firestore,functions --project demo-roamigo \
-  --non-interactive './gradlew connectedCheck --build-cache'
+  --non-interactive 'sh gradlew connectedCheck --build-cache'
 ```
 
 If another program already holds a port (Docker commonly holds 9000), do not stop it. Copy `firebase.json` to `firebase.local.json`, change the port there and pass `--config firebase.local.json`. Keep that copy out of git.
@@ -81,6 +82,8 @@ End-to-end tests drive the real app through a whole user journey against the emu
 
 - `TripCreationEndToEndTest`: one user signs in, creates a trip, checks the profile and signs out.
 - `VotingEndToEndTest`: a created vote persists, and changing a ballot updates the counts without duplicates.
+
+- `DirectInvitationEndToEndTest`: two authenticated users exercise sending, accepting, declining and revoking direct invitations, including recipient Trips refresh and organiser membership refresh. Membership is checked against the emulator backend.
 
 Add a journey here when a feature spans several screens and the backend, and a failure in the middle would leave the user stuck.
 
