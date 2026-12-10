@@ -253,6 +253,106 @@ test('only the owner can revoke, and a revoked link stays dead', async () => {
   assert.notEqual(await link(ref), token);
 });
 
+// A trip of the owner with the guest and another person on it.
+async function tripWithTwoGuests(extra = {}) {
+  const ref = await trip({memberIds: [owner.uid, guest.uid, other.uid], travelerCount: 3, ...extra});
+  for (const member of [guest, other]) {
+    await ref.collection('members').doc(member.uid).set({userId: member.uid, role: 'EDITOR', joinTime: Timestamp.now()});
+  }
+  return ref;
+}
+
+test('only the owner can remove a member, and nobody else can', async () => {
+  const ref = await tripWithTwoGuests();
+
+  failed(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, guest), 'PERMISSION_DENIED');
+  failed(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, null), 'UNAUTHENTICATED');
+  assert.ok((await ref.get()).data().memberIds.includes(other.uid));
+
+  assert.equal(succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner)).removed, true);
+});
+
+test('removing a member drops them from the trip and its members, and keeps the group consistent', async () => {
+  const ref = await tripWithTwoGuests();
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner));
+
+  const data = (await ref.get()).data();
+  assert.deepEqual(data.memberIds.sort(), [owner.uid, guest.uid].sort());
+  assert.deepEqual([data.travelMode, data.travelerCount], ['GROUP', 3]);
+  assert.equal((await ref.collection('members').doc(other.uid).get()).exists, false);
+  assert.equal((await ref.collection('members').doc(guest.uid).get()).exists, true);
+});
+
+test('the last guest leaving keeps the group the organiser planned', async () => {
+  const ref = await trip();
+  succeeded(await call('acceptTripInvitation', {token: await link(ref)}));
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: guest.uid}, owner));
+
+  const data = (await ref.get()).data();
+  assert.deepEqual(data.memberIds, [owner.uid]);
+  assert.deepEqual([data.travelMode, data.travelerCount], ['GROUP', 3]);
+});
+
+test('a removed member cannot rejoin through a friend invitation they never answered', async () => {
+  const ref = await trip();
+  const friend = await account();
+  await seedAcceptedFriend(friend);
+  const invitation = await sendDirect(ref, friend);
+  succeeded(await call('acceptTripInvitation', {token: await link(ref)}, friend));
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: friend.uid}, owner));
+
+  assert.equal((await db.doc(`directTripInvitations/${invitation.invitationId}`).get()).data().status, 'REVOKED');
+  failed(await respondDirect('accept', invitation, friend), 'NOT_FOUND');
+  assert.ok(!(await ref.get()).data().memberIds.includes(friend.uid));
+});
+
+test('the organiser cannot be removed, not even by themselves', async () => {
+  const ref = await tripWithTwoGuests();
+
+  failed(await call('removeTripMember', {tripId: ref.id, memberId: owner.uid}, owner), 'FAILED_PRECONDITION');
+  assert.ok((await ref.get()).data().memberIds.includes(owner.uid));
+});
+
+test('removing someone who is already gone succeeds, so a retry is safe', async () => {
+  const ref = await tripWithTwoGuests();
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner));
+
+  assert.equal(succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner)).removed, false);
+  assert.equal((await ref.get()).data().memberIds.length, 2);
+});
+
+test('a removed member stays off the member list, keeps their votes, and cannot rejoin with the old link', async () => {
+  const ref = await tripWithTwoGuests();
+  const oldToken = await link(ref);
+  await ref.collection('votes').doc('v1').set({createdBy: other.uid});
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner));
+
+  assert.equal((await ref.collection('votes').doc('v1').get()).exists, true);
+  assert.ok(!(await ref.get()).data().memberIds.includes(other.uid));
+  failed(await call('acceptTripInvitation', {token: oldToken}, other), 'NOT_FOUND');
+  assert.ok(!(await ref.get()).data().memberIds.includes(other.uid));
+
+  const freshToken = await link(ref);
+  assert.notEqual(freshToken, oldToken);
+  succeeded(await call('acceptTripInvitation', {token: freshToken}, other));
+  assert.ok((await ref.get()).data().memberIds.includes(other.uid));
+});
+
+test('a leftover member document is deleted even when the person is not listed any more', async () => {
+  const ref = await trip();
+  await ref.collection('members').doc(other.uid).set({userId: other.uid, role: 'EDITOR', joinTime: Timestamp.now()});
+
+  assert.equal(succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner)).removed, false);
+  assert.equal((await ref.collection('members').doc(other.uid).get()).exists, false);
+});
+
+test('removing a member keeps the planned traveller count the organiser chose', async () => {
+  const ref = await tripWithTwoGuests({travelerCount: 6});
+  succeeded(await call('removeTripMember', {tripId: ref.id, memberId: other.uid}, owner));
+
+  assert.equal((await ref.get()).data().travelerCount, 6);
+});
+
 test('direct creation authorizes only the owner and accepted friends', async () => {
   const ref = await trip();
   const recipient = await account();

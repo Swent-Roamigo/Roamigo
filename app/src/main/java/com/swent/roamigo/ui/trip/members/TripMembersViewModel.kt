@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.trip.TripDeletionException
 import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.inviting.InvitationException
+import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.isOrganizer
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
@@ -16,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** One person on the trip. A blank [name] means the profile could not be resolved. */
@@ -30,6 +33,12 @@ sealed interface TripMembersUiState {
   data class Loaded(
       val members: List<TripMemberUiModel>,
       val canInvite: Boolean = false,
+      /** Whether the signed-in user is the organiser, who alone can remove other members. */
+      val canRemove: Boolean = false,
+      /** The member whose removal is in progress, so their row and the others stay disabled. */
+      val removingUserId: String? = null,
+      /** The last removal failed and its message has not been dismissed yet. */
+      val removalFailed: Boolean = false,
       val canDelete: Boolean = false,
   ) : TripMembersUiState
 }
@@ -62,6 +71,7 @@ class TripMembersViewModel(
     private val tripId: String,
     private val tripRepository: TripRepository,
     private val userRepository: UserRepository,
+    private val invitationService: TripInvitationService,
     private val currentUserId: String? = null,
     private val currentUserName: String? = null,
     private val deletionService: TripDeletionService? = null,
@@ -100,6 +110,7 @@ class TripMembersViewModel(
             TripMembersUiState.Loaded(
                 members = ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) },
                 canInvite = trip.isOrganizer(currentUserId),
+                canRemove = trip.isOrganizer(currentUserId),
                 canDelete = deletionService != null && trip.isOrganizer(currentUserId),
             )
           } catch (exception: CancellationException) {
@@ -145,6 +156,51 @@ class TripMembersViewModel(
   }
 
   /**
+   * Takes [userId] off the trip and drops them from the list. One removal runs at a time, and a
+   * failure keeps the member on the list with [removalFailed] set. When the backend says the user
+   * may not remove people any more, the screen is reloaded instead, so it stops offering Remove.
+   */
+  fun removeMember(userId: String) {
+    val current = _uiState.value as? TripMembersUiState.Loaded ?: return
+    if (!current.canRemove || current.removingUserId != null) return
+    _uiState.value = current.copy(removingUserId = userId, removalFailed = false)
+    viewModelScope.launch {
+      try {
+        invitationService.removeMember(tripId, userId)
+      } catch (exception: CancellationException) {
+        throw exception
+      } catch (exception: Exception) {
+        if (exception is InvitationException.NotAllowed) {
+          load()
+        } else {
+          updateLoaded { it.copy(removingUserId = null, removalFailed = true) }
+        }
+        return@launch
+      }
+      // The list is not reloaded: a failing read must not turn a removal that worked into an error.
+      updateLoaded {
+        it.copy(
+            members = it.members.filterNot { member -> member.userId == userId },
+            removingUserId = null,
+        )
+      }
+    }
+  }
+
+  /** Applies [transform] unless the screen has moved on to loading or failed in the meantime. */
+  private fun updateLoaded(transform: (TripMembersUiState.Loaded) -> TripMembersUiState.Loaded) =
+      _uiState.update {
+        (it as? TripMembersUiState.Loaded)?.let(transform) ?: it
+      }
+
+  /** Hides the failure message once the user has seen it. */
+  fun dismissRemovalFailure() {
+    (_uiState.value as? TripMembersUiState.Loaded)?.let {
+      _uiState.value = it.copy(removalFailed = false)
+    }
+  }
+
+  /**
    * The profile name, or for the signed-in user the account's own name when the profile source does
    * not know them yet, so that they never appear as an unknown traveller.
    */
@@ -159,6 +215,7 @@ class TripMembersViewModel(
         tripId: String,
         tripRepository: TripRepository,
         userRepository: UserRepository,
+        invitationService: TripInvitationService,
         currentUserId: String? = null,
         currentUserName: String? = null,
         deletionService: TripDeletionService? = null,
@@ -171,6 +228,7 @@ class TripMembersViewModel(
                 tripId,
                 tripRepository,
                 userRepository,
+                invitationService,
                 currentUserId,
                 currentUserName,
                 deletionService,

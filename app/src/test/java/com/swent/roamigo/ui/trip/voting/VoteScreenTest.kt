@@ -581,6 +581,17 @@ class VoteScreenTest {
   }
 
   @Test
+  fun detailsSuppressAnOwnerDecisionThatConflictsWithConfirmedBallots() {
+    val vote = interactionVote().copy(status = VoteStatus.CLOSED, resolvedOptionId = "a")
+    val ballots = listOf(VoteBallot("other", "b", Timestamp(1, 0)))
+    content(VoteUiState.Closed(vote, calculateVoteResult(vote.options, ballots, "member")))
+    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText("Vote result is inconsistent").assertIsDisplayed()
+    composeRule.onNodeWithText("Winner").assertDoesNotExist()
+    composeRule.onNodeWithText("Owner decided", substring = true).assertDoesNotExist()
+  }
+
+  @Test
   fun detailedResultMarksOnlyCurrentUsersPersistedOption() {
     val vote = interactionVote().copy(status = VoteStatus.CLOSED)
     content(

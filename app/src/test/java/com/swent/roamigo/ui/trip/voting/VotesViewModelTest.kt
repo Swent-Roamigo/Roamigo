@@ -74,6 +74,36 @@ class VotesViewModelTest {
   }
 
   @Test
+  fun theHintCanBeShownAgainAfterItWasDismissedWithoutForgettingItWasSeen() = runTest {
+    val hints = MemoryHintStore()
+    viewModel = VotesViewModel(repository, "trip", "member", hints)
+    store.put("votes", viewModel)
+    viewModel.dismissHint()
+
+    viewModel.showHint()
+
+    assertTrue(viewModel.hintVisible.value)
+    assertTrue(hints.seen)
+  }
+
+  @Test
+  fun aReopenedHintSurvivesAResumeAndGoesWhenDismissedAgain() = runTest {
+    val hints = MemoryHintStore()
+    viewModel = VotesViewModel(repository, "trip", "member", hints)
+    store.put("votes", viewModel)
+    viewModel.dismissHint()
+    viewModel.showHint()
+
+    // The screen refreshes the hint on every resume.
+    viewModel.refreshHint()
+    assertTrue(viewModel.hintVisible.value)
+
+    viewModel.dismissHint()
+    viewModel.refreshHint()
+    assertFalse(viewModel.hintVisible.value)
+  }
+
+  @Test
   fun showsTheHintUntilItIsDismissedAndRemembersThat() = runTest {
     val hints = MemoryHintStore()
     viewModel = VotesViewModel(repository, "trip", "member", hints)
@@ -593,7 +623,7 @@ class VotesViewModelTest {
     createViewModel()
     assertEquals("trip", viewModel.tripId)
     assertEquals(VotesUiState.Loading, viewModel.uiState.value)
-    assertNull(viewModel.selectVote("first"))
+    assertNull(viewModel.stateForVote("first"))
   }
 
   @Test
@@ -603,7 +633,7 @@ class VotesViewModelTest {
     assertEquals(VotesUiState.Empty, viewModel.uiState.value)
     assertEquals(listOf("trip"), repository.observedTrips)
     assertEquals(1, repository.activeObservers)
-    assertNull(viewModel.selectVote("first"))
+    assertNull(viewModel.stateForVote("first"))
   }
 
   @Test
@@ -652,7 +682,7 @@ class VotesViewModelTest {
     runCurrent()
     assertTrue(ready().liveVotes.isEmpty())
     assertEquals(listOf(updated), ready().closedVotes)
-    assertNull(viewModel.selectVote(second.uid))
+    assertNull(viewModel.stateForVote(second.uid))
     repository.snapshots.value = Result.success(emptyList())
     runCurrent()
     assertEquals(VotesUiState.Empty, viewModel.uiState.value)
@@ -678,7 +708,7 @@ class VotesViewModelTest {
     createViewModel()
     runCurrent()
     assertEquals(VotesUiState.Error, viewModel.uiState.value)
-    assertNull(viewModel.selectVote("first"))
+    assertNull(viewModel.stateForVote("first"))
     assertEquals(0, repository.activeObservers)
     repository.snapshots.value = Result.success(listOf(first))
     viewModel.retry()
@@ -714,7 +744,7 @@ class VotesViewModelTest {
     runCurrent()
     assertEquals(listOf(second, first), ready().liveVotes)
     assertEquals(VotesSyncState.FAILED, ready().syncState)
-    assertEquals(first.uid, viewModel.selectVote(first.uid))
+    assertEquals(viewModel.uiState.value, viewModel.stateForVote(first.uid))
     viewModel.retry()
     viewModel.retry()
     assertEquals(listOf(second, first), ready().liveVotes)
@@ -760,9 +790,9 @@ class VotesViewModelTest {
         Result.success(listOf(first, second.copy(status = VoteStatus.CLOSED)))
     createViewModel()
     runCurrent()
-    assertEquals(first.uid, viewModel.selectVote(first.uid))
-    assertEquals(second.uid, viewModel.selectVote(second.uid))
-    assertNull(viewModel.selectVote("missing"))
+    assertEquals(viewModel.uiState.value, viewModel.stateForVote(first.uid))
+    assertEquals(viewModel.uiState.value, viewModel.stateForVote(second.uid))
+    assertNull(viewModel.stateForVote("missing"))
   }
 
   @Test

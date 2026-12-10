@@ -733,7 +733,11 @@ class ActivityRepositoryFirestoreEmulatorTest {
     assertNull(bob.repository.getAcceptedActivity(tripId, "missing"))
 
     val outsider = signInUser()
-    assertPermissionDenied { outsider.repository.getAcceptedActivity(tripId, accepted.uid) }
+    val denied = runCatching { outsider.repository.getAcceptedActivity(tripId, accepted.uid) }
+    assertTrue(
+        denied.toString(),
+        denied.exceptionOrNull() is ActivityChangeException.PermissionDenied,
+    )
   }
 
   @Test

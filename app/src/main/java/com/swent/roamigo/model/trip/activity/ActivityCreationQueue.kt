@@ -50,10 +50,13 @@ internal data class QueuedActivityCreation(
       )
 }
 
-/** A change of an accepted activity, saved until the server confirms or rejects it. */
+/** An edit or a removal of an accepted activity, saved until the server confirms or rejects it. */
 internal sealed interface ActivityChange {
   /** Sends the fields of [draft] that differ from [original], the details the user started from. */
   data class Edit(val draft: ActivityDraft, val original: ActivityDraft) : ActivityChange
+
+  /** Removes the activity [name] once [deadline] has passed, unless the user undoes it first. */
+  data class Removal(val name: String, val deadline: Instant) : ActivityChange
 }
 
 /**
@@ -158,6 +161,40 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
         ActivityCreationStatus.Waiting
   }
 
+  /**
+   * Forgets the waiting removal of [key] if its deadline is after [now]; returns whether it did.
+   *
+   * [now] is read while no other edit runs, so a removal [isStillWaiting] found past its deadline
+   * cannot be undone afterwards.
+   */
+  suspend fun undoRemoval(key: QueuedActivityKey, now: () -> Instant): Boolean {
+    var undone = false
+    store.edit { preferences ->
+      changesOf(preferences, key.userId)
+          .filter { it.key == key && it.status == ActivityCreationStatus.Waiting }
+          .forEach {
+            val removal = it.change as? ActivityChange.Removal ?: return@forEach
+            if (now() < removal.deadline) {
+              preferences.remove(changeKey(key.userId, key.tripId, it.operationId))
+              undone = true
+            }
+          }
+    }
+    return undone
+  }
+
+  /** Whether [change] is still waiting, read after every edit already started has finished. */
+  suspend fun isStillWaiting(change: QueuedActivityChange): Boolean {
+    var waiting = false
+    store.edit { preferences ->
+      val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
+      waiting =
+          decodeChange(preferences[preferenceKey], change.key.userId)?.status ==
+              ActivityCreationStatus.Waiting
+    }
+    return waiting
+  }
+
   private fun changesOf(preferences: Preferences, userId: String): List<QueuedActivityChange> {
     val prefix = changePrefix(userId)
     return preferences
@@ -226,6 +263,10 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
                 put("draft", JSONObject().putDraft(change.draft))
                 put("original", JSONObject().putDraft(change.original))
               }
+              is ActivityChange.Removal -> {
+                put("name", change.name)
+                put("deadline", change.deadline.toString())
+              }
             }
           }
           .toString()
@@ -239,10 +280,17 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
           operationId = record.getString("operationId"),
           sequence = record.getLong("sequence"),
           change =
-              ActivityChange.Edit(
-                  record.getJSONObject("draft").getDraft(),
-                  record.getJSONObject("original").getDraft(),
-              ),
+              if (record.has("draft")) {
+                ActivityChange.Edit(
+                    record.getJSONObject("draft").getDraft(),
+                    record.getJSONObject("original").getDraft(),
+                )
+              } else {
+                ActivityChange.Removal(
+                    record.getString("name"),
+                    Instant.parse(record.getString("deadline")),
+                )
+              },
           status = ActivityCreationStatus.valueOf(record.getString("status")),
           failures = record.optInt("failures"),
       )

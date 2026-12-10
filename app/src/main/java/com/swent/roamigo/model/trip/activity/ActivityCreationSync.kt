@@ -13,6 +13,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
+import java.time.Clock
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
@@ -20,6 +21,7 @@ internal class ActivityCreationSync(
     private val queue: ActivityCreationQueue,
     private val remote: (String) -> ActivityRepository,
     private val currentUserId: () -> String?,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
   /** Returns whether another attempt is needed. Durable rows keep their original identity. */
   suspend fun replay(userId: String): Boolean {
@@ -82,6 +84,11 @@ internal class ActivityCreationSync(
   /** Returns whether [entry] needs another attempt, or `null` when the pass must stop. */
   private suspend fun replayChange(userId: String, entry: QueuedActivityChange): Boolean? {
     if (!stillOwnedBy(userId)) return null
+    val change = entry.change
+    // A removal is never sent while the user can still undo it.
+    if (change is ActivityChange.Removal && clock.instant() < change.deadline) return true
+    // The list was read before: the removal may have been undone since.
+    if (change is ActivityChange.Removal && !queue.isStillWaiting(entry)) return false
     val status =
         try {
           send(userId, entry)
@@ -124,6 +131,7 @@ internal class ActivityCreationSync(
       is ActivityChange.Edit ->
           remote(userId)
               .updateActivity(tripId, activityId, change.draft, change.original, entry.operationId)
+      is ActivityChange.Removal -> remote(userId).deleteActivity(tripId, activityId)
     }
   }
 }

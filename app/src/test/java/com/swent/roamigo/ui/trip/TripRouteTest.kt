@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavHostController
@@ -67,12 +69,17 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
@@ -487,6 +494,20 @@ class TripRouteTest {
             return delegate.readTripPlan(tripId)
           }
         }
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(tripId: String) =
+              MutableStateFlow(
+                  TripReadResult.ServerConfirmed(
+                      ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                  )
+              )
+        }
+    val votes =
+        object : VoteRepository by InMemoryVoteRepository() {
+          override fun observeVoteSnapshots(tripId: String) =
+              MutableStateFlow(VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED))
+        }
     composeRule.setContent {
       RoamigoTheme {
         TripRoute(
@@ -495,9 +516,9 @@ class TripRouteTest {
             openMap = false,
             authRepository = signedInAuth(),
             tripRepository = repository,
-            activityRepository = FakeActivityRepository(),
+            activityRepository = activities,
             userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = InMemoryVoteRepository(),
+            voteRepository = votes,
             photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
             connectivityRepository = FakeConnectivityRepository(),
             locationRepository = FakeLocationRepository(),
@@ -641,6 +662,70 @@ class TripRouteTest {
       assertTrue(locations.sharedTripIds.isEmpty())
       // Only the map's ViewModel stops observing the members, who must no longer be seen.
       assertEquals(0, locations.memberLocations.subscriptionCount.value)
+    }
+  }
+
+  @Test
+  fun anOpenBallotDialogCannotSubmitAfterTheTripEndsBeforeTheNextFrame() {
+    val zone = ZoneId.systemDefault()
+    val lastDay = LocalDate.now(zone).plusDays(1)
+    val clock = MutableClock(lastDay.atTime(23, 59).atZone(zone).toInstant(), zone)
+    fun dialogText(text: String) =
+        composeRule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(C.Tag.vote_dialog)))
+    val vote = interactionVote().copy(tripId = "trip-id", createdByUserId = "member")
+    val votes = InMemoryVoteRepository(listOf(vote))
+    showRoute(fromHistory = false, voteRepository = votes, clock = clock)
+    composeRule.onNodeWithText("Votes").performClick()
+    val openClose =
+        checkNotNull(
+            composeRule
+                .onNodeWithTag(C.Tag.closeVote(vote.uid))
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action
+        )
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performClick()
+    dialogText("Market").performClick()
+    dialogText("Submit vote").performClick()
+    composeRule.onNodeWithText("Change vote").performClick()
+    dialogText("Restaurant").performClick()
+    val submit =
+        checkNotNull(
+            dialogText("Update vote").fetchSemanticsNode().config[SemanticsActions.OnClick].action
+        )
+    composeRule.runOnIdle {
+      assertEquals(1, votes.submissions.size)
+      clock.instant = lastDay.plusDays(1).atStartOfDay(zone).toInstant()
+      submit()
+      openClose()
+    }
+    composeRule.runOnIdle { assertEquals(1, votes.submissions.size) }
+    composeRule.mainClock.advanceTimeBy(Duration.ofMinutes(2).toMillis())
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+  }
+
+  @Test
+  fun aRetainedTripWithoutMembershipCannotOpenOrCreateABallot() {
+    val vote = interactionVote().copy(tripId = "trip-id")
+    val votes = InMemoryVoteRepository(listOf(vote))
+    var created = 0
+    showRoute(
+        fromHistory = false,
+        voteRepository = votes,
+        onCreateVote = { created++ },
+        tripRepositoryFor = { trip ->
+          FakeTripRepository(trips = listOf(trip.copy(memberIds = listOf("different-member"))))
+        },
+    )
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("New vote").assertDoesNotExist()
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(0, created)
+      assertTrue(votes.submissions.isEmpty())
     }
   }
 
@@ -944,6 +1029,7 @@ class TripRouteTest {
 
   private fun showRoute(
       fromHistory: Boolean,
+      clock: Clock = Clock.systemDefaultZone(),
       ended: Boolean = fromHistory,
       historyMode: () -> Boolean = { fromHistory },
       onCreateVote: () -> Unit = {},
@@ -1042,6 +1128,7 @@ class TripRouteTest {
                 onMapClick = {},
                 onFriendsClick = {},
                 highlightedVoteId = highlightedVoteId,
+                clock = clock,
             )
           }
         }
