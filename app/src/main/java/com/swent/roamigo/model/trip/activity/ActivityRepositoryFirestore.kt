@@ -390,7 +390,8 @@ class ActivityRepositoryFirestore(
           .distinctUntilChanged()
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
-      observeClassifiedActivities(tripId).catch { error -> // NOSONAR: kotlinx Flow.catch
+      observeClassifiedActivities(tripId).catch { error
+        -> // NOSONAR kotlin:S1874: false positive, this is Flow.catch, not a deprecated catch
         if (
             error is FirebaseFirestoreException &&
                 error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED

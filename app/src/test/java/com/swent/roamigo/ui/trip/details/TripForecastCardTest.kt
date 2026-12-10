@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -274,6 +275,13 @@ class TripForecastCardTest {
         .onNodeWithTag(C.Tag.weather_day_prefix + "2026-12-02")
         .performScrollTo()
         .assertIsDisplayed()
+  }
+
+  @Test
+  fun fiveDaysFitAWideWindowWithoutScrolling() {
+    showWith(ForecastUiState.Ready(days.take(5), fetchedAt, false), windowWidthDp = 411)
+
+    composeRule.onAllNodes(hasScrollAction()).assertCountEquals(0)
   }
 
   @Test

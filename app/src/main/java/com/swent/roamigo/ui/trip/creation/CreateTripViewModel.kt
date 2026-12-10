@@ -277,10 +277,7 @@ class CreateTripViewModel(
     val query = uiState.value.destinationQuery.trim()
     if (query.length < MIN_DESTINATION_QUERY_LENGTH) return
     searchJob?.cancel()
-    searchJob =
-        viewModelScope.launch(requestDispatcher) { // NOSONAR: tests inject the dispatcher
-          searchDestinations(query)
-        }
+    searchJob = viewModelScope.launch(requestDispatcher) { searchDestinations(query) }
   }
 
   fun requestDestinationPhoto(destination: Destination) {
