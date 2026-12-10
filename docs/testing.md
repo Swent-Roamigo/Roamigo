@@ -82,7 +82,7 @@ End-to-end tests drive the real app through a whole user journey against the emu
 
 - `TripCreationEndToEndTest`: one user signs in, creates a trip, checks the profile and signs out.
 - `VotingEndToEndTest`: a created vote persists, and changing a ballot updates the counts without duplicates.
-- `SuggestionEndToEndTest`: two trip members use the sign-in and sign-out screens with Auth emulator credentials. One suggests a place, both vote and see the approved outcome, and one manually schedules a separate activity in the Shared Plan. The original suggestion and its closed vote remain linked.
+- `SuggestionEndToEndTest`: two trip members use the sign-in and sign-out screens with Auth emulator credentials. One suggests a place, both vote and see the approved outcome, and one manually schedules a separate activity in the Shared Plan. The original suggestion and its closed vote remain linked. Each UI sign-in uses a new Auth and Firestore client with an empty in-memory cache. A separate authenticated teammate client confirms vote closure from the server. The journey exercises UI sign-out with the test harness and leaves production cache-reset coverage to dedicated tests.
 
 - `DirectInvitationEndToEndTest`: two authenticated users exercise sending, accepting, declining and revoking direct invitations, including recipient Trips refresh and organiser membership refresh. Membership is checked against the emulator backend.
 
