@@ -4,6 +4,7 @@ package com.swent.roamigo.model.trip.activity
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.validDocumentId
@@ -279,7 +280,7 @@ internal class OfflineActivityRepository(
           TripReadResult.PermissionDenied,
           TripReadResult.SignedOut -> return this
         }
-    val storedIds = snapshot.activities.mapTo(mutableSetOf()) { it.uid }
+    val storedIds = snapshot.activities.map { it.uid }.toSet()
     val additions =
         creations
             .filter {
@@ -303,7 +304,7 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityCreationException.NotAuthenticated()
         }
     requireOwner(key.userId)
-    if (trip == null || key.userId !in trip.memberIds) {
+    if (!trip.hasMember(key.userId)) {
       throw ActivityCreationException.PermissionDenied()
     }
   }
@@ -355,8 +356,11 @@ internal class OfflineActivityRepository(
           TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
         }
     requireChangeOwner(userId)
-    if (trip == null || userId !in trip.memberIds) throw ActivityChangeException.PermissionDenied()
+    if (!trip.hasMember(userId)) throw ActivityChangeException.PermissionDenied()
   }
+
+  /** A missing trip has no members. */
+  private fun Trip?.hasMember(userId: String): Boolean = this != null && userId in memberIds
 
   private fun requireOwner(userId: String) {
     if (currentUserId() != userId) throw ActivityCreationException.NotAuthenticated()

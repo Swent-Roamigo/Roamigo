@@ -35,9 +35,9 @@ class TripMarkerIconTest {
   }
 
   @Test
-  fun aSuggestionPinIsNamedToo() {
+  fun aSuggestionPinSaysItIsASuggestion() {
     show(TripMarkerKind.SUGGESTION)
 
-    composeRule.onNodeWithTag("pin").assertContentDescriptionEquals("London")
+    composeRule.onNodeWithTag("pin").assertContentDescriptionEquals("Suggestion: London")
   }
 }

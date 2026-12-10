@@ -390,7 +390,9 @@ class ActivityRepositoryFirestore(
           .distinctUntilChanged()
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
-      observeClassifiedActivities(tripId).catch { error ->
+      // kotlin:S1874 false positive: Flow.catch is not deprecated, the rule mistakes it for a
+      // deprecated catch. The NOSONAR below only applies to the line Sonar reports.
+      observeClassifiedActivities(tripId).catch { error -> // NOSONAR
         if (
             error is FirebaseFirestoreException &&
                 error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
@@ -432,13 +434,10 @@ class ActivityRepositoryFirestore(
                   val result =
                       withContext(observationDispatcher) {
                         snapshot.toTripReadResult(db, userId, query, queryCache, isCurrentAccount) {
-                          val source =
-                              when {
-                                metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
-                                metadata.isFromCache -> ActivitySnapshotSource.CACHED
-                                else -> ActivitySnapshotSource.SERVER_CONFIRMED
-                              }
-                          ActivitySnapshot(documents.map { it.toActivity(tripId) }, source)
+                          ActivitySnapshot(
+                              documents.map { it.toActivity(tripId) },
+                              snapshotSource(),
+                          )
                         }
                       }
                   val sessionMatches = isCurrentAccount()
@@ -449,6 +448,13 @@ class ActivityRepositoryFirestore(
                   if (isCurrentAccount()) throw error else emit(TripReadResult.SignedOut)
                 }
         )
+      }
+
+  private fun QuerySnapshot.snapshotSource(): ActivitySnapshotSource =
+      when {
+        metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
+        metadata.isFromCache -> ActivitySnapshotSource.CACHED
+        else -> ActivitySnapshotSource.SERVER_CONFIRMED
       }
 
   private fun activitySnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
