@@ -525,9 +525,7 @@ class PlacePickerViewModel(
         countryCodes: Set<String> = emptySet(),
         initialQuery: String = "",
         photoRepository: PlacePhotoRepository? = null,
-        popularRepository: PopularPlaceRepository? = null,
-        city: String? = null,
-        countryCode: String? = null,
+        popular: PopularPlacesSource = PopularPlacesSource(),
     ) = viewModelFactory {
       initializer {
         PlacePickerViewModel(
@@ -538,9 +536,9 @@ class PlacePickerViewModel(
             countryCodes,
             initialQuery,
             photoRepository,
-            popularRepository,
-            city,
-            countryCode,
+            popular.repository,
+            popular.city,
+            popular.countryCode,
         )
       }
     }
@@ -580,3 +578,13 @@ private fun Exception.toPickerError() =
       is PlaceSearchException.InvalidPlace -> PlacePickerError.INVALID_PLACE
       else -> PlacePickerError.UNAVAILABLE
     }
+
+/**
+ * Where the picker suggests popular places from: the [repository] asked about the [city] in
+ * [countryCode]. Without a repository or a city, no suggestion is looked up.
+ */
+data class PopularPlacesSource(
+    val repository: PopularPlaceRepository? = null,
+    val city: String? = null,
+    val countryCode: String? = null,
+)
