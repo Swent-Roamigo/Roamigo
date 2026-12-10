@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -58,8 +57,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
-import com.swent.roamigo.ui.components.bestPatternFormatter
 import com.swent.roamigo.ui.components.markNotImplemented
+import com.swent.roamigo.ui.components.rememberDayFormatter
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.theme.Warning
@@ -67,7 +66,6 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 /** Minimum height of the primary action, large enough to tap with a thumb. */
 private val PRIMARY_ACTION_MIN_HEIGHT = 50.dp
@@ -90,9 +88,6 @@ private const val SUBTITLE_MAX_LINES = 2
 /** Lines the description field shows before it scrolls. */
 private const val DESCRIPTION_MIN_LINES = 3
 
-/** Date skeleton for a day, such as "Tue, Oct 13", ordered for the user's locale. */
-private const val DAY_SKELETON = "EEEdMMM"
-
 /** Renders the activity form from [state] and forwards every change and action. */
 @Composable
 fun ActivityFormScreen(
@@ -110,7 +105,7 @@ fun ActivityFormScreen(
 ) {
   val fields = state.fields
   val enabled = state.canSave
-  val dayFormat = rememberFormDayFormatter()
+  val dayFormat = rememberDayFormatter()
   ActivityFormContent(
       title =
           stringResource(
@@ -282,13 +277,6 @@ internal fun ActivityFormContent(
   }
 }
 
-/** A formatter for the day of an activity that follows the device's locale. */
-@Composable
-internal fun rememberFormDayFormatter(): DateTimeFormatter {
-  val locale = LocalConfiguration.current.locales[0]
-  return remember(locale) { bestPatternFormatter(locale, DAY_SKELETON) }
-}
-
 /**
  * Shows a day and commits changes only on confirmation. [initialDate] only seeds an empty picker.
  * Supply [onClear] for a form that can return to an empty date.
@@ -303,7 +291,7 @@ internal fun ActivityFormDateField(
     @StringRes error: Int? = null,
     onClear: (() -> Unit)? = null,
 ) {
-  val dayFormat = rememberFormDayFormatter()
+  val dayFormat = rememberDayFormatter()
   var pickingDate by rememberSaveable { mutableStateOf(false) }
   PickerField(
       label = stringResource(label),
@@ -343,7 +331,7 @@ internal fun ActivityFormDurationField(
     modifier: Modifier = Modifier,
 ) {
   val timeFormat = rememberTimeFormatter()
-  val dayFormat = rememberFormDayFormatter()
+  val dayFormat = rememberDayFormatter()
   LabeledField(
       stringResource(R.string.activity_form_duration),
       error,

@@ -201,6 +201,12 @@
     <string name="trip_map_retry_photos">Retry loading photos</string>
     <string name="trip_map_activity_marker_open">Show directions</string>
     <string name="trip_map_activity_directions">Directions</string>
+    <string name="trip_map_activity_time">%1$s · %2$s</string>
+    <string name="trip_map_suggestion_label">Suggestion</string>
+    <string name="trip_map_suggestion_marker_description">Suggestion: %1$s</string>
+    <string name="trip_map_suggestion_proposed_time">Proposed for %1$s</string>
+    <string name="trip_map_time_range">%1$s–%2$s</string>
+    <string name="trip_map_date_time_range">%1$s – %2$s</string>
     <string name="trip_map_directions_no_app">No app available to show directions</string>
 
     <!-- Vote creation -->
@@ -221,7 +227,10 @@
 
     <!-- Trip History -->
     <string name="trip_history_title">History</string>
-    <string name="trip_history_completed">Completed</string>
+    <plurals name="trip_history_countries_explored">
+        <item quantity="one">%1$d country explored</item>
+        <item quantity="other">%1$d countries explored</item>
+    </plurals>
     <string name="trip_history_empty">No completed trips yet</string>
     <string name="trip_history_unknown_destination">Destination unavailable</string>
     <string name="trip_history_back">Back</string>

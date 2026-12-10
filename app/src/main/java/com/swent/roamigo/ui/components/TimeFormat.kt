@@ -13,6 +13,16 @@ import java.util.Locale
 private const val TIME_24_HOUR_SKELETON = "Hm"
 private const val TIME_12_HOUR_SKELETON = "hm"
 
+/** Date skeleton for a short day, such as "Tue, Oct 13", ordered for the user's locale. */
+private const val DAY_SKELETON = "EEEdMMM"
+
+/** Formats a short day, such as "Tue, Oct 13", in the order and punctuation of the locale. */
+@Composable
+fun rememberDayFormatter(): DateTimeFormatter {
+  val locale = LocalConfiguration.current.locales[0]
+  return remember(locale) { bestPatternFormatter(locale, DAY_SKELETON) }
+}
+
 /**
  * Formats a time like the time picker shows it: the system 12/24-hour setting decides the clock,
  * not the locale alone, so a time reads the same wherever the app shows it.

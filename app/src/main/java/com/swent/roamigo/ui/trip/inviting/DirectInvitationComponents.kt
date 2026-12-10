@@ -44,8 +44,8 @@ internal fun InvitationProgress(modifier: Modifier = Modifier) {
 @Composable
 internal fun InvitationError(
     @StringRes error: Int,
-    tag: String = C.Tag.direct_invite_error,
     modifier: Modifier = Modifier,
+    tag: String = C.Tag.direct_invite_error,
 ) {
   Text(
       stringResource(error),
@@ -134,7 +134,7 @@ internal fun LazyListScope.invitationActionErrorItem(
     @StringRes actionError: Int?,
 ) {
   actionError?.let { error ->
-    item(key = "action-error") { InvitationError(error, C.Tag.direct_invite_action_error) }
+    item(key = "action-error") { InvitationError(error, tag = C.Tag.direct_invite_action_error) }
   }
 }
 
