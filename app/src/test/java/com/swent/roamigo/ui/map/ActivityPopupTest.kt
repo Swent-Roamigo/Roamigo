@@ -56,6 +56,27 @@ class ActivityPopupTest {
   }
 
   @Test
+  fun anActivityEndingTheSameDayShowsItsEndTime() {
+    show(marker(TripMarkerKind.ACTIVITY, end = LocalDateTime.of(2026, 12, 12, 19, 0)))
+
+    composeRule.onNodeWithText("Sat, 12 Dec · 17:30–19:00").assertIsDisplayed()
+  }
+
+  @Test
+  fun anActivityEndingAnotherDayShowsItsEndDay() {
+    show(marker(TripMarkerKind.ACTIVITY, end = LocalDateTime.of(2026, 12, 13, 10, 0)))
+
+    composeRule.onNodeWithText("Sat, 12 Dec · 17:30 – Sun, 13 Dec · 10:00").assertIsDisplayed()
+  }
+
+  @Test
+  fun aSuggestionProposesItsWholeTimeSpan() {
+    show(marker(TripMarkerKind.SUGGESTION, end = LocalDateTime.of(2026, 12, 12, 19, 0)))
+
+    composeRule.onNodeWithText("Proposed for Sat, 12 Dec · 17:30–19:00").assertIsDisplayed()
+  }
+
+  @Test
   fun aBlankDescriptionAddsNoEmptyLine() {
     show(marker(TripMarkerKind.SUGGESTION, description = BLANK_DESCRIPTION))
 
@@ -74,6 +95,7 @@ class ActivityPopupTest {
       kind: TripMarkerKind,
       locationName: String = "Belém",
       start: LocalDateTime? = LocalDateTime.of(2026, 12, 12, 17, 30),
+      end: LocalDateTime? = null,
       description: String? = null,
   ) =
       TripMarkerUiState(
@@ -86,6 +108,7 @@ class ActivityPopupTest {
           snippet = description,
           kind = kind,
           start = start,
+          end = end,
       )
 
   private companion object {

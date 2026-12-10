@@ -27,6 +27,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.rememberDayFormatter
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
+import java.time.LocalDateTime
 
 /**
  * The popup of the tapped [activity], attached to its coordinate so that it moves with the map
@@ -110,17 +111,10 @@ private val ActivityPopupMaxWidth = 260.dp
 @Composable
 private fun ActivityPopupDetails(marker: TripMarkerUiState) {
   val isSuggestion = marker.kind == TripMarkerKind.SUGGESTION
-  val dayFormatter = rememberDayFormatter()
-  val timeFormatter = rememberTimeFormatter()
   val time =
       marker.start?.let { start ->
-        val day = dayFormatter.format(start)
-        val clock = timeFormatter.format(start)
-        if (isSuggestion) {
-          stringResource(R.string.trip_map_suggestion_proposed_time, day, clock)
-        } else {
-          stringResource(R.string.trip_map_activity_time, day, clock)
-        }
+        val span = timeSpan(start, marker.end)
+        if (isSuggestion) stringResource(R.string.trip_map_suggestion_proposed_time, span) else span
       }
   Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
     if (isSuggestion) {
@@ -142,6 +136,37 @@ private fun ActivityPopupDetails(marker: TripMarkerUiState) {
     }
     time?.let { PopupDetail(it, maxLines = 1) }
     marker.snippet?.takeIf { it.isNotBlank() }?.let { PopupDetail(it, maxLines = 2) }
+  }
+}
+
+/**
+ * When the activity takes place, such as "Sat, 12 Dec · 17:30". An end on the same day adds only
+ * its time ("17:30–19:00"); an end on a later day repeats the day so the span cannot be misread.
+ */
+@Composable
+private fun timeSpan(start: LocalDateTime, end: LocalDateTime?): String {
+  val dayFormatter = rememberDayFormatter()
+  val timeFormatter = rememberTimeFormatter()
+  val startDay = dayFormatter.format(start)
+  val startClock = timeFormatter.format(start)
+  return when {
+    end == null -> stringResource(R.string.trip_map_activity_time, startDay, startClock)
+    end.toLocalDate() == start.toLocalDate() ->
+        stringResource(
+            R.string.trip_map_activity_time,
+            startDay,
+            stringResource(R.string.trip_map_time_range, startClock, timeFormatter.format(end)),
+        )
+    else ->
+        stringResource(
+            R.string.trip_map_date_time_range,
+            stringResource(R.string.trip_map_activity_time, startDay, startClock),
+            stringResource(
+                R.string.trip_map_activity_time,
+                dayFormatter.format(end),
+                timeFormatter.format(end),
+            ),
+        )
   }
 }
 

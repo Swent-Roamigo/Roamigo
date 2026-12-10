@@ -149,11 +149,26 @@ class TripMarkerUiStateTest {
   }
 
   @Test
+  fun toTripMarkerUiState_givesTheEndInTheRequestedZone() {
+    // 1 January 2026 from 12:00 to 14:00 UTC.
+    val activity =
+        activity()
+            .copy(startTime = Timestamp(1_767_268_800, 0), endTime = Timestamp(1_767_276_000, 0))
+
+    val marker = activity.toTripMarkerUiState(zone = ZoneId.of("Asia/Kathmandu"))
+
+    assertEquals(LocalDateTime.of(2026, 1, 1, 19, 45), marker.end)
+  }
+
+  @Test
   fun toTripMarkerUiState_hasNoStartForASuggestionWithoutProposedTime() {
     val suggestion =
         activity().copy(activityType = ActivityType.SUGGESTION, startTime = null, endTime = null)
 
-    assertNull(suggestion.toTripMarkerUiState().start)
+    val marker = suggestion.toTripMarkerUiState()
+
+    assertNull(marker.start)
+    assertNull(marker.end)
   }
 
   @Test

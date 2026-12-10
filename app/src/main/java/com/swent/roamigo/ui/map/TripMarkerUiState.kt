@@ -65,6 +65,8 @@ enum class TripMarkerKind {
  * @property endDate Last day of the trip, for markers that stand for a trip's destination.
  * @property start When an activity starts, or when a suggestion is proposed to start, in the
  *   device's time zone. Null for destinations and for suggestions without a proposed time.
+ * @property end When an activity or suggestion ends, in the same time zone as [start]. Null when no
+ *   end was given.
  */
 data class TripMarkerUiState(
     val id: String,
@@ -79,6 +81,7 @@ data class TripMarkerUiState(
     val startDate: LocalDate? = null,
     val endDate: LocalDate? = null,
     val start: LocalDateTime? = null,
+    val end: LocalDateTime? = null,
 )
 
 /**
@@ -132,6 +135,7 @@ fun Activity.toTripMarkerUiState(
               ActivityType.SUGGESTION -> TripMarkerKind.SUGGESTION
             },
         start = this.startTime?.atZone(zone)?.toLocalDateTime(),
+        end = this.endTime?.atZone(zone)?.toLocalDateTime(),
     )
 
 /**
