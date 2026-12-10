@@ -3,12 +3,10 @@ package com.swent.roamigo.ui.map
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +24,6 @@ import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberDayFormatter
 import com.swent.roamigo.ui.components.rememberTimeFormatter
 import com.swent.roamigo.ui.theme.Spacing
@@ -39,7 +36,6 @@ import com.swent.roamigo.ui.theme.Spacing
 internal fun ActivityPopupAnnotation(
     activity: TripMarkerUiState,
     onDirectionsClick: () -> Unit,
-    onDetailsClick: () -> Unit,
 ) {
   val gapPx = with(LocalDensity.current) { ActivityPopupGap.toPx().toDouble() }
   ViewAnnotation(
@@ -71,21 +67,19 @@ internal fun ActivityPopupAnnotation(
     ActivityPopup(
         marker = activity,
         onDirectionsClick = onDirectionsClick,
-        onDetailsClick = onDetailsClick,
     )
   }
 }
 
 /**
- * What the group knows about the [marker]'s activity or suggestion above its two actions, kept
- * narrow so that it stays compact on tablets. A suggestion says so, and its time reads as proposed
- * because the group has not agreed on it yet.
+ * What the group knows about the [marker]'s activity or suggestion above its Directions action,
+ * kept narrow so that it stays compact on tablets. A suggestion says so, and its time reads as
+ * proposed because the group has not agreed on it yet.
  */
 @Composable
 internal fun ActivityPopup(
     marker: TripMarkerUiState,
     onDirectionsClick: () -> Unit,
-    onDetailsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -100,21 +94,11 @@ internal fun ActivityPopup(
         verticalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
       ActivityPopupDetails(marker)
-      Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-        Button(
-            onClick = onDirectionsClick,
-            modifier = Modifier.testTag(C.Tag.trip_map_activity_directions),
-        ) {
-          Text(stringResource(R.string.trip_map_activity_directions))
-        }
-        OutlinedButton(
-            onClick = onDetailsClick,
-            modifier =
-                Modifier.testTag(C.Tag.trip_map_activity_details)
-                    .markNotImplemented(onDetailsClick),
-        ) {
-          Text(stringResource(R.string.trip_map_activity_details))
-        }
+      Button(
+          onClick = onDirectionsClick,
+          modifier = Modifier.testTag(C.Tag.trip_map_activity_directions),
+      ) {
+        Text(stringResource(R.string.trip_map_activity_directions))
       }
     }
   }

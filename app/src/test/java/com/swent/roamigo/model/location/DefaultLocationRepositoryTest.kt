@@ -9,7 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.auth.FirebaseAuth
@@ -22,6 +21,7 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
 import com.swent.roamigo.model.photo.PHOTO_LOCATION_TIMEOUT
+import com.swent.roamigo.model.trip.InMemoryPreferencesStore
 import java.io.IOException
 import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -34,7 +34,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -83,7 +82,7 @@ class DefaultLocationRepositoryTest {
   private val listeners = mutableListOf<ValueEventListener>()
 
   // Outlives the repositories, like the files on the device outlive the app process.
-  private var sharedTripsStore: DataStore<Preferences> = InMemoryDataStore()
+  private var sharedTripsStore: DataStore<Preferences> = InMemoryPreferencesStore()
 
   // Outcome reported by the database for the next writes; null means success.
   private var updateError: DatabaseError? = null
@@ -1131,7 +1130,7 @@ class DefaultLocationRepositoryTest {
 
   @Test
   fun restoreSharing_ignoresAFailedSaveAfterAnotherAccountSignedInBeforeAResumeFailed() = runTest {
-    val store = InMemoryDataStore().also { sharedTripsStore = it }
+    val store = InMemoryPreferencesStore().also { sharedTripsStore = it }
     application.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     locationManager.simulateLocation(recentLocation(LocationManager.GPS_PROVIDER))
     val killedProcess = killableScope()
@@ -1650,20 +1649,6 @@ class DefaultLocationRepositoryTest {
         time = System.currentTimeMillis()
         elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
       }
-
-  private class InMemoryDataStore : DataStore<Preferences> {
-    override val data = MutableStateFlow(emptyPreferences())
-
-    // Makes the next writes fail, like a full disk, while reads still succeed.
-    var failWrites = false
-
-    override suspend fun updateData(
-        transform: suspend (t: Preferences) -> Preferences
-    ): Preferences {
-      if (failWrites) throw IOException("Disk error")
-      return transform(data.value).also { data.value = it }
-    }
-  }
 
   private class FailingDataStore : DataStore<Preferences> {
     override val data = flow<Preferences> { throw IOException("Disk error") }

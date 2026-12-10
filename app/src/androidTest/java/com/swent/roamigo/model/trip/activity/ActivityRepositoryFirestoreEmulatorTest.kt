@@ -18,6 +18,7 @@ import com.swent.roamigo.FirebaseEmulators.HOST
 import com.swent.roamigo.FirebaseEmulators.PROJECT_ID
 import com.swent.roamigo.FirebaseEmulators.updateAsAdmin
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.MAX_LOCATION_NAME_LENGTH
 import com.swent.roamigo.model.trip.TravelMode
@@ -27,11 +28,13 @@ import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -276,7 +279,12 @@ class ActivityRepositoryFirestoreEmulatorTest {
     voting.closeVote(tripId, vote.uid)
     assertEquals(
         listOf(ballot),
-        withTimeout(10_000) { voting.observeFinalBallots(tripId, vote.uid).first() },
+        withTimeout(10_000) {
+          voting
+              .observeFinalBallotSnapshots(tripId, vote.uid)
+              .first { it.source == VoteSnapshotSource.SERVER_CONFIRMED }
+              .ballots
+        },
     )
     assertEquals(
         SuggestionWithVote(suggestion, vote.copy(status = VoteStatus.CLOSED)),
@@ -618,6 +626,87 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun concurrentPatchesOfDifferentFieldsAreKeptAndAReplayedOperationIsAppliedOnce() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    val renamed = draft.copy(name = "Renamed")
+
+    raceMembers { user ->
+      if (user == alice) {
+        user.repository.updateActivity(tripId, original.uid, renamed, draft, "alice-edit")
+      } else {
+        user.repository.updateActivity(
+            tripId,
+            original.uid,
+            draft.copy(description = "Moved"),
+            draft,
+        )
+      }
+    }
+    val merged = alice.tripRepository.getActivitiesForTrip(tripId).single()
+    assertEquals("Renamed", merged.name)
+    assertEquals("Moved", merged.description)
+    val marker =
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .collection("activityChanges")
+            .document("alice-edit")
+            .get(Source.SERVER)
+            .await()
+    val createdAt = marker.getTimestamp("createdAt")!!.toDomainInstant()
+    val expiresAt = marker.getTimestamp("expiresAt")!!.toDomainInstant()
+    // The emulator and the device share a clock, so the expiry is the retention after creation.
+    val clockGap = Duration.between(createdAt, expiresAt).minus(ACTIVITY_CHANGE_RETENTION).abs()
+    assertTrue(clockGap.toString(), clockGap < Duration.ofMinutes(1))
+
+    // The same field: the last committed edit wins, and a replay of the first edit changes nothing.
+    bob.repository.updateActivity(tripId, original.uid, draft.copy(name = "Bob's"), renamed)
+    alice.repository.updateActivity(tripId, original.uid, renamed, draft, "alice-edit")
+    assertEquals("Bob's", alice.tripRepository.getActivitiesForTrip(tripId).single().name)
+  }
+
+  @Test
+  fun anEditWhoseMergeWithAnotherMembersEditEndsBeforeItStartsWritesNothing() = runBlocking {
+    addBobToTrip()
+    val original = alice.repository.createActivity(tripId, "activity-1", draft)
+    // Bob moves the activity two hours later while Alice is editing the version she opened.
+    val moved =
+        bob.repository.updateActivity(
+            tripId,
+            original.uid,
+            draft.copy(
+                startTime = Instant.ofEpochSecond(1_900_007_200),
+                endTime = Instant.ofEpochSecond(1_900_010_800),
+            ),
+            draft,
+        )
+
+    val failed = runCatching {
+      alice.repository.updateActivity(
+          tripId,
+          original.uid,
+          draft.copy(endTime = Instant.ofEpochSecond(1_900_005_400)),
+          draft,
+          "alice-edit",
+      )
+    }
+
+    val error = failed.exceptionOrNull()
+    assertTrue(error.toString(), error is ActivityChangeException.Validation)
+    assertEquals(moved, alice.tripRepository.getActivitiesForTrip(tripId).single())
+    val marker =
+        alice.db
+            .collection("trips")
+            .document(tripId)
+            .collection("activityChanges")
+            .document("alice-edit")
+            .get(Source.SERVER)
+            .await()
+    assertTrue(!marker.exists())
+  }
+
+  @Test
   fun anotherMemberRemovesAnActivityAndTheSuggestionsStay() = runBlocking {
     addBobToTrip()
     alice.repository.createActivity(tripId, "activity-1", draft)
@@ -644,7 +733,11 @@ class ActivityRepositoryFirestoreEmulatorTest {
     assertNull(bob.repository.getAcceptedActivity(tripId, "missing"))
 
     val outsider = signInUser()
-    assertPermissionDenied { outsider.repository.getAcceptedActivity(tripId, accepted.uid) }
+    val denied = runCatching { outsider.repository.getAcceptedActivity(tripId, accepted.uid) }
+    assertTrue(
+        denied.toString(),
+        denied.exceptionOrNull() is ActivityChangeException.PermissionDenied,
+    )
   }
 
   @Test
@@ -653,8 +746,18 @@ class ActivityRepositoryFirestoreEmulatorTest {
     alice.repository.deleteActivity(tripId, "activity-1")
 
     val error = runCatching { alice.repository.updateActivity(tripId, "activity-1", draft) }
+    val patch = runCatching {
+      alice.repository.updateActivity(
+          tripId,
+          "activity-1",
+          draft.copy(name = "Late"),
+          draft,
+          "late-edit",
+      )
+    }
 
     assertTrue(error.exceptionOrNull() is ActivityChangeException.NotFound)
+    assertTrue(patch.exceptionOrNull() is ActivityChangeException.NotFound)
     assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
   }
 
@@ -837,7 +940,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
         userId,
         db,
         TripRepositoryFirestore(db, currentUserId = currentUserId),
-        ActivityRepositoryFirestore(db, currentUserId),
+        ActivityRepositoryFirestore(db, currentUserId = currentUserId),
     )
   }
 

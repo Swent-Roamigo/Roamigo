@@ -388,7 +388,7 @@ class DestinationScreenTest {
         .onNodeWithTag(DestinationCardTestTags.forDestination(london.stableId))
         .performClick()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertExists()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertExists()
 
     // A new ViewModel store stands for the restarted process; the dates step stays selected.
     composeRule.runOnIdle {
@@ -397,7 +397,7 @@ class DestinationScreenTest {
     }
 
     composeRule.onNodeWithTag(DestinationScreenTestTags.DRAFT_RESTORE_ERROR).assertIsDisplayed()
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertDoesNotExist()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertDoesNotExist()
   }
 
   private fun showRoute(repository: DestinationRepository) {

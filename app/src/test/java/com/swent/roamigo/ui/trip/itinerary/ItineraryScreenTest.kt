@@ -236,6 +236,16 @@ class ItineraryScreenTest {
   }
 
   @Test
+  fun aFailedUndoTellsTheActivityStaysRemoved() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    show(ready(), removalMessage = RemovalMessage.Failed(removal, undo = true))
+
+    composeRule
+        .onNodeWithText("Couldn't undo removing “Lunch”, so it stays removed.")
+        .assertIsDisplayed()
+  }
+
+  @Test
   fun tappingAnActivityOpensItForEditing() {
     val opened = mutableListOf<String>()
     show(ready(), onOpenActivity = { opened += it })

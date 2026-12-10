@@ -199,7 +199,13 @@ class TripCreationEndToEndTest {
         assertEquals("OWNER", members.single().getString("role"))
         val trip = repository.getTrips().single()
         assertEquals(saved.id, trip.uid)
-        assertEquals(locations, trip.destinations)
+        // The destination ids are stored next to the places and read back with them.
+        val destinationIds = listOf("geonames:2267057", "geonames:2735941")
+        assertEquals(destinationIds, saved.get("destinationIds"))
+        assertEquals(
+            locations.zip(destinationIds) { location, id -> location.copy(destinationId = id) },
+            trip.destinations,
+        )
         assertEquals(TripMemberRole.OWNER, repository.getMembersForTrip(saved.id).single().role)
       }
     }

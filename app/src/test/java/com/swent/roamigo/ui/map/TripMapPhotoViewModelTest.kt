@@ -14,10 +14,13 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
@@ -187,7 +190,7 @@ class TripMapPhotoViewModelTest {
     var activityRequests = 0
     val activityDelegate = FakeActivityRepository(listOf(activity()))
     val activityRepository =
-        object : ActivityRepository by activityDelegate {
+        object : PayloadActivityRepository(activityDelegate) {
           override fun observeActivities(tripId: String): Flow<List<Activity>> {
             activityRequests++
             return activityDelegate.observeActivities(tripId)
@@ -369,7 +372,7 @@ class TripMapPhotoViewModelTest {
     }
     var activityAttempts = 0
     val activities =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
             if (++activityAttempts == 1) emit(activityResult.await()) else emit(listOf(activity()))
           }
@@ -564,7 +567,8 @@ class TripMapPhotoViewModelTest {
 
   private fun tripRepository(load: suspend () -> List<Trip>): TripRepository =
       object : TripRepository by FakeTripRepository() {
-        override suspend fun getTrips(): List<Trip> = load()
+        override suspend fun readTripPlan(tripId: String): TripPlanRead =
+            TripPlanRead(TripReadResult.ServerConfirmed(load().singleOrNull { it.uid == tripId }))
       }
 
   private class ControlledPhotos(private val source: (String) -> Flow<List<TripPhoto>>) :

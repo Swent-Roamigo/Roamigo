@@ -37,7 +37,9 @@ data class TripDraft(
    *
    * @return the problems found in this draft, or an empty list when it is valid.
    */
-  fun validate(): List<TripDraftError> = buildList {
+  fun validate(): List<TripDraftError> = destinationErrors() + detailErrors()
+
+  private fun destinationErrors(): List<TripDraftError> = buildList {
     if (destinations.isEmpty()) add(TripDraftError.NoDestinations)
     if (destinations.size > MAX_DESTINATIONS) add(TripDraftError.TooManyDestinations)
     // Each problem is reported once, however many destinations share it.
@@ -48,6 +50,9 @@ data class TripDraft(
     if (destinations.any { !it.hasValidCoordinates() }) {
       add(TripDraftError.InvalidDestinationCoordinates)
     }
+  }
+
+  private fun detailErrors(): List<TripDraftError> = buildList {
     if (name.isBlank()) add(TripDraftError.BlankName)
     if (endDate < startDate) add(TripDraftError.EndBeforeStart)
     if (travelerCount !in travelMode.allowedTravelerCounts) {

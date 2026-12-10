@@ -19,6 +19,7 @@ import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.toActivity
+import com.swent.roamigo.model.trip.activity.toDraft
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -169,27 +170,45 @@ class ActivityFormViewModel(
 
   private fun loadPlaceSearchArea() {
     viewModelScope.launch {
-      val area =
+      val destinations =
           try {
-            tripRepository.getTrip(mode.tripId)?.destinations?.let(::placeSearchAreaOf)
+            tripRepository.getTrip(mode.tripId)?.destinations.orEmpty()
           } catch (cancelled: CancellationException) {
             throw cancelled
           } catch (_: Exception) {
             // Searching everywhere is better than a form that cannot pick a place.
-            null
+            emptyList()
           }
-      _uiState.update { it.copy(placeSearchArea = PlaceSearchAreaState.Ready(area)) }
+      _uiState.update {
+        it.copy(
+            placeSearchArea = PlaceSearchAreaState.Ready(placeSearchAreaOf(destinations)),
+            savedPlaces = destinations.distinct(),
+        )
+      }
     }
   }
 
   private suspend fun store(draft: ActivityDraft): Activity =
       when (mode) {
         is ActivityFormMode.Create -> repository.createActivity(mode.tripId, activityId, draft)
-        is ActivityFormMode.Edit -> repository.updateActivity(mode.tripId, activityId, draft)
+        // Only the fields the user changed are sent, so other members' edits of the rest stay.
+        is ActivityFormMode.Edit ->
+            repository.updateActivity(mode.tripId, activityId, draft, shownOriginal(mode.activity))
       }
 
+  // The details as the form first showed them, so a stored value it only shows differently, like
+  // a padded description, is not sent as a change. An end the form cannot show because it comes
+  // before the start, or without one, is still cleared, since it would make the patch invalid.
+  private fun shownOriginal(activity: Activity): ActivityDraft {
+    val stored = activity.toDraft()
+    val shown = initialFields.draftAt(activity.location, zone, activity)
+    val start = stored.startTime
+    val end = stored.endTime ?: return shown
+    return if (start == null || end < start) shown.copy(endTime = end) else shown
+  }
+
   // Only a creation retry can return values stored by an earlier attempt: an update always stores
-  // the draft it was given.
+  // the fields it changed.
   private fun Activity.keepsOlderValuesThan(draft: ActivityDraft): Boolean =
       mode is ActivityFormMode.Create && !matches(draft)
 
@@ -330,13 +349,9 @@ private fun ActivityFormFields.draftAt(
         proposedStart(date, time, zone)
       }
   // Adding the duration to the instant keeps the real length when the day changes its offset.
-  return formDraft(
-      name,
-      description,
-      location,
-      start,
-      start?.let { begin -> duration?.let { begin + it } },
-  )
+  val length = duration
+  val end = if (start != null && length != null) start + length else null
+  return formDraft(name, description, location, start, end)
 }
 
 /**

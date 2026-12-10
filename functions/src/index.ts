@@ -50,6 +50,7 @@ export {createRevote, resolveVoteByOwner} from "./voteResolution.js";
 
 export {
   createTripInvitation, previewTripInvitation, acceptTripInvitation, revokeTripInvitations,
+  removeTripMember,
 } from "./tripInvitations.js";
 
 export {reclaimEmailLookup} from "./userEmailLookup.js";
@@ -63,3 +64,4 @@ export {
   revokeDirectTripInvitation,
 } from "./directTripInvitations.js";
 export {notifyTripVoteCreated} from "./notifications.js";
+export {deleteTrip} from "./tripDeletion.js";

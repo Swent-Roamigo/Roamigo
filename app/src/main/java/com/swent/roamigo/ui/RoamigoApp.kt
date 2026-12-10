@@ -43,6 +43,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navDeepLink
 import com.swent.roamigo.R
 import com.swent.roamigo.RoamigoApplication
+import com.swent.roamigo.model.authentication.AccountSignOut
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
@@ -56,6 +57,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.SuggestionVoteRepository
@@ -88,6 +90,7 @@ import com.swent.roamigo.ui.notifications.NotificationsRoute
 import com.swent.roamigo.ui.notifications.inboxViewModel
 import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
+import com.swent.roamigo.ui.profile.isProfileSigningOut
 import com.swent.roamigo.ui.trip.TripRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
@@ -97,6 +100,7 @@ import com.swent.roamigo.ui.trip.creation.CreateTripRoute
 import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
+import com.swent.roamigo.ui.trip.inviting.IncomingInvitationsRoute
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -124,6 +128,7 @@ import kotlinx.coroutines.launch
  * @param photoRepository Takes trip photos and keeps them until they are uploaded.
  * @param connectivityRepository Tells whether the device is online; the device's own by default.
  * @param invitationService Creates, previews and accepts the links that invite people to a trip.
+ * @param tripDeletionService Lets the organiser delete a trip from its Members screen.
  * @param locationRepository Shares the user's location on a trip map, and resumes at startup the
  *   sharing left on by a previous process. It must be the app-wide instance, since sharing must go
  *   through a single instance.
@@ -157,7 +162,9 @@ fun RoamigoApp(
     weatherRepository: WeatherRepository? = null,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
+    tripDeletionService: TripDeletionService,
     notificationRepository: NotificationRepository,
+    accountSignOut: AccountSignOut = AccountSignOut.Direct,
 ) {
   ProvidePendingFriendRequests(authRepository, friendRepository) {
     RoamigoNavigation(
@@ -180,7 +187,9 @@ fun RoamigoApp(
         popularPlaceRepository = popularPlaceRepository,
         countryCounts = countryCounts,
         invitationService = invitationService,
+        tripDeletionService = tripDeletionService,
         notificationRepository = notificationRepository,
+        accountSignOut = accountSignOut,
     )
   }
 }
@@ -206,13 +215,13 @@ private fun RoamigoNavigation(
     popularPlaceRepository: PopularPlaceRepository?,
     countryCounts: VisitedCountryCounts,
     invitationService: TripInvitationService,
+    tripDeletionService: TripDeletionService,
     notificationRepository: NotificationRepository,
+    accountSignOut: AccountSignOut,
 ) {
   val context = LocalContext.current
   val manager = credentialManager ?: remember(context) { CredentialManager.create(context) }
-  // Obtained outside the NavHost, so that it belongs to the activity: it is created once whatever
-  // the start destination and kept across rotation. It restores in the background, so nothing here
-  // waits for it.
+  // Restore independently of the start destination, without delaying navigation.
   viewModel<LocationSharingRestoreViewModel>(
       factory =
           LocationSharingRestoreViewModel.factory(
@@ -220,14 +229,22 @@ private fun RoamigoNavigation(
               authRepository = authRepository,
           )
   )
-  // Belongs to the activity too, so a removal keeps its Undo window after the form and the trip
-  // screen are left.
+  // Keep the Undo window when the user leaves the activity form or the trip screen.
   val activityRemovals: ActivityRemovalViewModel =
-      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository))
+      viewModel(factory = ActivityRemovalViewModel.factory(activityRepository, authRepository))
   val scope = rememberCoroutineScope()
+  // Profile and the new-intent listener's lookup of Profile's ViewModel share this, so both build
+  // that ViewModel the same way.
+  val endProfileSession = accountSessionEnd(accountSignOut, authRepository, manager)
   // MainActivity is singleTop, so a link opened while the app is running arrives as a new intent
   // on the same activity. The navigation graph only follows it when it is told about it.
   val hostActivity = LocalActivity.current as? ComponentActivity
+  // An invitation opened while signed out, or received while signing out, is kept and followed
+  // once the user has signed in. If that sign-out fails, or the process dies during it, Profile
+  // settles back in the signed-in state and the invitation opens then, so it never waits for a
+  // sign-in that could be by another account. A sign-out can fail after the account was already
+  // signed out; the invitation is then dropped rather than kept for whoever signs in next.
+  var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   DisposableEffect(navController, hostActivity) {
     val listener =
         Consumer<Intent> { intent ->
@@ -244,7 +261,21 @@ private fun RoamigoNavigation(
                 ?.lastPathSegment
                 ?.takeIf { it.isNotBlank() }
                 ?.let { token ->
-                  navController.navigate(Route.join(token)) { launchSingleTop = true }
+                  // Opening Join over Profile while signing out would stop Profile from reacting
+                  // when the sign-out completes, leaving the user signed out on Join.
+                  if (
+                      isSigningOutFromProfile(
+                          navController,
+                          authRepository,
+                          notificationRepository,
+                          locationRepository,
+                          endProfileSession,
+                      )
+                  ) {
+                    pendingJoinToken = token
+                  } else {
+                    navController.navigate(Route.join(token)) { launchSingleTop = true }
+                  }
                 }
           }
         }
@@ -254,8 +285,6 @@ private fun RoamigoNavigation(
   // The trip whose invitation sheet is open, and whether the "join with a code" dialog is.
   var inviteTripId by rememberSaveable { mutableStateOf<String?>(null) }
   var joinCodeOpen by rememberSaveable { mutableStateOf(false) }
-  // An invitation opened while signed out is kept, and followed once the user has signed in.
-  var pendingJoinToken by rememberSaveable { mutableStateOf<String?>(null) }
   LaunchedEffect(authRepository, userRepository) {
     if (authRepository.getCurrentUser() != null) {
       publishProfileSafely(userRepository)
@@ -368,6 +397,7 @@ private fun RoamigoNavigation(
             onActivitySaved = { leave() },
             placePhotos = placePhotoRepository,
             popularPlaces = popularPlaceRepository,
+            connectivityRepository = connectivityRepository,
         )
       }
     }
@@ -416,10 +446,16 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             tripRepository = tripRepository,
             userRepository = userRepository,
+            invitationService = invitationService,
             onBack = dropUnlessResumed { navController.popBackStack() },
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.
             currentUserName = authRepository.getCurrentUser()?.displayName,
+            deletionService = tripDeletionService,
+            onTripDeleted = {
+              requestTripsRefresh(navController)
+              leaveForTrips(navController)
+            },
         )
       }
     }
@@ -459,24 +495,28 @@ private fun RoamigoNavigation(
               dropUnlessResumed {
                 navController.navigate(Route.NOTIFICATIONS) { launchSingleTop = true }
               },
+          endSession = endProfileSession,
           onSignedOut = {
-            pendingJoinToken = null
-            scope.launch {
-              try {
-                manager.clearCredentialState(ClearCredentialStateRequest())
-              } catch (e: ClearCredentialException) {
-                // The repository session is already gone, so still return to authentication.
-                Log.w("RoamigoApp", "Could not clear credential state", e)
-              }
-              navController.navigate(Route.AUTHENTICATION) {
-                popUpTo(navController.graph.id)
-                launchSingleTop = true
+            navController.navigate(Route.AUTHENTICATION) {
+              popUpTo(navController.graph.id)
+              launchSingleTop = true
+            }
+          },
+          onStillSignedIn = {
+            pendingJoinToken?.let { token ->
+              pendingJoinToken = null
+              if (authRepository.getCurrentUser() != null) {
+                navController.navigate(Route.join(token)) { launchSingleTop = true }
               }
             }
           },
           onTripsClick = onTripsClick,
           onMapClick = onMapClick,
           onFriendsClick = onFriendsClick,
+          onIncomingInvitationsClick =
+              dropUnlessResumed {
+                navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+              },
       )
     }
 
@@ -489,10 +529,24 @@ private fun RoamigoNavigation(
             onBack = dropUnlessResumed { navController.popBackStack() },
             onSessionEnded = { redirectToAuthentication(navController) },
             onOpenNotification = { notification ->
-              openVoteNotification(navController, authRepository, userId, notification)
+              openNotification(
+                  navController,
+                  authRepository,
+                  userId,
+                  notification,
+              )
             },
         )
       }
+    }
+
+    composable(Route.INCOMING_INVITATIONS) { entry ->
+      IncomingInvitationsDestination(
+          entry = entry,
+          navController = navController,
+          authRepository = authRepository,
+          invitationService = invitationService,
+      )
     }
 
     composable(Route.TRIP_HISTORY) { entry ->
@@ -537,6 +591,7 @@ private fun RoamigoNavigation(
               .collectAsStateWithLifecycle()
       TripRoute(
           tripId = tripId,
+          entryOwner = entry,
           fromHistory = fromHistory,
           openMap = entry.opensMap(),
           highlightedVoteId = entry.highlightedVoteId(),
@@ -834,7 +889,7 @@ private fun SuggestionDestination(
     if (navController.currentBackStackEntry == entry) {
       val returnedToTrip =
           suggestionOrigin(entry, navController) != null && navController.popBackStack()
-      if (!returnedToTrip) leaveSuggestionForTrips(navController)
+      if (!returnedToTrip) leaveForTrips(navController)
     }
   }
   SuggestionFormRoute(
@@ -865,7 +920,7 @@ private fun leaveInvalidSuggestion(
     authRepository: AuthRepository,
 ): () -> Unit = {
   if (authRepository.getCurrentUser() == null) redirectToAuthentication(navController)
-  else leaveSuggestionForTrips(navController)
+  else leaveForTrips(navController)
 }
 
 private fun consumeSuggestionResult(
@@ -889,12 +944,47 @@ private fun suggestionOrigin(entry: NavBackStackEntry, navController: NavControl
               it.destination.route == Route.TRIP_DETAILS_FOR_VOTE)
     }
 
-private fun leaveSuggestionForTrips(navController: NavHostController) {
+private fun leaveForTrips(navController: NavHostController) {
   if (!navController.popBackStack(Route.TRIPS, inclusive = false)) {
     navController.navigate(Route.TRIPS) {
       popUpTo(navController.graph.id)
       launchSingleTop = true
     }
+  }
+}
+
+@Composable
+private fun IncomingInvitationsDestination(
+    entry: NavBackStackEntry,
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    invitationService: TripInvitationService,
+) {
+  SignedIn(authRepository, navController) { userId ->
+    IncomingInvitationsRoute(
+        service = invitationService,
+        authRepository = authRepository,
+        currentUserId = userId,
+        onBack = dropUnlessResumed { navController.popBackStack() },
+        onSessionEnded = {
+          if (navController.currentBackStackEntry == entry) {
+            redirectToAuthentication(navController)
+          }
+        },
+        onAccepted = { tripId ->
+          if (
+              authRepository.getCurrentUser()?.uid == userId &&
+                  navController.currentBackStackEntry == entry
+          ) {
+            requestTripsRefresh(navController)
+
+            navController.navigate(Route.tripDetails(tripId)) {
+              popUpTo(Route.TRIPS)
+              launchSingleTop = true
+            }
+          }
+        },
+    )
   }
 }
 
@@ -923,11 +1013,50 @@ private fun redirectToAuthentication(navController: NavHostController) {
   }
 }
 
+/** Signs the account out, then clears its saved credentials, within [accountSignOut]. */
+private fun accountSessionEnd(
+    accountSignOut: AccountSignOut,
+    authRepository: AuthRepository,
+    credentialManager: CredentialManager,
+): suspend () -> Result<Unit> = {
+  accountSignOut.end {
+    authRepository.signOut().getOrThrow()
+    try {
+      credentialManager.clearCredentialState(ClearCredentialStateRequest())
+    } catch (e: ClearCredentialException) {
+      Log.w("RoamigoApp", "Could not clear credential state", e)
+    }
+  }
+}
+
 private fun navigateRoot(navController: NavHostController, route: String) {
   navController.navigate(route) {
     popUpTo(Route.TRIPS)
     launchSingleTop = true
   }
+}
+
+/**
+ * Whether Profile is on screen with a sign-out in progress or just completed. The state itself is
+ * read by [isProfileSigningOut], which owns the coupling to Profile's ViewModel.
+ */
+private fun isSigningOutFromProfile(
+    navController: NavHostController,
+    authRepository: AuthRepository,
+    notificationRepository: NotificationRepository,
+    locationRepository: LocationRepository,
+    endSession: suspend () -> Result<Unit>,
+): Boolean {
+  // NavHost sets the graph first, so an entry is expected; without one, opening Join is safe.
+  val entry = navController.currentBackStackEntry ?: return false
+  if (entry.destination.route != Route.PROFILE) return false
+  return isProfileSigningOut(
+      entry,
+      authRepository,
+      notificationRepository,
+      locationRepository,
+      endSession,
+  )
 }
 
 /** Makes the signed-in account's pending request indicator available across app destinations. */
@@ -978,7 +1107,7 @@ private const val VOTE_NOTIFICATION_CONTEXT = "vote_notification_context"
 private data class OpenedVoteNotification(val notificationId: String, val userId: String) :
     Serializable
 
-private fun openVoteNotification(
+private fun openNotification(
     navController: NavController,
     authRepository: AuthRepository,
     userId: String,
@@ -991,12 +1120,31 @@ private fun openVoteNotification(
   )
       return
 
-  val vote = notification.event as? NotificationEvent.TripVoteCreated ?: return
+  when (val event = notification.event) {
+    is NotificationEvent.TripVoteCreated ->
+        openVoteNotification(
+            navController,
+            userId,
+            notification.uid,
+            event,
+        )
+
+    is NotificationEvent.TripInvitationReceived ->
+        navController.navigate(Route.INCOMING_INVITATIONS) { launchSingleTop = true }
+  }
+}
+
+private fun openVoteNotification(
+    navController: NavController,
+    userId: String,
+    notificationId: String,
+    vote: NotificationEvent.TripVoteCreated,
+) {
   navController.navigate(Route.tripDetailsForVote(vote.tripId, vote.voteId))
+
   navController
       .getBackStackEntry(Route.TRIP_DETAILS_FOR_VOTE)
-      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] =
-      OpenedVoteNotification(notification.uid, userId)
+      .savedStateHandle[VOTE_NOTIFICATION_CONTEXT] = OpenedVoteNotification(notificationId, userId)
 }
 
 @Composable

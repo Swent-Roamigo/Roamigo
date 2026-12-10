@@ -7,8 +7,9 @@ rules_version = '2';
 // create a new trip it owns, together with its own OWNER member document, in one transaction.
 // Trips and members cannot be changed or deleted by clients yet. Joining a trip goes through the
 // invitation callable functions, which write the members as Admin, so no client can add one.
-// Members can create activities, and edit or remove accepted ones, but not suggestions. Photos can
-// be added by members and read by members, and never changed.
+// Members can create activities, and edit or remove accepted ones, but not suggestions. Markers of
+// applied activity edits are only created. Photos can be added by members and read by members,
+// and never changed.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -70,11 +71,35 @@ service cloud.firestore {
           && (destinations.size() <= 9 || isValidDestination(destinations[9]));
     }
 
-    function isValidNewTrip(trip) {
-      return hasExactly(trip, [
+    // Optional: the id of each destination's city, one per destination (MAX_DESTINATION_ID_LENGTH in
+    // model/trip/Trip.kt). Stored beside the destinations, not in them, because every destination is
+    // already checked against the request's expression limit. join() denies an entry that is a map,
+    // a list or a timestamp, and bounds the total size: at most 10 ids of MAX_DESTINATION_ID_LENGTH
+    // (128) characters plus 9 separators, so 10 * 128 + 9 = 1289. It does NOT deny a number, a
+    // boolean or null, which it converts to text; checking each entry with `is string` costs more
+    // expressions than a trip with nine destinations has left, so the entries are not checked one by
+    // one. The app ignores anything that is not a string of at most 128 characters when it reads.
+    function hasValidDestinationIds(trip) {
+      return trip.destinationIds is list
+          && trip.destinationIds.size() == trip.destinations.size()
+          && trip.destinationIds.join('|').size() <= 1289;
+    }
+
+    function hasNewTripFields(trip) {
+      return trip.keys().hasAll([
             'name', 'description', 'destinations', 'startDate', 'endDate', 'flexibleDates',
             'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status', 'createdAt'
           ])
+          && trip.keys().hasOnly([
+            'name', 'description', 'destinations', 'destinationIds', 'startDate', 'endDate',
+            'flexibleDates', 'travelMode', 'travelerCount', 'ownerId', 'memberIds', 'status',
+            'createdAt'
+          ])
+          && (!('destinationIds' in trip) || hasValidDestinationIds(trip));
+    }
+
+    function isValidNewTrip(trip) {
+      return hasNewTripFields(trip)
           && trip.name is string
           && (trip.description == null || trip.description is string)
           && hasValidDestinations(trip.destinations)
@@ -510,6 +535,26 @@ service cloud.firestore {
         // another member's removal end in a retried conflict instead of a denial.
         allow delete: if isMember(tripId)
             && (resource == null || resource.data.activityType == 'ACCEPTED');
+      }
+
+      // Records an applied activity edit by its operation ID, written in the edit's transaction,
+      // so a replay after a lost answer does not apply it again over a later edit.
+      // A TTL policy on expiresAt deletes the marker some time after it passes. A client cannot
+      // add a duration to the server time, so expiresAt comes from the device clock, which may be
+      // off by up to a day around the 30-day retention.
+      match /activityChanges/{operationId} {
+        allow read: if isMember(tripId);
+        allow create: if isMember(tripId)
+            && hasExactly(request.resource.data, ['activityId', 'userId', 'createdAt', 'expiresAt'])
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.activityId is string
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.expiresAt is timestamp
+            && request.resource.data.expiresAt > request.time + duration.value(29, 'd')
+            && request.resource.data.expiresAt < request.time + duration.value(31, 'd')
+            && existsAfter(
+                /databases/$(database)/documents/trips/$(tripId)/activities/$(request.resource.data.activityId));
+        allow update, delete: if false;
       }
 
       match /photos/{photoId} {

@@ -22,7 +22,7 @@ class ActivityPopupTest {
 
   private fun show(marker: TripMarkerUiState) {
     composeRule.setContent {
-      RoamigoTheme { ActivityPopup(marker = marker, onDirectionsClick = {}, onDetailsClick = {}) }
+      RoamigoTheme { ActivityPopup(marker = marker, onDirectionsClick = {}) }
     }
   }
 

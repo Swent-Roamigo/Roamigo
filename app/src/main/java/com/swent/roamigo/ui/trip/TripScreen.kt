@@ -1,14 +1,18 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip
 
+import android.content.res.Configuration
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -16,14 +20,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -31,8 +42,11 @@ import com.swent.roamigo.ui.map.MemberDisplayInfo
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.components.EndedTripBanner
 import com.swent.roamigo.ui.trip.components.TripMemberAvatars
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Date
 
 internal data class TripHeaderUiState(
     val name: String,
@@ -49,12 +63,21 @@ internal enum class TripSection(val label: Int) {
   Photos(R.string.trips_nav_photos),
 }
 
-/** Renders the shared trip header and navigation around the selected tab's [content]. */
+/**
+ * Renders the shared trip header and navigation around the selected tab's [content].
+ *
+ * @param onRetryStopSharing tries again to stop sharing the location with an ended trip. When not
+ *   null, the last attempt failed and the screen says so.
+ */
 @Composable
 internal fun TripScreen(
     trip: TripHeaderUiState?,
     selectedTab: TripSection,
     isSharing: Boolean,
+    isOnline: Boolean?,
+    lastConfirmedAt: Instant?,
+    today: LocalDate,
+    zone: ZoneId,
     onBack: () -> Unit,
     onTabSelected: (TripSection) -> Unit,
     onPauseSharing: () -> Unit,
@@ -65,8 +88,12 @@ internal fun TripScreen(
     modifier: Modifier = Modifier,
     onAddClick: (() -> Unit)? = null,
     showEndedBanner: Boolean = false,
+    onRetryStopSharing: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+  val configuration = LocalConfiguration.current
+  val inlineSyncStatus =
+      configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && trip != null
   Column(modifier.fillMaxSize().safeDrawingPadding()) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       IconButton(onClick = onBack) {
@@ -78,13 +105,25 @@ internal fun TripScreen(
       Column(Modifier.weight(1f)) {
         if (trip != null) {
           Text(trip.name, style = MaterialTheme.typography.headlineMedium)
-          val locale = LocalConfiguration.current.locales[0]
+          val locale = configuration.locales[0]
           val formatter = DateTimeFormatter.ofPattern("EEE d MMM", locale)
           // The header is identical on every tab so switching tabs never changes it.
-          Text(
-              "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
-              style = MaterialTheme.typography.bodyMedium,
-          )
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            Text(
+                "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
+                modifier = Modifier.align(Alignment.CenterVertically),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (inlineSyncStatus) {
+              TripSyncStatus(
+                  isOnline,
+                  lastConfirmedAt,
+                  today,
+                  zone,
+                  Modifier.align(Alignment.CenterVertically),
+              )
+            }
+          }
         }
       }
       if (trip != null) {
@@ -110,6 +149,17 @@ internal fun TripScreen(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
       )
     }
+    if (onRetryStopSharing != null) SharingStopError(onRetryStopSharing)
+    if (!inlineSyncStatus) {
+      TripSyncStatus(
+          isOnline,
+          lastConfirmedAt,
+          today,
+          zone,
+          Modifier.fillMaxWidth()
+              .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
+      )
+    }
     // The same background as the header above it, not the white of a surface.
     SecondaryTabRow(
         selectedTabIndex = selectedTab.ordinal,
@@ -132,5 +182,93 @@ internal fun TripScreen(
         onFriendsClick = onFriendsClick,
         tripsSelected = true,
     )
+  }
+}
+
+/** Says that stopping the location sharing with the ended trip was not confirmed, with a retry. */
+@Composable
+private fun SharingStopError(onRetry: () -> Unit) {
+  Row(
+      Modifier.fillMaxWidth().padding(horizontal = Spacing.screenPadding),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        stringResource(R.string.trip_sharing_stop_failed),
+        modifier = Modifier.weight(1f).testTag(C.Tag.trip_sharing_stop_error),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+    )
+    TextButton(onClick = onRetry, modifier = Modifier.testTag(C.Tag.trip_sharing_stop_retry)) {
+      Text(stringResource(R.string.trip_sharing_stop_retry))
+    }
+  }
+}
+
+@Composable
+private fun TripSyncStatus(
+    isOnline: Boolean?,
+    lastConfirmedAt: Instant?,
+    today: LocalDate,
+    zone: ZoneId,
+    modifier: Modifier,
+) {
+  val context = LocalContext.current
+  val time = lastConfirmedAt?.let { confirmed ->
+    val date = Date.from(confirmed)
+    val localTime = DateFormat.getTimeFormat(context).format(date)
+    if (confirmed.atZone(zone).toLocalDate() == today) {
+      localTime
+    } else {
+      stringResource(
+          R.string.trip_sync_date_and_time,
+          DateFormat.getMediumDateFormat(context).format(date),
+          localTime,
+      )
+    }
+  }
+  FlowRow(
+      modifier = modifier,
+      horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+      verticalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    val colors = MaterialTheme.colorScheme
+    if (isOnline != null) {
+      Surface(
+          shape = CircleShape,
+          color = if (isOnline) colors.primaryContainer else colors.errorContainer,
+          contentColor = if (isOnline) colors.onPrimaryContainer else colors.onErrorContainer,
+          modifier = Modifier.align(Alignment.CenterVertically),
+      ) {
+        Text(
+            text =
+                stringResource(
+                    if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline
+                ),
+            modifier =
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(C.Tag.trip_sync_status)
+                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            style = MaterialTheme.typography.labelMedium,
+        )
+      }
+    }
+    if (time != null) {
+      val lastSyncDescription = stringResource(R.string.trip_sync_last_accessibility, time)
+      Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.align(Alignment.CenterVertically),
+      ) {
+        Text(
+            text = stringResource(R.string.trip_sync_last, time),
+            modifier =
+                Modifier.semantics { contentDescription = lastSyncDescription }
+                    .testTag(C.Tag.trip_sync_last)
+                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            style = MaterialTheme.typography.labelMedium,
+        )
+      }
+    }
   }
 }
