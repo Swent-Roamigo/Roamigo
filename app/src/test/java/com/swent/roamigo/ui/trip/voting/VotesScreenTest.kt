@@ -311,6 +311,17 @@ class VotesScreenTest {
   }
 
   @Test
+  @Config(qualifiers = "w640dp-h240dp")
+  fun emptyStateStaysReadableOnAShortLandscapeDisplay() {
+    content(VotesUiState.Empty)
+    val description =
+        "Can't agree on lunch or a day trip? Start a vote. Everyone picks, and the winner joins the plan."
+    // The icon, title and text do not fit in 240 dp, so the column scrolls to reach them.
+    composeRule.onNode(hasScrollAction()).assertExists()
+    composeRule.onNodeWithText(description).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
   fun emptyStateExplainsTheListAndOffersCreation() {
     var creations = 0
     content(VotesUiState.Empty, onCreateVote = { creations++ })
