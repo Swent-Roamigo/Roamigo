@@ -271,6 +271,14 @@ class VotesScreenTest {
   }
 
   @Test
+  fun cachedEmptyListDoesNotClaimThereAreNoVotes() {
+    content(VotesUiState.Ready(emptyList(), emptyList(), voteSource = VoteSnapshotSource.CACHED))
+    composeRule.onNodeWithText("No votes yet").assertDoesNotExist()
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+    composeRule.onNodeWithText("New vote").assertIsDisplayed()
+  }
+
+  @Test
   fun loadingShowsProgressAndCurrentTrip() {
     content(VotesUiState.Loading)
     composeRule.onNodeWithText("New vote").assertDoesNotExist()
@@ -365,6 +373,14 @@ class VotesScreenTest {
     assertLabel(R.string.vote_not_found)
     composeRule.runOnIdle {
       current = initial.copy(closedVotes = listOf(closed), suggestionVoting = history)
+    }
+    assertLabel(R.string.suggestions_link_unavailable)
+    composeRule.runOnIdle {
+      current =
+          current.copy(
+              suggestionVoting =
+                  history.copy(linksConfirmed = true, votesWithoutLinkedActivity = emptySet())
+          )
     }
     assertLabel(R.string.suggestions_link_unavailable)
     composeRule.runOnIdle {

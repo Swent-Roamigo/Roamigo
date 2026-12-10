@@ -525,12 +525,98 @@ class SuggestionVotingStateTest {
   }
 
   @Test
+  fun retriesOnlyRestartObservationForAnUnconfirmedMissingTarget() = runTest {
+    setVotes(ordinary, closed)
+    votesSource.value = VoteSnapshotSource.CACHED
+    observe()
+    runCurrent()
+
+    model.retry(ordinary.uid)
+    model.retry(closed.uid)
+    runCurrent()
+    assertEquals(listOf("trip"), backend.observedTrips)
+
+    val target = ordinary.copy(uid = "notification")
+    votesSource.value = VoteSnapshotSource.SERVER_CONFIRMED
+    runCurrent()
+    model.retry(target.uid)
+    runCurrent()
+    assertEquals(listOf("trip"), backend.observedTrips)
+
+    votesSource.value = VoteSnapshotSource.CACHED
+    runCurrent()
+    model.retry(target.uid)
+    assertEquals(VotesSyncState.RETRYING, ready().syncState)
+    model.retry(target.uid)
+    runCurrent()
+    assertEquals(listOf("trip", "trip"), backend.observedTrips)
+    assertEquals(1, backend.maximumObservers)
+
+    setVotes(ordinary, closed, target)
+    runCurrent()
+    assertNotNull(model.stateForVote(target.uid))
+    assertEquals(VotesSyncState.SYNCED, ready().syncState)
+  }
+
+  @Test
+  fun initiallyDeniedObservationKeepsLoadingAndAnEmptyCacheStaysUnconfirmed() = runTest {
+    val snapshots = MutableSharedFlow<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = snapshots
+        }
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    observe(source = delayed)
+    runCurrent()
+    assertEquals(VotesUiState.Loading, model.uiState.value)
+
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.CACHED))
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertEquals(VoteSnapshotSource.CACHED, ready().voteSource)
+    assertEquals(TripActivityState.Invalidated.PERMISSION_DENIED, ready().activityState)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    snapshots.emit(VoteSnapshot(listOf(ordinary), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+  }
+
+  @Test
+  fun unsubscribingWhileDeniedKeepsAuthorizationInvalidatedUntilRecovery() = runTest {
+    setVotes(ordinary)
+    val subscriber = observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    runCurrent()
+    subscriber.cancel()
+    runCurrent()
+
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(TripActivityState.Invalidated.PERMISSION_DENIED, ready().activityState)
+    assertFalse(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertEquals(0, backend.activeObservers)
+
+    subscribe()
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertEquals(1, backend.activeObservers)
+  }
+
+  @Test
   fun openVoteActionRequiresTheCurrentCoherentSuggestionEvenWithCachedData() = runTest {
     setVotes(open, ordinary)
     showActivity(ActivitySnapshotSource.CACHED, activity)
     observe()
     runCurrent()
     assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    activityObservation.retryActivities()
+    runCurrent()
+    assertEquals(open, row().currentRound)
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
     assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
     val unlinked = activity.copy(uid = "unlinked", linkedVoteId = null)
     showActivity(ActivitySnapshotSource.CACHED, unlinked)
