@@ -482,7 +482,7 @@ fun TripMapScreen(
                           onActivityMarkerClick(marker.id)
                         },
                 ) {
-                  TripMarkerIcon(locationName = marker.locationName, kind = marker.kind)
+                  TripMarkerIcon(label = marker.locationName, kind = marker.kind)
                 }
               }
             }
