@@ -31,6 +31,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+/** A suggestion with its vote and the actions the user may take on it. */
 @Composable
 internal fun SuggestionCard(
     suggestion: SuggestionVoting,

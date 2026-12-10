@@ -123,6 +123,7 @@ internal class SuggestionFormViewModel(
     }
   }
 
+  /** Changes the fields of the form. */
   @MainThread
   fun edit(change: (SuggestionFields) -> SuggestionFields) {
     val current = state.value
@@ -152,6 +153,7 @@ internal class SuggestionFormViewModel(
     return result.suggestionId
   }
 
+  /** Submits the suggestion if the form is valid. */
   @MainThread
   fun submit() {
     val current = state.value

@@ -16,11 +16,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** What the trip-ready screen shows: loading, an error, or the new trip. */
 sealed interface TripReadyState {
+  /** The trip is being loaded. */
   data object Loading : TripReadyState
 
+  /** The trip could not be loaded. */
   data object Error : TripReadyState
 
+  /** The trip, with its dates, its length in [days] and whether the user may invite people. */
   data class Ready(
       val trip: Trip,
       val startDate: LocalDate,
@@ -30,6 +34,7 @@ sealed interface TripReadyState {
   ) : TripReadyState
 }
 
+/** Loads the trip that was just created and whether the user may invite people to it. */
 class TripReadyViewModel(
     private val repository: TripRepository,
     private val tripId: String,
@@ -44,6 +49,7 @@ class TripReadyViewModel(
     retry()
   }
 
+  /** Loads the trip again. */
   fun retry() {
     loadJob?.cancel()
     mutableState.value = TripReadyState.Loading

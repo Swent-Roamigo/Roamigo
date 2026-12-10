@@ -25,6 +25,7 @@ data class SuggestionVotingState(
     val historicalVoteIds: Set<String> = emptySet(),
 )
 
+/** A suggestion with the vote on it and what that vote decided. */
 data class SuggestionVoting(
     val activity: Activity,
     val currentRound: Vote?,
@@ -42,6 +43,7 @@ data class SuggestionVoting(
     get() = outcome == SuggestionOutcome.APPROVED
 }
 
+/** What the vote on a suggestion has decided so far. */
 enum class SuggestionOutcome {
   OPEN,
   AWAITING_DATA,
@@ -54,6 +56,10 @@ enum class SuggestionOutcome {
   CONVERTED,
 }
 
+/**
+ * Derives the voting state of a suggestion from its activity and its votes. Only data the server
+ * confirmed can approve or reject it.
+ */
 internal fun deriveSuggestionVoting(
     activityState: TripActivityState,
     voteSource: VoteSnapshotSource,
@@ -108,6 +114,10 @@ private fun finalOutcome(vote: Vote, result: VoteResult?): SuggestionOutcome {
   }
 }
 
+/**
+ * Whether this result agrees with the stored [vote]: no invalid ballots, and an owner's decision
+ * only where the result is a tie.
+ */
 internal fun VoteResult.isConsistentWith(vote: Vote): Boolean =
     !hasInvalidBallots &&
         (vote.resolvedOptionId == null || (isTie && vote.resolvedOptionId in winningOptionIds))

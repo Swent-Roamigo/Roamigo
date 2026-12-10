@@ -22,6 +22,7 @@ internal sealed interface TripSchedule {
 /** A trip starting within this many days is shown as "in N days" rather than "planning". */
 internal const val SOON_DAYS = 14L
 
+/** Where the trip from [start] to [end] is in time, seen from [today]. */
 internal fun tripScheduleOf(start: LocalDate, end: LocalDate, today: LocalDate): TripSchedule =
     when {
       end.isBefore(today) -> TripSchedule.Past

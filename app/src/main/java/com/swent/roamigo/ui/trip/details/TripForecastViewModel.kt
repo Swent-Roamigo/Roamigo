@@ -24,6 +24,7 @@ sealed interface ForecastUiState {
   /** No card: the trip is over, or the provider has no day for it. */
   data object Hidden : ForecastUiState
 
+  /** The forecast is being loaded. */
   data object Loading : ForecastUiState
 
   /** The trip is too far ahead; the forecast comes on [availableFrom]. */

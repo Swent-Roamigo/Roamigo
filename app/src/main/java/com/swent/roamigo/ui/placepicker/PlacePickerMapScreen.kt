@@ -118,6 +118,7 @@ fun PlacePickerMapScreen(
   }
 }
 
+/** The pin that marks the point the user chose on the map. */
 @Composable
 internal fun PlacePickerMapMarker() {
   Icon(

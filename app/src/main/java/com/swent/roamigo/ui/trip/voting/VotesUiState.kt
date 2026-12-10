@@ -11,10 +11,13 @@ import com.swent.roamigo.ui.trip.TripActivityState
  * [VoteViewModel].
  */
 sealed interface VotesUiState {
+  /** The votes are being loaded. */
   data object Loading : VotesUiState
 
+  /** The trip has no votes. */
   data object Empty : VotesUiState
 
+  /** The votes could not be loaded. */
   data object Error : VotesUiState
 
   /**
@@ -98,6 +101,7 @@ internal fun VotesUiState.Ready.invalidatesBallotDraft(id: String): Boolean {
   }
 }
 
+/** Whether a draft resolution of the vote [id] may be shown, which needs a confirmed state. */
 internal fun VotesUiState.Ready.allowsResolutionDraft(id: String): Boolean =
     activityState !is TripActivityState.Invalidated &&
         (voteSource != VoteSnapshotSource.SERVER_CONFIRMED || closedVotes.any { it.uid == id }) &&
@@ -110,6 +114,9 @@ internal fun VotesUiState.Ready.allowsResolutionDraft(id: String): Boolean =
                   (round.uid == id || round.parentVoteId == id)
             })
 
+/**
+ * The closed vote [voteId] if the server confirmed that it ended in a tie, and `null` otherwise.
+ */
 internal fun VotesUiState.confirmedTie(voteId: String): VoteUiState.Closed? {
   val ready = this as? VotesUiState.Ready ?: return null
   if (!ready.allowsVoteAction(voteId, SuggestionOutcome.UNRESOLVED_TIE)) return null

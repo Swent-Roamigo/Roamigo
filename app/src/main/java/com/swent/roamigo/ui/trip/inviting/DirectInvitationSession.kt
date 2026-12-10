@@ -47,6 +47,7 @@ internal class DirectInvitationSession(
   private val scope = CoroutineScope(parent.coroutineContext + job)
   private var operation: Job? = null
 
+  /** Ends the session when the signed-in account changes or signs out. */
   fun observe() {
     scope.launch {
       try {
@@ -60,6 +61,10 @@ internal class DirectInvitationSession(
     }
   }
 
+  /**
+   * Whether the session is still valid. If the account has changed, it ends the session and returns
+   * `false`.
+   */
   fun isCurrent(): Boolean {
     if (!job.isActive) return false
     if (auth.getCurrentUser()?.uid == userId) return true

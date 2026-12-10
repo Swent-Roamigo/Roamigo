@@ -8,6 +8,7 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 
 /** Single-vote draft, persisted ballot, and submission state owned by [VoteViewModel]. */
 sealed interface VoteUiState {
+  /** The vote is being loaded. */
   data object Loading : VoteUiState
 
   /** Closed-vote presentation scoped to the current ballot observation. */
@@ -31,6 +32,7 @@ sealed interface VoteUiState {
               vote.resolvedOptionId == null
   }
 
+  /** The vote could not be loaded; [canRetry] says whether trying again can help. */
   data class LoadError(val reason: VoteLoadError) : VoteUiState {
     val canRetry: Boolean
       get() = reason != VoteLoadError.NOT_FOUND
@@ -92,6 +94,7 @@ sealed interface VoteUiState {
   }
 }
 
+/** Why a vote could not be loaded or answered. */
 enum class VoteLoadError {
   NOT_FOUND,
   VOTE_FAILED,
@@ -100,21 +103,27 @@ enum class VoteLoadError {
 
 /** A write's outcome is independent of the continuous ballot observation. */
 sealed interface VoteSubmissionState {
+  /** Nothing is being submitted. */
   data object Idle : VoteSubmissionState
 
+  /** The ballot is being sent. */
   data object Submitting : VoteSubmissionState
 
   /** The repository accepted the ballot. Otherwise behaves like [Idle]; used for ballots only. */
   data object Saved : VoteSubmissionState
 
+  /** The ballot could not be sent. */
   data object Failed : VoteSubmissionState
 }
 
 /** A failed listener keeps the last ready state; retry waits for a fresh repository snapshot. */
 sealed interface VoteSyncState {
+  /** The ballot is confirmed by the server. */
   data object Synced : VoteSyncState
 
+  /** The ballot is being sent again. */
   data object Retrying : VoteSyncState
 
+  /** The ballot could not be confirmed. */
   data object Failed : VoteSyncState
 }

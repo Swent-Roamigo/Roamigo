@@ -10,9 +10,14 @@ import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 
+/** The Firestore document of the trip [tripId]; the ID is validated first. */
 internal fun FirebaseFirestore.tripDocument(tripId: String): DocumentReference =
     collection("trips").document(validDocumentId(tripId))
 
+/**
+ * Reads the document from [source], or returns `null` when Firestore cannot reach the server and
+ * has nothing cached.
+ */
 internal suspend fun DocumentReference.getOrUnavailable(
     source: Source = Source.DEFAULT
 ): DocumentSnapshot? =

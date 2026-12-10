@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.swent.roamigo.R
 import com.swent.roamigo.ui.theme.Spacing
 
+/** Shows an error message with a retry button when [onRetry] is given. */
 @Composable
 fun VoteErrorContent(
     @StringRes messageResource: Int,

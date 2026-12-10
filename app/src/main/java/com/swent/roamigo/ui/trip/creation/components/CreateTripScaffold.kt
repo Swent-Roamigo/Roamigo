@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swent.roamigo.R
 
+/** Test tags of the trip-creation scaffold. */
 internal object CreateTripScaffoldTestTags {
   const val PRIMARY_ACTION = "create_trip_primary_action"
   const val BACK = "create_trip_back"
@@ -39,6 +40,10 @@ internal object CreateTripScaffoldTestTags {
 
 private const val CREATE_TRIP_TOTAL_STEPS = 2
 
+/**
+ * The frame of a step of the trip-creation flow: its title, the progress and the back and primary
+ * actions.
+ */
 @Composable
 fun CreateTripScaffold(
     step: Int,

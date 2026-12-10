@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
+/**
+ * Where a queued creation or change stands. Only [Waiting] is sent; every other status is final.
+ */
 internal enum class ActivityCreationStatus {
   Waiting,
   Confirmed,
@@ -28,18 +31,24 @@ internal enum class ActivityCreationStatus {
   NotFound,
 }
 
+/** Identifies a queued activity: the account that made it, its trip and the activity's own ID. */
 internal data class QueuedActivityKey(
     val userId: String,
     val tripId: String,
     val activityId: String,
 )
 
+/**
+ * An activity created offline, kept until the server confirms or rejects it. [createdAt] is the
+ * device's clock and only orders the entries.
+ */
 internal data class QueuedActivityCreation(
     val key: QueuedActivityKey,
     val draft: ActivityDraft,
     val createdAt: Instant,
     val status: ActivityCreationStatus = ActivityCreationStatus.Waiting,
 ) {
+  /** The activity as the plan shows it while it waits, so a creation appears at once. */
   fun toActivity(): Activity =
       draft.toActivity(
           key.activityId,
@@ -88,6 +97,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
       }
   )
 
+  /** The creations of [userId] in the order they were saved, emitted again on every change. */
   fun observe(userId: String): Flow<List<QueuedActivityCreation>> =
       store.data
           .map { preferences ->
@@ -131,6 +141,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     return checkNotNull(decodeChange(saved[preferenceKey], key.userId))
   }
 
+  /** Records the outcome of [change], unless it was already settled. */
   suspend fun setChangeStatus(change: QueuedActivityChange, status: ActivityCreationStatus) {
     val preferenceKey = changeKey(change.key.userId, change.key.tripId, change.operationId)
     store.edit { preferences ->
@@ -214,6 +225,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     return checkNotNull(decode(saved[key], creation.key.userId))
   }
 
+  /** Records the outcome of the creation [key], unless it was already settled. */
   suspend fun setStatus(key: QueuedActivityKey, status: ActivityCreationStatus) {
     val preferenceKey = entryKey(key)
     store.edit { preferences ->

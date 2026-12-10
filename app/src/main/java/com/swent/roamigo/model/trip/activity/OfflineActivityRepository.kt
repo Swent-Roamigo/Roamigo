@@ -19,6 +19,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
 
+/**
+ * Saves activity creations, edits and removals in the offline [queue] when the server cannot be
+ * reached, and passes everything else to [remote]. See `docs/offline.md`.
+ */
 internal class OfflineActivityRepository(
     private val remote: ActivityRepository,
     private val trips: TripRepository,

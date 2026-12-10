@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.ui.theme.Spacing
 
+/** The buttons that submit or cancel a vote. */
 @Composable
 fun VoteActions(
     canSubmit: Boolean,

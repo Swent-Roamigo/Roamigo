@@ -12,6 +12,7 @@ sealed interface TripReadResult<out T> {
   /** The server could not be reached and no usable local result is known. */
   data object UnavailableOffline : TripReadResult<Nothing>
 
+  /** The account may not read this data, for example because it is not a member of the trip. */
   data object PermissionDenied : TripReadResult<Nothing>
 
   /** The account is absent or changed while the read was in progress. */
