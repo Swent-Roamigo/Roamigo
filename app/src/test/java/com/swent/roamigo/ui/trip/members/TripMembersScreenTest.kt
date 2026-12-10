@@ -61,6 +61,13 @@ class TripMembersScreenTest {
       )
 
   @Test
+  fun loadedMembersCanBeRefreshedManually() {
+    show(owned)
+    composeRule.onNodeWithTag(C.Tag.trip_members_refresh).performClick()
+    composeRule.runOnIdle { assertEquals(1, retries) }
+  }
+
+  @Test
   fun anEmojiAtTheStartOfANameIsShownWholeAsTheInitial() {
     show(
         TripMembersUiState.Loaded(

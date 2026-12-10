@@ -13,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,13 +73,20 @@ class TripMembersViewModel(
   private val _deletion = MutableStateFlow<TripDeletionUiState>(TripDeletionUiState.Idle)
   val deletion: StateFlow<TripDeletionUiState> = _deletion.asStateFlow()
   private var loadJob: Job? = null
+  private var hasResumed = false
 
   init {
     load()
   }
 
-  /** Retries a failed load, cancelling any previous request. */
+  /** Refreshes members, cancelling any previous request. */
   fun retry() = load()
+
+  /** Initial entry already loads members; subsequent resumes reconcile membership changes. */
+  fun refreshOnResume() {
+    if (hasResumed) load()
+    hasResumed = true
+  }
 
   private fun load() {
     loadJob?.cancel()
@@ -97,6 +106,7 @@ class TripMembersViewModel(
             checkNotNull(trip) { "Trip $tripId was not found" }
             val ids = members.map { it.userId }.distinct()
             val names = userRepository.getUsers(ids.toSet()).associate { it.uid to it.displayName }
+            currentCoroutineContext().ensureActive()
             TripMembersUiState.Loaded(
                 members = ids.map { TripMemberUiModel(it, nameOf(it, names), it == trip.ownerId) },
                 canInvite = trip.isOrganizer(currentUserId),
@@ -105,6 +115,7 @@ class TripMembersViewModel(
           } catch (exception: CancellationException) {
             throw exception
           } catch (exception: Exception) {
+            currentCoroutineContext().ensureActive()
             TripMembersUiState.Error
           }
     }

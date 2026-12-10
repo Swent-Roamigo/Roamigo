@@ -9,6 +9,7 @@ import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripDeletionException
 import com.swent.roamigo.model.trip.TripMember
 import com.swent.roamigo.model.trip.TripMemberRole
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
@@ -16,11 +17,13 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -77,6 +80,111 @@ class TripMembersViewModelTest {
           currentUserId = currentUserId,
           deletionService = deletionService,
       )
+
+  @Test
+  fun returningToMembersAndManualRefreshReadNewMembership() =
+      runTest(dispatcher) {
+        var snapshot = members
+        var reads = 0
+        val repository =
+            object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+              override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
+                reads++
+                return snapshot
+              }
+            }
+        val model =
+            TripMembersViewModel(
+                "trip",
+                repository,
+                FakeUserRepository(User("alex", "Alex", null)),
+                currentUserId = "alex",
+            )
+        model.refreshOnResume()
+        advanceUntilIdle()
+        assertEquals(1, reads)
+        assertEquals(
+            listOf("alex", "sam"),
+            (model.uiState.value as TripMembersUiState.Loaded).members.map { it.userId },
+        )
+        snapshot = members + TripMember("mia", TripMemberRole.EDITOR, now)
+        model.refreshOnResume()
+        advanceUntilIdle()
+        assertEquals(
+            listOf("alex", "sam", "mia"),
+            (model.uiState.value as TripMembersUiState.Loaded).members.map { it.userId },
+        )
+        snapshot = members
+        model.retry()
+        advanceUntilIdle()
+        assertEquals(
+            listOf("alex", "sam"),
+            (model.uiState.value as TripMembersUiState.Loaded).members.map { it.userId },
+        )
+        assertEquals(3, reads)
+      }
+
+  @Test
+  fun aLateOlderMembersReadCannotReplaceTheNewerSnapshot() =
+      runTest(dispatcher) {
+        val oldRead = CompletableDeferred<Unit>()
+        val newer = members + TripMember("mia", TripMemberRole.EDITOR, now)
+        var reads = 0
+        val repository =
+            object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+              override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
+                return if (++reads == 1) {
+                  withContext(NonCancellable) { oldRead.await() }
+                  members
+                } else newer
+              }
+            }
+        val model =
+            TripMembersViewModel("trip", repository, FakeUserRepository(User("alex", "Alex", null)))
+        advanceUntilIdle()
+        model.retry()
+        advanceUntilIdle()
+        val latest = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(listOf("alex", "sam", "mia"), latest.members.map { it.userId })
+        oldRead.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(latest, model.uiState.value)
+      }
+
+  @Test
+  fun aLateOlderMembersFailureCannotReplaceTheNewerSnapshot() =
+      runTest(dispatcher) {
+        val oldRead = CompletableDeferred<Unit>()
+        val newer = members + TripMember("mia", TripMemberRole.EDITOR, now)
+        var reads = 0
+        val repository =
+            object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+              override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
+                return if (++reads == 1) {
+                  withContext(NonCancellable) {
+                    oldRead.await()
+                    throw java.io.IOException("Old request failed")
+                  }
+                } else newer
+              }
+            }
+        val model =
+            TripMembersViewModel("trip", repository, FakeUserRepository(User("alex", "Alex", null)))
+        try {
+          advanceUntilIdle()
+          assertEquals(1, reads)
+          model.retry()
+          advanceUntilIdle()
+          val latest = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals(listOf("alex", "sam", "mia"), latest.members.map { it.userId })
+          oldRead.complete(Unit)
+          advanceUntilIdle()
+          assertEquals(latest, model.uiState.value)
+          assertEquals(2, reads)
+        } finally {
+          oldRead.complete(Unit)
+        }
+      }
 
   @Test
   fun loadsDistinctMembersWithTheOrganiserMarked() =

@@ -36,6 +36,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
@@ -80,6 +82,7 @@ fun TripMembersRoute(
       )
   val state by key(viewModel) { viewModel.uiState.collectAsStateWithLifecycle() }
   val deletion by key(viewModel) { viewModel.deletion.collectAsStateWithLifecycle() }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshOnResume() }
   LaunchedEffect(deletion) { if (deletion == TripDeletionUiState.Deleted) onTripDeleted() }
   TripMembersScreen(
       state,
@@ -170,6 +173,11 @@ fun TripMembersScreen(
           }
         }
         is TripMembersUiState.Loaded -> {
+          item(key = "refresh") {
+            TextButton(onClick = onRetry, modifier = Modifier.testTag(C.Tag.trip_members_refresh)) {
+              Text(stringResource(R.string.trip_members_refresh))
+            }
+          }
           items(state.members, key = { it.userId }) {
             MemberRow(it, isYou = it.userId == currentUserId)
           }
