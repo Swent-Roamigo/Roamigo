@@ -12,16 +12,26 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.ui.trip.TripActivityState
+import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -33,8 +43,11 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -131,6 +144,15 @@ class TripMapViewModelTest {
   }
 
   @Test
+  fun signedOutPlanDoesNotRenderTripDetailsOrAFreshnessTime() = runTest {
+    val viewModel = createViewModel(FakeTripRepository(currentUserId = null))
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value is TripMapUiState.Error)
+    assertEquals(null, viewModel.lastConfirmedAt.value)
+  }
+
+  @Test
   fun missingTrip_showsNotFoundError() = runTest {
     val viewModel = createViewModel(FakeTripRepository(trips = listOf(trip(OTHER_TRIP_ID))))
 
@@ -140,6 +162,196 @@ class TripMapViewModelTest {
         TripMapUiState.Error(TripMapViewModel.TRIP_NOT_FOUND_MESSAGE, notFound = true),
         viewModel.uiState.value,
     )
+  }
+
+  @Test
+  fun unavailableTripOffline_hasItsOwnErrorState() = runTest {
+    val repository =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.UnavailableOffline)
+        }
+    val viewModel = createViewModel(repository)
+
+    advanceUntilIdle()
+
+    assertEquals(
+        TripMapUiState.Error(
+            TripMapViewModel.TRIP_UNAVAILABLE_OFFLINE_MESSAGE,
+            unavailableOffline = true,
+        ),
+        viewModel.uiState.value,
+    )
+  }
+
+  @Test
+  fun refreshFailureKeepsTheLoadedPlanAndLastConfirmation() = runTest {
+    val trip = trip(TRIP_ID, listOf(PARIS))
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            if (reads > 1) throw IOException("Offline during refresh")
+            return TripPlanRead(
+                TripReadResult.ServerConfirmed(trip),
+                lastConfirmedAt = Instant.EPOCH,
+            )
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+    val loadedState = viewModel.uiState.value
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+
+    assertEquals(loadedState, viewModel.uiState.value)
+    assertEquals(Instant.EPOCH, viewModel.lastConfirmedAt.value)
+    assertEquals(2, reads)
+  }
+
+  @Test
+  fun refreshUpdatesTheLoadedTripAndConfirmationTime() = runTest {
+    val cachedTrip = trip(TRIP_ID, listOf(PARIS))
+    val refreshedTrip = cachedTrip.copy(name = "Updated trip")
+    val confirmedAt = Instant.parse("2026-12-09T10:15:30Z")
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(cachedTrip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            return if (reads == 1) {
+              TripPlanRead(TripReadResult.Cached(cachedTrip))
+            } else {
+              TripPlanRead(
+                  TripReadResult.ServerConfirmed(refreshedTrip),
+                  lastConfirmedAt = confirmedAt,
+              )
+            }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+
+    assertEquals(refreshedTrip, (viewModel.uiState.value as TripMapUiState.Loaded).trip)
+    assertEquals(confirmedAt, viewModel.lastConfirmedAt.value)
+    assertEquals(2, reads)
+  }
+
+  @Test
+  fun refreshAcceptsCachedTripAndPreservesItsConfirmationTime() = runTest {
+    val originalTrip = trip(TRIP_ID, listOf(PARIS))
+    val cachedTrip = originalTrip.copy(name = "Cached update")
+    val confirmedAt = Instant.parse("2026-12-08T10:15:30Z")
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(originalTrip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            return if (reads == 1) {
+              TripPlanRead(
+                  TripReadResult.ServerConfirmed(originalTrip),
+                  lastConfirmedAt = confirmedAt,
+              )
+            } else {
+              TripPlanRead(TripReadResult.Cached(cachedTrip), lastConfirmedAt = confirmedAt)
+            }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+
+    assertEquals(cachedTrip, (viewModel.uiState.value as TripMapUiState.Loaded).trip)
+    assertEquals(confirmedAt, viewModel.lastConfirmedAt.value)
+    assertEquals(2, reads)
+  }
+
+  @Test
+  fun refreshWithoutAnAvailableTripKeepsTheLoadedPlanAndTimestamp() = runTest {
+    val originalTrip = trip(TRIP_ID, listOf(PARIS))
+    val confirmedAt = Instant.parse("2026-12-08T10:15:30Z")
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(originalTrip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            return if (reads == 1) {
+              TripPlanRead(
+                  TripReadResult.ServerConfirmed(originalTrip),
+                  lastConfirmedAt = confirmedAt,
+              )
+            } else {
+              TripPlanRead(TripReadResult.UnavailableOffline)
+            }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+    val loadedState = viewModel.uiState.value
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+
+    assertEquals(loadedState, viewModel.uiState.value)
+    assertEquals(confirmedAt, viewModel.lastConfirmedAt.value)
+    assertEquals(2, reads)
+  }
+
+  @Test
+  fun retryCancelsAnInFlightSilentRefresh() = runTest {
+    val originalTrip = trip(TRIP_ID, listOf(PARIS))
+    val refreshedTrip = originalTrip.copy(name = "Refreshed trip")
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(originalTrip)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            reads++
+            return when (reads) {
+              1 -> TripPlanRead(TripReadResult.ServerConfirmed(originalTrip))
+              2 -> awaitCancellation()
+              else -> TripPlanRead(TripReadResult.ServerConfirmed(refreshedTrip))
+            }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    advanceUntilIdle()
+
+    viewModel.refreshTrip()
+    runCurrent()
+    viewModel.retryTrip()
+    advanceUntilIdle()
+
+    assertEquals(refreshedTrip, (viewModel.uiState.value as TripMapUiState.Loaded).trip)
+    assertEquals(3, reads)
+  }
+
+  @Test
+  fun refreshWhileLoadingDoesNotStartASecondRead() = runTest {
+    val pendingTrips = CompletableDeferred<List<Trip>>()
+    var reads = 0
+    val viewModel =
+        createViewModel(
+            repository {
+              reads++
+              pendingTrips.await()
+            }
+        )
+    runCurrent()
+
+    viewModel.refreshTrip()
+    runCurrent()
+
+    assertEquals(1, reads)
+    assertEquals(TripMapUiState.Loading, viewModel.uiState.value)
+    pendingTrips.complete(listOf(trip(TRIP_ID)))
+    advanceUntilIdle()
   }
 
   @Test
@@ -285,6 +497,41 @@ class TripMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(latest, (viewModel.uiState.value as TripMapUiState.Loaded).trip)
+  }
+
+  @Test
+  fun retryTrip_cancelledLoadCannotPublishItsConfirmationTime() = runTest {
+    val reads = mutableListOf<CompletableDeferred<TripPlanRead>>()
+    val trip = trip(TRIP_ID, listOf(PARIS))
+    val repository =
+        object : TripRepository by FakeTripRepository() {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            val result = CompletableDeferred<TripPlanRead>()
+            reads += result
+            return withContext(NonCancellable) { result.await() }
+          }
+        }
+    val viewModel = createViewModel(repository)
+    runCurrent()
+
+    viewModel.retryTrip()
+    runCurrent()
+    reads[1].complete(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            lastConfirmedAt = Instant.EPOCH.plusSeconds(2),
+        )
+    )
+    advanceUntilIdle()
+    reads[0].complete(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            lastConfirmedAt = Instant.EPOCH.plusSeconds(1),
+        )
+    )
+    advanceUntilIdle()
+
+    assertEquals(Instant.EPOCH.plusSeconds(2), viewModel.lastConfirmedAt.value)
   }
 
   @Test
@@ -581,6 +828,8 @@ class TripMapViewModelTest {
         )
     advanceUntilIdle()
     val before = viewModel.uiState.value as TripMapUiState.Loaded
+    val retained = ActivitySnapshot(activities, ActivitySnapshotSource.UNKNOWN)
+    assertEquals(TripActivityState.Current(retained), viewModel.activityState.value)
 
     failActivities = true
     viewModel.retryActivities()
@@ -590,6 +839,8 @@ class TripMapViewModelTest {
         before.copy(activitiesLoadState = ActivitiesLoadState.ERROR),
         viewModel.uiState.value,
     )
+
+    assertEquals(TripActivityState.Failed(retained), viewModel.activityState.value)
 
     failActivities = false
     activities = emptyList()
@@ -647,6 +898,190 @@ class TripMapViewModelTest {
   }
 
   @Test
+  fun metadataChangesReachSharedStateWithoutRebuildingMapMarkers() = runTest {
+    val original = activity("cached")
+    val cached = ActivitySnapshot(listOf(original), ActivitySnapshotSource.CACHED)
+    val updates = MutableStateFlow<TripReadResult<ActivitySnapshot>>(TripReadResult.Cached(cached))
+    val repository =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(
+              tripId: String
+          ): Flow<TripReadResult<ActivitySnapshot>> = updates
+        }
+    val model =
+        createViewModel(repository { listOf(trip(TRIP_ID)) }, activityRepository = repository)
+    runCurrent()
+
+    assertEquals(TripActivityState.Current(cached), model.activityState.value)
+    val map = model.uiState.value as TripMapUiState.Loaded
+    model.selectActivity(original.uid)
+    val selected = model.uiState.value
+
+    val confirmed = cached.copy(source = ActivitySnapshotSource.SERVER_CONFIRMED)
+    updates.value = TripReadResult.ServerConfirmed(confirmed)
+    runCurrent()
+
+    assertEquals(TripActivityState.Current(confirmed), model.activityState.value)
+    assertSame(selected, model.uiState.value)
+    assertSame(map.activityMarkers, (selected as TripMapUiState.Loaded).activityMarkers)
+  }
+
+  @Test
+  fun offlineCacheMissRevokesConfirmationAndRecoversWithoutRestarting() = runTest {
+    val original = activity("london").copy(location = LONDON)
+    val markerId = original.toTripMarkerUiState().id
+    val snapshot = ActivitySnapshot(listOf(original), ActivitySnapshotSource.SERVER_CONFIRMED)
+    val updates =
+        MutableStateFlow<TripReadResult<ActivitySnapshot>>(TripReadResult.UnavailableOffline)
+    var observations = 0
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(
+              tripId: String
+          ): Flow<TripReadResult<ActivitySnapshot>> = flow {
+            observations++
+            emitAll(updates)
+          }
+        }
+    val model =
+        createViewModel(
+            repository { listOf(trip(TRIP_ID, listOf(PARIS))) },
+            activityRepository = activities,
+        )
+    runCurrent()
+    assertEquals(TripActivityState.Unavailable(null), model.activityState.value)
+    assertEquals(
+        ActivitiesLoadState.UNAVAILABLE,
+        (model.uiState.value as TripMapUiState.Loaded).activitiesLoadState,
+    )
+
+    updates.value = TripReadResult.ServerConfirmed(snapshot)
+    runCurrent()
+    model.selectActivity(markerId)
+    val confirmedMap = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(TripActivityState.Current(snapshot), model.activityState.value)
+
+    updates.value = TripReadResult.UnavailableOffline
+    runCurrent()
+    assertEquals(
+        TripActivityState.Unavailable(snapshot.copy(source = ActivitySnapshotSource.UNKNOWN)),
+        model.activityState.value,
+    )
+    val offlineMap = model.uiState.value as TripMapUiState.Loaded
+    assertSame(confirmedMap.activityMarkers, offlineMap.activityMarkers)
+    assertSame(confirmedMap.viewport, offlineMap.viewport)
+    assertEquals(markerId, offlineMap.selectedActivityId)
+
+    for (source in
+        listOf(
+            ActivitySnapshotSource.CACHED,
+            ActivitySnapshotSource.PENDING_WRITES,
+            ActivitySnapshotSource.UNKNOWN,
+        )) {
+      val cached = snapshot.copy(source = source)
+      updates.value = TripReadResult.Cached(cached)
+      runCurrent()
+      assertEquals(TripActivityState.Current(cached), model.activityState.value)
+    }
+    updates.value = TripReadResult.ServerConfirmed(snapshot)
+    runCurrent()
+    assertEquals(TripActivityState.Current(snapshot), model.activityState.value)
+    assertEquals(1, observations)
+    assertEquals(1, updates.subscriptionCount.value)
+  }
+
+  @Test
+  fun authorizationFailuresDiscardActivitiesSelectionAndActivityViewport() = runTest {
+    val original = activity("london").copy(location = LONDON)
+    val markerId = original.toTripMarkerUiState().id
+    val snapshot = ActivitySnapshot(listOf(original), ActivitySnapshotSource.SERVER_CONFIRMED)
+    val updates =
+        MutableStateFlow<TripReadResult<ActivitySnapshot>>(TripReadResult.ServerConfirmed(snapshot))
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(
+              tripId: String
+          ): Flow<TripReadResult<ActivitySnapshot>> = updates
+        }
+    val model =
+        createViewModel(
+            repository { listOf(trip(TRIP_ID, listOf(PARIS))) },
+            activityRepository = activities,
+        )
+    for ((result, reason) in
+        listOf(
+            TripReadResult.PermissionDenied to TripActivityState.Invalidated.PERMISSION_DENIED,
+            TripReadResult.SignedOut to TripActivityState.Invalidated.SIGNED_OUT,
+        )) {
+      updates.value = TripReadResult.ServerConfirmed(snapshot)
+      runCurrent()
+      model.selectActivity(markerId)
+      assertEquals(markerId, (model.uiState.value as TripMapUiState.Loaded).selectedActivityId)
+
+      updates.value = result
+      runCurrent()
+      assertEquals(reason, model.activityState.value)
+      val map = model.uiState.value as TripMapUiState.Loaded
+      assertEquals(ActivitiesLoadState.INVALIDATED, map.activitiesLoadState)
+      assertTrue(map.activityMarkers.isEmpty())
+      assertNull(map.selectedActivityId)
+      assertEquals(
+          tripMapViewportOf(listOf(MapCoordinate(PARIS.latitude, PARIS.longitude))),
+          map.viewport,
+      )
+    }
+  }
+
+  @Test
+  fun rapidRetryWaitsForCleanupAndRetainsTheDisplayedSnapshot() = runTest {
+    val cleanup = CompletableDeferred<Unit>()
+    val cached = ActivitySnapshot(listOf(activity("retained")), ActivitySnapshotSource.CACHED)
+    val replacement = ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+    var requests = 0
+    var active = 0
+    val repository =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(
+              tripId: String
+          ): Flow<TripReadResult<ActivitySnapshot>> = flow {
+            active++
+            assertEquals(1, active)
+            try {
+              if (++requests == 1) {
+                emit(TripReadResult.Cached(cached))
+                awaitCancellation()
+              } else {
+                emit(TripReadResult.ServerConfirmed(replacement))
+              }
+            } finally {
+              if (requests == 1) withContext(NonCancellable) { cleanup.await() }
+              active--
+            }
+          }
+        }
+    val model =
+        createViewModel(repository { listOf(trip(TRIP_ID)) }, activityRepository = repository)
+    runCurrent()
+    try {
+      model.retryActivities()
+      runCurrent()
+      model.retryActivities()
+      runCurrent()
+
+      assertEquals(1, requests)
+      assertEquals(TripActivityState.Retrying(cached), model.activityState.value)
+      assertEquals(1, (model.uiState.value as TripMapUiState.Loaded).activityMarkers.size)
+    } finally {
+      cleanup.complete(Unit)
+    }
+    runCurrent()
+    assertEquals(2, requests)
+    assertEquals(0, active)
+    assertEquals(TripActivityState.Current(replacement), model.activityState.value)
+    assertTrue((model.uiState.value as TripMapUiState.Loaded).activityMarkers.isEmpty())
+  }
+
+  @Test
   fun liveActivities_addUpdateAndRemoveMarkersWithoutReloadingTheTrip() = runTest {
     val original = activity("original")
     val suggestion = activity("suggestion", ActivityType.SUGGESTION)
@@ -655,16 +1090,16 @@ class TripMapViewModelTest {
     val observedTripIds = mutableListOf<String>()
     val trips =
         object : TripRepository by FakeTripRepository() {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             tripRequests++
-            return listOf(trip(TRIP_ID, listOf(PARIS)))
+            return TripPlanRead(TripReadResult.ServerConfirmed(trip(TRIP_ID, listOf(PARIS))))
           }
 
           override suspend fun getActivitiesForTrip(tripId: String): List<Activity> =
               error("The map must observe activities instead of reading them once")
         }
     val activities =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<Activity>> {
             observedTripIds += tripId
             return updates
@@ -710,7 +1145,7 @@ class TripMapViewModelTest {
     val failure = CompletableDeferred<Unit>()
     var subscriptions = 0
     val activities =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
             if (++subscriptions == 1) {
               emit(listOf(original))
@@ -758,7 +1193,7 @@ class TripMapViewModelTest {
     val updates = MutableStateFlow(emptyList<Activity>())
     var cancellations = 0
     val activities =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
             try {
               emitAll(updates)
@@ -1104,11 +1539,12 @@ class TripMapViewModelTest {
 
   private fun repository(load: suspend () -> List<Trip>): TripRepository =
       object : TripRepository by FakeTripRepository() {
-        override suspend fun getTrips(): List<Trip> = load()
+        override suspend fun readTripPlan(tripId: String): TripPlanRead =
+            TripPlanRead(TripReadResult.ServerConfirmed(load().singleOrNull { it.uid == tripId }))
       }
 
   private fun activityRepository(load: suspend (String) -> List<Activity>): ActivityRepository =
-      object : ActivityRepository by FakeActivityRepository() {
+      object : PayloadActivityRepository() {
         override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
           emit(load(tripId))
         }

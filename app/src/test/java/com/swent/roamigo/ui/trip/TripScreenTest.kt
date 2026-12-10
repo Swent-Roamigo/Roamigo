@@ -1,12 +1,18 @@
 // Implemented with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip
 
+import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -17,7 +23,11 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +38,10 @@ import org.robolectric.annotation.Config
 class TripScreenTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private var selectedTab by mutableStateOf(TripSection.Detail)
+  private var online by mutableStateOf<Boolean?>(true)
+  private var today by mutableStateOf(LocalDate.of(2026, 11, 5))
+  private val zone = ZoneId.systemDefault()
+  private var lastConfirmedAt by mutableStateOf<Instant?>(null)
   private var primaryClicks = 0
   private var tripsClicks = 0
   private var pauseClicks = 0
@@ -39,14 +53,21 @@ class TripScreenTest {
       name: String = "Lisbon & Porto",
       memberCount: Int = 2,
       withAddButton: Boolean = false,
+      withoutTrip: Boolean = false,
   ) {
     val date = LocalDate.of(2026, 11, 5)
     composeRule.setContent {
       RoamigoTheme {
         TripScreen(
-            trip = TripHeaderUiState(name, date, date.plusDays(3), memberCount),
+            trip =
+                if (withoutTrip) null
+                else TripHeaderUiState(name, date, date.plusDays(3), memberCount),
             selectedTab = selectedTab,
             isSharing = isSharing,
+            isOnline = online,
+            lastConfirmedAt = lastConfirmedAt,
+            today = today,
+            zone = zone,
             onBack = {},
             onTabSelected = { selectedTab = it },
             onPauseSharing = { pauseClicks++ },
@@ -60,6 +81,91 @@ class TripScreenTest {
         }
       }
     }
+  }
+
+  @Test
+  fun showsSyncedButHidesTheTimeUntilAPlanHasBeenConfirmed() {
+    show()
+
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertDoesNotExist()
+  }
+
+  @Test
+  fun sameDaySyncShowsTheTimeWithoutTheDate() {
+    val context = composeRule.activity
+    Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+    val today = LocalDate.of(2026, 11, 5)
+    lastConfirmedAt = today.atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    this.today = today
+    show()
+
+    composeRule.onNodeWithText("Last: 09:15").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Trip plan last updated at 09:15").assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp", fontScale = 1.5f)
+  fun offlineStatusAndOlderTimeStayVisibleAcrossTabsOnANarrowScreen() {
+    val context = composeRule.activity
+    Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+    val today = LocalDate.of(2026, 11, 5)
+    val earlier = today.minusDays(1).atTime(LocalTime.of(17, 5)).atZone(zone).toInstant()
+    val date = DateFormat.getMediumDateFormat(context).format(Date.from(earlier))
+    this.today = today
+    show()
+    composeRule.runOnIdle {
+      online = false
+      lastConfirmedAt = earlier
+    }
+
+    TripSection.entries.forEach { section ->
+      composeRule.runOnIdle { selectedTab = section }
+      composeRule.onNodeWithText("Offline").assertIsDisplayed()
+      composeRule.onNodeWithText("Last: $date, 17:05").assertIsDisplayed()
+      composeRule
+          .onNodeWithContentDescription("Trip plan last updated at $date, 17:05")
+          .assertIsDisplayed()
+      composeRule.onNodeWithText("Primary action").assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun connectivityChipWaitsForTheFirstValueAndAnnouncesChanges() {
+    show()
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+    composeRule.runOnIdle { online = null }
+    composeRule.onNodeWithTag(C.Tag.trip_sync_status).assertDoesNotExist()
+
+    composeRule.runOnIdle { online = false }
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+  }
+
+  @Test
+  fun syncDateUsesTheInjectedDayWhenItChanges() {
+    Settings.System.putString(
+        composeRule.activity.contentResolver,
+        Settings.System.TIME_12_24,
+        "24",
+    )
+    val firstDay = LocalDate.of(2026, 11, 5)
+    val refreshedAt = firstDay.atTime(LocalTime.of(9, 15)).atZone(zone).toInstant()
+    lastConfirmedAt = refreshedAt
+    today = firstDay
+    show()
+
+    composeRule.onNodeWithText("Last: 09:15").assertIsDisplayed()
+
+    val date = DateFormat.getMediumDateFormat(composeRule.activity).format(Date.from(refreshedAt))
+    composeRule.runOnIdle { today = firstDay.plusDays(1) }
+    composeRule.onNodeWithText("Last: $date, 09:15").assertIsDisplayed()
   }
 
   @Test
@@ -127,8 +233,11 @@ class TripScreenTest {
   @Config(qualifiers = "w640dp-h360dp-land")
   fun landscapeKeepsPauseSharingAndThePrimaryActionReachable() {
     selectedTab = TripSection.Votes
+    lastConfirmedAt = Instant.EPOCH
     show(isSharing = true)
 
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertIsDisplayed()
     composeRule.onNodeWithText("Pause sharing").assertIsDisplayed().performClick()
     composeRule.onNodeWithText("Primary action").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag(C.Tag.trips_navigation_trips).assertIsDisplayed()
@@ -137,6 +246,14 @@ class TripScreenTest {
       assertEquals(1, pauseClicks)
       assertEquals(1, primaryClicks)
     }
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun landscapeWithoutLoadedTripStillShowsSyncStatus() {
+    show(withoutTrip = true)
+
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
 
   @Test

@@ -1,8 +1,11 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.itinerary
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -12,21 +15,24 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.FakePlacePhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
-import com.swent.roamigo.model.trip.Activity
-import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -48,7 +54,7 @@ class ItineraryRouteTest {
       RoamigoTheme {
         ItineraryRoute(
             tripId = "trip-id",
-            activityRepository = FakeActivityRepository(),
+            activityObservation = rememberPlanObservation(remember { FakeActivityRepository() }),
             voteRepository = InMemoryVoteRepository(),
             tripStartDate = dates?.first,
             tripEndDate = dates?.second,
@@ -67,6 +73,51 @@ class ItineraryRouteTest {
     composeRule.onNodeWithTag(C.Tag.itineraryDay(start.plusDays(1))).assertExists()
     composeRule.onNodeWithTag(C.Tag.itineraryDay(end)).assertExists()
     composeRule.onNodeWithText(EMPTY_TRIP).assertIsDisplayed()
+  }
+
+  @Test
+  fun offlinePlanShowsRetryAndDisplaysAnEmptyPlanOnlyAfterRecovery() {
+    val start = LocalDate.of(2030, 7, 10)
+    val votes = InMemoryVoteRepository()
+    var tripRetries = 0
+    var activityRetries = 0
+    val observation =
+        object : TripActivityObservation {
+          override val activityState =
+              MutableStateFlow<TripActivityState>(TripActivityState.Unavailable(null))
+
+          override fun retryActivities() {
+            activityRetries++
+            activityState.value =
+                TripActivityState.Current(
+                    ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                )
+          }
+        }
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryRoute(
+            tripId = "trip-id",
+            activityObservation = observation,
+            voteRepository = votes,
+            tripStartDate = start,
+            tripEndDate = start,
+            onAddActivity = {},
+            onOpenVotes = {},
+            onRetryTrip = { tripRetries++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText("The itinerary is unavailable offline.").assertIsDisplayed()
+    composeRule.onNodeWithText(EMPTY_TRIP).assertDoesNotExist()
+
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+
+    composeRule.onNodeWithText(EMPTY_TRIP).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(1, activityRetries)
+      assertEquals(0, tripRetries)
+    }
   }
 
   @Test
@@ -104,20 +155,13 @@ class ItineraryRouteTest {
   fun theRoutePassesEachRowsPlaceAndCoordinatesToThePhotoRepository() {
     val start = LocalDate.of(2030, 7, 10)
     val dinner =
-        Activity(
-            uid = "dinner",
+        sampleActivity(
+            id = "dinner",
             tripId = "trip-id",
-            activityType = ActivityType.ACCEPTED,
             name = "Dinner",
-            description = null,
             location = TripLocation(38.7, -9.1, "Time Out Market"),
-            startTime =
-                Timestamp(
-                    Date.from(start.atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant())
-                ),
-            endTime = null,
+            startTime = start.atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant(),
             createdByUserId = "member",
-            creationTime = Timestamp.now(),
         )
     val photos = FakePlacePhotoRepository()
 
@@ -176,7 +220,7 @@ class ItineraryRouteTest {
       RoamigoTheme {
         ItineraryRoute(
             tripId = "trip-id",
-            activityRepository = activityRepository,
+            activityObservation = rememberPlanObservation(activityRepository),
             voteRepository = InMemoryVoteRepository(),
             tripStartDate = start,
             tripEndDate = start.plusDays(2),
@@ -189,6 +233,32 @@ class ItineraryRouteTest {
         )
       }
     }
+  }
+
+  @Composable
+  private fun rememberPlanObservation(repository: FakeActivityRepository): TripActivityObservation {
+    val observation =
+        remember(repository) {
+          object : TripActivityObservation {
+            override val activityState =
+                MutableStateFlow<TripActivityState>(TripActivityState.Loading)
+            var attempt by mutableStateOf(0)
+
+            override fun retryActivities() {
+              attempt++
+            }
+          }
+        }
+    LaunchedEffect(observation, observation.attempt) {
+      repository
+          .observeActivities("trip-id")
+          .catch { observation.activityState.value = TripActivityState.Failed(null) }
+          .collect {
+            observation.activityState.value =
+                TripActivityState.Current(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+          }
+    }
+    return observation
   }
 
   private companion object {

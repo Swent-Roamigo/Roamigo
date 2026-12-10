@@ -2,9 +2,11 @@
 package com.swent.roamigo.ui.trip.members
 
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.FakeTripDeletionService
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripDeletionException
 import com.swent.roamigo.model.trip.TripMember
 import com.swent.roamigo.model.trip.TripMemberRole
 import com.swent.roamigo.model.trip.TripRepository
@@ -68,6 +70,7 @@ class TripMembersViewModelTest {
               trips = listOf(loadedTrip),
               membersByTripId = mapOf("trip" to members),
           ),
+      deletionService: FakeTripDeletionService? = null,
   ) =
       TripMembersViewModel(
           "trip",
@@ -79,6 +82,7 @@ class TripMembersViewModelTest {
           ),
           service,
           currentUserId = currentUserId,
+          deletionService = deletionService,
       )
 
   @Test
@@ -372,5 +376,184 @@ class TripMembersViewModelTest {
         val loaded = model.uiState.value as TripMembersUiState.Loaded
         assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
         assertEquals(null, loaded.removingUserId)
+      }
+
+  @Test
+  fun onlyTheOwnerCanDeleteAndOnlyWhenDeletionIsAvailable() =
+      runTest(dispatcher) {
+        val cases =
+            listOf(
+                Triple("alex", FakeTripDeletionService(), true),
+                Triple("sam", FakeTripDeletionService(), false),
+                Triple("alex", null, false),
+            )
+
+        for ((userId, service, expected) in cases) {
+          val model = viewModel(currentUserId = userId, deletionService = service)
+          advanceUntilIdle()
+
+          val loaded = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals(expected, loaded.canDelete)
+        }
+      }
+
+  @Test
+  fun deletionAsksForConfirmationAndCancelDeletesNothing() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService()
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        assertEquals(TripDeletionUiState.Confirming, model.deletion.value)
+        model.dismissDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Idle, model.deletion.value)
+        assertEquals(emptyList<String>(), service.deleted)
+      }
+
+  @Test
+  fun aConfirmedDeletionIsSentOnceAndEndsDeleted() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService().apply { gate = CompletableDeferred() }
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        model.confirmDeletion()
+        model.dismissDeletion()
+        advanceUntilIdle()
+        assertEquals(TripDeletionUiState.Deleting, model.deletion.value)
+
+        service.gate?.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Deleted, model.deletion.value)
+        assertEquals(listOf("trip"), service.deleted)
+      }
+
+  @Test
+  fun aFailedDeletionCanBeRetried() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService(TripDeletionException.Unavailable())
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        assertEquals(TripDeletionUiState.Failed(notAllowed = false), model.deletion.value)
+
+        service.failure = null
+        model.confirmDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Deleted, model.deletion.value)
+        assertEquals(listOf("trip"), service.deleted)
+      }
+
+  @Test
+  fun aRefusedDeletionTellsTheUserTheyAreNotAllowedAndIsNotSentAgain() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService(TripDeletionException.NotAllowed())
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        assertEquals(TripDeletionUiState.Failed(notAllowed = true), model.deletion.value)
+
+        // Even if the server would now accept it, a refused user is not sent again.
+        service.failure = null
+        model.confirmDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Failed(notAllowed = true), model.deletion.value)
+        assertEquals(emptyList<String>(), service.deleted)
+      }
+
+  @Test
+  fun deletionIsNotSentWithoutConfirmation() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService()
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.confirmDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Idle, model.deletion.value)
+        assertEquals(emptyList<String>(), service.deleted)
+      }
+
+  @Test
+  fun askingAgainWhileTheDeletionRunsChangesNothing() =
+      runTest(dispatcher) {
+        val service = FakeTripDeletionService().apply { gate = CompletableDeferred() }
+        val model = viewModel(currentUserId = "alex", deletionService = service)
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        model.requestDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Deleting, model.deletion.value)
+        service.gate?.complete(Unit)
+      }
+
+  @Test
+  fun aFailureCanBeDismissed() =
+      runTest(dispatcher) {
+        val model =
+            viewModel(
+                currentUserId = "alex",
+                deletionService = FakeTripDeletionService(TripDeletionException.Unavailable()),
+            )
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        model.dismissDeletion()
+
+        assertEquals(TripDeletionUiState.Idle, model.deletion.value)
+      }
+
+  @Test
+  fun withoutADeletionServiceConfirmingDoesNothing() =
+      runTest(dispatcher) {
+        val model = viewModel(currentUserId = "alex")
+
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+
+        assertEquals(TripDeletionUiState.Confirming, model.deletion.value)
+      }
+
+  @Test
+  fun theFactoryPassesTheDeletionService() =
+      runTest(dispatcher) {
+        val deletions = FakeTripDeletionService()
+        val model =
+            TripMembersViewModel.factory(
+                    "trip",
+                    FakeTripRepository(
+                        trips = listOf(trip),
+                        membersByTripId = mapOf("trip" to members),
+                    ),
+                    FakeUserRepository(
+                        User("alex", "Alex", null),
+                        listOf(User("sam", "Sam", null)),
+                    ),
+                    service,
+                    currentUserId = "alex",
+                    deletionService = deletions,
+                )
+                .create(TripMembersViewModel::class.java)
+        advanceUntilIdle()
+
+        assertEquals(true, (model.uiState.value as TripMembersUiState.Loaded).canDelete)
+        model.requestDeletion()
+        model.confirmDeletion()
+        advanceUntilIdle()
+        assertEquals(listOf("trip"), deletions.deleted)
       }
 }

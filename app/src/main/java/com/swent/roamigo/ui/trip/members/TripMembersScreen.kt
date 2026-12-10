@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
+import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.users.UserRepository
@@ -52,7 +53,12 @@ import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import com.swent.roamigo.ui.theme.Paper
 import com.swent.roamigo.ui.theme.Spacing
 
-/** Creates the Members screen state for [tripId] and shows it. */
+/**
+ * Creates the Members screen state for [tripId] and shows it.
+ *
+ * @param deletionService lets the organiser delete the trip.
+ * @param onTripDeleted leaves the screen once the trip is deleted.
+ */
 @Composable
 fun TripMembersRoute(
     tripId: String,
@@ -63,6 +69,8 @@ fun TripMembersRoute(
     onBack: () -> Unit,
     onInviteClick: () -> Unit,
     currentUserName: String? = null,
+    deletionService: TripDeletionService,
+    onTripDeleted: () -> Unit,
 ) {
   val viewModel: TripMembersViewModel =
       viewModel(
@@ -75,9 +83,12 @@ fun TripMembersRoute(
                   invitationService,
                   currentUserId,
                   currentUserName,
+                  deletionService,
               ),
       )
   val state by key(viewModel) { viewModel.uiState.collectAsStateWithLifecycle() }
+  val deletion by key(viewModel) { viewModel.deletion.collectAsStateWithLifecycle() }
+  LaunchedEffect(deletion) { if (deletion == TripDeletionUiState.Deleted) onTripDeleted() }
   TripMembersScreen(
       state,
       currentUserId,
@@ -86,6 +97,10 @@ fun TripMembersRoute(
       onInviteClick,
       onRemoveMember = viewModel::removeMember,
       onRemovalFailureShown = viewModel::dismissRemovalFailure,
+      deletion = deletion,
+      onDeleteClick = viewModel::requestDeletion,
+      onConfirmDelete = viewModel::confirmDeletion,
+      onDismissDelete = viewModel::dismissDeletion,
   )
 }
 
@@ -93,6 +108,10 @@ fun TripMembersRoute(
  * Lists the people on a trip, with the organiser marked and the current user labelled.
  *
  * @param onInviteClick opens the invitation sheet for this trip.
+ * @param deletion where the organiser's deletion of the trip stands.
+ * @param onDeleteClick asks to confirm the deletion of the trip.
+ * @param onConfirmDelete deletes the trip, or tries again after a failure other than a refusal.
+ * @param onDismissDelete closes the confirmation.
  */
 @Composable
 fun TripMembersScreen(
@@ -103,6 +122,10 @@ fun TripMembersScreen(
     onInviteClick: () -> Unit,
     onRemoveMember: (String) -> Unit,
     onRemovalFailureShown: () -> Unit,
+    deletion: TripDeletionUiState = TripDeletionUiState.Idle,
+    onDeleteClick: () -> Unit = {},
+    onConfirmDelete: () -> Unit = {},
+    onDismissDelete: () -> Unit = {},
 ) {
   // The member being asked about, kept across rotation so the question is not lost.
   var memberToRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -191,10 +214,60 @@ fun TripMembersScreen(
                 enabled = state.removingUserId == null,
             )
           }
+          // In the list, so it stays reachable on small screens and in landscape.
+          if (state.canDelete) {
+            item(key = "delete") {
+              TextButton(
+                  onClick = onDeleteClick,
+                  modifier = Modifier.testTag(C.Tag.trip_members_delete),
+              ) {
+                Text(
+                    stringResource(R.string.trip_delete_action),
+                    color = MaterialTheme.colorScheme.error,
+                )
+              }
+            }
+          }
         }
       }
     }
   }
+  if (deletion != TripDeletionUiState.Idle && deletion != TripDeletionUiState.Deleted) {
+    TripDeletionDialog(deletion, onConfirmDelete, onDismissDelete)
+  }
+}
+
+@Composable
+private fun TripDeletionDialog(
+    deletion: TripDeletionUiState,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+  val deleting = deletion == TripDeletionUiState.Deleting
+  // The server refused this user, so trying again would only be refused again.
+  val refused = (deletion as? TripDeletionUiState.Failed)?.notAllowed == true
+  val failure =
+      (deletion as? TripDeletionUiState.Failed)?.let {
+        stringResource(
+            if (it.notAllowed) R.string.trip_delete_not_allowed else R.string.trip_delete_failed
+        )
+      }
+  DestructiveConfirmationDialog(
+      title = stringResource(R.string.trip_delete_title),
+      message =
+          listOfNotNull(stringResource(R.string.trip_delete_message), failure).joinToString("\n\n"),
+      confirmLabel =
+          stringResource(
+              if (deleting) R.string.trip_delete_in_progress else R.string.trip_delete_confirm
+          ),
+      dismissLabel = stringResource(R.string.trip_delete_cancel),
+      onConfirm = onConfirm.takeUnless { refused },
+      onDismiss = onDismiss,
+      confirmTestTag = C.Tag.trip_delete_confirm,
+      confirmEnabled = !deleting,
+      // A deletion already sent cannot be called back, so the dialog stays until it answers.
+      dismissEnabled = !deleting,
+  )
 }
 
 @Composable

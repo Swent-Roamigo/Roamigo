@@ -28,10 +28,13 @@ import kotlinx.coroutines.tasks.await
  * @param auth The [FirebaseAuth] instance for Firebase authentication.
  * @param helper A [GoogleSignInHelper] to extract Google ID token credentials and convert them to
  *   Firebase credentials.
+ * @param canSignIn Returns false while the previous account's local data is being cleared; sign-in
+ *   then fails without contacting Firebase.
  */
 class AuthRepositoryFirebase(
     private val auth: FirebaseAuth = Firebase.auth,
     private val helper: GoogleSignInHelper = DefaultGoogleSignInHelper(),
+    private val canSignIn: () -> Boolean = { true },
 ) : AuthRepository {
 
   override suspend fun signInWithGoogle(credential: Credential): Result<AuthenticatedUser> {
@@ -40,7 +43,7 @@ class AuthRepositoryFirebase(
         val idToken = helper.extractIdTokenCredential(credential.data).idToken
         val firebaseCred = helper.toFirebaseCredential(idToken)
 
-        // Sign in with Firebase
+        if (!canSignIn()) return Result.failure(AuthException.Unknown())
         val user =
             auth.signInWithCredential(firebaseCred).await().user
                 ?: return Result.failure(AuthException.Unknown())

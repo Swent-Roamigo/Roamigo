@@ -65,7 +65,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = state,
-            tripName = "Lisbon & Porto",
             onOpenVote = onOpenVote,
             onCreateVote = onCreateVote,
             onRetry = onRetry,
@@ -90,7 +89,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Trip",
             {},
             {},
             {},
@@ -152,7 +150,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Lisbon",
             opened::add,
             {},
             {},
@@ -205,7 +202,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state,
-            "Trip",
             {},
             {},
             {},
@@ -297,6 +293,14 @@ class VotesScreenTest {
     composeRule.runOnIdle { assertEquals(1, creations) }
     composeRule.onNodeWithText("Live").assertDoesNotExist()
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
+  }
+
+  @Test
+  fun derivedSuggestionStateWithNoVoteDocumentsKeepsTheExistingEmptyList() {
+    content(VotesUiState.Ready(emptyList(), emptyList()))
+    composeRule.onNodeWithText("No votes yet").assertIsDisplayed()
+    composeRule.onNodeWithText("Start a vote").assertIsDisplayed()
+    composeRule.onNodeWithText("New vote").assertDoesNotExist()
   }
 
   @Test
@@ -489,7 +493,6 @@ class VotesScreenTest {
       RoamigoTheme {
         VotesScreen(
             state = state,
-            tripName = "Trip",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},
@@ -520,7 +523,6 @@ class VotesScreenTest {
         }
         VotesScreen(
             state = VotesUiState.Ready(votes, emptyList()),
-            tripName = "Trip",
             onOpenVote = {},
             onCreateVote = {},
             onRetry = {},

@@ -186,6 +186,7 @@ data class ActivityFormUiState(
     val pendingResult: ActivityFormResult? = null,
     val placeSearchArea: PlaceSearchAreaState = PlaceSearchAreaState.Loading,
     val end: LocalDateTime? = null,
+    val savedPlaces: List<TripLocation> = emptyList(),
 ) {
   /** Dates outside the trip are allowed, since plans can extend it, but the user is warned. */
   val isOutsideTrip: Boolean
