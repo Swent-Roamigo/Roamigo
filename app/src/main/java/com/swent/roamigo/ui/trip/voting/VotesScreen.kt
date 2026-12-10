@@ -51,15 +51,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import com.swent.roamigo.ui.trip.rememberLocalDate
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.Clock
+import java.time.ZoneId
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -67,6 +70,11 @@ import kotlinx.coroutines.launch
 /**
  * Connects [voteRepository] state and actions to [VotesScreen].
  *
+ * @param onOpenVote Opens the selected exact vote ID in read-only detail.
+ * @param canWrite Checks the current account and trip eligibility at action and submission time.
+ * @param checkAccount Checks whether a UI action still belongs to the trip account.
+ * @param interactionHost Renders entry-owned interactions with a function that rechecks current
+ *   action eligibility for a vote ID whenever invoked.
  * @param clock tells today's date, which decides whether the trip has ended and ties can still be
  *   resolved.
  */
@@ -105,8 +113,12 @@ fun VotesRoute(
         ),
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
+    authorNames: Map<String, String> = emptyMap(),
+    canWrite: () -> Boolean = { !readOnly },
+    checkAccount: () -> Boolean = { true },
+    interactionHost: @Composable (VotesUiState, (String) -> Boolean) -> Unit = { _, _ -> },
 ) {
-  val scopeKey = "$tripId-$currentUserId-$readOnly"
+  val scopeKey = "$tripId-$currentUserId"
   val viewModel: VotesViewModel =
       viewModel(
           key = "votes-$scopeKey",
@@ -125,6 +137,7 @@ fun VotesRoute(
     ReportHighlightedVoteVisibility(listState, highlightedVoteId, onHighlightedVoteVisible)
   }
   val today by rememberLocalDate(clock)
+  LaunchedEffect(resolution, readOnly) { resolution.updateReadOnly(readOnly) }
   LaunchedEffect(today) { resolution.refreshEligibility() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     resolution.refreshEligibility()
@@ -132,9 +145,17 @@ fun VotesRoute(
   }
   val scope = rememberCoroutineScope()
   val unavailableMessage = stringResource(R.string.vote_tie_action_unavailable)
+  val currentCanWrite by rememberUpdatedState(canWrite)
+  val writeUnavailableMessage = stringResource(R.string.vote_write_unavailable)
+  fun canWriteNow() =
+      currentCanWrite() &&
+          activityObservation?.activityState?.value !is TripActivityState.Invalidated
   fun withCurrentTie(action: (VoteUiState.Closed) -> Unit): (VoteUiState.Closed) -> Unit =
       { closed ->
-        val current = viewModel.uiState.value.confirmedTie(closed.vote.uid)
+        val current =
+            viewModel.stateForVote(closed.vote.uid)?.confirmedTie(closed.vote.uid).takeIf {
+              canWriteNow()
+            }
         if (current != null) action(current)
         else scope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
       }
@@ -148,11 +169,31 @@ fun VotesRoute(
       }
   val confirmOwnerDecision =
       remember(viewModel, resolution, snackbarHostState, unavailableMessage) {
-        withCurrentTie(resolution::confirmOwnerDecision)
+        withCurrentTie { closed ->
+          resolution.confirmOwnerDecision(closed) {
+            viewModel.stateForVote(closed.vote.uid)?.confirmedTie(closed.vote.uid).takeIf {
+              canWriteNow()
+            }
+          }
+        }
       }
 
+  fun VotesUiState.Ready.canOpen(id: String): Boolean =
+      canWriteNow() && allowsVoteAction(id, SuggestionOutcome.OPEN)
+
+  fun currentOpenAction(id: String): Boolean {
+    val current = viewModel.stateForVote(id) ?: return false
+    return current.canOpen(id)
+  }
+  val ready = state as? VotesUiState.Ready
+  val resolutionId = resolutionState.revoteSource?.uid ?: resolutionState.ownerVoteId
+  val resolutionAllowed =
+      resolutionId == null || !readOnly && ready?.allowsResolutionDraft(resolutionId) != false
+  LaunchedEffect(resolutionAllowed) { if (!resolutionAllowed) resolution.invalidateDraft() }
+  interactionHost(state, ::currentOpenAction)
+
   val source = resolutionState.revoteSource
-  if (source != null) {
+  if (source != null && resolutionAllowed) {
     key(source.uid) {
       // A cancelled form releases its draft ViewModel; configuration changes retain it.
       CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
@@ -163,47 +204,65 @@ fun VotesRoute(
             onBack = { resolution.dismiss() },
             onVoteCreated = { id ->
               resolution.dismiss()
-              onOpenLiveVote(id)
+              if (canWriteNow()) onOpenLiveVote(id)
             },
             revoteSource = source,
             eligibility = resolutionState.eligibility,
             onRetryEligibility = resolution::refreshEligibility,
             beforeSubmit = { retryVoteId ->
-              resolution.validateRevoteSubmission(retryVoteId, viewModel.uiState).await()
+              val check =
+                  resolution
+                      .validateRevoteSubmission(retryVoteId, viewModel.uiState) { canWriteNow() }
+                      .await()
+              // Observation can change after the refresh completes but before this caller resumes.
+              if (check == RevoteCheck.ALLOWED)
+                  resolution.currentRevoteCheck(retryVoteId, viewModel.uiState.value) {
+                    canWriteNow()
+                  }
+              else check
             },
         )
       }
     }
     return
   }
-  OwnerDecisionHost(
-      state,
-      resolutionState,
-      resolution::selectOwnerOption,
-      confirmOwnerDecision,
-      resolution::dismiss,
-      resolution::refreshEligibility,
-  )
+  if (resolutionAllowed)
+      OwnerDecisionHost(
+          state,
+          resolutionState,
+          resolution::selectOwnerOption,
+          confirmOwnerDecision,
+          resolution::dismiss,
+          resolution::refreshEligibility,
+      )
   VotesScreen(
       state = state,
       onOpenVote = { id ->
-        viewModel.selectVote(id)?.let { voteId ->
-          val ready = viewModel.uiState.value as? VotesUiState.Ready
-          if (!readOnly && ready?.liveVotes?.any { it.uid == voteId } == true)
-              onOpenLiveVote(voteId)
-          else onOpenVote(voteId)
+        viewModel.stateForVote(id)?.let { ready ->
+          if (ready.activityState is TripActivityState.Invalidated) return@let
+          if (ready.canOpen(id)) onOpenLiveVote(id) else onOpenVote(id)
         }
       },
-      onCreateVote = onCreateVote,
-      onRetry = viewModel::retry,
+      onCreateVote = create@{
+            if (!checkAccount()) return@create
+            if (canWriteNow()) onCreateVote()
+            else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
+          },
+      onRetry = { viewModel.retry(highlightedVoteId) },
       onRevote =
           if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
       onOwnerDecides =
           if (resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting)
               startOwnerDecision
           else null,
-      onCloseVote = onCloseVote,
-      readOnly = readOnly,
+      onCloseVote =
+          onCloseVote?.let { close ->
+            { id ->
+              if (currentOpenAction(id)) close(id)
+              else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
+            }
+          },
+      readOnly = readOnly || !canWriteNow(),
       showHint = hintVisible && highlightedVoteId == null,
       onDismissHint = viewModel::dismissHint,
       modifier = modifier,
@@ -212,6 +271,9 @@ fun VotesRoute(
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
       snackbarHostState = snackbarHostState,
+      authorNames = authorNames,
+      zone = clock.zone,
+      onRetryActivities = { activityObservation?.retryActivities() },
   )
 }
 
@@ -252,6 +314,9 @@ fun VotesScreen(
     onRetryEligibility: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     highlightedVoteId: String? = null,
+    authorNames: Map<String, String> = emptyMap(),
+    zone: ZoneId = ZoneId.systemDefault(),
+    onRetryActivities: () -> Unit = {},
 ) {
   var snackbarHeight by remember { mutableIntStateOf(0) }
   val density = LocalDensity.current
@@ -275,13 +340,11 @@ fun VotesScreen(
       ) {
         eligibility?.let { ResolutionEligibilityContent(it, onRetryEligibility) }
       }
-      val displayState =
-          if (state is VotesUiState.Ready && !state.hasVotes) VotesUiState.Empty else state
-      if (showHint && !readOnly && displayState is VotesUiState.Ready) {
+      if (showHint && !readOnly && state is VotesUiState.Ready) {
         VotesHintCard(onDismiss = onDismissHint)
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        when (displayState) {
+        when (state) {
           VotesUiState.Loading ->
               Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -313,7 +376,7 @@ fun VotesScreen(
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
           is VotesUiState.Ready ->
               VotesList(
-                  displayState,
+                  state,
                   onOpenVote,
                   onRetry,
                   onCloseVote = onCloseVote.takeUnless { readOnly },
@@ -322,6 +385,10 @@ fun VotesScreen(
                   listState = listState,
                   extraBottomPadding = with(density) { snackbarHeight.toDp() },
                   highlightedVoteId = highlightedVoteId,
+                  authorNames = authorNames,
+                  zone = zone,
+                  onRetryActivities = onRetryActivities,
+                  readOnly = readOnly,
               )
         }
         // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
@@ -334,14 +401,19 @@ fun VotesScreen(
                 .testTag(C.Tag.votes_snackbar),
         )
       }
-      if (!readOnly && (displayState is VotesUiState.Empty || displayState is VotesUiState.Ready)) {
+      if (!readOnly && (state is VotesUiState.Empty || state is VotesUiState.Ready)) {
+        val canStartFirstVote =
+            state is VotesUiState.Empty ||
+                (state is VotesUiState.Ready &&
+                    state.voteSource == VoteSnapshotSource.SERVER_CONFIRMED &&
+                    !state.hasVotes &&
+                    state.suggestionVoting.suggestions.isEmpty())
         TripActionButton(onClick = onCreateVote) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(Spacing.small))
           Text(
               stringResource(
-                  if (displayState is VotesUiState.Empty) R.string.votes_empty_start
-                  else R.string.vote_new
+                  if (canStartFirstVote) R.string.votes_empty_start else R.string.vote_new
               )
           )
         }

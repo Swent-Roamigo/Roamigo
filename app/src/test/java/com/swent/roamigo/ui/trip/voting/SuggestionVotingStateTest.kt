@@ -25,6 +25,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
@@ -296,8 +297,8 @@ class SuggestionVotingStateTest {
     assertOutcome(SuggestionOutcome.OPEN)
     assertEquals(successor, row().currentRound)
     assertEquals(setOf(open.uid, successor.uid), ready().suggestionVoting.suggestionVoteIds)
-    assertEquals(open.uid, model.selectVote(open.uid))
-    assertEquals(successor.uid, model.selectVote(successor.uid))
+    assertEquals(model.uiState.value, model.stateForVote(open.uid))
+    assertEquals(model.uiState.value, model.stateForVote(successor.uid))
 
     val closedSuccessor = successor.copy(status = VoteStatus.CLOSED)
     setVotes(delegated, closedSuccessor)
@@ -336,6 +337,7 @@ class SuggestionVotingStateTest {
     showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, converted)
     runCurrent()
     assertOutcome(SuggestionOutcome.CONVERTED)
+    assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
     assertEquals(closed, row().currentRound)
     for (source in listOf(ActivitySnapshotSource.CACHED, ActivitySnapshotSource.SERVER_CONFIRMED)) {
       showActivity(source)
@@ -365,7 +367,9 @@ class SuggestionVotingStateTest {
     assertFalse(ready().hasVotes)
     backend.snapshots.value = Result.failure(IllegalStateException("offline"))
     runCurrent()
-    assertEquals(VotesUiState.Error, model.uiState.value)
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertEquals(activity, row().activity)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
 
     setVotes(closed)
     model.retry()
@@ -398,7 +402,7 @@ class SuggestionVotingStateTest {
     backend.snapshots.value = Result.failure(IllegalStateException("offline"))
     runCurrent()
     assertEquals(VotesSyncState.FAILED, ready().syncState)
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
     assertEquals(0, backend.activeObservers)
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)
     setVotes(closed, ordinary)
@@ -413,7 +417,8 @@ class SuggestionVotingStateTest {
     // Clearing the navigation/account owner cancels both collectors and drops the derived state.
     store.clear()
     runCurrent()
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertEquals(setOf(closed.uid), ready().suggestionVoting.suggestionVoteIds)
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)
     setFinalSource(closed, VoteSnapshotSource.CACHED)
     observe("another-member")
@@ -424,25 +429,61 @@ class SuggestionVotingStateTest {
   }
 
   @Test
+  fun sharedActivitiesEmittingFirstKeepLoadingUntilVotesOrSuggestionsArrive() = runTest {
+    val firstVotes = CompletableDeferred<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = flow {
+            emit(firstVotes.await())
+            CompletableDeferred<Unit>().await()
+          }
+        }
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    observe(source = delayed)
+    runCurrent()
+    assertEquals(VotesUiState.Loading, model.uiState.value)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    runCurrent()
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
+    assertFalse(ready().hasVotes)
+
+    firstVotes.complete(VoteSnapshot(listOf(open), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertEquals(listOf(open), ready().liveVotes)
+    assertOutcome(SuggestionOutcome.OPEN)
+  }
+
+  @Test
   fun subscriberRestartAndAuthorizationInvalidationRevokeApproval() = runTest {
+    val ordinaryClosed = ordinary.copy(uid = "ordinary-closed", status = VoteStatus.CLOSED)
+    setVotes(closed, ordinary, ordinaryClosed)
     confirm(closed, "YES")
     val subscriber = observe()
     runCurrent()
     assertOutcome(SuggestionOutcome.APPROVED)
     subscriber.cancel()
     runCurrent()
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(setOf(closed, ordinaryClosed), ready().closedVotes.toSet())
+    assertEquals(setOf(closed.uid), ready().suggestionVoting.suggestionVoteIds)
+    assertTrue(ready().finalSummaries.isEmpty())
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+    assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
     votesSource.value = VoteSnapshotSource.PENDING_WRITES
     subscribe()
     runCurrent()
     assertOutcome(SuggestionOutcome.AWAITING_DATA)
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(setOf(closed, ordinaryClosed), ready().closedVotes.toSet())
     votesSource.value = VoteSnapshotSource.SERVER_CONFIRMED
     runCurrent()
     assertOutcome(SuggestionOutcome.APPROVED)
     for (invalidated in TripActivityState.Invalidated.entries) {
       activityObservation.activityState.value = invalidated
       runCurrent()
-      assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+      assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+      assertFalse(ready().allowsVoteAction(closed.uid, SuggestionOutcome.UNRESOLVED_TIE))
       showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
       runCurrent()
       assertOutcome(SuggestionOutcome.APPROVED)
@@ -450,6 +491,182 @@ class SuggestionVotingStateTest {
     observe("")
     runCurrent()
     assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+  }
+
+  @Test
+  fun invalidationBeforeRestartedVoteSnapshotDisablesRetainedOrdinaryActions() = runTest {
+    val snapshots = MutableSharedFlow<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = snapshots
+        }
+    val subscriber = observe(source = delayed)
+    runCurrent()
+    snapshots.emit(VoteSnapshot(listOf(ordinary), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+
+    subscriber.cancel()
+    runCurrent()
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    subscribe()
+    runCurrent()
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertFalse(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertNull(model.stateForVote(ordinary.uid))
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.CACHED))
+    runCurrent()
+    assertEquals(VoteSnapshotSource.CACHED, ready().voteSource)
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertEquals(VotesUiState.Empty, model.uiState.value)
+  }
+
+  @Test
+  fun retriesOnlyRestartObservationForAnUnconfirmedMissingTarget() = runTest {
+    setVotes(ordinary, closed)
+    votesSource.value = VoteSnapshotSource.CACHED
+    observe()
+    runCurrent()
+
+    model.retry(ordinary.uid)
+    model.retry(closed.uid)
+    runCurrent()
+    assertEquals(listOf("trip"), backend.observedTrips)
+
+    val target = ordinary.copy(uid = "notification")
+    votesSource.value = VoteSnapshotSource.SERVER_CONFIRMED
+    runCurrent()
+    model.retry(target.uid)
+    runCurrent()
+    assertEquals(listOf("trip"), backend.observedTrips)
+
+    votesSource.value = VoteSnapshotSource.CACHED
+    runCurrent()
+    model.retry(target.uid)
+    assertEquals(VotesSyncState.RETRYING, ready().syncState)
+    model.retry(target.uid)
+    runCurrent()
+    assertEquals(listOf("trip", "trip"), backend.observedTrips)
+    assertEquals(1, backend.maximumObservers)
+
+    setVotes(ordinary, closed, target)
+    runCurrent()
+    assertNotNull(model.stateForVote(target.uid))
+    assertEquals(VotesSyncState.SYNCED, ready().syncState)
+  }
+
+  @Test
+  fun initiallyDeniedObservationKeepsLoadingAndAnEmptyCacheStaysUnconfirmed() = runTest {
+    val snapshots = MutableSharedFlow<VoteSnapshot>()
+    val delayed =
+        object : VoteRepository by repository {
+          override fun observeVoteSnapshots(tripId: String) = snapshots
+        }
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    observe(source = delayed)
+    runCurrent()
+    assertEquals(VotesUiState.Loading, model.uiState.value)
+
+    snapshots.emit(VoteSnapshot(emptyList(), VoteSnapshotSource.CACHED))
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertEquals(VoteSnapshotSource.CACHED, ready().voteSource)
+    assertEquals(TripActivityState.Invalidated.PERMISSION_DENIED, ready().activityState)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    snapshots.emit(VoteSnapshot(listOf(ordinary), VoteSnapshotSource.SERVER_CONFIRMED))
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+  }
+
+  @Test
+  fun unsubscribingWhileDeniedKeepsAuthorizationInvalidatedUntilRecovery() = runTest {
+    setVotes(ordinary)
+    val subscriber = observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    activityObservation.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    runCurrent()
+    subscriber.cancel()
+    runCurrent()
+
+    assertEquals(listOf(ordinary), ready().liveVotes)
+    assertEquals(TripActivityState.Invalidated.PERMISSION_DENIED, ready().activityState)
+    assertFalse(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertEquals(0, backend.activeObservers)
+
+    subscribe()
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED)
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    assertEquals(1, backend.activeObservers)
+  }
+
+  @Test
+  fun openVoteActionRequiresTheCurrentCoherentSuggestionEvenWithCachedData() = runTest {
+    setVotes(open, ordinary)
+    showActivity(ActivitySnapshotSource.CACHED, activity)
+    observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    activityObservation.retryActivities()
+    runCurrent()
+    assertEquals(open, row().currentRound)
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    val unlinked = activity.copy(uid = "unlinked", linkedVoteId = null)
+    showActivity(ActivitySnapshotSource.CACHED, unlinked)
+    runCurrent()
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+  }
+
+  @Test
+  fun voteFailureWithoutRetainedDataOffersRetryAndRecoversSuggestionOnlyState() = runTest {
+    setVotes()
+    activityObservation.activityState.value = TripActivityState.Unavailable(null)
+    observe()
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertTrue(ready().suggestionVoting.suggestions.isEmpty())
+
+    backend.snapshots.value = Result.failure(IllegalStateException("offline"))
+    runCurrent()
+    assertEquals(VotesUiState.Error, model.uiState.value)
+
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    setVotes()
+    model.retry()
+    runCurrent()
+    assertFalse(ready().hasVotes)
+    assertEquals(activity.uid, row().activity.uid)
+  }
+
+  @Test
+  fun aRetainedOpenRoundIsBrowsableButCannotActUntilRetryRecovers() = runTest {
+    setVotes(open, ordinary)
+    showActivity(ActivitySnapshotSource.SERVER_CONFIRMED, activity)
+    observe()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+
+    backend.snapshots.value = Result.failure(IllegalStateException("offline"))
+    runCurrent()
+    assertEquals(open.uid, row().currentRound?.uid)
+    assertFalse(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
+    assertTrue(ready().allowsVoteAction(ordinary.uid, SuggestionOutcome.OPEN))
+
+    setVotes(open, ordinary)
+    model.retry()
+    runCurrent()
+    assertTrue(ready().allowsVoteAction(open.uid, SuggestionOutcome.OPEN))
   }
 
   @Test
@@ -474,7 +691,7 @@ class SuggestionVotingStateTest {
     end.complete(Unit)
     runCurrent()
     assertEquals(VotesSyncState.FAILED, ready().syncState)
-    assertEquals(SuggestionVotingState(), ready().suggestionVoting)
+    assertOutcome(SuggestionOutcome.AWAITING_DATA)
     assertTrue(ready().finalSummaries.isEmpty())
     assertTrue(ready().finalBallotSources.isEmpty())
     assertEquals(0, activityObservation.activityState.subscriptionCount.value)

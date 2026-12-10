@@ -69,6 +69,11 @@ for the linked activity, vote collection and terminal round's final ballots. Ind
 queries do not establish an atomic cross-document snapshot. Conversion must validate current
 approval, membership and trip writability on the server.
 
+The Suggestions section displays the derived current round and keeps historical vote IDs available
+for read-only notification navigation. Voting and resolution use the existing dialogs. The trip
+entry rechecks account, writability and current-round eligibility before submitting, using the
+same observations that drive the cards.
+
 ### Firestore session ownership and sign-out
 
 `RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`
@@ -91,10 +96,24 @@ their records on the device. Signing in again as that owner schedules replay thr
 `ActivityCreationWorker` when the device is connected. Network failures retry with backoff.
 Other replay failures are retained as outcomes.
 
+Edits of accepted activities wait in the same file, under a separate key prefix per account, and
+replay in the order they were saved. An edit waits behind an earlier creation or edit of the same
+activity that still needs a retry. Network failures retry with backoff; an unknown failure, which
+can be transient, is retried up to five times and then kept as a failed outcome, so it does not
+hold back the later edits of its activity.
+
+Removals of accepted activities wait there too, each with its Undo deadline, so Undo still works
+after a restart. `undoRemoval` forgets a removal only before its deadline, and the sync never sends
+a removal before its deadline or once it is undone. Otherwise it is replayed like an edit. The
+deadline is compared with the device wall clock: moving the clock back delays the removal, and
+moving it forward shortens the Undo window offered after a restart. With the app closed, the sync
+only learns that a deadline passed on its next attempt, so WorkManager's retry backoff can send a
+removal some time after its deadline.
+
 `OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
 the itinerary and map. A matching remote activity takes precedence, and a cache miss still
 reports that the itinerary is unavailable offline. The queue currently retains completed and
-failed records for follow-up sync feedback (#275). Offline edits and removals are tracked in #592.
+failed records for follow-up sync feedback (#275).
 
 ## Where data lives
 
@@ -138,6 +157,7 @@ Source in `functions/src`, region `europe-west1`, Node 24. Deploy with `firebase
 | Function | Kind | Purpose |
 |---|---|---|
 | `createTripInvitation`, `previewTripInvitation`, `acceptTripInvitation`, `revokeTripInvitations` | callable | Invitation links: create, preview, join, revoke. Joining is the only way a user becomes a member through a link. |
+| `removeTripMember` | callable | Lets the trip organiser remove a member: drops them from `memberIds` and the members collection, and revokes the trip's pending invitation links and that person's friend invitation so they cannot rejoin. Their live location is cleared by `syncTripMember`. Votes and photos stay. |
 | `sendDirectTripInvitation`, `listIncomingDirectTripInvitations`, `listSentDirectTripInvitations`, `acceptDirectTripInvitation`, `declineDirectTripInvitation`, `revokeDirectTripInvitation` | callable | Invitations sent to a friend. |
 | `deleteTrip` | callable | Lets the trip owner delete the trip: revokes its pending invitations, removes the trip with all its sub-collections, then its Realtime Database entries. Clients can never delete a trip themselves. |
 | `reclaimEmailLookup` | callable | Lets a user with a verified email take over the lookup entry that friend search uses to find them by email. |

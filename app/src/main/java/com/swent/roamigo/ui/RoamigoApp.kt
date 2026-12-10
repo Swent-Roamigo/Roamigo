@@ -447,6 +447,7 @@ private fun RoamigoNavigation(
             currentUserId = userId,
             tripRepository = tripRepository,
             userRepository = userRepository,
+            invitationService = invitationService,
             onBack = dropUnlessResumed { navController.popBackStack() },
             onInviteClick = { inviteTripId = tripId },
             // The profile source may not know the signed-in user; their account name does.

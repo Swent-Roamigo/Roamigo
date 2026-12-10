@@ -348,6 +348,8 @@
     <string name="vote_syncing">Reconnecting…</string>
     <string name="vote_loading">Loading vote…</string>
     <string name="vote_closed">This vote is closed.</string>
+    <string name="vote_earlier_round">Earlier round</string>
+    <string name="vote_notification_unconfirmed">This vote is unavailable until votes can be confirmed.</string>
     <string name="vote_not_found">This vote could not be found.</string>
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
@@ -583,6 +585,14 @@
     <string name="trip_members_organiser">Organiser</string>
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
+    <string name="trip_members_remove">Remove</string>
+    <string name="trip_members_remove_title">Remove %1$s?</string>
+    <string name="trip_members_remove_message">They lose access to the trip and stop sharing their location. Their votes and photos stay, and the invite links you shared stop working.</string>
+    <string name="trip_members_remove_named">Remove %1$s</string>
+    <string name="trip_members_removing">Removing %1$s</string>
+    <string name="trip_members_remove_cancel">Keep</string>
+    <string name="trip_members_remove_error">Could not remove that person. Please try again.</string>
+    <string name="trip_members_remove_dismiss">Dismiss</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
     <string name="trip_delete_action">Delete trip</string>
     <string name="trip_delete_title">Delete this trip?</string>
@@ -709,6 +719,8 @@
     <string name="vote_resolution_ended">This trip has ended. Vote decisions are unavailable.</string>
     <string name="vote_revote_result_unconfirmed">Final results need server confirmation. Try again once connected.</string>
     <string name="vote_revote_result_changed">The tie changed. Return to Votes to check the latest results.</string>
+    <string name="vote_view">View</string>
+    <string name="vote_write_unavailable">Voting actions are unavailable. Check the latest trip and vote status.</string>
     <string name="vote_tie_action_unavailable">Tie actions are unavailable. Check the latest results.</string>
     <string name="vote_final_results_cached">Final results need a server connection.</string>
     <string name="vote_final_results_unconfirmed">Final results are awaiting server confirmation.</string>
@@ -829,6 +841,7 @@
     <string name="itinerary_activity_removed">Removed “%1$s”</string>
     <string name="itinerary_undo">Undo</string>
     <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
+    <string name="itinerary_undo_failed">Couldn\'t undo removing “%1$s”, so it stays removed.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
@@ -895,4 +908,18 @@
     <string name="suggestion_submit">Submit suggestion</string>
     <string name="suggestion_saving">Submitting suggestion…</string>
     <string name="suggestion_retry">Retry submission</string>
+    <string name="votes_suggestions">Suggestions</string>
+    <string name="suggestions_author">Suggested by %1$s</string>
+    <string name="suggestions_author_unknown">Suggestion author unavailable</string>
+    <string name="suggestions_proposed">Proposed · %1$s</string>
+    <string name="suggestions_proposed_range">Proposed · %1$s – %2$s</string>
+    <string name="suggestions_approved">Approved · Yes</string>
+    <string name="suggestions_rejected">Rejected · No</string>
+    <string name="suggestions_unavailable">Waiting for suggestion data or confirmed results.</string>
+    <string name="suggestions_loading">Loading suggestions…</string>
+    <string name="suggestions_link_unavailable">Linked suggestion unavailable</string>
+    <string name="suggestions_link_invalid">Suggestion vote link is invalid</string>
+    <string name="vote_result_inconsistent">Vote result is inconsistent</string>
+    <string name="suggestions_result_invalid">Suggestion result is inconsistent</string>
+    <string name="suggestions_converted">Added to the itinerary</string>
 </resources>

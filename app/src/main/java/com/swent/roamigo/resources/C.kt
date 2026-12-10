@@ -26,7 +26,10 @@ object C {
 
     fun closeVote(voteId: String) = "close_vote_" + voteId
 
+    fun unavailableSuggestionVote(id: String) = "unavailableSuggestionVote:$id"
+
     const val votes_decided_heading = "votes_decided_heading"
+    const val votes_suggestions_heading = "votes_suggestions_heading"
     const val votes_unresolved_heading = "votes_unresolved_heading"
 
     fun closedVote(voteId: String) = "closed_vote_${voteId}"
@@ -113,6 +116,9 @@ object C {
     const val trip_members_delete = "trip_members_delete"
     const val trip_delete_confirm = "trip_delete_confirm"
     const val trip_members_row_prefix = "trip_members_row_"
+    const val trip_members_remove_prefix = "trip_members_remove_"
+    const val trip_members_remove_confirm = "trip_members_remove_confirm"
+    const val trip_members_removing = "trip_members_removing"
     const val create_trip_discard_confirm = "create_trip_discard_confirm"
     const val friends_search = "friends_search"
     const val friends_search_back = "friends_search_back"

@@ -86,4 +86,12 @@ class VotePreviewsTest {
           widthDp = 320,
           fontScale = 1.5f,
       )
+
+  @Test fun mixedSuggestions() = renderPreview("SuggestionsPreviews", "MixedSuggestionsPreview")
+
+  @Test fun closedSuggestions() = renderPreview("SuggestionsPreviews", "ClosedSuggestionsPreview")
+
+  @Test
+  fun narrowSuggestions() =
+      renderPreview("SuggestionsPreviews", "ClosedSuggestionsPreview", 320, fontScale = 1.4f)
 }

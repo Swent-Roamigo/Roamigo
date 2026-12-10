@@ -13,6 +13,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
+import java.time.Clock
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
@@ -20,28 +21,92 @@ internal class ActivityCreationSync(
     private val queue: ActivityCreationQueue,
     private val remote: (String) -> ActivityRepository,
     private val currentUserId: () -> String?,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
   /** Returns whether another attempt is needed. Durable rows keep their original identity. */
   suspend fun replay(userId: String): Boolean {
-    if (currentUserId() != userId) return false
+    if (!stillOwnedBy(userId)) return false
+    // Activities with an earlier change still waiting, so their later changes keep their order.
+    val blocked = mutableSetOf<QueuedActivityKey>()
+    val creationsNeedRetry = replayCreations(userId, blocked) ?: return false
+    val changesNeedRetry = replayChanges(userId, blocked) ?: return false
+    return creationsNeedRetry || changesNeedRetry
+  }
+
+  /**
+   * Returns whether a creation needs another attempt, or `null` when the pass must stop because
+   * [userId] is no longer signed in.
+   */
+  private suspend fun replayCreations(
+      userId: String,
+      blocked: MutableSet<QueuedActivityKey>,
+  ): Boolean? {
     var needsRetry = false
     for (entry in queue.observe(userId).first()) {
       if (entry.status != ActivityCreationStatus.Waiting) continue
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       val status =
           try {
             replayCreation(entry)
           } catch (_: ActivityCreationException.NotAuthenticated) {
-            return false
+            return null
           } catch (_: ActivityCreationException.Network) {
             needsRetry = true
+            blocked += entry.key
             continue
           }
-      if (currentUserId() != userId) return false
+      if (!stillOwnedBy(userId)) return null
       queue.setStatus(entry.key, status)
     }
     return needsRetry
   }
+
+  /**
+   * Returns whether a change needs another attempt, or `null` when the pass must stop because
+   * [userId] is no longer signed in.
+   */
+  private suspend fun replayChanges(
+      userId: String,
+      blocked: MutableSet<QueuedActivityKey>,
+  ): Boolean? {
+    var needsRetry = false
+    for (entry in queue.observeChanges(userId).first()) {
+      if (entry.status != ActivityCreationStatus.Waiting || entry.key in blocked) continue
+      val retry = replayChange(userId, entry) ?: return null
+      if (retry) {
+        needsRetry = true
+        blocked += entry.key
+      }
+    }
+    return needsRetry
+  }
+
+  /** Returns whether [entry] needs another attempt, or `null` when the pass must stop. */
+  private suspend fun replayChange(userId: String, entry: QueuedActivityChange): Boolean? {
+    if (!stillOwnedBy(userId)) return null
+    val change = entry.change
+    // A removal is never sent while the user can still undo it.
+    if (change is ActivityChange.Removal && clock.instant() < change.deadline) return true
+    // The list was read before: the removal may have been undone since.
+    if (change is ActivityChange.Removal && !queue.isStillWaiting(entry)) return false
+    val status =
+        try {
+          send(userId, entry)
+          ActivityCreationStatus.Confirmed
+        } catch (_: ActivityChangeException.NotAuthenticated) {
+          return null
+        } catch (_: ActivityChangeException.Unknown) {
+          if (!stillOwnedBy(userId)) return null
+          return queue.countChangeFailure(entry, MAX_CHANGE_FAILURES)
+        } catch (failure: ActivityChangeException) {
+          failure.rejection() ?: return true
+        }
+    if (!stillOwnedBy(userId)) return null
+    queue.setChangeStatus(entry, status)
+    return false
+  }
+
+  private fun stillOwnedBy(userId: String): Boolean = currentUserId() == userId
 
   private suspend fun replayCreation(entry: QueuedActivityCreation): ActivityCreationStatus =
       try {
@@ -59,7 +124,29 @@ internal class ActivityCreationSync(
       } catch (_: ActivityCreationException.Unknown) {
         ActivityCreationStatus.ReplayFailed
       }
+
+  private suspend fun send(userId: String, entry: QueuedActivityChange) {
+    val (_, tripId, activityId) = entry.key
+    when (val change = entry.change) {
+      is ActivityChange.Edit ->
+          remote(userId)
+              .updateActivity(tripId, activityId, change.draft, change.original, entry.operationId)
+      is ActivityChange.Removal -> remote(userId).deleteActivity(tripId, activityId)
+    }
+  }
 }
+
+/** The final status of a change the server rejected, or `null` when a retry may succeed. */
+internal fun ActivityChangeException.rejection(): ActivityCreationStatus? =
+    when (this) {
+      is ActivityChangeException.PermissionDenied -> ActivityCreationStatus.AccessRejected
+      is ActivityChangeException.Validation -> ActivityCreationStatus.DraftRejected
+      is ActivityChangeException.NotFound -> ActivityCreationStatus.NotFound
+      is ActivityChangeException.NotAccepted -> ActivityCreationStatus.Conflict
+      is ActivityChangeException.NotAuthenticated,
+      is ActivityChangeException.Network,
+      is ActivityChangeException.Unknown -> null
+    }
 
 internal class ActivityCreationWork(private val manager: () -> WorkManager) {
   suspend fun schedule(userId: String) {
@@ -108,3 +195,10 @@ internal class ActivityCreationWorkerFactory(private val sync: () -> ActivityCre
 }
 
 private const val OWNER = "owner"
+
+/**
+ * Unknown failures include transient server errors, such as an aborted transaction, so a change is
+ * retried a few times. A change that keeps failing would otherwise hold back the later changes of
+ * its activity for good.
+ */
+internal const val MAX_CHANGE_FAILURES = 5

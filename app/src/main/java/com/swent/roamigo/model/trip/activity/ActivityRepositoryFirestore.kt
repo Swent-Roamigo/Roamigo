@@ -191,7 +191,12 @@ class ActivityRepositoryFirestore(
   override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
     val document = activities(tripId).document(validDocumentId(activityId))
     // A server read, so a cached copy is never shown for editing as if it were current.
-    val snapshot = document.get(Source.SERVER).await()
+    val snapshot =
+        try {
+          document.get(Source.SERVER).await()
+        } catch (error: FirebaseFirestoreException) {
+          throw error.toActivityChangeException()
+        }
     if (!snapshot.exists()) return null
     // IllegalArgumentException means a bad ID from the caller, so malformed data is reported as a
     // read failure instead.

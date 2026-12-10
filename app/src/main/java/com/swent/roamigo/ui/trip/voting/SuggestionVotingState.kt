@@ -22,6 +22,7 @@ data class SuggestionVotingState(
     val suggestionVoteIds: Set<String> = emptySet(),
     val votesWithoutLinkedActivity: Set<String> = emptySet(),
     val linksConfirmed: Boolean = false,
+    val historicalVoteIds: Set<String> = emptySet(),
 )
 
 data class SuggestionVoting(
@@ -59,7 +60,9 @@ internal fun deriveSuggestionVoting(
     lineage: SuggestionVoteLineage,
     confirmedResults: Map<String, VoteResult>,
 ): SuggestionVotingState {
-  if (activityState is TripActivityState.Invalidated) return SuggestionVotingState()
+  if (activityState is TripActivityState.Invalidated) {
+    return SuggestionVotingState(suggestionVoteIds = lineage.suggestionVoteIds)
+  }
   val linksConfirmed =
       activityState is TripActivityState.Current &&
           activityState.snapshot.source == ActivitySnapshotSource.SERVER_CONFIRMED &&
@@ -89,16 +92,14 @@ internal fun deriveSuggestionVoting(
       lineage.suggestionVoteIds,
       lineage.votesWithoutLinkedActivity,
       linksConfirmed,
+      lineage.historicalVoteIds,
   )
 }
 
 private fun finalOutcome(vote: Vote, result: VoteResult?): SuggestionOutcome {
   if (result == null) return SuggestionOutcome.AWAITING_DATA
-  if (result.hasInvalidBallots) return SuggestionOutcome.INVALID_RESULT
+  if (!result.isConsistentWith(vote)) return SuggestionOutcome.INVALID_RESULT
   val ownerChoice = vote.resolvedOptionId
-  if (ownerChoice != null && (!result.isTie || ownerChoice !in result.winningOptionIds)) {
-    return SuggestionOutcome.INVALID_RESULT
-  }
   if (result.hasNoVotes) return SuggestionOutcome.NO_BALLOTS
   return when (ownerChoice ?: result.winningOptionIds.singleOrNull()) {
     SUGGESTION_YES_OPTION_ID -> SuggestionOutcome.APPROVED
@@ -106,3 +107,7 @@ private fun finalOutcome(vote: Vote, result: VoteResult?): SuggestionOutcome {
     else -> SuggestionOutcome.UNRESOLVED_TIE
   }
 }
+
+internal fun VoteResult.isConsistentWith(vote: Vote): Boolean =
+    !hasInvalidBallots &&
+        (vote.resolvedOptionId == null || (isTie && vote.resolvedOptionId in winningOptionIds))
