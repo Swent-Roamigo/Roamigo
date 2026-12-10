@@ -204,6 +204,7 @@ fun TripMembersScreen(
           item(key = "refresh") {
             TextButton(
                 onClick = onRetry,
+                enabled = state.removingUserId == null,
                 modifier = Modifier.testTag(C.Tag.trip_members_refresh),
             ) {
               Text(stringResource(R.string.trip_members_refresh))

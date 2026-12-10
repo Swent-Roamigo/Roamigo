@@ -89,12 +89,16 @@ class TripMembersViewModel(
     load()
   }
 
-  /** Refreshes members, cancelling any previous request. */
-  fun retry() = load()
+  /** Refreshes members unless a removal is in progress. */
+  fun retry() {
+    val current = _uiState.value as? TripMembersUiState.Loaded
+    if (current?.removingUserId != null) return
+    load()
+  }
 
   /** Initial entry already loads members; subsequent resumes reconcile membership changes. */
   fun refreshOnResume() {
-    if (hasResumed) load()
+    if (hasResumed) retry()
     hasResumed = true
   }
 
@@ -179,6 +183,7 @@ class TripMembersViewModel(
       try {
         invitationService.removeMember(tripId, userId)
       } catch (exception: CancellationException) {
+        updateLoaded { it.copy(removingUserId = null) }
         throw exception
       } catch (exception: Exception) {
         if (exception is InvitationException.NotAllowed) {

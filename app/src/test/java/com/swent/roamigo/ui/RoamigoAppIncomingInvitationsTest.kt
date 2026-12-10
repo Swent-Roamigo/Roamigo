@@ -98,15 +98,11 @@ class RoamigoAppIncomingInvitationsTest {
     rule.waitUntil {
       rule.onAllNodesWithTag(C.Tag.trips_profile_avatar).fetchSemanticsNodes().isNotEmpty()
     }
-    rule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
-    rule.waitUntil(5_000) {
-      rule.runOnUiThread {
-        navController.currentDestination?.route == Route.PROFILE &&
-            navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
-      }
-    }
-    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
 
+    rule.onNodeWithTag(C.Tag.trips_profile_avatar).performClick()
+    waitForRoute(Route.PROFILE)
+
+    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
     rule.onNodeWithText("Trip invitations").assertIsDisplayed()
 
     rule
@@ -116,12 +112,15 @@ class RoamigoAppIncomingInvitationsTest {
         )
         .performClick()
 
+    waitForRoute(Route.INCOMING_INVITATIONS)
+
     if (!expectInvitation) {
       rule.waitUntil {
         rule.onAllNodesWithTag(C.Tag.incoming_invites_screen).fetchSemanticsNodes().isNotEmpty()
       }
       return
     }
+
     rule.waitUntil {
       rule
           .onAllNodesWithTag(C.Tag.incoming_invites_accept_prefix + invitation.key.invitationId)
@@ -209,6 +208,15 @@ class RoamigoAppIncomingInvitationsTest {
     }
   }
 
+  private fun waitForRoute(route: String) {
+    rule.waitUntil(5_000) {
+      rule.runOnUiThread {
+        navController.currentDestination?.route == route &&
+            navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
+      }
+    }
+  }
+
   private fun backTo(route: String) {
     rule.waitUntil(5_000) {
       rule.runOnUiThread {
@@ -216,12 +224,7 @@ class RoamigoAppIncomingInvitationsTest {
       }
     }
     rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-    rule.waitUntil(5_000) {
-      rule.runOnUiThread {
-        navController.currentDestination?.route == route &&
-            navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
-      }
-    }
+    waitForRoute(route)
   }
 
   @Test

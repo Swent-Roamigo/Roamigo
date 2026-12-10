@@ -75,6 +75,21 @@ class TripMembersScreenTest {
   }
 
   @Test
+  fun refreshIsDisabledWhileAMemberIsBeingRemoved() {
+    show(
+        owned.copy(
+            members = owned.members + TripMemberUiModel("sam", "Sam", isOrganiser = false),
+            canRemove = true,
+            removingUserId = "sam",
+        )
+    )
+
+    composeRule.onNodeWithTag(C.Tag.trip_members_refresh).assertIsDisplayed().assertIsNotEnabled()
+
+    composeRule.runOnIdle { assertEquals(0, retries) }
+  }
+
+  @Test
   fun anEmojiAtTheStartOfANameIsShownWholeAsTheInitial() {
     show(
         TripMembersUiState.Loaded(

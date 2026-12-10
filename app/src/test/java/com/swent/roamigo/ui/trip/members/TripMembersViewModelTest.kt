@@ -15,7 +15,11 @@ import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.inviting.InvitationException
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
+import com.swent.roamigo.model.users.UserRepository
 import java.io.IOException
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -200,6 +204,67 @@ class TripMembersViewModelTest {
           assertEquals(2, reads)
         } finally {
           oldRead.complete(Unit)
+        }
+      }
+
+  @Test
+  fun aLateOlderProfileReadCannotReplaceTheNewerSnapshot() =
+      runTest(dispatcher) {
+        var reads = 0
+        var oldRead: Continuation<List<User>>? = null
+
+        val alex = User("alex", "Alex", null)
+        val oldProfiles = listOf(alex, User("sam", "Sam", null))
+        val newProfiles = listOf(alex, User("sam", "Samuel", null))
+
+        val users =
+            object : UserRepository by FakeUserRepository(alex) {
+              override suspend fun getUsers(userIds: Set<String>): List<User> {
+                return if (++reads == 1) {
+                  // Deliberately simulate a non-cooperative repository call.
+                  suspendCoroutine { oldRead = it }
+                } else {
+                  newProfiles
+                }
+              }
+            }
+
+        val model =
+            TripMembersViewModel(
+                "trip",
+                FakeTripRepository(
+                    trips = listOf(trip),
+                    membersByTripId = mapOf("trip" to members),
+                ),
+                users,
+                invitationService = service,
+            )
+
+        try {
+          advanceUntilIdle()
+          assertEquals(1, reads)
+          checkNotNull(oldRead)
+
+          model.retry()
+          advanceUntilIdle()
+
+          val latest = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals(2, reads)
+          assertEquals(
+              "Samuel",
+              latest.members.single { it.userId == "sam" }.name,
+          )
+
+          val continuation = checkNotNull(oldRead)
+          oldRead = null
+          continuation.resume(oldProfiles)
+          advanceUntilIdle()
+
+          assertEquals(latest, model.uiState.value)
+          assertEquals(2, reads)
+        } finally {
+          oldRead?.resume(oldProfiles)
+          advanceUntilIdle()
         }
       }
 
@@ -444,8 +509,13 @@ class TripMembersViewModelTest {
         advanceUntilIdle()
 
         val loaded = model.uiState.value as TripMembersUiState.Loaded
+        assertEquals(null, loaded.removingUserId)
         assertEquals(false, loaded.removalFailed)
         assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
+        model.retry()
+        advanceUntilIdle()
+
+        assertEquals(loaded, model.uiState.value)
       }
 
   @Test
@@ -470,41 +540,78 @@ class TripMembersViewModelTest {
       }
 
   @Test
-  fun aRemovalThatEndsWhileTheListIsReloadingLeavesTheReloadAlone() =
+  fun refreshesAndOtherRemovalsAreIgnoredWhileRemovalIsPending() =
       runTest(dispatcher) {
-        val delegate =
-            FakeTripRepository(trips = listOf(trip), membersByTripId = mapOf("trip" to members))
-        var reloadGate: CompletableDeferred<Unit>? = null
+        var snapshot = members + TripMember("mia", TripMemberRole.EDITOR, now)
+        var reads = 0
         val repository =
-            object : TripRepository by delegate {
+            object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
               override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
-                reloadGate?.await()
-                return delegate.getMembersForTrip(tripId)
+                reads++
+                return snapshot
               }
             }
-        val model = viewModel(currentUserId = "alex", tripRepository = repository)
-        advanceUntilIdle()
-        service.gate = CompletableDeferred()
-        model.removeMember("sam")
-        advanceUntilIdle()
 
-        // The user retries while the removal is still running, and the reload is slow.
-        reloadGate = CompletableDeferred()
-        model.retry()
-        advanceUntilIdle()
-        assertEquals(TripMembersUiState.Loading, model.uiState.value)
+        val model =
+            viewModel(
+                currentUserId = "alex",
+                tripRepository = repository,
+            )
 
-        // The removal answers meanwhile: it must not turn the reloading screen into a list.
-        service.gate!!.complete(Unit)
+        model.refreshOnResume()
         advanceUntilIdle()
-        assertEquals(TripMembersUiState.Loading, model.uiState.value)
+        assertEquals(1, reads)
 
-        // The reload then shows what the server now says.
-        reloadGate.complete(Unit)
-        advanceUntilIdle()
-        val loaded = model.uiState.value as TripMembersUiState.Loaded
-        assertEquals(listOf("alex", "sam"), loaded.members.map { it.userId })
-        assertEquals(null, loaded.removingUserId)
+        val gate = CompletableDeferred<Unit>()
+        service.gate = gate
+
+        try {
+          model.removeMember("sam")
+          advanceUntilIdle()
+
+          val removing = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals("sam", removing.removingUserId)
+
+          // Manual refresh must not reset the removal state.
+          model.retry()
+          advanceUntilIdle()
+          assertEquals(removing, model.uiState.value)
+          assertEquals(1, reads)
+
+          // Returning to the screen must not reset it either.
+          model.refreshOnResume()
+          advanceUntilIdle()
+          assertEquals(removing, model.uiState.value)
+          assertEquals(1, reads)
+
+          // Another valid member cannot be removed concurrently.
+          model.removeMember("mia")
+          advanceUntilIdle()
+          assertEquals(listOf("trip" to "sam"), service.removedMembers)
+
+          // Simulate the server committing the removal.
+          snapshot = snapshot.filterNot { it.userId == "sam" }
+          gate.complete(Unit)
+          advanceUntilIdle()
+
+          val loaded = model.uiState.value as TripMembersUiState.Loaded
+          assertEquals(listOf("alex", "mia"), loaded.members.map { it.userId })
+          assertEquals(null, loaded.removingUserId)
+          assertEquals(false, loaded.removalFailed)
+
+          // Manual and automatic refresh work again after completion.
+          model.retry()
+          advanceUntilIdle()
+          assertEquals(2, reads)
+          assertEquals(loaded, model.uiState.value)
+
+          model.refreshOnResume()
+          advanceUntilIdle()
+          assertEquals(3, reads)
+          assertEquals(loaded, model.uiState.value)
+        } finally {
+          gate.complete(Unit)
+        }
       }
 
   @Test
