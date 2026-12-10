@@ -7,16 +7,15 @@ package com.swent.roamigo.model.photo
  * @param id identifies the photo.
  * @param uploadedBy the user who took it.
  * @param takenAtMillis when it was taken, in epoch milliseconds.
- * @param latitude where it was taken, or null if the position was not available.
- * @param longitude see [latitude].
+ * @param position where it was taken, or null if the position was not available. One value, so a
+ *   position with only one coordinate cannot exist.
  * @param image the photo as a JPEG, already shrunk for upload.
  */
 class TripPhoto(
     val id: String,
     val uploadedBy: String,
     val takenAtMillis: Long,
-    val latitude: Double?,
-    val longitude: Double?,
+    val position: PhotoCoordinates?,
     val image: ByteArray,
 ) {
   // The image is left out: the rules make a photo immutable once written, and comparing up to 50
@@ -26,8 +25,7 @@ class TripPhoto(
           id == other.id &&
           uploadedBy == other.uploadedBy &&
           takenAtMillis == other.takenAtMillis &&
-          latitude == other.latitude &&
-          longitude == other.longitude
+          position == other.position
 
   override fun hashCode(): Int = 31 * id.hashCode() + takenAtMillis.hashCode()
 }

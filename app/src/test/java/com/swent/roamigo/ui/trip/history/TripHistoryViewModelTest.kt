@@ -110,7 +110,8 @@ class TripHistoryViewModelTest {
 
   @Test
   fun viewModelLoadsRepositoryTripsWithLocalDates() = runTest {
-    val completed = trip("Lisbon", "2026-10-25T12:00:00Z")
+    // Planned for five, but only the two members actually joined.
+    val completed = trip("Lisbon", "2026-10-25T12:00:00Z").copy(travelerCount = 5)
     val viewModel =
         TripHistoryViewModel(
             FakeTripRepository(trips = listOf(completed)),

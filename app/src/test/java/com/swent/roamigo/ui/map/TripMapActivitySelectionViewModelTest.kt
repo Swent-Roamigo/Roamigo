@@ -11,8 +11,7 @@ import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
-import com.swent.roamigo.model.trip.activity.ActivityRepository
-import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import kotlinx.coroutines.Dispatchers
@@ -144,7 +143,7 @@ class TripMapActivitySelectionViewModelTest {
               tripId = TRIP_ID,
               tripRepository = FakeTripRepository(trips = listOf(trip())),
               activityRepository =
-                  object : ActivityRepository by FakeActivityRepository() {
+                  object : PayloadActivityRepository() {
                     override fun observeActivities(tripId: String): Flow<List<Activity>> =
                         activities
                   },

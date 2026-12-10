@@ -4,10 +4,16 @@ package com.swent.roamigo
 
 import android.app.Application
 import androidx.work.Configuration
+import androidx.work.DelegatingWorkerFactory
+import androidx.work.WorkManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.util.DebugLogger
+import com.swent.roamigo.model.authentication.AccountSignOut
+import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
+import com.swent.roamigo.model.authentication.FirestoreSession
+import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.destination.CachingDestinationRepository
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.destination.FileDestinationPhotoStore
@@ -23,6 +29,12 @@ import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
 import com.swent.roamigo.model.place.WikipediaPopularPlaceRepository
+import com.swent.roamigo.model.trip.TripQueryCache
+import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
+import com.swent.roamigo.model.trip.activity.ActivityCreationSync
+import com.swent.roamigo.model.trip.activity.ActivityCreationWork
+import com.swent.roamigo.model.trip.activity.ActivityCreationWorkerFactory
+import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.weather.CachingWeatherRepository
 import com.swent.roamigo.model.weather.DataStoreWeatherCache
 import com.swent.roamigo.model.weather.OpenMeteoWeatherRepository
@@ -55,11 +67,68 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
   }
 
   // Outside any screen, because the uploads run in the background.
-  val photos: PhotoModule by lazy { PhotoModule(this) }
+  val photos: PhotoModule by lazy {
+    PhotoModule(this, firestore = firestoreSession::requireDatabase)
+  }
+
+  internal val firestoreSession by lazy { FirestoreSession() }
+
+  internal val authRepository by lazy {
+    AuthRepositoryFirebase(canSignIn = { !firestoreSession.isResetting })
+  }
+
+  internal val tripQueryCache by lazy {
+    TripQueryCache(this) { uid ->
+      !firestoreSession.isResetting && authRepository.getCurrentUser()?.uid == uid
+    }
+  }
+
+  internal val connectivityRepository by lazy { DefaultConnectivityRepository(this) }
+  internal val activityCreationQueue by lazy { ActivityCreationQueue(this) }
+  internal val activityCreationWork by lazy {
+    ActivityCreationWork { WorkManager.getInstance(this) }
+  }
+
+  internal fun activeUserId(): String? =
+      if (firestoreSession.isResetting) null else authRepository.getCurrentUser()?.uid
+
+  private val activityCreationSync by lazy {
+    ActivityCreationSync(
+        queue = activityCreationQueue,
+        remote = { owner ->
+          ActivityRepositoryFirestore(
+              firestoreSession.requireDatabase(),
+              tripQueryCache,
+          ) {
+            activeUserId()?.takeIf { it == owner }
+          }
+        },
+        currentUserId = ::activeUserId,
+    )
+  }
+
+  internal val accountSignOut = AccountSignOut { signOut ->
+    val owner = activeUserId()
+    firestoreSession.reset(
+        beforeReset = {
+          photos.cancelSync()
+          if (owner != null) activityCreationWork.cancel(owner)
+        },
+        clearMetadata = { tripQueryCache.clear() },
+        signOut = signOut,
+    )
+  }
 
   override val workManagerConfiguration: Configuration
     get() =
-        Configuration.Builder().setWorkerFactory(PhotoSyncWorkerFactory { photos.syncer }).build()
+        Configuration.Builder()
+            .setWorkerFactory(
+                DelegatingWorkerFactory().apply {
+                  addFactory(PhotoSyncWorkerFactory { photos.syncer })
+                  addFactory(ActivityCreationWorkerFactory { activityCreationSync })
+                }
+            )
+            .build()
 
   override fun newImageLoader(): ImageLoader =
       ImageLoader.Builder(this)

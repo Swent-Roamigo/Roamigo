@@ -87,3 +87,26 @@ The whole feature (flow, data, deploy steps, testing with two emulators) is desc
 [`docs/trip-invitations.md`](../docs/trip-invitations.md).
 
 The Android side is `TripInvitationService` (calls these functions) with the invite sheet and the join screen. Run `npm --prefix functions run test:emulator` to exercise the functions on the Auth, Firestore and Functions emulators (`tests/firestore/trip-invitations-backend.test.mjs`, which CI also runs). Push notifications are not covered.
+
+# Location sharing
+
+`syncTripMember` and `purgeStaleLocations` keep the Realtime Database copy of trip membership and
+the shared positions up to date. Why they exist, how to deploy them, and how to run the one-off
+`backfill:trip-members` script for members who joined before the trigger was deployed are described
+in [`docs/location-sharing-backend.md`](../docs/location-sharing-backend.md).
+
+# Trip deletion
+
+`deleteTrip({tripId})` (`functions/src/tripDeletion.ts`) is an authenticated callable in
+`europe-west1` that requires the trip owner. In one transaction with the owner check it revokes the
+trip's pending link and direct invitations and marks their unread invitation notifications as read,
+so nobody can join while the trip is removed. It then deletes the trip with every sub-collection
+(`members`, `activities`, `photos`, `votes` and their `ballots`), then removes the trip's
+`tripMembers` and `locations` entries in the Realtime Database. Both steps always run, even when the
+trip document is already gone: `recursiveDelete` deletes the trip document even when some
+sub-collection deletes fail, so a retry must still remove what a part-way failure left behind. A
+retry, or a lost answer, therefore succeeds and leaves nothing behind.
+
+The Android side is `TripDeletionService`, used by the Members screen. The emulator test is
+`tests/firestore/trip-deletion-backend.test.mjs`. Deploy with
+`firebase deploy --only functions:deleteTrip`.

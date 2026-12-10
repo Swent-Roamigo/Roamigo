@@ -19,7 +19,7 @@ class PlaceSearchAreaTest {
   @Test
   fun theFirstDestinationRanksTheResultsAndItsCountryLimitsThem() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB"), "London", "GB"),
+        PlaceSearchArea(londonProximity, setOf("GB"), "London", "GB"),
         placeSearchAreaOf(listOf(london)),
     )
   }
@@ -27,7 +27,7 @@ class PlaceSearchAreaTest {
   @Test
   fun everyCountryOfARouteIsAllowed() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), setOf("GB", "FR"), "London", "GB"),
+        PlaceSearchArea(londonProximity, setOf("GB", "FR"), "London", "GB"),
         placeSearchAreaOf(listOf(london, paris, london)),
     )
   }
@@ -35,7 +35,7 @@ class PlaceSearchAreaTest {
   @Test
   fun aDestinationWithoutACountryOnlyRanksSoNoPlaceIsHidden() {
     assertEquals(
-        PlaceSearchArea(PlaceProximity(51.5, -0.12), emptySet(), "London", "GB"),
+        PlaceSearchArea(londonProximity, emptySet(), "London", "GB"),
         placeSearchAreaOf(listOf(london, unknown)),
     )
     assertEquals(
@@ -46,7 +46,7 @@ class PlaceSearchAreaTest {
 
   @Test
   fun anAreaWithoutCountriesDoesNotLimitTheSearchToAny() {
-    assertEquals(emptySet<String>(), PlaceSearchArea(PlaceProximity(51.5, -0.12)).countryCodes)
+    assertEquals(emptySet<String>(), PlaceSearchArea(londonProximity).countryCodes)
   }
 
   @Test

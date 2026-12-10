@@ -34,6 +34,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -580,6 +581,17 @@ class VoteScreenTest {
   }
 
   @Test
+  fun detailsSuppressAnOwnerDecisionThatConflictsWithConfirmedBallots() {
+    val vote = interactionVote().copy(status = VoteStatus.CLOSED, resolvedOptionId = "a")
+    val ballots = listOf(VoteBallot("other", "b", Timestamp(1, 0)))
+    content(VoteUiState.Closed(vote, calculateVoteResult(vote.options, ballots, "member")))
+    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText("Vote result is inconsistent").assertIsDisplayed()
+    composeRule.onNodeWithText("Winner").assertDoesNotExist()
+    composeRule.onNodeWithText("Owner decided", substring = true).assertDoesNotExist()
+  }
+
+  @Test
   fun detailedResultMarksOnlyCurrentUsersPersistedOption() {
     val vote = interactionVote().copy(status = VoteStatus.CLOSED)
     content(
@@ -619,6 +631,7 @@ class VoteScreenTest {
   @Test
   fun routeTransitionsToFinalResultsIncludingLateBallots() {
     val repository = InteractionVoteRepository()
+    repository.finalSource.value = VoteSnapshotSource.SERVER_CONFIRMED
     composeRule.setContent { RoamigoTheme { VoteRoute(repository, "trip", "vote", "member", {}) } }
     composeRule.onNodeWithText("Submit vote").assertIsDisplayed()
     composeRule.runOnIdle { repository.vote = repository.vote!!.copy(status = VoteStatus.CLOSED) }
@@ -631,6 +644,19 @@ class VoteScreenTest {
         .onNode(hasText("Restaurant") and hasText("Winner") and hasText("1 vote"))
         .assertIsDisplayed()
     assertCount("Market", "0 votes")
+    composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.CACHED }
+    composeRule.onNodeWithText("Final results need a server connection.").assertIsDisplayed()
+    composeRule.onNodeWithText("Winner").assertDoesNotExist()
+    composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
+    composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.PENDING_WRITES }
+    composeRule
+        .onNodeWithText("Final results are awaiting server confirmation.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Final results need a server connection.").assertDoesNotExist()
+    composeRule.runOnIdle { repository.finalSource.value = VoteSnapshotSource.SERVER_CONFIRMED }
+    composeRule
+        .onNode(hasText("Restaurant") and hasText("Winner") and hasText("1 vote"))
+        .assertIsDisplayed()
   }
 
   private fun content(state: VoteUiState) {

@@ -3,6 +3,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {initializeApp} from "firebase-admin/app";
 import {getDatabase} from "firebase-admin/database";
 import {getFirestore} from "firebase-admin/firestore";
+import {memberEntryUpdates} from "./tripMemberEntries.js";
 
 initializeApp();
 
@@ -17,14 +18,7 @@ export const syncTripMember = onDocumentWritten(
     const member = await getFirestore()
       .doc(`trips/${tripId}/members/${userId}`).get();
 
-    if (member.exists) {
-      await rtdb.ref(`tripMembers/${tripId}/${userId}`).set(true);
-    } else {
-      await rtdb.ref().update({
-        [`tripMembers/${tripId}/${userId}`]: null,
-        [`locations/${tripId}/${userId}`]: null,
-      });
-    }
+    await rtdb.ref().update(memberEntryUpdates({tripId, userId}, member.exists));
   });
 
 // Shared positions are refreshed every 20 seconds, so an entry this old was left by a client that
@@ -56,6 +50,7 @@ export {createRevote, resolveVoteByOwner} from "./voteResolution.js";
 
 export {
   createTripInvitation, previewTripInvitation, acceptTripInvitation, revokeTripInvitations,
+  removeTripMember,
 } from "./tripInvitations.js";
 
 export {reclaimEmailLookup} from "./userEmailLookup.js";
@@ -69,3 +64,4 @@ export {
   revokeDirectTripInvitation,
 } from "./directTripInvitations.js";
 export {notifyTripVoteCreated} from "./notifications.js";
+export {deleteTrip} from "./tripDeletion.js";
