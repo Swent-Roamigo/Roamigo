@@ -16,6 +16,7 @@ import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
  * @param activityRepository the repository providing live activity and suggestion updates.
  * @param userRepository the repository providing the members' profiles.
  * @param photoRepository the repository providing the trip's gallery photos.
+ * @param zone time zone in which activity and suggestion times are shown.
  */
 class TripMapViewModel(
     private val tripId: String,
@@ -49,6 +51,7 @@ class TripMapViewModel(
     private val activityRepository: ActivityRepository,
     private val userRepository: UserRepository,
     private val photoRepository: PhotoRepository,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel(), TripActivityObservation {
   private val _uiState = MutableStateFlow<TripMapUiState>(TripMapUiState.Loading)
   val uiState: StateFlow<TripMapUiState> = _uiState.asStateFlow()
@@ -229,7 +232,7 @@ class TripMapViewModel(
     updateLoaded { loaded ->
       if (activities == previous) loaded.copy(activitiesLoadState = status)
       else {
-        val markers = activities.orEmpty().toTripMarkerUiStates()
+        val markers = activities.orEmpty().toTripMarkerUiStates(zone)
         val coordinates =
             (loaded.trip.destinations.map { MapCoordinate(it.latitude, it.longitude) } +
                     markers.map { MapCoordinate(it.latitude, it.longitude) })

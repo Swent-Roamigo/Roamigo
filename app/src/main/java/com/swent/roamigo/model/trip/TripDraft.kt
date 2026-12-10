@@ -1,11 +1,8 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.model.trip
 
-import com.swent.roamigo.model.MAX_LATITUDE
-import com.swent.roamigo.model.MAX_LONGITUDE
-import com.swent.roamigo.model.MIN_LATITUDE
-import com.swent.roamigo.model.MIN_LONGITUDE
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.hasValidCoordinates
 import java.time.Instant
 
 /**
@@ -63,9 +60,6 @@ data class TripDraft(
     }
   }
 }
-
-private fun TripLocation.hasValidCoordinates(): Boolean =
-    latitude in MIN_LATITUDE..MAX_LATITUDE && longitude in MIN_LONGITUDE..MAX_LONGITUDE
 
 /** A reason why a [TripDraft] cannot be turned into a trip. */
 sealed interface TripDraftError {

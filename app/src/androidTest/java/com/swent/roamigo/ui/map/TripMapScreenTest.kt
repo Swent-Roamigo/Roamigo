@@ -291,7 +291,7 @@ class TripMapScreenTest {
       composeRule
           .onNodeWithTag(markerTag)
           .assertIsDisplayed()
-          .assertContentDescriptionEquals(marker.locationName)
+          .assertContentDescriptionEquals(markerDescription(marker.locationName, marker.kind))
           .assert(isNotImplemented.not())
           .performClick()
     }
@@ -1042,6 +1042,13 @@ class TripMapScreenTest {
           creationTime = trip.createdAt,
       )
 
+  private fun markerDescription(locationName: String, kind: TripMarkerKind): String =
+      if (kind == TripMarkerKind.SUGGESTION) {
+        targetContext.getString(R.string.trip_map_suggestion_marker_description, locationName)
+      } else {
+        locationName
+      }
+
   private fun assertActivityMarkersDisplayed(activities: List<TripActivity>) {
     composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
       activities.all { activity ->
@@ -1054,7 +1061,9 @@ class TripMapScreenTest {
       composeRule
           .onNodeWithTag(tag)
           .assertIsDisplayed()
-          .assertContentDescriptionEquals(activity.location.name)
+          .assertContentDescriptionEquals(
+              activity.toTripMarkerUiState().let { markerDescription(it.locationName, it.kind) }
+          )
     }
   }
 
