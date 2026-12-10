@@ -202,9 +202,13 @@ fun TripMembersScreen(
         }
         is TripMembersUiState.Loaded -> {
           item(key = "refresh") {
-            TextButton(onClick = onRetry, modifier = Modifier.testTag(C.Tag.trip_members_refresh)) {
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier.testTag(C.Tag.trip_members_refresh),
+            ) {
               Text(stringResource(R.string.trip_members_refresh))
             }
+          }
           if (state.removalFailed) {
             item(key = "removal_failed") { RemovalFailedNotice(onRemovalFailureShown) }
           }

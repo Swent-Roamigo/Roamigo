@@ -104,6 +104,7 @@ class TripMembersViewModelTest {
                 "trip",
                 repository,
                 FakeUserRepository(User("alex", "Alex", null)),
+                invitationService = service,
                 currentUserId = "alex",
             )
         model.refreshOnResume()
@@ -146,7 +147,12 @@ class TripMembersViewModelTest {
               }
             }
         val model =
-            TripMembersViewModel("trip", repository, FakeUserRepository(User("alex", "Alex", null)))
+            TripMembersViewModel(
+                "trip",
+                repository,
+                FakeUserRepository(User("alex", "Alex", null)),
+                invitationService = service,
+            )
         advanceUntilIdle()
         model.retry()
         advanceUntilIdle()
@@ -175,7 +181,12 @@ class TripMembersViewModelTest {
               }
             }
         val model =
-            TripMembersViewModel("trip", repository, FakeUserRepository(User("alex", "Alex", null)))
+            TripMembersViewModel(
+                "trip",
+                repository,
+                FakeUserRepository(User("alex", "Alex", null)),
+                invitationService = service,
+            )
         try {
           advanceUntilIdle()
           assertEquals(1, reads)
