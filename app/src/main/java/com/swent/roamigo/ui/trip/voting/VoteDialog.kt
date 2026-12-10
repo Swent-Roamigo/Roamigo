@@ -88,6 +88,7 @@ private fun rememberVoteViewModel(
   return viewModel(viewModelStoreOwner = owner) { createViewModel(voteId) }
 }
 
+/** The content of the dialog in which the user casts a ballot. */
 @Composable
 internal fun VoteDialogContent(
     state: VoteUiState,
@@ -109,6 +110,7 @@ internal fun VoteDialogContent(
   }
 }
 
+/** The content of the dialog that asks to close a vote. */
 @Composable
 internal fun VoteCloseDialogContent(
     state: VoteUiState,

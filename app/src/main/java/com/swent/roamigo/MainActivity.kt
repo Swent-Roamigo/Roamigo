@@ -43,6 +43,10 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+/**
+ * The app's only activity: it hosts the Compose UI and takes the shared repositories from
+ * [RoamigoApplication].
+ */
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)

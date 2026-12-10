@@ -66,9 +66,7 @@ fun PlacePickerRoute(
             countryCodes,
             initialQuery,
             placePhotos,
-            popularPlaces,
-            city,
-            countryCode,
+            PopularPlacesSource(popularPlaces, city, countryCode),
         )
       }
   val picker: PlacePickerViewModel =

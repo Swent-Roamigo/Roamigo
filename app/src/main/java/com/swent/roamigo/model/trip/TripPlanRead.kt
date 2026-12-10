@@ -15,6 +15,7 @@ data class TripPlanRead(
     val lastConfirmedAt: Instant? = null,
 )
 
+/** Whether the read holds a trip, confirmed or cached. */
 internal fun TripReadResult<Trip?>.hasTrip(): Boolean =
     when (this) {
       is TripReadResult.ServerConfirmed -> value != null

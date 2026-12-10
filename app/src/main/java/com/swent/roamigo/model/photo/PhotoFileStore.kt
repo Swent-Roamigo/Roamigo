@@ -23,6 +23,7 @@ class PhotoFileStore(private val directory: File) {
   /** The photo id that [file] was named after by [newFile]. */
   fun idOf(file: File): String = file.name.removeSuffix(EXTENSION)
 
+  /** The file that holds the bytes of [photo] while it waits to be uploaded. */
   fun fileOf(photo: PendingPhoto): File = File(directory, photo.fileName)
 
   /**

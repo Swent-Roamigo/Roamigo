@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What the tie resolution dialog shows. */
 data class TieResolutionState(
     val eligibility: ResolutionEligibility = ResolutionEligibility.Loading,
     val refreshing: Boolean = false,
@@ -38,6 +39,7 @@ data class TieResolutionState(
     get() = (eligibility as? ResolutionEligibility.Ready)?.isOwner == true
 }
 
+/** Whether a revote may start. */
 enum class RevoteCheck {
   ALLOWED,
   NOT_ELIGIBLE,
@@ -65,6 +67,7 @@ class TieResolutionViewModel(
     refreshEligibility()
   }
 
+  /** Tells the ViewModel whether the trip is read-only. */
   internal fun updateReadOnly(value: Boolean) {
     if (readOnly == value) return
     readOnly = value
@@ -162,6 +165,7 @@ class TieResolutionViewModel(
   private fun eligible(closed: VoteUiState.Closed): Boolean =
       _state.value.canResolve && !_state.value.submitting && closed.isUnresolvedTie
 
+  /** Starts a revote of the tied vote [closed]. */
   fun startRevote(closed: VoteUiState.Closed) {
     if (!eligible(closed)) return
     _state.update {
@@ -178,6 +182,7 @@ class TieResolutionViewModel(
     }
   }
 
+  /** Starts the owner's decision on the tied vote [closed]. */
   fun startOwnerDecision(closed: VoteUiState.Closed) {
     if (!eligible(closed) || !_state.value.isOwner) return
     _state.update {
@@ -191,15 +196,18 @@ class TieResolutionViewModel(
     }
   }
 
+  /** Selects the option the owner decides for. */
   fun selectOwnerOption(id: String) {
     if (_state.value.submitting || _state.value.ownerOptions.none { it.uid == id }) return
     _state.update { it.copy(selectedOptionId = id) }
   }
 
+  /** Closes the dialog, unless a decision is being submitted. */
   fun dismiss() {
     if (!_state.value.submitting) invalidateDraft()
   }
 
+  /** Discards the draft of a revote or decision. */
   internal fun invalidateDraft() {
     _state.update {
       it.copy(
@@ -212,6 +220,7 @@ class TieResolutionViewModel(
     }
   }
 
+  /** Submits the owner's decision on [closed]. */
   fun confirmOwnerDecision(
       closed: VoteUiState.Closed,
       currentTie: () -> VoteUiState.Closed? = { closed },

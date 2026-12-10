@@ -33,8 +33,10 @@ class TripOverviewMapViewModel(
       val result = runCatching { tripRepository.getTrips() }
       result.fold(
           onSuccess = { trips ->
+            // One pin per trip, at its first destination: the trip's own Map tab shows the rest.
             // The trip list follows the marker order, and the repository returns trips unordered.
-            val markers = trips.sortedByStartDate().flatMap { it.toTripMarkerUiStates() }
+            val markers =
+                trips.sortedByStartDate().mapNotNull { it.toTripMarkerUiStates().firstOrNull() }
             _uiState.value = TripOverviewMapUiState(markers = markers, isLoading = false)
           },
           onFailure = { error ->

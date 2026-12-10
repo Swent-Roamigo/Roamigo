@@ -35,6 +35,7 @@ import com.swent.roamigo.ui.trip.creation.components.TripReadyHeader
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+/** Test tags of the trip-ready screen. */
 internal object TripReadyTestTags {
   const val TITLE = "trip_ready_title"
   const val SUMMARY = "trip_ready_summary_title"

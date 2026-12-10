@@ -67,6 +67,7 @@ internal fun OwnerDecisionHost(
   }
 }
 
+/** Lets the trip owner break a tie by choosing one of the tied options. */
 @Composable
 internal fun OwnerDecisionDialog(
     state: TieResolutionState,

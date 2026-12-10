@@ -36,11 +36,13 @@ enum class SearchRelationship {
   FRIEND,
 }
 
+/** Why a user search could not run: the query is not valid, or the user directory failed. */
 enum class SearchFailure {
   INVALID_QUERY,
   DIRECTORY,
 }
 
+/** Why a friend request could not be sent. */
 enum class SendFailure {
   CONFLICT,
   NETWORK,
@@ -48,11 +50,13 @@ enum class SendFailure {
   OTHER,
 }
 
+/** A friend request to [userId] that failed, and why. */
 data class SendRequestFailure(
     val userId: String,
     val reason: SendFailure,
 )
 
+/** A user found by the search and how they relate to the current user. */
 data class UserSearchMatch(
     val user: User,
     val relationship: SearchRelationship,
@@ -117,6 +121,7 @@ class FriendsSearchViewModel(
     job.start()
   }
 
+  /** Searches the user directory for [query], unless it is the same as the last one. */
   fun updateQuery(query: String) {
     val state = _uiState.value
     if (state.sessionEnded || query == state.query) return
@@ -129,6 +134,7 @@ class FriendsSearchViewModel(
     search(query, clearResults = true)
   }
 
+  /** Repeats the last search after a failure. */
   fun retrySearch() {
     val state = _uiState.value
     if (!state.sessionEnded && state.searchFailure == SearchFailure.DIRECTORY) {
@@ -136,12 +142,14 @@ class FriendsSearchViewModel(
     }
   }
 
+  /** Loads the relationships again after a failure. */
   fun retryRelationships() {
     if (_uiState.value.relationshipsFailed && !_uiState.value.sessionEnded) {
       observeRelationships()
     }
   }
 
+  /** Hides the message about a friend request that could not be sent. */
   fun dismissSendFailure() {
     _uiState.update { it.copy(sendFailure = null) }
   }

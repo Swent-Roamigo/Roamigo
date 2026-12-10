@@ -52,15 +52,19 @@ import com.swent.roamigo.ui.components.PHOTO_FADE_IN_MILLIS
 import com.swent.roamigo.ui.components.PhotoCreditsDialog
 import com.swent.roamigo.ui.components.PhotoShimmer
 
+/** Test tags of the destination card. */
 internal object DestinationCardTestTags {
   const val PREFIX = "destination_card_"
   private const val PHOTO_CREDITS_PREFIX = "photo_attribution_"
 
+  /** The tag of the card of the destination [destinationId]. */
   fun forDestination(destinationId: String): String = "$PREFIX${destinationId.lowercase()}"
 
+  /** The tag of the photo credits of the destination [destinationId]. */
   fun photoCreditsFor(destinationId: String): String = "$PHOTO_CREDITS_PREFIX$destinationId"
 }
 
+/** A destination in the search results, with its photo and whether it is selected. */
 @Composable
 fun DestinationCard(
     destination: Destination,

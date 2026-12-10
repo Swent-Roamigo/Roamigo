@@ -29,6 +29,7 @@ private const val KEY_PLACE_COUNTRY = "activity_form_place_country"
 private const val KEY_DESCRIPTION = "activity_form_description"
 
 // Dates and times are stored as ISO strings, which a saved-state Bundle can always hold.
+/** Saves the form's fields in the saved state, so the draft survives the process being killed. */
 internal fun SavedStateHandle.storeDraft(fields: FormDraftFields) {
   this[KEY_NAME] = fields.name
   this[KEY_DATE] = fields.date?.toString()

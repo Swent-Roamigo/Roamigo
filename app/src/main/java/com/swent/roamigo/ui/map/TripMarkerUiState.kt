@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.map
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -36,9 +37,11 @@ import java.time.ZoneId
 
 /** Test tags for identifying trip markers in UI tests. */
 object TripMarkerTestTags {
+  /** The test tag of the marker with the ID [id]. */
   fun markerFor(id: String): String = "trip_marker_$id"
 }
 
+/** What a marker on the trip map stands for. */
 enum class TripMarkerKind {
   DESTINATION,
   ACTIVITY,
@@ -149,23 +152,27 @@ fun List<Activity>.toTripMarkerUiStates(
 }
 
 /**
- * A map pin with its place name on a small pill above it, so a marker can be read without opening
- * it. The pill sits above the pin because the annotation is anchored at the pin's tip.
+ * A map pin with its [label] (a place or trip name) and optionally its [status] on a small pill
+ * above it, so a marker can be read without opening it. A long [label] is shortened and the
+ * [status] stays whole. The pill sits above the pin because the annotation is anchored at the pin's
+ * tip.
  */
 @Composable
-fun TripMarkerIcon(locationName: String, kind: TripMarkerKind) {
+fun TripMarkerIcon(label: String, kind: TripMarkerKind, status: String? = null) {
   val iconRes =
       when (kind) {
         TripMarkerKind.DESTINATION -> R.drawable.ic_map_marker
         TripMarkerKind.ACTIVITY -> R.drawable.ic_map_marker_activity
         TripMarkerKind.SUGGESTION -> R.drawable.ic_map_marker_monochrome
       }
+  val name =
+      if (status == null) label else stringResource(R.string.trip_overview_pin_label, label, status)
   // A suggestion's pin differs from an activity's only by its colour, so its name says it too.
   val description =
       when (kind) {
         TripMarkerKind.SUGGESTION ->
-            stringResource(R.string.trip_map_suggestion_marker_description, locationName)
-        else -> locationName
+            stringResource(R.string.trip_map_suggestion_marker_description, name)
+        else -> name
       }
   Column(
       // One name for the whole marker. It is not a merging node itself, so it still reaches the
@@ -179,17 +186,30 @@ fun TripMarkerIcon(locationName: String, kind: TripMarkerKind) {
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = Spacing.extraSmall,
     ) {
-      Text(
-          text = locationName,
+      Row(
           modifier =
               Modifier.clearAndSetSemantics {}
                   .widthIn(max = MARKER_LABEL_MAX_WIDTH)
-                  .padding(horizontal = Spacing.small, vertical = MARKER_LABEL_VERTICAL_PADDING),
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-      )
+                  .padding(horizontal = Spacing.small, vertical = MARKER_LABEL_VERTICAL_PADDING)
+      ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (status != null) {
+          Text(
+              text = " · $status",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              softWrap = false,
+          )
+        }
+      }
     }
     Icon(
         painter = painterResource(id = iconRes),

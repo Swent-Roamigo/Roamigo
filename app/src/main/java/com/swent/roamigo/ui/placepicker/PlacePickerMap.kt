@@ -119,6 +119,10 @@ internal fun PlacePickerMap(
 }
 
 // Style/source metadata failures can prevent loading; individual tiles, glyphs and sprites do not.
+/**
+ * Whether this map error leaves the map unusable, so the picker has to say so instead of showing a
+ * blank map.
+ */
 internal fun MapLoadingErrorType.blocksPlacePickerMap() =
     this == MapLoadingErrorType.STYLE || this == MapLoadingErrorType.SOURCE
 

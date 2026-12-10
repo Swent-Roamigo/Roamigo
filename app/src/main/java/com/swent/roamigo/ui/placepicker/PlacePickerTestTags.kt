@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.placepicker
 
 /** Stable semantics for picker interactions, shared by local and device tests. */
@@ -22,10 +23,14 @@ object PlacePickerTestTags {
   const val CANCEL = "place_picker_cancel"
   const val ATTRIBUTION = "place_picker_attribution"
   const val POPULAR = "place_picker_popular"
+  const val POPULAR_LOADING = "place_picker_popular_loading"
 
+  /** The tag of the search result with the ID [id]. */
   fun candidate(id: String) = "place_picker_candidate_$id"
 
+  /** The tag of the popular place [name]. */
   fun popular(name: String) = "place_picker_popular_$name"
 
+  /** The tag of the photo of the search result [id]. */
   fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
 }

@@ -203,6 +203,7 @@
     <string name="trip_map_activity_directions">Directions</string>
     <string name="trip_map_activity_time">%1$s · %2$s</string>
     <string name="trip_map_suggestion_label">Suggestion</string>
+    <string name="trip_overview_pin_label">%1$s · %2$s</string>
     <string name="trip_map_suggestion_marker_description">Suggestion: %1$s</string>
     <string name="trip_map_suggestion_proposed_time">Proposed for %1$s</string>
     <string name="trip_map_time_range">%1$s–%2$s</string>
@@ -748,6 +749,7 @@
     <string name="place_picker_map_retry">Retry map</string>
     <string name="place_picker_popular">Popular places</string>
     <string name="place_picker_popular_in">Popular in %1$s</string>
+    <string name="place_picker_popular_loading">Looking for the best-known places</string>
     <string name="place_picker_photo_credit">Photos: Wikipedia and Wikimedia Commons</string>
     <string name="place_picker_title">Choose a place</string>
     <string name="place_picker_cancel">Cancel place selection</string>

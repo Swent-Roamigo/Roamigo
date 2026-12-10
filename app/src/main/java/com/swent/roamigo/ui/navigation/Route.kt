@@ -24,6 +24,7 @@ object Route {
   const val NEW_TRIP = "new_trip"
   const val TRIP_READY = "trip/{tripId}/ready"
 
+  /** The screen shown after trip [tripId] was created. */
   fun tripReady(tripId: String): String = "trip/${Uri.encode(tripId)}/ready"
 
   const val TRIP_HISTORY = "trip_history"
@@ -39,8 +40,13 @@ object Route {
   const val TRIP_OVERVIEW_MAP = "trip_overview_map"
   const val JOIN = "join/{token}"
 
+  /** The screen that joins a trip with the invitation [token]. */
   fun join(token: String): String = "join/${Uri.encode(token)}"
 
+  /**
+   * The screen of trip [tripId], on its map when [openMap] is true; a [readOnly] trip cannot be
+   * changed.
+   */
   fun tripDetails(tripId: String, readOnly: Boolean = false, openMap: Boolean = false): String =
       "trip/${Uri.encode(tripId)}/details?readOnly=$readOnly&initialTab=${if (openMap) "map" else "detail"}"
 
@@ -48,11 +54,14 @@ object Route {
   internal fun tripDetailsForVote(tripId: String, voteId: String): String =
       "trip/${Uri.encode(tripId)}/details/votes/${Uri.encode(voteId)}"
 
+  /** The screen of the vote [voteId]. */
   fun vote(tripId: String, voteId: String, readOnly: Boolean = false): String =
       "trip/${Uri.encode(tripId)}/vote/${Uri.encode(voteId)}?readOnly=$readOnly"
 
+  /** The members of trip [tripId]. */
   fun members(tripId: String): String = "trip/${Uri.encode(tripId)}/members"
 
+  /** The form for a new vote in trip [tripId]. */
   fun newVote(tripId: String): String = "trip/${Uri.encode(tripId)}/new_vote"
 
   /**
@@ -93,6 +102,7 @@ internal fun NavBackStackEntry.activityId(): String =
 
 /** The trip name and dates given to the activity and suggestion forms. */
 internal fun NavBackStackEntry.activityFormTrip(): ActivityFormTrip {
+  /** The route argument [name]; throws if it is missing. */
   fun argument(name: String): String =
       requireNotNull(arguments?.getString(name)) { "Missing route argument $name" }
   return ActivityFormTrip(

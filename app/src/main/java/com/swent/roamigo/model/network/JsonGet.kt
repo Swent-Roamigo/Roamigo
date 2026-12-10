@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 internal const val ROAMIGO_USER_AGENT = "Roamigo/1.0 (https://github.com/Swent-Roamigo/Roamigo)"
 
+/** Thrown when a server answers with an unsuccessful HTTP status; [code] is that status. */
 internal class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
 /** Calls [onSuccessStatus] on the I/O dispatcher after a successful status, before body reading. */

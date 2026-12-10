@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 internal class FirestoreSession(
     private val open: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
 ) {
+  /** The open [database] and the error of the last reset, if it failed. */
   data class Binding(val database: FirebaseFirestore, val resetError: Throwable? = null)
 
   private val current = MutableStateFlow(Binding(open()))
@@ -28,12 +29,23 @@ internal class FirestoreSession(
   var isResetting = false
     private set
 
+  /**
+   * The open database. It throws while a reset is running, so no repository starts work on a
+   * session that is closing.
+   */
   fun requireDatabase(): FirebaseFirestore {
     val database = binding.value.database
     check(!isResetting) { "The Firestore session is closing" }
     return database
   }
 
+  /**
+   * Ends the signed-in account's data session: runs [beforeReset] to stop background work,
+   * terminates Firestore and clears its local cache, then runs [clearMetadata] and [signOut], and
+   * opens a new database for the next account. Once cleanup begins, cancelling the calling
+   * coroutine does not interrupt it. A failing step is returned in the [Result], and the steps
+   * after it are not run.
+   */
   suspend fun reset(
       beforeReset: suspend () -> Unit,
       clearMetadata: suspend () -> Unit,

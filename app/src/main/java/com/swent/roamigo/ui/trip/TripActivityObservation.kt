@@ -24,18 +24,27 @@ interface TripActivityObservation {
 sealed interface TripActivityState {
   val snapshot: ActivitySnapshot?
 
+  /** The first read is still running. */
   data object Loading : TripActivityState {
     override val snapshot: ActivitySnapshot? = null
   }
 
+  /**
+   * The latest available snapshot, which may be cached or contain writes the server has not
+   * confirmed. Check its source before treating the data as server confirmed.
+   */
   data class Current(override val snapshot: ActivitySnapshot) : TripActivityState
 
+  /** The activities cannot be read now; the last [snapshot], if any, stays for browsing. */
   data class Unavailable(override val snapshot: ActivitySnapshot?) : TripActivityState
 
+  /** A read failed and is being retried; the last [snapshot], if any, stays for browsing. */
   data class Retrying(override val snapshot: ActivitySnapshot?) : TripActivityState
 
+  /** A read failed; the last [snapshot], if any, stays for browsing, but nothing is confirmed. */
   data class Failed(override val snapshot: ActivitySnapshot?) : TripActivityState
 
+  /** The account may no longer see the activities, so there is no payload. */
   enum class Invalidated : TripActivityState {
     SIGNED_OUT,
     PERMISSION_DENIED;

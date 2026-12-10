@@ -29,6 +29,7 @@ data class Activity(
     val linkedVoteId: String? = null,
 )
 
+/** Whether an [Activity] is a proposal the group votes on or part of the itinerary. */
 enum class ActivityType {
   SUGGESTION,
   ACCEPTED, // maybe a third for when an owner directly creates/approves without going through a

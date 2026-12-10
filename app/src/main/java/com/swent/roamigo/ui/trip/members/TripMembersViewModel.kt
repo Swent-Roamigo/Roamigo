@@ -28,10 +28,13 @@ data class TripMemberUiModel(val userId: String, val name: String, val isOrganis
 
 /** Presentation state of the Members screen. */
 sealed interface TripMembersUiState {
+  /** The members are being loaded. */
   data object Loading : TripMembersUiState
 
+  /** The members could not be loaded. */
   data object Error : TripMembersUiState
 
+  /** The loaded members and what the user may do with them. */
   data class Loaded(
       val members: List<TripMemberUiModel>,
       val canInvite: Boolean = false,

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.ui.theme.Spacing
 
+/** A row of the vote form: an option the user can select. */
 @Composable
 fun VoteOptionRow(
     name: String,
