@@ -11,12 +11,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.location.MemberLocation
 import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
@@ -32,8 +34,8 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.theme.Spacing
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.time.LocalDateTime
 import java.util.Date
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
@@ -45,9 +47,13 @@ class TripMapScreenPreviews {
   private fun ActivityPopupPreview() {
     RoamigoTheme {
       ActivityPopup(
-          name = "Pastéis de Belém",
+          marker =
+              previewPopupMarker(
+                  title = "Pastéis de Belém",
+                  locationName = "Rua de Belém 84",
+                  kind = TripMarkerKind.ACTIVITY,
+              ),
           onDirectionsClick = {},
-          onDetailsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
     }
@@ -58,13 +64,36 @@ class TripMapScreenPreviews {
   private fun ActivityPopupLongNamePreview() {
     RoamigoTheme {
       ActivityPopup(
-          name = "Guided sunset walking tour through Alfama and the Castelo de São Jorge",
+          marker =
+              previewPopupMarker(
+                  title = "Guided sunset walking tour through Alfama and the Castelo de São Jorge",
+                  locationName = "Castelo de São Jorge",
+                  kind = TripMarkerKind.SUGGESTION,
+                  snippet = "Meet at the miradouro, then walk up to the castle walls for sunset.",
+              ),
           onDirectionsClick = {},
-          onDetailsClick = {},
           modifier = Modifier.padding(Spacing.medium),
       )
     }
   }
+
+  private fun previewPopupMarker(
+      title: String,
+      locationName: String,
+      kind: TripMarkerKind,
+      snippet: String? = null,
+  ) =
+      TripMarkerUiState(
+          id = "preview",
+          tripId = "trip",
+          title = title,
+          locationName = locationName,
+          latitude = 38.7,
+          longitude = -9.14,
+          snippet = snippet,
+          kind = kind,
+          start = LocalDateTime.of(2026, 12, 12, 17, 30),
+      )
 
   @Preview(showBackground = true, widthDp = 390, heightDp = 844)
   @Composable
@@ -237,7 +266,7 @@ class TripMapScreenPreviews {
     RoamigoTheme {
       TripMapRoute(
           tripId = tripId,
-          tripMapViewModelFactory = factory,
+          sharedTripModel = viewModel(key = "trip_map_$tripId", factory = factory),
           locationViewModelFactory = null,
           currentUserId = previewTrip.ownerId,
       )
@@ -256,12 +285,12 @@ class TripMapScreenPreviews {
               object : ActivityRepository by repository {
                 private var firstActivityRequest = true
 
-                override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
+                override fun observeActivitySnapshots(tripId: String) = flow {
                   if (firstActivityRequest) {
                     firstActivityRequest = false
                     throw IllegalStateException("Simulated activity loading failure")
                   }
-                  emitAll(repository.observeActivities(tripId))
+                  emitAll(repository.observeActivitySnapshots(tripId))
                 }
               },
           userRepository =
@@ -421,7 +450,7 @@ private fun previewPhoto(
     color: Int,
     minutesAgo: Long,
 ): TripPhoto {
-  val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+  val bitmap = createBitmap(64, 64).apply { eraseColor(color) }
   val image =
       ByteArrayOutputStream().use { output ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
@@ -431,8 +460,7 @@ private fun previewPhoto(
       id = id,
       uploadedBy = previewTrip.ownerId,
       takenAtMillis = PREVIEW_NOW_MILLIS - minutesAgo * 60_000L,
-      latitude = coordinate.latitude,
-      longitude = coordinate.longitude,
+      position = PhotoCoordinates(coordinate.latitude, coordinate.longitude),
       image = image,
   )
 }

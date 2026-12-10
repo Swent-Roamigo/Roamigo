@@ -56,8 +56,8 @@ import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.rememberLocalDate
+import java.time.Clock
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** Connects [tripRepository] to [TripOverviewMapScreen] through its ViewModel. */
@@ -94,9 +94,10 @@ fun TripOverviewMapScreen(
     onTripsClick: () -> Unit = {},
     onMapClick: () -> Unit = {},
     onFriendsClick: () -> Unit = rememberNotImplementedAction(),
+    clock: Clock = Clock.systemDefaultZone(),
 ) {
   // One date for the pins and the rows, refreshed at midnight, so they never disagree.
-  val today by rememberLocalDate(ZoneId.systemDefault())
+  val today by rememberLocalDate(clock)
   Scaffold(
       modifier = modifier,
       bottomBar = {
@@ -168,7 +169,12 @@ fun TripOverviewMapScreen(
               today,
               Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.screenPadding),
           )
-          TripRows(uiState.markers, onMarkerClick, today = today)
+          TripRows(
+              uiState.markers,
+              onMarkerClick,
+              today = today,
+              modifier = Modifier.heightIn(max = TRIP_ROWS_MAX_HEIGHT),
+          )
         }
       }
     }
@@ -210,8 +216,9 @@ private fun OverviewMapCard(
                     .clickable { onMarkerClick(marker.tripId) },
         ) {
           TripMarkerIcon(
-              label = pinLabel(marker, today),
+              label = marker.title,
               kind = marker.kind,
+              status = pinStatus(marker, today),
           )
         }
       }
@@ -259,7 +266,7 @@ private fun OverviewMapCard(
 internal fun TripRows(
     markers: List<TripMarkerUiState>,
     onTripClick: (String) -> Unit,
-    modifier: Modifier = Modifier.heightIn(max = TRIP_ROWS_MAX_HEIGHT),
+    modifier: Modifier = Modifier,
     today: LocalDate = LocalDate.now(),
 ) {
   val trips = markers.groupBy { it.tripId }
@@ -348,15 +355,15 @@ private fun scheduleStatus(start: LocalDate, end: LocalDate, today: LocalDate): 
     }
 
 /**
- * The words on a trip's pin: its name and where it stands ("Lisbon trip · in 3 days"), or just the
- * place when the marker carries no dates.
+ * Where the trip of a pin stands ("in 3 days"), or null when the marker carries no dates. It is
+ * kept apart from the trip name so that a long name is shortened and the status stays whole.
  */
 @Composable
-internal fun pinLabel(marker: TripMarkerUiState, today: LocalDate): String {
+internal fun pinStatus(marker: TripMarkerUiState, today: LocalDate): String? {
   val start = marker.startDate
   val end = marker.endDate
-  if (start == null || end == null) return marker.locationName
-  return "${marker.title} · ${scheduleStatus(start, end, today)}"
+  if (start == null || end == null) return null
+  return scheduleStatus(start, end, today)
 }
 
 private val TRIP_ROWS_MAX_HEIGHT = 168.dp

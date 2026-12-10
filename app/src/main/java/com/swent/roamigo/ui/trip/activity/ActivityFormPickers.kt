@@ -3,9 +3,13 @@ package com.swent.roamigo.ui.trip.activity
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.TripLocation
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -36,6 +42,41 @@ import java.time.ZoneOffset
 
 /** A time picker opened on an activity without a time starts at this hour. */
 private const val DEFAULT_PICKER_HOUR = 12
+
+@Composable
+internal fun SavedPlacesDialog(
+    places: List<TripLocation>,
+    onSelect: (TripLocation) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+  AlertDialog(
+      modifier = modifier.testTag(ActivityFormTestTags.SAVED_PLACES_DIALOG),
+      onDismissRequest = onDismiss,
+      title = { Text(stringResource(R.string.activity_form_saved_places)) },
+      text = {
+        if (places.isEmpty()) {
+          Text(stringResource(R.string.activity_form_no_saved_places))
+        } else {
+          LazyColumn(Modifier.heightIn(max = 240.dp)) {
+            itemsIndexed(places) { index, place ->
+              TextButton(
+                  onClick = { onSelect(place) },
+                  modifier = Modifier.testTag(ActivityFormTestTags.savedPlace(index)),
+              ) {
+                Text(place.name)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = onDismiss) {
+          Text(stringResource(R.string.activity_form_dialog_cancel))
+        }
+      },
+  )
+}
 
 /** Lets the user choose the day of the activity, starting on [date]. */
 @OptIn(ExperimentalMaterial3Api::class)

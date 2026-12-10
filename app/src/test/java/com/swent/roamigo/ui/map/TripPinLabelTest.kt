@@ -31,69 +31,73 @@ class TripPinLabelTest {
       )
 
   private fun label(marker: TripMarkerUiState) {
-    composeRule.setContent { RoamigoTheme { Text(pinLabel(marker, today)) } }
+    composeRule.setContent { RoamigoTheme { Text(pinStatus(marker, today) ?: NO_STATUS) } }
   }
 
   @Test
   fun namesTheTripAndHowFarAwayItIs() {
     label(marker(today.plusDays(3), today.plusDays(10)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · in 3 days").assertIsDisplayed()
+    composeRule.onNodeWithText("in 3 days").assertIsDisplayed()
   }
 
   @Test
   fun saysInOneDayInTheSingular() {
     label(marker(today.plusDays(1), today.plusDays(4)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · in 1 day").assertIsDisplayed()
+    composeRule.onNodeWithText("in 1 day").assertIsDisplayed()
   }
 
   @Test
   fun aTripThatEndedYesterdayIsPast() {
     label(marker(today.minusDays(5), today.minusDays(1)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · past").assertIsDisplayed()
+    composeRule.onNodeWithText("past").assertIsDisplayed()
   }
 
   @Test
   fun aTripEndingTodayIsStillInProgress() {
     label(marker(today.minusDays(2), today))
 
-    composeRule.onNodeWithText("Lisbon → Porto · in progress").assertIsDisplayed()
+    composeRule.onNodeWithText("in progress").assertIsDisplayed()
   }
 
   @Test
   fun aTripStartingTodayIsInProgress() {
     label(marker(today, today.plusDays(3)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · in progress").assertIsDisplayed()
+    composeRule.onNodeWithText("in progress").assertIsDisplayed()
   }
 
   @Test
   fun aTripMoreThanTwoWeeksAwayIsPlanning() {
     label(marker(today.plusDays(SOON_DAYS + 1), today.plusDays(30)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · planning").assertIsDisplayed()
+    composeRule.onNodeWithText("planning").assertIsDisplayed()
   }
 
   @Test
   fun aTripTwoWeeksAwayStillCountsDown() {
     label(marker(today.plusDays(SOON_DAYS), today.plusDays(30)))
 
-    composeRule.onNodeWithText("Lisbon → Porto · in 14 days").assertIsDisplayed()
+    composeRule.onNodeWithText("in 14 days").assertIsDisplayed()
   }
 
   @Test
-  fun fallsBackToThePlaceWhenTheMarkerHasNoDates() {
+  fun hasNoStatusWhenTheMarkerHasNoDates() {
     label(marker(start = null, end = null))
 
-    composeRule.onNodeWithText("Porto").assertIsDisplayed()
+    composeRule.onNodeWithText(NO_STATUS).assertIsDisplayed()
   }
 
   @Test
-  fun fallsBackToThePlaceWhenOnlyOneDateIsKnown() {
+  fun hasNoStatusWhenOnlyOneDateIsKnown() {
     label(marker(start = today, end = null))
 
-    composeRule.onNodeWithText("Porto").assertIsDisplayed()
+    composeRule.onNodeWithText(NO_STATUS).assertIsDisplayed()
+  }
+
+  private companion object {
+    const val NO_STATUS = "no status"
   }
 }

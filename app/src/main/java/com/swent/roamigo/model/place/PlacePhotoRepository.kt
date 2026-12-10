@@ -142,7 +142,8 @@ class WikipediaPlacePhotoRepository(
     }
     if (now() < blockedUntil) return@withLock null
     try {
-      withContext(ioDispatcher) { lookUp(url) }.also { answers[key] = it }
+      withContext(ioDispatcher) { lookUp(url) } // NOSONAR: parses the answer off the main thread
+          .also { answers[key] = it }
     } catch (throttled: WikipediaThrottled) {
       blockedUntil = now() + throttled.pauseMillis
       null

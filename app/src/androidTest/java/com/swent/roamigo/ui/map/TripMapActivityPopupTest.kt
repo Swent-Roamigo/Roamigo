@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -17,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
@@ -27,8 +27,7 @@ import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripStatus
-import com.swent.roamigo.model.trip.activity.ActivityRepository
-import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
@@ -72,7 +71,6 @@ class TripMapActivityPopupTest {
     waitForPopup(SOUTH.name)
     composeRule.onNodeWithTag(C.Tag.trip_map_activity_directions).assertIsDisplayed()
     assertPopupHangsBelowMarkerOf(SOUTH)
-    composeRule.onNodeWithTag(C.Tag.trip_map_activity_details).assertIsDisplayed()
 
     // The north marker stands above the south one's popup, which hangs below its own marker.
     tapMarker(NORTH)
@@ -126,17 +124,14 @@ class TripMapActivityPopupTest {
   }
 
   @Test
-  fun detailsKeepsThePlaceholderFeedback() {
+  fun popupOffersNoActionThatIsNotImplemented() {
     setScreen(listOf(SOUTH))
     tapMarker(SOUTH)
     waitForPopup(SOUTH.name)
 
-    composeRule
-        .onNodeWithTag(C.Tag.trip_map_activity_details)
-        .assert(isNotImplemented)
-        .performClick()
-
-    composeRule.runOnIdle { assertEquals(emptyList<Uri>(), attemptedUris) }
+    composeRule.onAllNodes(isNotImplemented).assertCountIs(0)
+    // Also catches a Details button brought back without the not-implemented marker.
+    composeRule.onAllNodesWithText("Details").assertCountIs(0)
   }
 
   @Test
@@ -158,7 +153,7 @@ class TripMapActivityPopupTest {
             tripId = TRIP.uid,
             tripRepository = FakeTripRepository(trips = listOf(TRIP)),
             activityRepository =
-                object : ActivityRepository by FakeActivityRepository() {
+                object : PayloadActivityRepository() {
                   override fun observeActivities(tripId: String): Flow<List<Activity>> = activities
                 },
             userRepository = FakeUserRepository(User(USER_ID, "Alex", null)),
@@ -168,7 +163,7 @@ class TripMapActivityPopupTest {
       RoamigoTheme {
         TripMapRoute(
             tripId = TRIP.uid,
-            tripMapViewModelFactory = factory,
+            sharedTripModel = viewModel(factory = factory),
             locationViewModelFactory = null,
             uriNavigator = navigator,
         )

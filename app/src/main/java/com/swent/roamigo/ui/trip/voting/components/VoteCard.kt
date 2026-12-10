@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.voting.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +50,7 @@ import com.swent.roamigo.ui.trip.voting.LiveVoteSummary
 @Composable
 fun VoteCard(
     vote: Vote,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     summary: LiveVoteSummary? = null,
     onCloseVote: (() -> Unit)? = null,
@@ -57,6 +58,8 @@ fun VoteCard(
     onRevote: (() -> Unit)? = null,
     onOwnerDecides: (() -> Unit)? = null,
     highlighted: Boolean = false,
+    details: (@Composable () -> Unit)? = null,
+    canVote: Boolean = true,
 ) {
   val cardModifier =
       if (highlighted) {
@@ -64,7 +67,17 @@ fun VoteCard(
         modifier.semantics { stateDescription = description }
       } else modifier
   when (vote.status) {
-    VoteStatus.OPEN -> LiveVoteCard(vote, onClick, summary, cardModifier, onCloseVote, highlighted)
+    VoteStatus.OPEN ->
+        LiveVoteCard(
+            vote,
+            onClick,
+            summary,
+            cardModifier,
+            onCloseVote,
+            highlighted,
+            details,
+            canVote,
+        )
     VoteStatus.CLOSED -> {
       val outlined =
           if (highlighted) {
@@ -72,9 +85,13 @@ fun VoteCard(
                 .border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
                 .padding(Spacing.small)
           } else cardModifier
-      if (finalResult != null && (finalResult.hasUniqueWinner || vote.resolvedOptionId != null))
+      if (
+          details == null &&
+              finalResult != null &&
+              (finalResult.hasUniqueWinner || vote.resolvedOptionId != null)
+      )
           ClosedVoteRow(vote, finalResult, onClick, outlined)
-      else ClosedVoteCard(vote, finalResult, onClick, outlined, onRevote, onOwnerDecides)
+      else ClosedVoteCard(vote, finalResult, onClick, outlined, onRevote, onOwnerDecides, details)
     }
   }
 }
@@ -83,11 +100,13 @@ fun VoteCard(
 @Composable
 private fun LiveVoteCard(
     vote: Vote,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     summary: LiveVoteSummary?,
     modifier: Modifier,
     onCloseVote: (() -> Unit)?,
     highlighted: Boolean,
+    details: (@Composable () -> Unit)?,
+    canVote: Boolean,
 ) {
   val colors = MaterialTheme.colorScheme
   val foreground = if (highlighted) colors.onSurface else colors.onPrimary
@@ -129,7 +148,7 @@ private fun LiveVoteCard(
             fontWeight = FontWeight.Medium,
         )
       }
-      Text(vote.question, style = heading)
+      if (details == null) Text(vote.question, style = heading) else details()
       vote.options.forEach { option ->
         VoteCountRow(
             option.name,
@@ -141,17 +160,21 @@ private fun LiveVoteCard(
           horizontalArrangement = Arrangement.spacedBy(Spacing.small),
           verticalArrangement = Arrangement.spacedBy(Spacing.small),
       ) {
-        VoteCardPrimaryButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(C.Tag.voteAction(vote.uid)),
-        ) {
-          Text(
-              stringResource(
-                  if (summary?.hasPersistedBallot == true) R.string.votes_change_vote
-                  else R.string.votes_cast_vote
-              ),
-          )
-        }
+        if (onClick != null)
+            VoteCardPrimaryButton(
+                onClick = onClick,
+                modifier = Modifier.testTag(C.Tag.voteAction(vote.uid)),
+            ) {
+              Text(
+                  stringResource(
+                      when {
+                        !canVote -> R.string.vote_view
+                        summary?.hasPersistedBallot == true -> R.string.votes_change_vote
+                        else -> R.string.votes_cast_vote
+                      }
+                  ),
+              )
+            }
         if (summary?.isCreator == true && onCloseVote != null) {
           OutlinedButton(
               onClick = onCloseVote,
@@ -202,7 +225,12 @@ private fun VoteCountRow(name: String, count: Int, tag: String) {
 
 /** Compact S30 decided row; full option counts remain available by opening the vote. */
 @Composable
-private fun ClosedVoteRow(vote: Vote, result: VoteResult, onClick: () -> Unit, modifier: Modifier) {
+private fun ClosedVoteRow(
+    vote: Vote,
+    result: VoteResult,
+    onClick: (() -> Unit)?,
+    modifier: Modifier,
+) {
   val winnerId = vote.resolvedOptionId ?: result.winningOptionIds.singleOrNull()
   val winner = vote.options.firstOrNull { it.uid == winnerId }
   val winnerName = winner?.let {
@@ -210,8 +238,11 @@ private fun ClosedVoteRow(vote: Vote, result: VoteResult, onClick: () -> Unit, m
     else it.name
   }
   Surface(
-      onClick = onClick,
-      modifier = modifier.fillMaxWidth().testTag(C.Tag.decidedVote(vote.uid)),
+      modifier =
+          modifier
+              .fillMaxWidth()
+              .testTag(C.Tag.decidedVote(vote.uid))
+              .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
       color = MaterialTheme.colorScheme.surface,
   ) {
     Row(

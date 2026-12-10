@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.voting
 
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -133,6 +134,32 @@ class CreateVoteViewModelTest {
     viewModel.removeOption(2)
     assertTrue(viewModel.uiState.value.canSubmit)
     assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
+  fun anEmptyOrBlankFormHasNothingToLose() {
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateQuestion(" \n ")
+    viewModel.updateOption(0, " \t ")
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+  }
+
+  @Test
+  fun aTypedQuestionOrOptionIsAnUnsavedDraft() {
+    viewModel.updateQuestion("Dinner?")
+    assertTrue(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateQuestion("")
+    assertFalse(viewModel.uiState.value.hasUnsavedDraft)
+    viewModel.updateOption(1, "Market")
+    assertTrue(viewModel.uiState.value.hasUnsavedDraft)
+  }
+
+  @Test
+  fun aRevoteOrACreatedVoteHasNothingToLose() {
+    val revote =
+        CreateVoteUiState(isRevote = true, question = "Dinner?", options = listOf("A", "B"))
+    assertFalse(revote.hasUnsavedDraft)
+    assertFalse(CreateVoteUiState(question = "Dinner?", createdVoteId = "vote").hasUnsavedDraft)
   }
 
   @Test
@@ -336,7 +363,7 @@ class CreateVoteViewModelTest {
             revoteSource = original,
             beforeSubmit = {
               gate.await()
-              allowed
+              if (allowed) RevoteCheck.ALLOWED else RevoteCheck.NOT_ELIGIBLE
             },
         )
     vm.submitVote()
@@ -415,6 +442,9 @@ internal class FakeVoteRepository : VoteRepository {
   override fun observeVotes(tripId: String): Flow<List<Vote>> = error("Not used")
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) =
+      error("Not used")
+
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
       error("Not used")
 
   override fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =

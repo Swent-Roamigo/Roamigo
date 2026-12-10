@@ -31,6 +31,7 @@ import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import com.swent.roamigo.resources.C
@@ -72,7 +73,6 @@ class ClosedVoteCardTest {
                 listOf(vote),
                 finalSummaries = result?.let { mapOf(vote.uid to it) }.orEmpty(),
             ),
-            "Trip",
             onOpen,
             {},
             {},
@@ -129,7 +129,6 @@ class ClosedVoteCardTest {
                 listOf(current.first),
                 finalSummaries = mapOf(vote.uid to current.second),
             ),
-            "Trip",
             opened::add,
             {},
             {},
@@ -264,17 +263,15 @@ class ClosedVoteCardTest {
   fun remoteClosureMovesToDecidedAndWaitsForFinalBallots() {
     val backend = InMemoryVoteRepository(listOf(vote.copy(status = VoteStatus.OPEN)))
     val finalSnapshot = CompletableDeferred<Unit>()
-    var closed = false
     val repository =
         object : VoteRepository by backend {
-          override fun observeFinalBallots(tripId: String, voteId: String) =
-              observeBallots(tripId, voteId)
-
-          override fun observeBallots(tripId: String, voteId: String) = flow {
-            if (closed) finalSnapshot.await()
-            backend.observeBallots(tripId, voteId).collect { emit(it) }
+          override fun observeFinalBallotSnapshots(tripId: String, voteId: String) = flow {
+            finalSnapshot.await()
+            backend.observeFinalBallotSnapshots(tripId, voteId).collect { emit(it) }
           }
         }
+    backend.finalBallotSource("trip", vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
     backend.emitBallots("trip", vote.uid, ballots("a"))
     composeRule.setContent {
       RoamigoTheme {
@@ -282,7 +279,6 @@ class ClosedVoteCardTest {
             repository,
             "trip",
             "member-0",
-            "Trip",
             {},
             {},
             {},
@@ -291,10 +287,7 @@ class ClosedVoteCardTest {
       }
     }
     composeRule.onNodeWithText("Change vote").assertIsDisplayed()
-    composeRule.runOnIdle {
-      closed = true
-      backend.snapshots.value = Result.success(listOf(vote))
-    }
+    composeRule.runOnIdle { backend.snapshots.value = Result.success(listOf(vote)) }
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
     composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
     composeRule.onNodeWithText("Winner", useUnmergedTree = true).assertDoesNotExist()
@@ -328,6 +321,8 @@ class ClosedVoteCardTest {
   @Test
   fun remoteOpenToClosedTieRemainsExpandedOutsideDecided() {
     val backend = InMemoryVoteRepository(listOf(vote.copy(status = VoteStatus.OPEN)))
+    backend.finalBallotSource("trip", vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
     backend.emitBallots("trip", vote.uid, ballots("a", "b"))
     composeRule.setContent {
       RoamigoTheme {
@@ -335,7 +330,6 @@ class ClosedVoteCardTest {
             backend,
             "trip",
             "member-0",
-            "Trip",
             {},
             {},
             {},
@@ -368,7 +362,6 @@ class ClosedVoteCardTest {
                 finalSummaries =
                     mapOf(vote.uid to result("a", "b"), decided.uid to result("b", "b", "a")),
             ),
-            "Trip",
             opened::add,
             {},
             {},
@@ -423,7 +416,6 @@ class ClosedVoteCardTest {
                     listOf(longVote),
                     finalSummaries = mapOf(longVote.uid to result),
                 ),
-                "Trip",
                 {},
                 {},
                 {},

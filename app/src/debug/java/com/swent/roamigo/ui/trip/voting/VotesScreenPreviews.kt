@@ -81,7 +81,6 @@ internal fun VotesPreview(state: VotesUiState) {
   RoamigoTheme {
     VotesScreen(
         state = state,
-        tripName = "Lisbon & Porto",
         onOpenVote = {},
         onCreateVote = {},
         onRetry = {},

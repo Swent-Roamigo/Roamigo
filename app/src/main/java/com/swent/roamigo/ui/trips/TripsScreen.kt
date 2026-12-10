@@ -193,7 +193,6 @@ fun TripsScreen(
     onRetryClick: () -> Unit = {},
     onPhotoLoadError: (DestinationPhoto) -> Unit = {},
 ) {
-  val mainTrip = uiState.mainTrip
   Scaffold(
       modifier = Modifier.fillMaxSize().semantics { testTag = C.Tag.trips_screen },
       containerColor = MaterialTheme.colorScheme.background,

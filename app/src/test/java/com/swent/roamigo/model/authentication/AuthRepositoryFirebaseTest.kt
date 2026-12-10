@@ -78,6 +78,14 @@ class AuthRepositoryFirebaseTest {
   }
 
   @Test
+  fun signInIsBlockedDuringCacheReset() = runTest {
+    val repository = AuthRepositoryFirebase(auth, helper, canSignIn = { false })
+
+    assertTrue(repository.signInWithGoogle(credential()).exceptionOrNull() is AuthException.Unknown)
+    verifyNoInteractions(auth)
+  }
+
+  @Test
   fun unsupportedCredentialDoesNotContactFirebase() = runTest {
     val result = repository.signInWithGoogle(CustomCredential("unsupported", Bundle()))
     assertTrue(result.exceptionOrNull() is AuthException.InvalidCredential)

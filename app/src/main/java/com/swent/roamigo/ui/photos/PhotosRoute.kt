@@ -26,6 +26,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
@@ -42,6 +44,7 @@ import java.io.File
  * @param currentUserId identifier of the signed-in user, or null when signed out.
  * @param onOpenMap switches the trip to its Map tab; this screen never asks for the location
  *   permission itself.
+ * @param memberCount the trip's member count, shown with its photo count, or null until known.
  * @param photoUri provides the content URI handed to the external camera for a capture file.
  */
 @Composable
@@ -50,24 +53,26 @@ fun PhotosRoute(
     connectivityRepository: ConnectivityRepository,
     locationRepository: LocationRepository,
     tripId: String,
-    tripName: String,
     currentUserId: String?,
     onOpenMap: () -> Unit,
     modifier: Modifier = Modifier,
-    summary: String? = null,
+    memberCount: Int? = null,
     readOnly: Boolean = false,
     photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
-  val viewModel = viewModel {
-    PhotosViewModel(
-        repository = photoRepository,
-        connectivity = connectivityRepository,
-        tripId = tripId,
-        locator = DefaultPhotoLocator(locationRepository),
-        currentUserId = currentUserId,
-        savedStateHandle = createSavedStateHandle(),
-    )
-  }
+  val viewModel =
+      viewModel(
+          PhotosViewModel::class,
+          key = "photos-$tripId-$currentUserId",
+          factory =
+              photosViewModelFactory(
+                  photoRepository,
+                  connectivityRepository,
+                  locationRepository,
+                  tripId,
+                  currentUserId,
+              ),
+      )
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val activity = LocalActivity.current
@@ -163,7 +168,6 @@ fun PhotosRoute(
   } else {
     PhotosScreen(
         state = state,
-        tripName = tripName,
         fileOf = photoRepository::fileOf,
         onTakePhotoClick = {
           viewModel.onTakePhotoClick(
@@ -176,7 +180,7 @@ fun PhotosRoute(
         onPendingRetryClick = viewModel::onPendingRetry,
         onPhotoClick = viewModel::onPhotoClick,
         onGalleryRetryClick = viewModel::onGalleryRetry,
-        summary = summary,
+        memberCount = memberCount,
         readOnly = readOnly,
         modifier = modifier,
     )
@@ -189,8 +193,27 @@ fun PhotosRoute(
   )
 }
 
+private fun photosViewModelFactory(
+    photoRepository: PhotoRepository,
+    connectivityRepository: ConnectivityRepository,
+    locationRepository: LocationRepository,
+    tripId: String,
+    currentUserId: String?,
+) = viewModelFactory {
+  initializer {
+    PhotosViewModel(
+        repository = photoRepository,
+        connectivity = connectivityRepository,
+        tripId = tripId,
+        locator = DefaultPhotoLocator(locationRepository),
+        currentUserId = currentUserId,
+        savedStateHandle = createSavedStateHandle(),
+    )
+  }
+}
+
 @Composable
-private fun rememberPhotoUri(): (File) -> Uri {
+internal fun rememberPhotoUri(): (File) -> Uri {
   val context = LocalContext.current
   return remember(context) {
     { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) }

@@ -15,11 +15,11 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mapbox.maps.CameraState
 import com.swent.roamigo.R
 import com.swent.roamigo.model.photo.FakePhotoRepository
-import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
@@ -107,7 +107,9 @@ class TripMapPhotoGesturesTest {
   private fun showTripWithPhotos() {
     val trip = lisbonTripMapState.trip
     val photoRepository =
-        FakePhotoRepository().apply { setUploaded(listOf(photo("newest", 2), photo("older", 1))) }
+        FakePhotoRepository().apply {
+          setUploaded(listOf(lisbonPhoto("newest", 2), lisbonPhoto("older", 1)))
+        }
     val factory =
         TripMapViewModel.factory(
             tripId = trip.uid,
@@ -120,7 +122,7 @@ class TripMapPhotoGesturesTest {
       RoamigoTheme {
         TripMapRoute(
             tripId = trip.uid,
-            tripMapViewModelFactory = factory,
+            sharedTripModel = viewModel(factory = factory),
             locationViewModelFactory = null,
         )
       }
@@ -155,9 +157,6 @@ class TripMapPhotoGesturesTest {
   private fun cameraState(): CameraState = composeRule.runOnIdle {
     composeRule.findMapView().mapboxMap.cameraState
   }
-
-  private fun photo(id: String, takenAtMillis: Long) =
-      TripPhoto(id, "alex", takenAtMillis, LISBON_LATITUDE, LISBON_LONGITUDE, byteArrayOf(1, 2, 3))
 
   private companion object {
     val MARKER_TAG = photoMarkerTag(MapCoordinate(LISBON_LATITUDE, LISBON_LONGITUDE))

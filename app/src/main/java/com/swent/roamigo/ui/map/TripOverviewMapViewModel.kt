@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.map
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.sortedByStartDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,9 @@ class TripOverviewMapViewModel(
       result.fold(
           onSuccess = { trips ->
             // One pin per trip, at its first destination: the trip's own Map tab shows the rest.
-            val markers = trips.mapNotNull { it.toTripMarkerUiStates().firstOrNull() }
+            // The trip list follows the marker order, and the repository returns trips unordered.
+            val markers =
+                trips.sortedByStartDate().mapNotNull { it.toTripMarkerUiStates().firstOrNull() }
             _uiState.value = TripOverviewMapUiState(markers = markers, isLoading = false)
           },
           onFailure = { error ->

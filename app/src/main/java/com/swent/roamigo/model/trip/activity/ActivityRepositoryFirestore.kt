@@ -5,37 +5,69 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import com.swent.roamigo.model.toFirebaseTimestamp
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.TripQueryCache
+import com.swent.roamigo.model.trip.TripReadQuery
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.readBackOr
 import com.swent.roamigo.model.trip.requireData
 import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
+import com.swent.roamigo.model.trip.toTripReadResult
 import com.swent.roamigo.model.trip.validDocumentId
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toVote
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
- * Firestore implementation of [ActivityRepository] and [SuggestionVoteRepository], following
+ * How long the marker of an applied edit is kept, so that any realistic replay of the edit, even
+ * after weeks offline, still finds it. The rules accept one day of device clock error around it.
+ */
+internal val ACTIVITY_CHANGE_RETENTION: Duration = Duration.ofDays(30)
+
+/**
+ * Firestore activity, snapshot, and suggestion repository, following
  * `model/database_structure.txt`.
  *
  * @param db the Firestore instance holding the trips.
+ * @param queryCache remembers server-confirmed empty activity queries for offline reads.
+ * @param observationDispatcher decodes activity snapshots off the UI thread.
+ * @param clock returns the device time, from which the expiry of edit markers is set.
  * @param currentUserId returns the ID of the signed-in user, or `null` when signed out.
  */
 class ActivityRepositoryFirestore(
     private val db: FirebaseFirestore,
+    private val queryCache: TripQueryCache? = null,
+    private val observationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val clock: () -> Instant = Instant::now,
     private val currentUserId: () -> String?,
 ) : ActivityRepository, SuggestionVoteRepository {
 
@@ -93,18 +125,27 @@ class ActivityRepositoryFirestore(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
-    currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
+    val userId = currentUserId() ?: throw ActivityChangeException.NotAuthenticated()
     val document = activities(tripId).document(validDocumentId(activityId))
-    // Reading and writing in one transaction makes concurrent edits replace each other whole, and
-    // never recreates an activity another member removed meanwhile.
+    val marker = operationId?.let { changes(tripId).document(validDocumentId(it)) }
+    // Reading and writing in one transaction applies the patch to the latest committed version,
+    // and never recreates an activity another member removed meanwhile.
     return try {
       changeInTransaction { transaction ->
         val existing = transaction.get(document)
+        val applied = marker != null && transaction.get(marker).exists()
         if (!existing.exists()) throw ActivityChangeException.NotFound()
-        val updated =
-            activityFromFirestore(existing.id, tripId, existing.requireData()).withDetailsOf(draft)
-        transaction.set(document, updated.toFirestoreData())
+        val current = activityFromFirestore(existing.id, tripId, existing.requireData())
+        // The marker commits with the edit, so a retry after a lost answer changes nothing.
+        if (applied) return@changeInTransaction current
+        val updated = current.withDetailsOf(patch(current.toDraft(), draft, original))
+        val before = current.toFirestoreData()
+        val changed = updated.toFirestoreData().filter { (field, value) -> before[field] != value }
+        if (changed.isNotEmpty()) transaction.update(document, changed)
+        marker?.let { transaction.set(it, changeMarker(activityId, userId)) }
         updated
       }
     } catch (denied: ActivityChangeException.PermissionDenied) {
@@ -113,6 +154,19 @@ class ActivityRepositoryFirestore(
       throw if (isMissingOnServer(document)) ActivityChangeException.NotFound() else denied
     }
   }
+
+  /**
+   * The marker of an applied edit. A TTL policy on `expiresAt` deletes it some time after
+   * [ACTIVITY_CHANGE_RETENTION], long after any replay of a lost answer.
+   */
+  private fun changeMarker(activityId: String, userId: String): Map<String, Any> =
+      mapOf(
+          "activityId" to activityId,
+          "userId" to userId,
+          "createdAt" to FieldValue.serverTimestamp(),
+          // Clients cannot add a duration to the server time, so the device time is used.
+          "expiresAt" to (clock() + ACTIVITY_CHANGE_RETENTION).toFirebaseTimestamp(),
+      )
 
   /** Whether the server confirms that [document] does not exist; `false` if it cannot be read. */
   private suspend fun isMissingOnServer(document: DocumentReference): Boolean =
@@ -137,7 +191,12 @@ class ActivityRepositoryFirestore(
   override suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity? {
     val document = activities(tripId).document(validDocumentId(activityId))
     // A server read, so a cached copy is never shown for editing as if it were current.
-    val snapshot = document.get(Source.SERVER).await()
+    val snapshot =
+        try {
+          document.get(Source.SERVER).await()
+        } catch (error: FirebaseFirestoreException) {
+          throw error.toActivityChangeException()
+        }
     if (!snapshot.exists()) return null
     // IllegalArgumentException means a bad ID from the caller, so malformed data is reported as a
     // read failure instead.
@@ -264,12 +323,12 @@ class ActivityRepositoryFirestore(
     // A read-only transaction verifies both server versions without using pending local writes.
     val recovered =
         try {
-          db.runTransaction(readPair).await().result.getOrNull()
+          db.runTransaction(readPair).await().result
         } catch (_: FirebaseFirestoreException) {
           throw error
         }
-    if (recovered == null || !authorId.matchesSuggestionAuthor(currentUserId())) throw error
-    return PairCreationOutcome(Result.success(recovered))
+    if (!authorId.matchesSuggestionAuthor(currentUserId())) throw error
+    return PairCreationOutcome(Result.success(recovered.getOrElse { throw error }))
   }
 
   private fun readStoredPair(
@@ -312,29 +371,114 @@ class ActivityRepositoryFirestore(
         PairCreationOutcome(Result.failure(ActivityCreationException.PairConflict(error)))
       }
 
-  override fun observeActivities(tripId: String): Flow<List<Activity>> = callbackFlow {
-    val registration =
-        activities(tripId).addSnapshotListener { snapshot, error ->
-          if (error != null) {
-            close(error)
-            return@addSnapshotListener
+  override fun observeActivities(tripId: String): Flow<List<Activity>> =
+      observeClassifiedActivities(tripId)
+          .transform { result ->
+            when (result) {
+              is TripReadResult.ServerConfirmed -> emit(result.value.activities)
+              is TripReadResult.Cached -> emit(result.value.activities)
+              // Keep listening for a usable result instead of publishing an uncertain empty list.
+              TripReadResult.UnavailableOffline,
+              TripReadResult.SignedOut -> Unit
+              TripReadResult.PermissionDenied ->
+                  throw FirebaseFirestoreException(
+                      "Trip membership is required to read cached activities",
+                      FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                  )
+            }
           }
-          val updates =
-              try {
-                requireNotNull(snapshot) { "Missing activities snapshot" }
-                    .documents
-                    .map { activityFromFirestore(it.id, tripId, it.requireData()) }
-              } catch (mappingError: Exception) {
-                close(mappingError)
-                return@addSnapshotListener
-              }
-          trySend(updates)
+          .distinctUntilChanged()
+
+  override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      // kotlin:S1874 false positive: Flow.catch is not deprecated, the rule mistakes it for a
+      // deprecated catch. The NOSONAR below only applies to the line Sonar reports.
+      observeClassifiedActivities(tripId).catch { error -> // NOSONAR
+        if (
+            error is FirebaseFirestoreException &&
+                error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        ) {
+          emit(TripReadResult.PermissionDenied)
+        } else {
+          throw error
         }
+      }
+
+  override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
+      observeActivitySnapshots(tripId).map { result ->
+        when (result) {
+          is TripReadResult.ServerConfirmed ->
+              TripReadResult.ServerConfirmed(result.value.activities)
+          is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
+          TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+          TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+          TripReadResult.SignedOut -> TripReadResult.SignedOut
+        }
+      }
+
+  private fun observeClassifiedActivities(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      flow {
+        val userId = currentUserId()
+        if (userId == null) {
+          emit(TripReadResult.SignedOut)
+          return@flow
+        }
+        val query = TripReadQuery.Activities(tripId)
+        val isCurrentAccount = { currentUserId() == userId }
+        emitAll(
+            activitySnapshots(tripId)
+                .transformWhile { snapshot ->
+                  if (!isCurrentAccount()) {
+                    emit(TripReadResult.SignedOut)
+                    return@transformWhile false
+                  }
+                  val result =
+                      withContext(observationDispatcher) {
+                        snapshot.toTripReadResult(db, userId, query, queryCache, isCurrentAccount) {
+                          ActivitySnapshot(
+                              documents.map { it.toActivity(tripId) },
+                              snapshotSource(),
+                          )
+                        }
+                      }
+                  val sessionMatches = isCurrentAccount()
+                  emit(if (sessionMatches) result else TripReadResult.SignedOut)
+                  sessionMatches
+                }
+                .catch { error ->
+                  if (isCurrentAccount()) throw error else emit(TripReadResult.SignedOut)
+                }
+        )
+      }
+
+  private fun QuerySnapshot.snapshotSource(): ActivitySnapshotSource =
+      when {
+        metadata.hasPendingWrites() -> ActivitySnapshotSource.PENDING_WRITES
+        metadata.isFromCache -> ActivitySnapshotSource.CACHED
+        else -> ActivitySnapshotSource.SERVER_CONFIRMED
+      }
+
+  private fun activitySnapshots(tripId: String): Flow<QuerySnapshot> = callbackFlow {
+    val listener =
+        EventListener<QuerySnapshot> { snapshot, error ->
+          when {
+            error != null -> close(error)
+            snapshot != null -> trySend(snapshot)
+            else -> close(IllegalArgumentException("Missing activities snapshot"))
+          }
+        }
+    val registration = activities(tripId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
     awaitClose { registration.remove() }
   }
 
+  private fun DocumentSnapshot.toActivity(tripId: String): Activity =
+      activityFromFirestore(id, tripId, requireData())
+
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")
+
+  /** Markers of the edits already applied, keyed by their operation ID. */
+  private fun changes(tripId: String): CollectionReference =
+      db.collection("trips").document(validDocumentId(tripId)).collection("activityChanges")
 }
 
 private data class PairCreationOutcome(val result: Result<SuggestionWithVote>)

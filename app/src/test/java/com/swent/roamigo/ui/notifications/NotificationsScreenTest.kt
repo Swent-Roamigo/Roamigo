@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
@@ -145,20 +144,41 @@ class NotificationsScreenTest {
     val invite =
         vote.copy(
             uid = "invite",
-            event = NotificationEvent.TripInvitationReceived("id", "request", "friend", null, null),
+            event =
+                NotificationEvent.TripInvitationReceived(
+                    "id",
+                    "request",
+                    "friend",
+                    null,
+                    null,
+                ),
         )
-    val marked = mutableListOf<String>()
-    show(onMarkRead = { marked += it }) { ready(invite) }
 
-    row(invite).assertHasNoClickAction()
+    val marked = mutableListOf<String>()
+    val opened = mutableListOf<Notification>()
+
+    show(
+        onMarkRead = { marked += it },
+        onOpen = { opened += it },
+    ) {
+      ready(invite)
+    }
+
     composeRule
         .onNodeWithText(context.getString(R.string.notifications_trip_invitation))
         .assertIsDisplayed()
+
     composeRule
         .onNodeWithText(context.getString(R.string.notifications_trip_inviter_unknown))
         .assertIsDisplayed()
+
+    row(invite).performClick()
+    assertEquals(listOf(invite), opened)
+    assertTrue(marked.isEmpty())
+
     markRead(invite).performClick()
     assertEquals(listOf(invite.uid), marked)
+    assertEquals(listOf(invite), opened)
   }
 
   @Test

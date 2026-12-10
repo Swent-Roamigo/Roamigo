@@ -279,4 +279,33 @@ class ProfileScreenTest {
       assertEquals(1, outerBacks)
     }
   }
+
+  @Test
+  fun incomingInvitationsShortcutIsHiddenDuringAndAfterSignOut() {
+    val profile = mutableStateOf(state)
+
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileScreen(
+            state = profile.value,
+            onIncomingInvitationsClick = {},
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signingOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).assertDoesNotExist()
+
+    // A failed sign-out must make the shortcut available again.
+    composeRule.runOnIdle { profile.value = state }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signedOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).assertDoesNotExist()
+  }
 }
