@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -19,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mapbox.maps.MapView
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -82,6 +84,41 @@ class TripOverviewMapScreenTest {
 
     composeRule.onNodeWithTag(TripMarkerTestTags.markerFor(firstMarkerId)).performClick()
     assertEquals("trip_1", clickedTripId)
+  }
+
+  @Test
+  fun aPinIsNamedAfterItsTripAndWhenItIs() {
+    val marker =
+        TripMarkerUiState(
+            id = "dated_marker",
+            tripId = "trip_1",
+            title = "Eurotrip",
+            locationName = "Paris",
+            latitude = 48.8566,
+            longitude = 2.3522,
+            startDate = LocalDate.now().plusDays(3),
+            endDate = LocalDate.now().plusDays(10),
+        )
+    composeRule.setContent {
+      RoamigoTheme {
+        TripOverviewMapScreen(
+            uiState = TripOverviewMapUiState(markers = listOf(marker)),
+            onMarkerClick = {},
+        )
+      }
+    }
+
+    composeRule.loadLocalMapStyle()
+    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
+      composeRule
+          .onAllNodesWithTag(TripMarkerTestTags.markerFor(marker.id))
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+
+    composeRule
+        .onNodeWithTag(TripMarkerTestTags.markerFor(marker.id))
+        .assertContentDescriptionEquals("Eurotrip · in 3 days")
   }
 
   @Test

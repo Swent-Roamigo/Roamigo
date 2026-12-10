@@ -69,7 +69,7 @@ class TripOverviewMapViewModelTest {
   }
 
   @Test
-  fun successfulLoadIncludesEveryDestinationFromEveryTrip() = runTest {
+  fun successfulLoadHasOnePinPerTripAtItsFirstDestination() = runTest {
     val barcelona = TripLocation(latitude = 41.3851, longitude = 2.1734, name = "Barcelona")
     val london = TripLocation(latitude = 51.5074, longitude = -0.1278, name = "London")
     val viewModel =
@@ -89,12 +89,10 @@ class TripOverviewMapViewModelTest {
     val state = viewModel.uiState.value
     assertFalse(state.isLoading)
     assertNull(state.errorMessage)
-    assertEquals(listOf("Paris", "Barcelona", "London"), state.markers.map { it.locationName })
-    assertEquals(listOf("first", "first", "second"), state.markers.map { it.tripId })
-    assertEquals(
-        listOf("first trip", "first trip", "second trip"),
-        state.markers.map { it.title },
-    )
+    // A trip with two cities still has one pin, and a trip without destinations has none.
+    assertEquals(listOf("Paris", "London"), state.markers.map { it.locationName })
+    assertEquals(listOf("first", "second"), state.markers.map { it.tripId })
+    assertEquals(listOf("first trip", "second trip"), state.markers.map { it.title })
     assertEquals("first_Paris_48.8566_2.3522", state.markers.first().id)
     assertEquals(paris.latitude, state.markers.first().latitude, 0.0)
     assertEquals(paris.longitude, state.markers.first().longitude, 0.0)
@@ -119,11 +117,11 @@ class TripOverviewMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(
-        listOf("winter", "spring", "spring", "summer"),
+        listOf("winter", "spring", "summer"),
         viewModel.uiState.value.markers.map { it.tripId },
     )
     assertEquals(
-        listOf("Paris", "Paris", "London", "Paris"),
+        listOf("Paris", "Paris", "Paris"),
         viewModel.uiState.value.markers.map { it.locationName },
     )
   }
