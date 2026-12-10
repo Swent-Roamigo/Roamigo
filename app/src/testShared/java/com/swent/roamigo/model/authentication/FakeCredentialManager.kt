@@ -22,7 +22,7 @@ internal class FakeCredentialManager(
     val credential: Credential = CustomCredential("test-credential", Bundle()),
 ) : CredentialManager by CredentialManager.create(context) {
   /** The response returned when no [failure] or [pendingResponse] is set. */
-  val response = GetCredentialResponse(credential)
+  var response = GetCredentialResponse(credential)
   /** Number of sign-in requests received, including failed and pending ones. */
   var requests = 0
     private set
