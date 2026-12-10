@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
@@ -27,6 +28,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.*
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -929,6 +931,27 @@ class PlacePickerScreenTest {
 
     compose.onNodeWithText("Popular places").assertExists()
     compose.onNodeWithTag(PlacePickerTestTags.POPULAR_LOADING).assertExists()
+  }
+
+  @Test
+  fun theFactoryNeedsNoPopularPlacesSource() {
+    var state: PlacePickerUiState? = null
+    compose.setContent {
+      val viewModel: PlacePickerViewModel =
+          viewModel(
+              factory =
+                  PlacePickerViewModel.factory(
+                      FakePlaceRepository(),
+                      initialLocation = null,
+                      proximity = null,
+                  )
+          )
+      state = viewModel.uiState.collectAsState().value
+    }
+    compose.waitForIdle()
+
+    assertEquals(emptyList<PopularPlace>(), state?.popularPlaces)
+    assertEquals(false, state?.popularPlacesLoading)
   }
 
   @Test

@@ -214,7 +214,7 @@ class PlacePickerViewModelTest {
       }
 
   @Test
-  fun thePlaceholderGivesWayToASearchAndIsNotShownWhenNothingIsAskedFor() =
+  fun thePlaceholderGivesWayToASearch() =
       runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val vm = picker(repository(), popular = FakePopular(listOf(sagrada), gate))
@@ -223,17 +223,30 @@ class PlacePickerViewModelTest {
 
         vm.updateQuery("cafe")
         advanceUntilIdle()
-        assertFalse(vm.uiState.value.showPopularPlacesLoading)
 
-        val notAsked = picker(popular = FakePopular(listOf(sagrada), gate), city = null)
-        val chosen =
+        assertFalse(vm.uiState.value.showPopularPlacesLoading)
+      }
+
+  @Test
+  fun noPlaceholderWithoutACity() =
+      runTest(dispatcher) {
+        val vm = picker(popular = FakePopular(listOf(sagrada), CompletableDeferred()), city = null)
+        runCurrent()
+
+        assertFalse(vm.uiState.value.popularPlacesLoading)
+      }
+
+  @Test
+  fun noPlaceholderWhenAPlaceIsAlreadyChosen() =
+      runTest(dispatcher) {
+        val vm =
             picker(
-                popular = FakePopular(listOf(sagrada), gate),
+                popular = FakePopular(listOf(sagrada), CompletableDeferred()),
                 initial = TripLocation(41.4, 2.17, "Park Güell"),
             )
         runCurrent()
-        assertFalse(notAsked.uiState.value.popularPlacesLoading)
-        assertFalse(chosen.uiState.value.popularPlacesLoading)
+
+        assertFalse(vm.uiState.value.popularPlacesLoading)
       }
 
   @Test

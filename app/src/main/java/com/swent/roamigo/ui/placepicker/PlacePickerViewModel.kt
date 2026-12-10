@@ -120,7 +120,8 @@ class PlacePickerViewModel(
         val found = repository.popularPlaces(cityName, countryCode, proximity)
         _uiState.update { it.copy(popularPlaces = found) }
       } finally {
-        // Also when the lookup is cancelled, so that the placeholder never stays.
+        // The repository only throws on cancellation, but clear the flag on every exit so the
+        // placeholder can never outlive the lookup.
         _uiState.update { it.copy(popularPlacesLoading = false) }
       }
     }
@@ -538,7 +539,7 @@ class PlacePickerViewModel(
         countryCodes: Set<String> = emptySet(),
         initialQuery: String = "",
         photoRepository: PlacePhotoRepository? = null,
-        popular: PopularPlacesSource,
+        popular: PopularPlacesSource = PopularPlacesSource(),
     ) = viewModelFactory {
       initializer {
         PlacePickerViewModel(
@@ -598,7 +599,7 @@ private fun Exception.toPickerError() =
  * [countryCode]. Without a repository or a city, no suggestion is looked up.
  */
 data class PopularPlacesSource(
-    val repository: PopularPlaceRepository?,
-    val city: String?,
-    val countryCode: String?,
+    val repository: PopularPlaceRepository? = null,
+    val city: String? = null,
+    val countryCode: String? = null,
 )
