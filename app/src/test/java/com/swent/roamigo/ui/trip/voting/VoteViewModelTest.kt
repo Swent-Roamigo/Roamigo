@@ -273,6 +273,32 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun cancellationDuringCloseReconciliationReleasesTheCloseForRetry() = runTest {
+    repository.finalSource.value = SERVER_CONFIRMED
+    repository.vote = interactionVote().copy(createdByUserId = "member")
+    createViewModel()
+    advanceUntilIdle()
+    val previousLookups = repository.lookupCount
+    repository.closeFailure = IllegalStateException("write response lost")
+    repository.loadFailure = kotlinx.coroutines.CancellationException("verification cancelled")
+
+    viewModel.closeVote()
+    advanceUntilIdle()
+    assertEquals(1, repository.closeCalls)
+    assertEquals(previousLookups + 1, repository.lookupCount)
+    assertEquals(VoteSubmissionState.Idle, ready().closingState)
+    assertTrue(ready().canClose)
+    assertEquals(VoteStatus.OPEN, repository.vote?.status)
+
+    repository.closeFailure = null
+    repository.loadFailure = null
+    viewModel.closeVote()
+    advanceUntilIdle()
+    assertEquals(2, repository.closeCalls)
+    assertClosedResult()
+  }
+
+  @Test
   fun cancelledCloseRestoresInteractionsWithoutClosing() = runTest {
     repository.vote = interactionVote().copy(createdByUserId = "member")
     createViewModel()
