@@ -14,6 +14,7 @@ import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.HeldActivityRemoval
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -625,22 +626,33 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
-  fun anUndoThatFailsToReachTheSavedRemovalShowsTheActivityAgain() = runTest {
-    addLunch()
+  fun anUndoThatFailsKeepsTheSavedRemovalHiddenAndReportsIt() = runTest {
+    val held = Recording(repository)
     val failing =
-        object : ActivityRepository by repository {
+        object : ActivityRepository by held {
           override suspend fun undoRemoval(tripId: String, activityId: String): Boolean =
-              throw IllegalStateException("unreadable")
+              throw IOException("disk full")
         }
     val removals = ActivityRemovalViewModel(failing, clock = clock)
     removals.remove(lunch)
     runCurrent()
+    val saved = held.observeHeldRemovals().first()
 
     removals.undo(lunch)
     advanceUntilIdle()
 
-    assertEquals(ActivityRemovalUiState(), removals.uiState.value)
-    assertEquals(listOf("lunch"), storedIds())
+    // The removal may still be saved, and the sync then sends it: the activity is not shown again.
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
+    assertEquals(
+        RemovalMessage.Failed(lunch, undo = true),
+        removals.uiState.value.messageFor("trip-1"),
+    )
+    assertEquals(saved, held.observeHeldRemovals().first())
+    assertEquals(0, held.deletions)
+
+    removals.consumeFailure(lunch)
+    assertNull(removals.uiState.value.messageFor("trip-1"))
+    assertEquals(setOf("lunch"), removals.uiState.value.hiddenActivityIds("trip-1"))
   }
 
   private val now = Instant.parse("2026-12-08T14:30:00Z")
