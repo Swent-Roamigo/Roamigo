@@ -60,7 +60,7 @@ jobs:
           restore-keys: robolectric-
 
       - name: Run formatting, debug, and JVM checks
-        run: ./gradlew ktfmtCheck assembleDebug lintDebug check --build-cache
+        run: ./gradlew ktfmtCheck assembleDebug assembleRelease lintDebug check --build-cache
 
       # The report job reads these, but it does not recompile or rerun the unit tests.
       - name: Collect unit test coverage inputs
@@ -80,6 +80,15 @@ jobs:
           name: checks-outputs
           if-no-files-found: warn
           path: checks-outputs.tgz
+
+      # A release stack trace can only be decoded with the mapping file of the same build.
+      - name: Upload release mapping
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-mapping
+          if-no-files-found: warn
+          path: app/build/outputs/mapping/release/mapping.txt
 
   # Runs at the same time as the checks job instead of after it. The instrumented tests are split
   # into shards, each on its own emulator, so the slowest job is shorter. The required "CI"

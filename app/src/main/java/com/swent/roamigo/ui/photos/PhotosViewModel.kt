@@ -307,6 +307,9 @@ class PhotosViewModel(
   override fun onCleared() {
     cleared = true
     captureFile?.let(repository::discard)
+    captureFile = null
+    PREVIEW_KEYS.forEach { savedStateHandle.remove<Any>(it) }
+    savedStateHandle.remove<Boolean>(AWAITING_SETTINGS_KEY)
     // A photo being saved is the repository's now. Deleting it here could lose it.
     local.value.takeUnless { it.saving }?.preview?.let(repository::discard)
   }

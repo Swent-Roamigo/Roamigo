@@ -187,8 +187,6 @@ class CreateTripViewModelTest {
         .forEach(viewModel::toggleDestination)
     viewModel.selectDate(start)
     viewModel.selectDate(end)
-    viewModel.setFlexibleDates(true)
-    viewModel.incrementTravelers()
 
     viewModel.createTrip()
     advanceUntilIdle()
@@ -208,9 +206,10 @@ class CreateTripViewModelTest {
     )
     assertEquals(start.atStartOfDay(zone).toInstant(), draft.startDate)
     assertEquals(end.atStartOfDay(zone).toInstant(), draft.endDate)
-    assertTrue(draft.flexibleDates)
+    // The flow no longer asks for these: every new trip is a group trip that members join later.
+    assertFalse(draft.flexibleDates)
     assertEquals(TravelMode.GROUP, draft.travelMode)
-    assertEquals(4, draft.travelerCount)
+    assertEquals(DEFAULT_GROUP_SIZE, draft.travelerCount)
     assertTrue(draft.validate().isEmpty())
     assertEquals(id, viewModel.uiState.value.createdTripId)
     assertFalse(viewModel.uiState.value.isSubmitting)
@@ -224,7 +223,7 @@ class CreateTripViewModelTest {
   }
 
   @Test
-  fun soloDraftAndInvalidDestinationsAreHandledBeforeSaving() = runTest {
+  fun invalidDestinationsAreHandledBeforeSaving() = runTest {
     val repository = RecordingRepository()
     val viewModel =
         createTestCreateTripViewModel(
@@ -238,12 +237,9 @@ class CreateTripViewModelTest {
     assertTrue(viewModel.uiState.value.selectedDestinations.isEmpty())
 
     viewModel.toggleDestination(sampleDestination("Porto"))
-    viewModel.selectTravelMode(TravelMode.SOLO)
     viewModel.createTrip()
     advanceUntilIdle()
     assertEquals("Porto", repository.requests.single().second.name)
-    assertEquals(TravelMode.SOLO, repository.requests.single().second.travelMode)
-    assertEquals(1, repository.requests.single().second.travelerCount)
   }
 
   @Test
@@ -265,10 +261,6 @@ class CreateTripViewModelTest {
     viewModel.removeDestination(sampleDestination("Lisbon"))
     viewModel.updateDestinationQuery("Porto")
     viewModel.selectDate(LocalDate.now().plusDays(10))
-    viewModel.setFlexibleDates(true)
-    viewModel.selectTravelMode(TravelMode.SOLO)
-    viewModel.incrementTravelers()
-    viewModel.decrementTravelers()
     viewModel.showNextMonth()
     viewModel.showPreviousMonth()
     viewModel.createTrip()
@@ -393,8 +385,6 @@ class CreateTripViewModelTest {
     first.toggleDestination(sampleDestination("Porto"))
     first.selectDate(start)
     first.selectDate(start.plusDays(4))
-    first.setFlexibleDates(true)
-    first.incrementTravelers()
 
     val restored = draftViewModel(savedStateHandle = processDeath(saved))
 
@@ -404,9 +394,6 @@ class CreateTripViewModelTest {
     assertEquals(start, after.startDate)
     assertEquals(start.plusDays(4), after.endDate)
     assertFalse(after.isSelectingEndDate)
-    assertTrue(after.flexibleDates)
-    assertEquals(TravelMode.GROUP, after.travelMode)
-    assertEquals(before.travelerCount, after.travelerCount)
     assertEquals(java.time.YearMonth.from(start), after.visibleMonth)
     assertFalse(after.draftRestoreFailed)
   }
@@ -426,15 +413,37 @@ class CreateTripViewModelTest {
   }
 
   @Test
-  fun recreatedFromSavedStateKeepsSoloMode() {
+  fun draftSavedWithTheRemovedTripOptionsIsRestoredAndCreatesAGroupTrip() = runTest {
+    val repository = RecordingRepository()
     val saved = SavedStateHandle()
-    val first = draftViewModel(savedStateHandle = saved)
-    first.selectTravelMode(TravelMode.SOLO)
+    draftViewModel(repository, saved).toggleDestination(sampleDestination("Lisbon"))
+    // Keys written by earlier versions, which also asked for flexible dates and travelers.
+    val (flexibleDates, travelMode, travelerCount) = CreateTripSavedStateKeys.REMOVED
+    saved[flexibleDates] = true
+    saved[travelMode] = "SOLO"
+    saved[travelerCount] = 1
 
-    val restored = draftViewModel(savedStateHandle = processDeath(saved))
+    val restored = draftViewModel(repository, processDeath(saved))
+    assertFalse(restored.uiState.value.draftRestoreFailed)
+    assertEquals(listOf(sampleDestination("Lisbon")), restored.uiState.value.selectedDestinations)
+    restored.createTrip()
+    advanceUntilIdle()
 
-    assertEquals(TravelMode.SOLO, restored.uiState.value.travelMode)
-    assertEquals(1, restored.uiState.value.travelerCount)
+    // The old choices are ignored: they never changed anything.
+    val draft = repository.requests.single().second
+    assertFalse(draft.flexibleDates)
+    assertEquals(TravelMode.GROUP, draft.travelMode)
+    assertEquals(DEFAULT_GROUP_SIZE, draft.travelerCount)
+  }
+
+  @Test
+  fun clearingADraftAlsoRemovesTheKeysOfRemovedOptions() {
+    val saved = SavedStateHandle(CreateTripSavedStateKeys.REMOVED.associateWith { "old" })
+    draftViewModel(savedStateHandle = saved).toggleDestination(sampleDestination("Lisbon"))
+
+    saved.clearTripDraft()
+
+    assertTrue(CreateTripSavedStateKeys.REMOVED.none { saved.contains(it) })
   }
 
   @Test
@@ -492,7 +501,7 @@ class CreateTripViewModelTest {
     val viewModel =
         draftViewModel(
             savedStateHandle =
-                SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
+                SavedStateHandle(mapOf(CreateTripSavedStateKeys.START_DATE to "not a date"))
         )
     assertTrue(viewModel.uiState.value.draftRestoreFailed)
 
@@ -503,7 +512,7 @@ class CreateTripViewModelTest {
 
   @Test
   fun editingAfterAFailedRestoreHidesTheMessageAndSavesAgain() {
-    val saved = SavedStateHandle(mapOf(CreateTripSavedStateKeys.TRAVEL_MODE to "BOAT"))
+    val saved = SavedStateHandle(mapOf(CreateTripSavedStateKeys.START_DATE to "not a date"))
     val viewModel = draftViewModel(savedStateHandle = saved)
     assertTrue(viewModel.uiState.value.draftRestoreFailed)
 

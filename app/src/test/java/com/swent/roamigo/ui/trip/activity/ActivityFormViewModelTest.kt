@@ -21,6 +21,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_DESCRIPTION_LENGTH
 import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
+import com.swent.roamigo.model.trip.activity.toDraft
 import com.swent.roamigo.ui.navigationTestTrip
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.TRIP_ID
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.day
@@ -768,6 +769,68 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun editSendsTheStartingDetailsSoAnotherMembersChangeOfOtherFieldsStays() = runTest {
+    val activity = storedActivity()
+    val repository = FlakyActivityRepository(delegate = FakeActivityRepository(listOf(activity)))
+    val form = editForm(activity, repository)
+    // Another member changes the description while this form is open.
+    repository.delegate.updateActivity(
+        TRIP_ID,
+        activity.uid,
+        activity.toDraft().copy(description = "Changed meanwhile"),
+        activity.toDraft(),
+    )
+    form.updateName("Lunch")
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(activity.toDraft(), repository.originals.single())
+    assertEquals(
+        listOf(activity.copy(name = "Lunch", description = "Changed meanwhile")),
+        repository.delegate.stored(),
+    )
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+  }
+
+  @Test
+  fun editDoesNotRewriteStoredDetailsTheFormOnlyShowsDifferently() = runTest {
+    // Other clients may store a padded description and an end equal to the start, which the form
+    // shows trimmed and without a duration.
+    val activity = storedActivity(end = storedStart, description = "  Bring cash  ")
+    val repository = FakeActivityRepository(listOf(activity))
+    val form = editForm(activity, repository)
+    form.updateName("Lunch")
+    form.save()
+    advanceUntilIdle()
+
+    assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+    assertEquals(listOf(activity.copy(name = "Lunch")), repository.stored())
+  }
+
+  @Test
+  fun editClearsAStoredEndTheFormCannotShowSoTheActivityStaysValid() = runTest {
+    // Only older or other clients store an end before the start, or an end without a start.
+    val early = storedStart.minus(Duration.ofMinutes(30))
+    listOf(
+            storedActivity(end = early),
+            storedActivity(end = early).copy(startTime = null),
+        )
+        .forEach { activity ->
+          val repository = FakeActivityRepository(listOf(activity))
+          val form = editForm(activity, repository)
+          form.updateName("Lunch")
+          form.updateTime(LocalTime.of(19, 30))
+          form.save()
+          advanceUntilIdle()
+
+          assertEquals(ActivityFormResult.Saved(activity.uid), form.consumeResult())
+          val saved = repository.stored().single()
+          assertEquals("Lunch", saved.name)
+          assertNull(saved.endTime)
+        }
+  }
+
+  @Test
   fun editOfAnActivityRemovedMeanwhileShowsItWasRemoved() = runTest {
     val activity = storedActivity()
     val repository = FlakyActivityRepository()
@@ -1157,7 +1220,8 @@ class ActivityFormViewModelTest {
 /**
  * Fails its first [failures] creations with a network error and records every requested ID. With
  * [commitBeforeFailing], a failing call still stores the activity, like a lost server response.
- * Updates are counted in [updateCalls], and the first [updateFailures] ones throw [updateError].
+ * Updates are counted in [updateCalls], with their originals in [originals], and the first
+ * [updateFailures] ones throw [updateError].
  */
 private class FlakyActivityRepository(
     private var failures: Int = 0,
@@ -1169,19 +1233,23 @@ private class FlakyActivityRepository(
 ) : ActivityRepository by delegate {
   val requestedIds = mutableListOf<String>()
   var updateCalls = 0
+  val originals = mutableListOf<ActivityDraft?>()
 
   override suspend fun updateActivity(
       tripId: String,
       activityId: String,
       draft: ActivityDraft,
+      original: ActivityDraft?,
+      operationId: String?,
   ): Activity {
     updateCalls++
+    originals += original
     gate?.await()
     if (updateFailures > 0) {
       updateFailures--
       throw updateError()
     }
-    return delegate.updateActivity(tripId, activityId, draft)
+    return delegate.updateActivity(tripId, activityId, draft, original, operationId)
   }
 
   override suspend fun createActivity(

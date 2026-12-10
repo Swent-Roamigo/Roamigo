@@ -8,9 +8,9 @@ import java.time.LocalDate
 
 @Preview(showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
-private fun DatesTravelersScreenPreview() {
+private fun DatesScreenPreview() {
   RoamigoTheme {
-    DatesTravelersScreen(
+    DatesScreen(
         uiState =
             CreateTripUiState(
                 startDate = LocalDate.of(2026, 10, 12),
@@ -22,10 +22,6 @@ private fun DatesTravelersScreenPreview() {
         onPreviousMonth = {},
         onNextMonth = {},
         onSelectDate = {},
-        onFlexibleDatesChange = {},
-        onTravelModeChange = {},
-        onDecrementTravelers = {},
-        onIncrementTravelers = {},
     )
   }
 }

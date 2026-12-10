@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.Intents.intended
 import androidx.test.espresso.intent.Intents.intending
@@ -58,10 +59,13 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
@@ -164,6 +168,16 @@ class TripMapScreenTest {
     composeRule.onNodeWithTag(C.Tag.trip_map_retry).performClick()
 
     composeRule.runOnIdle { assertEquals(1, retryRequests) }
+  }
+
+  @Test
+  fun unavailableOfflineErrorShowsItsDedicatedMessage() {
+    setContent(TripMapUiState.Error("Trip unavailable", unavailableOffline = true))
+
+    composeRule
+        .onNodeWithText(targetContext.getString(R.string.trip_unavailable_offline))
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(errorMessage).assertDoesNotExist()
   }
 
   @Test
@@ -316,7 +330,7 @@ class TripMapScreenTest {
     }
     composeRule.onNodeWithTag(C.Tag.trip_map_loading).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
-    assertEquals(2, tripRepository.getTripsCalls.get())
+    assertEquals(2, tripRepository.readTripPlanCalls.get())
   }
 
   @Test
@@ -327,13 +341,13 @@ class TripMapScreenTest {
     val activityRequests = AtomicInteger(0)
     val repository =
         object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             tripRequests.incrementAndGet()
-            return listOf(trip)
+            return TripPlanRead(TripReadResult.ServerConfirmed(trip))
           }
         }
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = flow {
             assertEquals(TRIP_ID, tripId)
             if (activityRequests.incrementAndGet() == 1) error("Activities unavailable")
@@ -371,7 +385,7 @@ class TripMapScreenTest {
     val activities = distantActivities()
     val pendingActivities = CompletableDeferred<List<TripActivity>>()
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = flow {
             emit(pendingActivities.await())
           }
@@ -395,7 +409,7 @@ class TripMapScreenTest {
     val activities = distantActivities()
     val updates = MutableStateFlow(emptyList<TripActivity>())
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = updates
         }
     setScreen(
@@ -440,7 +454,7 @@ class TripMapScreenTest {
         )
     val updates = MutableStateFlow(emptyList<TripActivity>())
     val activityRepository =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<TripActivity>> = updates
         }
     // Keep the framing unchanged so this test isolates the annotation's position update.
@@ -976,7 +990,7 @@ class TripMapScreenTest {
           if (recordStartedIntents) {
             TripMapRoute(
                 tripId = TRIP_ID,
-                tripMapViewModelFactory = tripMapViewModelFactory,
+                sharedTripModel = viewModel(factory = tripMapViewModelFactory),
                 locationViewModelFactory = locationViewModelFactory,
                 permissionChecker = permissionChecker,
                 startActivity = { intent -> startedIntents += intent },
@@ -985,7 +999,7 @@ class TripMapScreenTest {
             // Leaves the intents to the route's default, which starts them from its context.
             TripMapRoute(
                 tripId = TRIP_ID,
-                tripMapViewModelFactory = tripMapViewModelFactory,
+                sharedTripModel = viewModel(factory = tripMapViewModelFactory),
                 locationViewModelFactory = locationViewModelFactory,
                 permissionChecker = permissionChecker,
             )
@@ -1065,11 +1079,11 @@ class TripMapScreenTest {
 
   private class FailingOnceTripRepository(private val delegate: TripRepository) :
       TripRepository by delegate {
-    val getTripsCalls = AtomicInteger(0)
+    val readTripPlanCalls = AtomicInteger(0)
 
-    override suspend fun getTrips(): List<Trip> {
-      if (getTripsCalls.incrementAndGet() == 1) error("Network unavailable")
-      return delegate.getTrips()
+    override suspend fun readTripPlan(tripId: String): TripPlanRead {
+      if (readTripPlanCalls.incrementAndGet() == 1) error("Network unavailable")
+      return delegate.readTripPlan(tripId)
     }
   }
 

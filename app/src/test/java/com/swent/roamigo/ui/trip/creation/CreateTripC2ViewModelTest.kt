@@ -4,7 +4,6 @@ package com.swent.roamigo.ui.trip.creation
 
 import com.swent.roamigo.model.destination.FakeDestinationRepository
 import com.swent.roamigo.model.destination.sampleDestination
-import com.swent.roamigo.model.trip.TravelMode
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
@@ -58,7 +57,7 @@ class CreateTripC2ViewModelTest {
   }
 
   @Test
-  fun selectingAnEarlierDateStartsANewRangeAndFlexiblePreferenceStaysIndependent() {
+  fun selectingAnEarlierDateStartsANewRange() {
     val viewModel =
         createTestCreateTripViewModel(
             repository = com.swent.roamigo.model.trip.FakeTripRepository(),
@@ -68,58 +67,11 @@ class CreateTripC2ViewModelTest {
     viewModel.selectDate(firstStart)
     viewModel.selectDate(firstStart.plusDays(4))
     viewModel.selectDate(firstStart.minusDays(2))
-    viewModel.setFlexibleDates(true)
 
     assertEquals(firstStart.minusDays(2), viewModel.uiState.value.startDate)
     assertEquals(firstStart.minusDays(2), viewModel.uiState.value.endDate)
     assertTrue(viewModel.uiState.value.isSelectingEndDate)
-    assertTrue(viewModel.uiState.value.flexibleDates)
     assertFalse(viewModel.uiState.value.canCreateTrip)
-  }
-
-  @Test
-  fun travelerModeAndCountStayWithinBounds() {
-    val viewModel =
-        createTestCreateTripViewModel(
-            repository = com.swent.roamigo.model.trip.FakeTripRepository(),
-            destinationRepository = FakeDestinationRepository(),
-        )
-
-    assertEquals(TravelMode.GROUP, viewModel.uiState.value.travelMode)
-    assertEquals(3, viewModel.uiState.value.travelerCount)
-    viewModel.selectTravelMode(TravelMode.SOLO)
-    assertEquals(TravelMode.SOLO, viewModel.uiState.value.travelMode)
-    assertEquals(1, viewModel.uiState.value.travelerCount)
-    viewModel.decrementTravelers()
-    assertEquals(1, viewModel.uiState.value.travelerCount)
-
-    viewModel.selectTravelMode(TravelMode.GROUP)
-    assertEquals(3, viewModel.uiState.value.travelerCount)
-    repeat(12) { viewModel.incrementTravelers() }
-    assertEquals(10, viewModel.uiState.value.travelerCount)
-    repeat(12) { viewModel.decrementTravelers() }
-    assertEquals(2, viewModel.uiState.value.travelerCount)
-    viewModel.selectTravelMode(TravelMode.SOLO)
-    assertEquals(1, viewModel.uiState.value.travelerCount)
-    viewModel.selectTravelMode(TravelMode.GROUP)
-    assertEquals(3, viewModel.uiState.value.travelerCount)
-    assertEquals(TravelMode.GROUP, viewModel.uiState.value.travelMode)
-  }
-
-  @Test
-  fun groupRequiresAtLeastTwoTravelersWhileSoloAllowsOne() {
-    val groupWithOneTraveler =
-        CreateTripUiState(
-            selectedDestinations = listOf(sampleDestination("Lisbon")),
-            travelMode = TravelMode.GROUP,
-            travelerCount = 1,
-        )
-    val groupWithTwoTravelers = groupWithOneTraveler.copy(travelerCount = 2)
-    val soloTraveler = groupWithOneTraveler.copy(travelMode = TravelMode.SOLO, travelerCount = 1)
-
-    assertFalse(groupWithOneTraveler.canCreateTrip)
-    assertTrue(groupWithTwoTravelers.canCreateTrip)
-    assertTrue(soloTraveler.canCreateTrip)
   }
 
   @Test

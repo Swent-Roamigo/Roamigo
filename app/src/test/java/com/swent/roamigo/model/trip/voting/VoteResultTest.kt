@@ -31,6 +31,7 @@ class VoteResultTest {
   @Test
   fun clearWinnerCountsEveryBallotExactlyOnceAndIncludesZeroOptions() {
     val result = calculateVoteResult(options, ballots("a", "a", "b", "a"))
+    assertFalse(result.hasInvalidBallots)
     assertEquals(mapOf("a" to 3, "b" to 1, "c" to 0), result.counts)
     assertEquals(4, result.counts.values.sum())
     assertEquals(setOf("a"), result.winningOptionIds)
@@ -63,12 +64,34 @@ class VoteResultTest {
   }
 
   @Test
-  fun outcomeDoesNotDependOnOptionOrBallotOrderOrUnknownOptions() {
+  fun unknownOptionsFlagInvalidBallotsWithoutChangingTheTally() {
     val ballots = ballots("b", "a", "b", "removed")
     val result = calculateVoteResult(options, ballots)
+    assertTrue(result.hasInvalidBallots)
     assertEquals(result, calculateVoteResult(options.reversed(), ballots.reversed()))
     assertEquals(mapOf("a" to 1, "b" to 2, "c" to 0), result.counts)
     assertEquals(setOf("b"), result.winningOptionIds)
+  }
+
+  @Test
+  fun blankVoterIdFlagsInvalidBallotsAndStillCountsTheKnownOption() {
+    val ballot = VoteBallot(" ", "a", Timestamp(1, 0))
+    val result = calculateVoteResult(options, listOf(ballot))
+
+    assertTrue(result.hasInvalidBallots)
+    assertEquals(mapOf("a" to 1, "b" to 0, "c" to 0), result.counts)
+    assertEquals(setOf("a"), result.winningOptionIds)
+  }
+
+  @Test
+  fun repeatedVoterFlagsInvalidBallotsAndStillCountsBothChoices() {
+    val first = VoteBallot("member", "a", Timestamp(1, 0))
+    val second = first.copy(optionId = "b", updatedAt = Timestamp(2, 0))
+    val result = calculateVoteResult(options, listOf(first, second))
+
+    assertTrue(result.hasInvalidBallots)
+    assertEquals(mapOf("a" to 1, "b" to 1, "c" to 0), result.counts)
+    assertEquals(setOf("a", "b"), result.winningOptionIds)
   }
 
   @Test

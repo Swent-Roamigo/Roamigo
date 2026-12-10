@@ -2,6 +2,11 @@
 package com.swent.roamigo.ui.trip.inviting
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.trip.inviting.InvitationException
@@ -10,6 +15,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
@@ -84,3 +91,40 @@ internal fun invitationActionError(error: Exception): Int =
       is InvitationException.NotAllowed -> R.string.direct_invite_not_allowed
       else -> R.string.direct_invite_action_failed
     }
+
+/**
+ * Retains the account that opened an invitation destination or sheet. A different scope, such as
+ * another trip, starts a new account binding.
+ */
+@Composable
+internal fun rememberInvitationAccount(
+    authRepository: AuthRepository,
+    currentUserId: String,
+    onEnded: () -> Unit,
+    scopeKey: String? = null,
+): String? {
+  val originUserId = rememberSaveable(scopeKey) { currentUserId }
+  val leave by rememberUpdatedState(onEnded)
+
+  if (originUserId.isBlank() || authRepository.getCurrentUser()?.uid != originUserId) {
+    LaunchedEffect(originUserId) { leave() }
+    return null
+  }
+
+  return originUserId
+}
+
+/** Closes invitation UI when its ViewModel reports that the account session has ended. */
+@Composable
+internal fun <T> InvitationSessionEndEffect(
+    state: Flow<T>,
+    onEnded: () -> Unit,
+    loadState: (T) -> InvitationLoadState,
+) {
+  val leave by rememberUpdatedState(onEnded)
+
+  LaunchedEffect(state) {
+    state.first { loadState(it) == InvitationLoadState.SESSION_ENDED }
+    leave()
+  }
+}

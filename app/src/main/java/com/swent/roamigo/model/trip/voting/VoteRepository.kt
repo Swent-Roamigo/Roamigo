@@ -3,6 +3,7 @@ package com.swent.roamigo.model.trip.voting
 
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Data access for trip votes and live ballots backed by Firestore. One-shot operations suspend
@@ -82,6 +83,23 @@ interface VoteRepository {
   fun observeVotes(tripId: String): Flow<List<Vote>>
 
   /**
+   * Observes complete vote collections and their provenance, including the initial empty list. Each
+   * collector owns an observation that is released when collection ends. Implementations with
+   * snapshot metadata also emit metadata-only updates when the votes are unchanged.
+   *
+   * Pending local writes take precedence over cache status. Only server-confirmed snapshots confirm
+   * absence. Payload-only implementations wrap each [observeVotes] emission as UNKNOWN. Listener or
+   * decoding errors terminate collection without emitting partial data.
+   *
+   * @param tripId ID of the trip whose vote subcollection is observed.
+   * @return A cold flow of complete vote snapshots with votes in unspecified order.
+   * @throws IllegalArgumentException During collection if the trip ID or stored data is invalid.
+   * @throws FirebaseFirestoreException During collection if registration or observation fails.
+   */
+  fun observeVoteSnapshots(tripId: String): Flow<VoteSnapshot> =
+      observeVotes(tripId).map { VoteSnapshot(it, VoteSnapshotSource.UNKNOWN) }
+
+  /**
    * Creates or replaces the user's ballot, preserving the caller-supplied update timestamp. The
    * caller must supply an existing trip/vote and a choice from that vote's options.
    *
@@ -108,10 +126,23 @@ interface VoteRepository {
   fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>>
 
   /**
-   * Observes committed ballots for a CLOSED vote. Remote implementations must wait for server
-   * snapshots without pending local writes, so cached live counts cannot be announced as final.
-   * In-memory sources can reuse [observeBallots]. Listener lifecycle and errors follow that API.
+   * Observes closed-vote ballots, including metadata-only changes in either direction. Only
+   * [VoteSnapshotSource.SERVER_CONFIRMED] verifies the payload, including an empty list. Each
+   * collector owns its listener. Lifecycle and errors follow [observeBallots].
    */
-  fun observeFinalBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
-      observeBallots(tripId, voteId)
+  fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot>
+}
+
+/** Ballots and their provenance. An undecodable unconfirmed payload may be empty. */
+data class BallotSnapshot(val ballots: List<VoteBallot>, val source: VoteSnapshotSource)
+
+/** A collection emission whose provenance applies to every vote and to an empty list. */
+data class VoteSnapshot(val votes: List<Vote>, val source: VoteSnapshotSource)
+
+/** Pending writes take precedence over cache status. Only [SERVER_CONFIRMED] confirms absence. */
+enum class VoteSnapshotSource {
+  UNKNOWN,
+  CACHED,
+  PENDING_WRITES,
+  SERVER_CONFIRMED,
 }

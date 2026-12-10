@@ -3,13 +3,26 @@ package com.swent.roamigo.ui.trip.voting
 
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 
 /** Single-vote draft, persisted ballot, and submission state owned by [VoteViewModel]. */
 sealed interface VoteUiState {
   data object Loading : VoteUiState
 
-  data class Closed(val vote: Vote, val result: VoteResult) : VoteUiState {
+  /** Closed-vote presentation scoped to the current ballot observation. */
+  sealed interface Final : VoteUiState {
+    val source: VoteSnapshotSource
+  }
+
+  /** The latest ballot read is unconfirmed, so there is no final result to display. */
+  data class AwaitingFinal(override val source: VoteSnapshotSource) : Final
+
+  /** A closed vote with a currently server-confirmed ballot result. */
+  data class Closed(val vote: Vote, val result: VoteResult) : Final {
+    override val source: VoteSnapshotSource
+      get() = VoteSnapshotSource.SERVER_CONFIRMED
+
     val isUnresolvedTie: Boolean
       get() =
           result.isTie &&
