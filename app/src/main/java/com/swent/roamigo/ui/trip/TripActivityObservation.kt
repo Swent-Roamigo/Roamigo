@@ -29,7 +29,10 @@ sealed interface TripActivityState {
     override val snapshot: ActivitySnapshot? = null
   }
 
-  /** The snapshot comes from the server. */
+  /**
+   * The latest available snapshot, which may be cached or contain writes the server has not
+   * confirmed. Check its source before treating the data as server confirmed.
+   */
   data class Current(override val snapshot: ActivitySnapshot) : TripActivityState
 
   /** The activities cannot be read now; the last [snapshot], if any, stays for browsing. */

@@ -19,8 +19,10 @@ the [README](../README.md#offline-mode); the design problems behind it are in th
 | Weather forecast, country codes | Cached on the phone. |
 | Live locations, new votes, invitations | Need a connection. The screen shows the last data it has and says it is offline. |
 
-Nothing the user did offline is shown as confirmed. Every piece of data on screen is either
-**server confirmed**, **cached** (possibly stale) or **waiting to be sent**.
+Nothing the user did offline is shown as confirmed. The activity snapshots tell whether their data
+is **server confirmed**, **cached** (possibly stale) or includes **writes still waiting to be
+sent**. The *Synced* chip in the trip header is a different, weaker signal: it shows that the device
+is online, not that the write queue is empty (see [What the user sees](#what-the-user-sees)).
 
 ## Reading: `TripReadResult`
 
@@ -59,27 +61,32 @@ The rules that keep this correct:
 - **Same ID on every retry.** A creation keeps its `activityId`; a change keeps its `operationId`.
   If the server committed just before the phone lost the response, the replay finds the work done
   instead of creating a duplicate.
-- **Order per activity.** If an earlier change of an activity is still waiting, its later changes
-  wait too (`blocked`). Different activities do not block each other.
+- **Order per activity.** If an earlier operation on an activity needs another attempt (the network
+  failed, a removal is still undoable, or an unexpected failure is being retried), the later
+  changes of that activity wait too (`blocked`). Different activities do not block each other.
 - **Stop when the account changes.** `replay` checks `stillOwnedBy(userId)` before and after every
   request and stops quietly if the user signed out or switched account. Sign-out also cancels the
   work for that account.
-- **Unknown failures are retried five times.** `MAX_CHANGE_FAILURES` stops a change that keeps
-  failing from holding back the later changes of its activity forever.
+- **Unexpected failures of an edit or a removal are counted.** The fifth one
+  (`MAX_CHANGE_FAILURES`) makes the change `ReplayFailed`, so a change that keeps failing cannot
+  hold back the later changes of its activity forever. An unexpected failure of a *creation* is
+  final at once.
 
 ### Conflict resolution
 
-The server is the judge. When a replay is refused, the entry keeps a terminal status instead of
-being retried, and the later changes of that activity are not sent on top of it:
+The server is the judge. When a replay is refused for good, the entry keeps a terminal status and
+is not retried. That does not block the later changes of the same activity: they are still
+attempted, and the server validates each of them on its own, so a later edit may be applied after
+an earlier one was refused.
 
 | Status | Cause | Example |
 | --- | --- | --- |
 | `Confirmed` | The server applied it. | The normal case. |
 | `AccessRejected` | The user is no longer allowed to write. | Removed from the trip while offline. |
 | `DraftRejected` | The server refused the content. | A field that fails validation. |
-| `Conflict` | Another change made this one impossible. | The activity is no longer accepted, or the slot clashes with another. |
+| `Conflict` | The activity is not in the state the operation needs. | An edit of an activity that is no longer accepted, or a creation whose ID already belongs to an activity of another type. |
 | `NotFound` | The activity was deleted meanwhile. | Someone removed it while this edit waited. |
-| `ReplayFailed` | Unexpected failures, after the retries. | Repeated server errors. |
+| `ReplayFailed` | Unexpected failures. | A creation fails unexpectedly, or an edit or removal does so five times. |
 
 An edit stores both the draft and the **original** the user started from. It sends only the fields
 that differ from the original, so two people who edit different fields of one activity do not
@@ -120,9 +127,15 @@ left the trip) is not retried. See the wiki's *Hard part 3* for why photos live 
 ## What the user sees
 
 The trip screen shows a **Synced** or **Offline** chip (a live region, so a screen reader announces
-the change) and the time of the last confirmed refresh. The map shows an offline banner. Both are
-driven by `ConnectivityRepository.isOnline`, which emits the current state first and then every
-change.
+the change) and the time of the last confirmed refresh. The map shows an offline banner. The chip and
+the banner are driven by `ConnectivityRepository.isOnline`, which emits the current state first and
+then every change.
+
+The chip therefore means "the device is online", **not** "everything has been sent": right after
+the connection returns, the background worker may still be waiting for its next attempt while the
+header already says *Synced*. Whether a particular activity is confirmed, cached or has unsent
+writes is carried by the activity snapshot (`ActivitySnapshotSource`), not by the chip. A waiting
+count and a *Syncing* state are tracked in issue #275.
 
 ## Testing it
 

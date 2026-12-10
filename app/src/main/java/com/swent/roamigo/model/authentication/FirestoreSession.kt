@@ -42,8 +42,9 @@ internal class FirestoreSession(
   /**
    * Ends the signed-in account's data session: runs [beforeReset] to stop background work,
    * terminates Firestore and clears its local cache, then runs [clearMetadata] and [signOut], and
-   * opens a new database for the next account. It always runs to the end, even if the screen that
-   * asked for it leaves.
+   * opens a new database for the next account. Once cleanup begins, cancelling the calling
+   * coroutine does not interrupt it. A failing step is returned in the [Result], and the steps
+   * after it are not run.
    */
   suspend fun reset(
       beforeReset: suspend () -> Unit,

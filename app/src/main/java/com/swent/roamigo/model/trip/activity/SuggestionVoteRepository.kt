@@ -105,8 +105,9 @@ internal fun ActivityDraft.newSuggestionPair(
 }
 
 /**
- * Checks that the stored [activity] and [vote] are the pair this draft would create, so a retry
- * returns them instead of creating a second pair.
+ * Validates the identity, authorship, linkage and stored details of an existing suggestion and vote
+ * pair, so an authorized retry returns the original pair without creating or overwriting either
+ * document.
  */
 internal fun storedSuggestionPair(
     activity: Activity?,
