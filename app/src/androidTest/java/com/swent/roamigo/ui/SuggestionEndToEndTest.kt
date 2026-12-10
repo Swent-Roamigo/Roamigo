@@ -4,11 +4,15 @@ package com.swent.roamigo.ui
 import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.credentials.GetCredentialResponse
 import androidx.lifecycle.Lifecycle
@@ -156,7 +161,6 @@ class SuggestionEndToEndTest {
     compose.waitFor(hasTestTag(C.Tag.votes_suggestions_heading))
     assertSame(origin, awaitDestination(Route.TRIP_DETAILS))
     compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
-    assertSuggestionDetails()
 
     val suggestion = serverDocuments("activities").single()
     val vote = serverDocuments("votes").single()
@@ -175,10 +179,12 @@ class SuggestionEndToEndTest {
           option["uid"] to option["name"]
         },
     )
+    scrollToListItem(hasScrollToKeyAction(), vote.id)
+    assertSuggestionDetails()
     assertEmptyPlan(suggestion.id)
 
     openTripAs(teammate)
-    openVotes()
+    openVotes(vote.id)
     assertSuggestionDetails()
     castYes(vote.id)
     assertCounts(vote.id, 1)
@@ -186,7 +192,7 @@ class SuggestionEndToEndTest {
     startTeammateObserver()
 
     openTripAs(creator)
-    openVotes()
+    openVotes(vote.id)
     assertCounts(vote.id, 1)
     castYes(vote.id)
     assertCounts(vote.id, 2)
@@ -196,7 +202,7 @@ class SuggestionEndToEndTest {
     assertCounts(vote.id, 2)
 
     openTripAs(teammate)
-    openVotes()
+    openVotes(vote.id)
     assertApproved()
     assertCounts(vote.id, 2)
     assertEmptyPlan(suggestion.id)
@@ -226,19 +232,20 @@ class SuggestionEndToEndTest {
     assertNull(accepted.getString("linkedVoteId"))
 
     val row = C.Tag.itineraryActivity(accepted.id)
-    compose.waitFor(hasTestTag(row))
+    scrollToListItem(hasTestTag(C.Tag.itinerary_list), accepted.id)
     val context = compose.activity
     val skeleton = if (DateFormat.is24HourFormat(context)) "Hm" else "hm"
     val time = bestPatternFormatter(context.resources.configuration.locales[0], skeleton)
-    compose.onNodeWithTag(row).assertIsDisplayed()
+    assertDisplayedAfterScroll(hasTestTag(row))
     for (label in listOf(activityName, place.name, time.format(scheduledStart))) {
-      compose
-          .onNode(hasAnyAncestor(hasTestTag(row)) and hasText(label), useUnmergedTree = true)
-          .assertIsDisplayed()
+      assertDisplayedAfterScroll(
+          hasAnyAncestor(hasTestTag(row)) and hasText(label),
+          useUnmergedTree = true,
+      )
     }
     compose.onNodeWithTag(C.Tag.itineraryActivity(suggestion.id)).assertDoesNotExist()
 
-    openVotes()
+    openVotes(vote.id)
     assertApproved()
     val closed = serverDocuments("votes").single()
     assertEquals(vote.id, closed.id)
@@ -379,17 +386,17 @@ class SuggestionEndToEndTest {
     compose.onNodeWithTag(ActivityFormTestTags.PLACE).performScrollTo().performClick()
     compose.waitFor(hasTestTag(PlacePickerTestTags.QUERY))
     compose.onNodeWithTag(PlacePickerTestTags.QUERY).performTextInput("market")
-    clickTag(PlacePickerTestTags.candidate(candidate.id))
+    clickTag(PlacePickerTestTags.candidate(candidate.id), scroll = true)
     compose.waitFor(hasTestTag(PlacePickerTestTags.SELECTED))
     clickTag(PlacePickerTestTags.CONFIRM)
     compose.waitUntilGone(hasTestTag(PlacePickerTestTags.CONFIRM))
     compose.waitFor(hasTestTag(ActivityFormTestTags.SCREEN))
   }
 
-  private fun openVotes() {
+  private fun openVotes(voteId: String) {
     compose.waitFor(hasText(text(R.string.trip_details_votes)))
     compose.onNodeWithText(text(R.string.trip_details_votes)).performClick()
-    compose.waitFor(hasTestTag(C.Tag.votes_suggestions_heading))
+    scrollToListItem(hasScrollToKeyAction(), voteId)
   }
 
   private fun assertSuggestionDetails() {
@@ -399,27 +406,27 @@ class SuggestionEndToEndTest {
             description,
             text(R.string.suggestions_author, creator.displayName),
         )
-        .forEach { detail ->
-          compose.waitFor(hasText(detail))
-          compose.onNodeWithText(detail).assertIsDisplayed()
-        }
+        .forEach { detail -> assertDisplayedAfterScroll(hasText(detail), useUnmergedTree = true) }
   }
 
   private fun assertEmptyPlan(suggestionId: String) {
     compose.onNodeWithText(text(R.string.trip_details_tab)).performClick()
-    compose.waitFor(hasText(text(R.string.itinerary_empty_trip)))
+    assertDisplayedAfterScroll(hasText(text(R.string.itinerary_empty_trip)))
     compose.onNodeWithTag(C.Tag.itineraryActivity(suggestionId)).assertDoesNotExist()
   }
 
   private fun castYes(voteId: String) {
-    clickTag(C.Tag.voteAction(voteId), scroll = true)
+    val castVote = hasTestTag(C.Tag.voteAction(voteId)) and hasText(text(R.string.votes_cast_vote))
+    compose.waitFor(castVote and isEnabled())
+    compose.onNode(castVote and isEnabled()).performScrollTo().performClick()
     val inDialog = hasAnyAncestor(hasTestTag(C.Tag.vote_dialog))
     val yes = inDialog and hasText("Yes")
     val no = inDialog and hasText("No")
     compose.waitFor(yes and isEnabled())
     compose.onAllNodes(yes).assertCountEquals(1)
     compose.onAllNodes(no).assertCountEquals(1)
-    compose.onNode(yes).performClick()
+    assertDisplayedAfterScroll(no)
+    compose.onNode(yes).performScrollTo().assertIsDisplayed().performClick()
     val submit = inDialog and hasText(text(R.string.vote_submit)) and isEnabled()
     compose.waitFor(submit)
     compose.onNode(submit).performClick()
@@ -436,7 +443,7 @@ class SuggestionEndToEndTest {
     listOf("YES" to yes, "NO" to 0).forEach { (option, count) ->
       val label = compose.activity.resources.getQuantityString(R.plurals.vote_count, count, count)
       val matcher = hasTestTag(C.Tag.voteCount(voteId, option)) and hasText(label)
-      compose.waitFor(matcher, useUnmergedTree = true)
+      assertDisplayedAfterScroll(matcher, useUnmergedTree = true)
     }
   }
 
@@ -475,9 +482,26 @@ class SuggestionEndToEndTest {
   }
 
   private fun assertApproved() {
-    val approved = text(R.string.suggestions_approved)
-    compose.waitFor(hasText(approved))
-    compose.onNodeWithText(approved).assertIsDisplayed()
+    assertDisplayedAfterScroll(hasText(text(R.string.suggestions_approved)), useUnmergedTree = true)
+  }
+
+  private fun scrollToListItem(list: SemanticsMatcher, key: String) {
+    // The item can have a key before LazyColumn composes its content into the semantics tree.
+    val containsKey =
+        SemanticsMatcher("list contains item with key $key") {
+          (it.config.getOrNull(SemanticsProperties.IndexForKey)?.invoke(key) ?: -1) >= 0
+        }
+    val readyList = list and containsKey
+    compose.waitFor(readyList)
+    compose.onNode(readyList).performScrollToKey(key)
+  }
+
+  private fun assertDisplayedAfterScroll(
+      matcher: SemanticsMatcher,
+      useUnmergedTree: Boolean = false,
+  ) {
+    compose.waitFor(matcher, useUnmergedTree)
+    compose.onNode(matcher, useUnmergedTree).performScrollTo().assertIsDisplayed()
   }
 
   private fun assertSuggestionRecord(suggestion: DocumentSnapshot, voteId: String) {
