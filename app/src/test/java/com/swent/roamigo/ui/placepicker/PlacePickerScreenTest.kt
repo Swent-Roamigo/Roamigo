@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
@@ -27,6 +28,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.*
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -826,7 +828,11 @@ class PlacePickerScreenTest {
     compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
   }
 
-  private class FakePopular(val places: List<PopularPlace>) : PopularPlaceRepository {
+  /** Answers once [gate] opens, so a test can look at the picker while the lookup is slow. */
+  private class FakePopular(
+      val places: List<PopularPlace>,
+      val gate: CompletableDeferred<Unit>? = null,
+  ) : PopularPlaceRepository {
     val asked = mutableListOf<String>()
 
     override suspend fun popularPlaces(
@@ -835,6 +841,7 @@ class PlacePickerScreenTest {
         near: PlaceProximity?,
     ): List<PopularPlace> {
       asked += "$city|$countryCode"
+      gate?.await()
       return places
     }
   }
@@ -889,6 +896,65 @@ class PlacePickerScreenTest {
   }
 
   @Test
+  fun theSuggestionsAreOnlyShownWhileNothingWasChosenOrFinished() {
+    val state = mutableStateOf(PlacePickerUiState(popularPlaces = listOf(sagradaFamilia)))
+    compose.setContent { RoamigoTheme { PlacePickerScreen(state.value, {}, {}, {}, {}, {}) } }
+
+    // Without a city the heading is the plain one.
+    compose.onNodeWithText("Popular places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertExists()
+
+    compose.runOnIdle {
+      state.value =
+          state.value.copy(selectedLocation = TripLocation(41.4036, 2.1744, "Sagrada Família"))
+    }
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+
+    compose.runOnIdle { state.value = state.value.copy(selectedLocation = null, finished = true) }
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun thePlaceholderAlsoHasThePlainHeadingWithoutACity() {
+    compose.setContent {
+      RoamigoTheme {
+        PlacePickerScreen(
+            PlacePickerUiState(popularPlacesLoading = true),
+            {},
+            {},
+            {},
+            {},
+            {},
+        )
+      }
+    }
+
+    compose.onNodeWithText("Popular places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR_LOADING).assertExists()
+  }
+
+  @Test
+  fun theFactoryNeedsNoPopularPlacesSource() {
+    var state: PlacePickerUiState? = null
+    compose.setContent {
+      val viewModel: PlacePickerViewModel =
+          viewModel(
+              factory =
+                  PlacePickerViewModel.factory(
+                      FakePlaceRepository(),
+                      initialLocation = null,
+                      proximity = null,
+                  )
+          )
+      state = viewModel.uiState.collectAsState().value
+    }
+    compose.waitForIdle()
+
+    assertEquals(emptyList<PopularPlace>(), state?.popularPlaces)
+    assertEquals(false, state?.popularPlacesLoading)
+  }
+
+  @Test
   fun typingReplacesThePopularPlacesWithTheSearch() {
     showPopular(
         FakePopular(listOf(sagradaFamilia)),
@@ -903,6 +969,36 @@ class PlacePickerScreenTest {
     awaitTag(PlacePickerTestTags.candidate("nou"))
 
     compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+  }
+
+  @Test
+  fun aPlaceholderStaysUnderTheHeadingWhileThePopularPlacesLoad() {
+    val gate = CompletableDeferred<Unit>()
+    showPopular(FakePopular(listOf(sagradaFamilia), gate))
+
+    awaitTag(PlacePickerTestTags.POPULAR_LOADING)
+    compose.onNodeWithText("Popular in Barcelona").assertExists()
+    compose.onNodeWithText("Looking for the best-known places").assertExists()
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+
+    gate.complete(Unit)
+    awaitTag(PlacePickerTestTags.POPULAR)
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR_LOADING).assertDoesNotExist()
+  }
+
+  @Test
+  fun theLookupFindingNothingTakesThePlaceholderAwayAndLeavesThePlainPrompt() {
+    val gate = CompletableDeferred<Unit>()
+    showPopular(FakePopular(emptyList(), gate))
+    awaitTag(PlacePickerTestTags.POPULAR_LOADING)
+
+    gate.complete(Unit)
+    compose.waitUntil(5_000) {
+      compose.onAllNodesWithTag(PlacePickerTestTags.POPULAR_LOADING).fetchSemanticsNodes().isEmpty()
+    }
+
+    compose.onNodeWithTag(PlacePickerTestTags.POPULAR).assertDoesNotExist()
+    compose.onNodeWithText("Search for a place and select a result.").assertExists()
   }
 
   @Test
