@@ -573,6 +573,38 @@ class ActivityRemovalViewModelTest {
   }
 
   @Test
+  fun anUndoRefusedAfterTheNextAccountWasObservedIsNotShownToIt() = runTest {
+    val undoing = CompletableDeferred<Boolean>()
+    val refusing =
+        object : ActivityRepository by Recording(repository) {
+          override suspend fun undoRemoval(tripId: String, activityId: String) = undoing.await()
+        }
+    val auth =
+        FakeAuthRepository(
+            AuthenticatedUser("first", "First", null, null),
+            initiallySignedIn = true,
+        )
+    val removals = ActivityRemovalViewModel(refusing, auth, clock)
+    try {
+      runCurrent()
+      removals.remove(lunch)
+      runCurrent()
+      removals.undo(lunch)
+      runCurrent()
+
+      auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+      runCurrent()
+      assertEquals("second", removals.accountId.value)
+      undoing.complete(false)
+      runCurrent()
+
+      assertEquals(ActivityRemovalUiState(), removals.uiState.value)
+    } finally {
+      removals.viewModelScope.cancel()
+    }
+  }
+
+  @Test
   fun aRemovalThatCannotBeSavedShowsTheActivityAgainWithTheFailure() = runTest {
     val held = Recording(repository, saving = { throw ActivityChangeException.PermissionDenied() })
     val removals = ActivityRemovalViewModel(held, clock = clock)

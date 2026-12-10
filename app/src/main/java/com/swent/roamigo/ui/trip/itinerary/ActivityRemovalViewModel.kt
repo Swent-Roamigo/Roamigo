@@ -123,10 +123,11 @@ class ActivityRemovalViewModel(
     }
   }
 
-  private fun isCurrentAccount(): Boolean {
+  /** Whether [account] is still signed in and its removals are the ones held. */
+  private fun isCurrentAccount(account: String? = _accountId.value): Boolean {
     if (auth == null) return true
     val userId = auth.getCurrentUser()?.uid ?: return false
-    return userId == _accountId.value
+    return userId == _accountId.value && userId == account
   }
 
   init {
@@ -193,6 +194,8 @@ class ActivityRemovalViewModel(
    */
   fun undo(removal: PendingActivityRemoval) {
     if (!isCurrentAccount() || removal !in _uiState.value.pending) return
+    // The result belongs to this account only, even once the next account is observed.
+    val account = _accountId.value
     val timer = timers.remove(removal.key())
     timer?.cancel()
     _uiState.update { it.copy(pending = it.pending - removal) }
@@ -205,7 +208,7 @@ class ActivityRemovalViewModel(
           }
       // Undo reached the saved removal after its deadline, or failed and may have left it saved:
       // either way the sync still removes it, so the activity stays hidden.
-      if (restored.getOrDefault(false) || !isCurrentAccount()) return@launch
+      if (restored.getOrDefault(false) || !isCurrentAccount(account)) return@launch
       val failed = removal.takeIf { restored.isFailure }
       _uiState.update {
         it.copy(removed = it.removed + removal, failedRemoval = failed ?: it.failedRemoval)
