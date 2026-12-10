@@ -23,6 +23,7 @@ internal object ActivityFormTestTags {
   const val DURATION_CUSTOM = "activity_form_duration_custom"
   const val DURATION_DIALOG = "activity_form_duration_dialog"
   const val PLACE = "activity_form_place"
+  const val SAVED_PLACES_DIALOG = "activity_form_saved_places_dialog"
   const val DESCRIPTION = "activity_form_description"
   const val FAILURE = "activity_form_failure"
   const val SUBMIT = "activity_form_submit"
@@ -35,4 +36,6 @@ internal object ActivityFormTestTags {
 
   /** The preset chip that sets [duration]. */
   fun durationChip(duration: Duration) = "activity_form_duration_${duration.toMinutes()}"
+
+  fun savedPlace(index: Int) = "activity_form_saved_place_$index"
 }

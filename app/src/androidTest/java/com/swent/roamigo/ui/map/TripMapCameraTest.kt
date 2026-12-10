@@ -40,6 +40,8 @@ import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
@@ -258,10 +260,11 @@ class TripMapCameraTest {
 
   @Test
   fun tripReadinessKeepsTheMapAndManualCameraWhenSharingControlsAppear() {
-    val pendingTrip = CompletableDeferred<List<Trip>>()
+    val pendingTrip = CompletableDeferred<Trip>()
     val trips =
         object : TripRepository by FakeTripRepository() {
-          override suspend fun getTrips(): List<Trip> = pendingTrip.await()
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.ServerConfirmed(pendingTrip.await()))
         }
     composeRule.setContent {
       RoamigoTheme {
@@ -301,7 +304,7 @@ class TripMapCameraTest {
     pan()
     val moved = camera()
 
-    composeRule.runOnIdle { pendingTrip.complete(listOf(trip)) }
+    composeRule.runOnIdle { pendingTrip.complete(trip) }
 
     composeRule.waitUntil(MAP_TEST_TIMEOUT_MILLIS) {
       composeRule

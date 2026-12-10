@@ -3,9 +3,12 @@ package com.swent.roamigo.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.users.User
@@ -73,6 +77,13 @@ class ProfileScreenTest {
     composeRule
         .onNodeWithTag(C.Tag.profile_location_sharing_row)
         .assert(hasAnyDescendant(hasText("Off by default · you turn it on per trip")))
+  }
+
+  @Test
+  fun locationSharingCardIsInformationalOnly() {
+    show()
+
+    composeRule.onNodeWithTag(C.Tag.profile_location_sharing_row).assertHasNoClickAction()
   }
 
   @Test
@@ -301,5 +312,61 @@ class ProfileScreenTest {
       assertEquals(1, navigations)
       assertEquals(1, outerBacks)
     }
+  }
+
+  @Test
+  fun everyCardAndLogOutStayReachableOnASmallScreenWithTheLargestFont() {
+    composeRule.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+        RoamigoTheme {
+          Box(Modifier.height(360.dp)) {
+            ProfileScreen(
+                state,
+                onNotificationsClick = {},
+                onIncomingInvitationsClick = {},
+            )
+          }
+        }
+      }
+    }
+
+    listOf(
+            C.Tag.profile_location_sharing_row,
+            C.Tag.profile_notifications_row,
+            C.Tag.incoming_invites_profile,
+        )
+        .forEach { composeRule.onNodeWithTag(it).performScrollTo().assertIsDisplayed() }
+    // The button is pinned below the scrolling cards, so it needs no scrolling.
+    composeRule.onNodeWithTag(C.Tag.profile_log_out).assertIsDisplayed()
+  }
+
+  @Test
+  fun incomingInvitationsShortcutIsHiddenDuringAndAfterSignOut() {
+    val profile = mutableStateOf(state)
+
+    composeRule.setContent {
+      RoamigoTheme {
+        ProfileScreen(
+            state = profile.value,
+            onIncomingInvitationsClick = {},
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signingOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).assertDoesNotExist()
+
+    // A failed sign-out must make the shortcut available again.
+    composeRule.runOnIdle { profile.value = state }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo().assertIsDisplayed()
+
+    composeRule.runOnIdle { profile.value = state.copy(signedOut = true) }
+
+    composeRule.onNodeWithTag(C.Tag.incoming_invites_profile).assertDoesNotExist()
   }
 }

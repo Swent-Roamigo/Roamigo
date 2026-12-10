@@ -81,6 +81,14 @@ trips/{tripId}
         // author, creation time and field set stay. Any member can also delete an accepted
         // activity, or a missing one (no effect), so concurrent removals both succeed.
         // Suggestions cannot be updated or deleted by clients.
+    activityChanges/{operationId}  // marker of an applied activity edit
+        activityId: string         // an existing activity of the trip
+        userId: string             // auth uid of the editor
+        createdAt: timestamp       // server time of the edit
+        expiresAt: timestamp       // device time + 30 days, within a day of the server's
+        // The ID is the edit's operation ID. The marker is created in the edit's transaction, so
+        // a replayed edit is applied once. Members can read and create markers, never change them.
+        // A Firestore TTL policy on expiresAt deletes markers, usually within a day of expiry.
     votes/{voteId}
         uid: string                // same as the document ID
         tripId: string             // same as the parent trip ID

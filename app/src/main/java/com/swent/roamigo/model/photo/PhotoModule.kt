@@ -3,8 +3,11 @@ package com.swent.roamigo.model.photo
 
 import android.content.Context
 import androidx.work.WorkManager
+import androidx.work.await
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.firestore
 import java.io.File
 
 /**
@@ -15,13 +18,15 @@ import java.io.File
  */
 class PhotoModule(
     context: Context,
+    firestore: () -> FirebaseFirestore = { Firebase.firestore },
     currentUserId: () -> String? = { Firebase.auth.currentUser?.uid },
 ) {
   private val appContext = context.applicationContext
   private val files = PhotoFileStore(File(appContext.filesDir, PHOTO_DIRECTORY))
   private val queue = DataStorePhotoQueue(appContext)
 
-  val syncer = PhotoSyncer(queue, files, PhotoUploaderFirestore(), currentUserId)
+  val syncer =
+      PhotoSyncer(queue, files, PhotoUploaderFirestore(firestore = firestore), currentUserId)
   // WorkManager starts only when a photo is saved or a sync is scheduled, not with the app.
   val scheduler: PhotoScheduler = PhotoSchedulerWorkManager { WorkManager.getInstance(appContext) }
   val repository: PhotoRepository =
@@ -29,9 +34,16 @@ class PhotoModule(
           queue = queue,
           files = files,
           scheduler = scheduler,
-          gallery = PhotoGalleryFirestore(),
+          gallery = PhotoGalleryFirestore(firestore = firestore),
           currentUserId = currentUserId,
       )
+
+  internal suspend fun cancelSync() {
+    // This records cancellation; an already-running worker may still reach its uploader.
+    WorkManager.getInstance(appContext)
+        .cancelUniqueWork(PhotoSchedulerWorkManager.WORK_NAME)
+        .await()
+  }
 
   companion object {
     const val PHOTO_DIRECTORY = "pending-photos"
