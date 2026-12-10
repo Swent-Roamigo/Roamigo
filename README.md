@@ -79,6 +79,7 @@ Develop each task on its own branch, from an issue on the [Scrum board](https://
 | [docs/testing.md](docs/testing.md) | Run and write tests, and use the Firebase emulators |
 | [docs/agentic-workflow.md](docs/agentic-workflow.md) | Follow the issue-to-merge pipeline, as a person or an agent |
 | [docs/review-checklist.md](docs/review-checklist.md) | Review a pull request |
+| [docs/offline.md](docs/offline.md) | Understand the offline stack: cache, queue, sync, conflicts and Undo |
 | [docs/trip-invitations.md](docs/trip-invitations.md) | Understand the invitation flows |
 | [docs/ci-performance.md](docs/ci-performance.md) | Understand how CI is organised and how long it takes |
 | [functions/README.md](functions/README.md) | Understand trusted vote resolution and the trip end policy |

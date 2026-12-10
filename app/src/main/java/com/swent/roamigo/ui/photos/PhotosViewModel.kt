@@ -52,7 +52,7 @@ class PhotosViewModel(
     val tripId: String,
     private val locator: PhotoLocator,
     private val currentUserId: String? = null,
-    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -156,6 +156,7 @@ class PhotosViewModel(
   /** Opens an uploaded photo full screen. */
   fun onPhotoClick(photoId: String) = local.update { it.copy(viewingId = photoId) }
 
+  /** The user closed the photo viewer. */
   fun onViewerClosed() = local.update { it.copy(viewingId = null) }
 
   /** The user wants a photo. [permissionGranted] tells whether the camera is already allowed. */
@@ -186,6 +187,7 @@ class PhotosViewModel(
     }
   }
 
+  /** The user chose to open the app's settings to give a permission. */
   fun onOpenSettings() {
     showStep(CameraStep.NONE)
     awaitingSettings = true
@@ -278,6 +280,7 @@ class PhotosViewModel(
     closePreview()
   }
 
+  /** Tries again to upload the photo [photoId]. */
   fun onRetry(photoId: String) = queueAgain(listOf(photoId))
 
   /** Queues every photo that failed to upload again. */
@@ -307,6 +310,9 @@ class PhotosViewModel(
   override fun onCleared() {
     cleared = true
     captureFile?.let(repository::discard)
+    captureFile = null
+    PREVIEW_KEYS.forEach { savedStateHandle.remove<Any>(it) }
+    savedStateHandle.remove<Boolean>(AWAITING_SETTINGS_KEY)
     // A photo being saved is the repository's now. Deleting it here could lose it.
     local.value.takeUnless { it.saving }?.preview?.let(repository::discard)
   }

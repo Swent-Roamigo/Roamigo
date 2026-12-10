@@ -14,8 +14,13 @@ sealed interface TripMapUiState {
    * @property message describes why loading failed.
    * @property notFound whether the trip doesn't exist or isn't visible to the user, so retrying
    *   cannot help.
+   * @property unavailableOffline whether the trip has no locally available copy while offline.
    */
-  data class Error(val message: String, val notFound: Boolean = false) : TripMapUiState
+  data class Error(
+      val message: String,
+      val notFound: Boolean = false,
+      val unavailableOffline: Boolean = false,
+  ) : TripMapUiState
 
   /**
    * The trip was loaded.
@@ -68,6 +73,8 @@ sealed interface TripMapUiState {
 enum class ActivitiesLoadState {
   LOADING,
   LOADED,
+  UNAVAILABLE,
+  INVALIDATED,
   ERROR,
 }
 

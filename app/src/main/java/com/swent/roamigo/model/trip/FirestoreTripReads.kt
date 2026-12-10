@@ -10,9 +10,14 @@ import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 
+/** The Firestore document of the trip [tripId]; the ID is validated first. */
 internal fun FirebaseFirestore.tripDocument(tripId: String): DocumentReference =
     collection("trips").document(validDocumentId(tripId))
 
+/**
+ * Reads the document from [source], or returns `null` when Firestore cannot reach the server and
+ * has nothing cached.
+ */
 internal suspend fun DocumentReference.getOrUnavailable(
     source: Source = Source.DEFAULT
 ): DocumentSnapshot? =
@@ -30,6 +35,7 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     query: TripReadQuery,
     cache: TripQueryCache?,
     isCurrentAccount: () -> Boolean,
+    recordConfirmation: Boolean = true,
     decode: suspend QuerySnapshot.() -> T,
 ): TripReadResult<T> {
   val tripId = query.tripId
@@ -48,7 +54,9 @@ internal suspend fun <T> QuerySnapshot.toTripReadResult(
     return TripReadResult.Cached(decode())
   }
   val value = decode()
-  cache?.recordServerResult(userId, query, empty = isEmpty, isCurrentAccount = isCurrentAccount)
+  if (recordConfirmation) {
+    cache?.recordServerResult(userId, query, empty = isEmpty, isCurrentAccount = isCurrentAccount)
+  }
   return TripReadResult.ServerConfirmed(value)
 }
 

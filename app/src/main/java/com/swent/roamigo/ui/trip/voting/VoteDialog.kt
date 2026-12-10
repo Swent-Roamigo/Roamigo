@@ -88,6 +88,7 @@ private fun rememberVoteViewModel(
   return viewModel(viewModelStoreOwner = owner) { createViewModel(voteId) }
 }
 
+/** The content of the dialog in which the user casts a ballot. */
 @Composable
 internal fun VoteDialogContent(
     state: VoteUiState,
@@ -109,6 +110,7 @@ internal fun VoteDialogContent(
   }
 }
 
+/** The content of the dialog that asks to close a vote. */
 @Composable
 internal fun VoteCloseDialogContent(
     state: VoteUiState,
@@ -117,8 +119,9 @@ internal fun VoteCloseDialogContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  LaunchedEffect(state) { if (state is VoteUiState.Closed) onDismiss() }
-  if (state is VoteUiState.Closed) return
+  val closed = state is VoteUiState.Final
+  LaunchedEffect(closed) { if (closed) onDismiss() }
+  if (closed) return
   VoteCloseConfirmation(state, onConfirm, onRetry, onDismiss, modifier)
 }
 
@@ -150,7 +153,7 @@ internal fun VoteCloseConfirmation(
               CircularProgressIndicator()
               Text(stringResource(R.string.vote_loading))
             }
-            is VoteUiState.Closed -> Text(stringResource(R.string.vote_closed))
+            is VoteUiState.Final -> Text(stringResource(R.string.vote_closed))
             is VoteUiState.LoadError ->
                 VoteErrorContent(
                     if (state.reason == VoteLoadError.NOT_FOUND) R.string.vote_not_found

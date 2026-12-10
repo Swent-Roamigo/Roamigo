@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.ui.heatmap
 
 import androidx.compose.foundation.Canvas
@@ -33,15 +34,20 @@ import com.swent.roamigo.ui.theme.PaperSubtle
 import com.swent.roamigo.ui.theme.Spacing
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * One dot of the world map, with its position in the map's own units and the country it belongs to.
+ */
 internal data class WorldDot(
     val x: Float,
     val y: Float,
     val countryCode: String,
 )
 
+/** Reads the dots from the lines of the world map file, skipping malformed lines. */
 internal fun parseWorldDots(lines: Sequence<String>): List<WorldDot> =
     lines
         .mapNotNull { line ->
@@ -65,6 +71,7 @@ internal val HeatmapLight = Color(0xFFB7E9DF)
 internal val HeatmapMedium = Color(0xFF66C9B8)
 internal val HeatmapDark = Color(0xFF078C79)
 
+/** The colour of a country visited [count] times; the more visits, the darker. */
 internal fun colorForVisits(count: Int): Color =
     when {
       count <= 0 -> HeatmapUnvisited
@@ -90,10 +97,12 @@ internal fun isWorldMapUnavailable(
     result: Result<List<WorldDot>>?,
 ): Boolean = result != null && result.getOrNull().isNullOrEmpty()
 
+/** Draws the world as dots and colours each country by how often the user has been there. */
 @Composable
 internal fun DottedWorldMap(
     visitCounts: Map<String, Int>,
     modifier: Modifier = Modifier,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
   val context = LocalContext.current
 
@@ -105,7 +114,7 @@ internal fun DottedWorldMap(
         value =
             try {
               val loaded =
-                  withContext(Dispatchers.IO) {
+                  withContext(ioDispatcher) {
                     context.assets.open("world_dots.csv").bufferedReader().use { reader ->
                       parseWorldDots(reader.lineSequence())
                     }

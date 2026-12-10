@@ -123,6 +123,7 @@ internal class SuggestionFormViewModel(
     }
   }
 
+  /** Changes the fields of the form. */
   @MainThread
   fun edit(change: (SuggestionFields) -> SuggestionFields) {
     val current = state.value
@@ -152,6 +153,7 @@ internal class SuggestionFormViewModel(
     return result.suggestionId
   }
 
+  /** Submits the suggestion if the form is valid. */
   @MainThread
   fun submit() {
     val current = state.value
@@ -165,58 +167,76 @@ internal class SuggestionFormViewModel(
     }
     val saving = current.copy(errors = emptyList(), submission = SuggestionSubmission.SAVING)
     state.value = saving
-    submissionJob = viewModelScope.launch {
-      if (!ensureOriginatingAccount()) return@launch
-      val outcome =
-          try {
-            val blocker = tripWriteBlocker()
-            currentCoroutineContext().ensureActive()
-            if (blocker != null) {
-              saving.copy(submission = blocker)
-            } else {
-              // The auth observer may lag behind a suspended lookup or write.
-              if (!ensureOriginatingAccount()) return@launch
-              val pair =
-                  repository.createSuggestionWithVote(
-                      tripId,
-                      id,
-                      draft,
-                      checkNotNull(session.userId),
-                  )
-              currentCoroutineContext().ensureActive()
-              if (pair.matches(draft)) {
-                saving.copy(
-                    submission = SuggestionSubmission.SAVED,
-                    pendingResult = SuggestionFormResult.Saved(id),
-                )
-              } else {
-                saving.copy(submission = SuggestionSubmission.ALREADY_SAVED)
-              }
-            }
-          } catch (cancelled: CancellationException) {
-            if (!currentCoroutineContext().isActive) {
-              if (ensureOriginatingAccount()) {
-                state.value = current.copy(submission = SuggestionSubmission.EDITING)
-              }
-              throw cancelled
-            }
-            saving.copy(
-                submission =
-                    if (cancelled is TimeoutCancellationException) SuggestionSubmission.NETWORK
-                    else SuggestionSubmission.UNKNOWN
-            )
-          } catch (invalid: ActivityCreationException.Validation) {
-            saving.copy(
-                submission = SuggestionSubmission.EDITING,
-                errors = invalid.errors.toFormErrors(placeChosen = true),
-            )
-          } catch (failure: Exception) {
-            saving.copy(submission = failure.toSubmission())
-          }
-      if (!ensureOriginatingAccount()) return@launch
-      if (!outcome.canSubmit) savedState["completion"] = outcome.submission.name
-      state.value = outcome
+    submissionJob = viewModelScope.launch { runSubmission(current, saving, draft) }
+  }
+
+  /** Saves [draft] and publishes the outcome, unless the account changed while it was running. */
+  private suspend fun runSubmission(
+      current: SuggestionFormUiState,
+      saving: SuggestionFormUiState,
+      draft: ActivityDraft,
+  ) {
+    if (!ensureOriginatingAccount()) return
+    val outcome =
+        try {
+          saveUnlessBlocked(saving, draft) ?: return
+        } catch (cancelled: CancellationException) {
+          cancellationOutcome(current, saving, cancelled)
+        } catch (invalid: ActivityCreationException.Validation) {
+          saving.copy(
+              submission = SuggestionSubmission.EDITING,
+              errors = invalid.errors.toFormErrors(placeChosen = true),
+          )
+        } catch (failure: Exception) {
+          saving.copy(submission = failure.toSubmission())
+        }
+    if (!ensureOriginatingAccount()) return
+    if (!outcome.canSubmit) savedState["completion"] = outcome.submission.name
+    state.value = outcome
+  }
+
+  /** The state after the write, or null when the account changed and nothing may be published. */
+  private suspend fun saveUnlessBlocked(
+      saving: SuggestionFormUiState,
+      draft: ActivityDraft,
+  ): SuggestionFormUiState? {
+    val blocker = tripWriteBlocker()
+    currentCoroutineContext().ensureActive()
+    if (blocker != null) return saving.copy(submission = blocker)
+    // The auth observer may lag behind a suspended lookup or write.
+    if (!ensureOriginatingAccount()) return null
+    val pair = repository.createSuggestionWithVote(tripId, id, draft, checkNotNull(session.userId))
+    currentCoroutineContext().ensureActive()
+    return if (pair.matches(draft)) {
+      saving.copy(
+          submission = SuggestionSubmission.SAVED,
+          pendingResult = SuggestionFormResult.Saved(id),
+      )
+    } else {
+      saving.copy(submission = SuggestionSubmission.ALREADY_SAVED)
     }
+  }
+
+  /**
+   * A cancelled scope goes back to editing and rethrows; a timeout or other cancellation inside a
+   * live scope is a failed attempt.
+   */
+  private suspend fun cancellationOutcome(
+      current: SuggestionFormUiState,
+      saving: SuggestionFormUiState,
+      cancelled: CancellationException,
+  ): SuggestionFormUiState {
+    if (!currentCoroutineContext().isActive) {
+      if (ensureOriginatingAccount()) {
+        state.value = current.copy(submission = SuggestionSubmission.EDITING)
+      }
+      throw cancelled
+    }
+    return saving.copy(
+        submission =
+            if (cancelled is TimeoutCancellationException) SuggestionSubmission.NETWORK
+            else SuggestionSubmission.UNKNOWN
+    )
   }
 
   private fun Exception.toSubmission(): SuggestionSubmission =

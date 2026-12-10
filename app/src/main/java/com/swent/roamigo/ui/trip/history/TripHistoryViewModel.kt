@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** Loads the trips that are over and turns them into the items of the history. */
 class TripHistoryViewModel(
     private val tripRepository: TripRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
@@ -30,6 +31,7 @@ class TripHistoryViewModel(
     refresh()
   }
 
+  /** Loads the past trips again. */
   fun refresh() {
     refreshJob?.cancel()
     _uiState.value = TripHistoryUiState.Loading
@@ -51,7 +53,8 @@ class TripHistoryViewModel(
                   destinations = trip.destinations.map { it.name },
                   startDate = startDate,
                   endDate = endDate,
-                  travelerCount = trip.travelerCount,
+                  // The members who joined, not the count picked when the trip was created.
+                  travelerCount = trip.memberIds.size,
               )
             }
 

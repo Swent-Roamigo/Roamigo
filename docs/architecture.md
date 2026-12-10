@@ -27,7 +27,7 @@ flowchart LR
 Three rules explain most of the design:
 
 1. **The UI never talks to Firebase or Mapbox.** Screens render state, ViewModels hold presentation logic, and repositories hide every data source behind an interface. This keeps ViewModels testable with fakes.
-2. **Clients cannot change who is in a trip after it exists.** A signed-in user may create a trip with themselves as its only member and write the matching `OWNER` member document, under strict Firestore rules (the trip's `memberIds` must be exactly `[their uid]`, and `createdAt` and `joinTime` are set by the server). Everything after that is done by Cloud Functions with the Admin SDK: joining through an invitation, the invitations themselves and vote resolution. Firestore rules deny those client writes, so a modified client cannot add itself to someone else's trip.
+2. **Clients cannot change who is in a trip after it exists.** A signed-in user may create a trip with themselves as its only member and write the matching `OWNER` member document, under strict Firestore rules (the trip's `memberIds` must be exactly `[their uid]`, and `createdAt` and `joinTime` are set by the server). Everything after that is done by Cloud Functions with the Admin SDK: joining through an invitation, the invitations themselves, vote resolution and deleting the trip. Firestore rules deny those client writes, so a modified client cannot add itself to someone else's trip.
 3. **Private trip data is readable only by trip members**, in Firestore and in the Realtime Database alike.
 
 ## Layers of the app
@@ -57,6 +57,67 @@ FeatureViewModel  turns repository results into a UI state; created through a fe
 
 Production code gets real repositories. Fakes (`Fake*Repository`) are for tests, Compose previews and an explicitly selected demo mode.
 
+### Trip activity observation
+
+The trip navigation entry owns a ViewModel that clears its child store when the entry is removed or the authenticated account or trip changes. This includes account changes while an editor or another destination covers the trip. The Map and Shared Plan use the same activity observer, which starts once the trip loads and continues while the entry is on the back stack. The Plan still owns day selection, photo lookups and vote observation.
+
+`ActivityRepository.observeActivitySnapshots` returns the shared read result with payload provenance. Cached data carries its original cache, pending-write or unknown provenance. An offline cache miss can keep the previous payload visible and immediately revokes server confirmation while the listener stays open. Permission denial and sign-out discard the payload and its map and Plan presentation. A retry or unexpected failure can keep the last usable payload for browsing without confirming it.
+
+The Votes tab reads the same entry-owned activity observer and uses its existing vote and ballot
+listeners to derive suggestion state. A verified Yes or No requires current server confirmation
+for the linked activity, vote collection and terminal round's final ballots. Independent Firestore
+queries do not establish an atomic cross-document snapshot. Conversion must validate current
+approval, membership and trip writability on the server.
+
+The Suggestions section displays the derived current round and keeps historical vote IDs available
+for read-only notification navigation. Voting and resolution use the existing dialogs. The trip
+entry rechecks account, writability and current-round eligibility before submitting, using the
+same observations that drive the cards.
+
+The offline read results, the activity write queue and the removal Undo window are explained in
+[offline.md](offline.md).
+
+### Firestore session ownership and sign-out
+
+`RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`
+instance. Repositories and background workers obtain the current instance through the injected
+session provider; they must not capture `Firebase.firestore` in app-scoped objects. A new repository
+must receive an injected `FirebaseFirestore` instance or a provider such as
+`firestoreSession::requireDatabase`.
+
+Sign-out first stops location sharing and requests cancellation of photo work, then terminates the
+current Firestore client, clears its persistent cache and account-scoped query metadata, and finally
+signs out. It then opens a fresh Firestore instance for the next account. Firestore cancellation
+does not wait for an already-running photo worker to exit, so that worker may still attempt an
+upload against the closed client; the photo syncer reports that upload as failed. Clearing
+persistence also discards Firestore's own pending offline writes.
+
+Offline activity creation stores drafts and replay outcomes in the app's account-scoped DataStore
+file `noBackupFilesDir/activity_creations.preferences_pb`. This file is separate from the
+Firestore cache. For this queue, sign-out cancels the departing owner's replay work and leaves
+their records on the device. Signing in again as that owner schedules replay through
+`ActivityCreationWorker` when the device is connected. Network failures retry with backoff.
+Other replay failures are retained as outcomes.
+
+Edits of accepted activities wait in the same file, under a separate key prefix per account, and
+replay in the order they were saved. An edit waits behind an earlier creation or edit of the same
+activity that still needs a retry. Network failures retry with backoff; an unknown failure, which
+can be transient, is retried up to five times and then kept as a failed outcome, so it does not
+hold back the later edits of its activity.
+
+Removals of accepted activities wait there too, each with its Undo deadline, so Undo still works
+after a restart. `undoRemoval` forgets a removal only before its deadline, and the sync never sends
+a removal before its deadline or once it is undone. Otherwise it is replayed like an edit. The
+deadline is compared with the device wall clock: moving the clock back delays the removal, and
+moving it forward shortens the Undo window offered after a restart. With the app closed, the sync
+only learns that a deadline passed on its next attempt, so WorkManager's retry backoff can send a
+removal some time after its deadline.
+
+`OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
+the itinerary and map. A matching remote activity takes precedence, and a cache miss still
+reports that the itinerary is unavailable offline. The queue currently retains completed and
+failed records for follow-up sync feedback (#275).
+
 ## Where data lives
 
 ### Cloud Firestore (persistent data)
@@ -68,6 +129,7 @@ Collection layout, as enforced by `firestore.rules`:
 | `trips/{tripId}` | The trip: name, dates, destinations, owner, `memberIds`, travel mode and traveler count. |
 | `trips/{tripId}/members/{userId}` | One document per member. A client may create only the `OWNER` document of the trip it is creating; every other write is done by functions. |
 | `trips/{tripId}/activities/{activityId}` | Itinerary activities and points of interest. |
+| `trips/{tripId}/activityChanges/{operationId}` | Markers of applied activity edits: `activityId`, `userId` of the editor, `createdAt` (server time) and `expiresAt`. Members can only create them, in the edit's transaction, so a replayed edit is applied once. A TTL policy on `expiresAt` (in `firestore.indexes.json`, deployed with `firebase deploy --only firestore:indexes`) deletes them after the 30-day retention, which outlasts any realistic replay. |
 | `trips/{tripId}/photos/{photoId}` | Shared photos, stored as compressed JPEG bytes (see below). |
 | `trips/{tripId}/votes/{voteId}` and `.../ballots/{userId}` | Votes and one ballot per member. Live results come from Firestore snapshot listeners. |
 | `users/{userId}` and `users/{userId}/notifications/{id}` | Profiles and the in-app notification inbox. |
@@ -98,7 +160,9 @@ Source in `functions/src`, region `europe-west1`, Node 24. Deploy with `firebase
 | Function | Kind | Purpose |
 |---|---|---|
 | `createTripInvitation`, `previewTripInvitation`, `acceptTripInvitation`, `revokeTripInvitations` | callable | Invitation links: create, preview, join, revoke. Joining is the only way a user becomes a member through a link. |
+| `removeTripMember` | callable | Lets the trip organiser remove a member: drops them from `memberIds` and the members collection, and revokes the trip's pending invitation links and that person's friend invitation so they cannot rejoin. Their live location is cleared by `syncTripMember`. Votes and photos stay. |
 | `sendDirectTripInvitation`, `listIncomingDirectTripInvitations`, `listSentDirectTripInvitations`, `acceptDirectTripInvitation`, `declineDirectTripInvitation`, `revokeDirectTripInvitation` | callable | Invitations sent to a friend. |
+| `deleteTrip` | callable | Lets the trip owner delete the trip: revokes its pending invitations, removes the trip with all its sub-collections, then its Realtime Database entries. Clients can never delete a trip themselves. |
 | `reclaimEmailLookup` | callable | Lets a user with a verified email take over the lookup entry that friend search uses to find them by email. |
 | `createRevote`, `resolveVoteByOwner` | callable | Trusted resolution of tied votes. See [functions/README.md](../functions/README.md). |
 | `syncTripMember` | Firestore trigger | When `trips/{id}/members/{uid}` changes, updates the `tripMembers` mirror in the Realtime Database. |
@@ -120,5 +184,6 @@ The Android side calls callables through a service interface (for example `TripI
 - [AGENTS.md](../AGENTS.md): conventions every contributor and agent follows.
 - [testing.md](testing.md): test layers, commands and the emulator setup.
 - [agentic-workflow.md](agentic-workflow.md) and [review-checklist.md](review-checklist.md): how work moves from issue to merge.
+- [offline.md](offline.md): the cache, the write queue, sync, conflicts and removal with Undo.
 - [trip-invitations.md](trip-invitations.md): the invitation flows in detail.
 - [ci-performance.md](ci-performance.md): how CI is organised and timed.

@@ -30,7 +30,6 @@ class PhotosScreenTest {
       RoamigoTheme {
         PhotosScreen(
             state = state,
-            tripName = "Lisbon & Porto",
             fileOf = { File("/nowhere/${it.fileName}") },
             onTakePhotoClick = { taps += "take" },
             onRetryClick = { taps += "retry $it" },

@@ -78,6 +78,15 @@ interface TripInvitationService {
   suspend fun revokeLinks(tripId: String)
 
   /**
+   * Takes [memberId] off [tripId]; only the organiser may, and never themselves. Removing someone
+   * who is already gone succeeds, so a retry is safe. Their votes and photos stay.
+   *
+   * Throws [InvitationException.NotAllowed] for anyone but the organiser and
+   * [InvitationException.Conflict] when [memberId] is the organiser.
+   */
+  suspend fun removeMember(tripId: String, memberId: String)
+
+  /**
    * Sends or retrieves the current eligible invitation for this friend and trip.
    *
    * Callers should only offer invitations to established friends who are not already trip members,
@@ -112,6 +121,7 @@ interface TripInvitationService {
 
 /** Calls a Cloud Function by name and returns the data it answered with. */
 internal fun interface CallableInvoker {
+  /** Calls a Cloud Function by [name] with string [arguments] and returns its decoded result. */
   suspend fun call(name: String, arguments: Map<String, String>): Any?
 }
 
@@ -164,6 +174,10 @@ internal class TripInvitationServiceFunctions(
 
   override suspend fun revokeLinks(tripId: String) {
     call("revokeTripInvitations", mapOf("tripId" to tripId))
+  }
+
+  override suspend fun removeMember(tripId: String, memberId: String) {
+    call("removeTripMember", mapOf("tripId" to tripId, "memberId" to memberId))
   }
 
   override suspend fun sendDirectInvitation(
@@ -242,7 +256,8 @@ internal class TripInvitationServiceFunctions(
   private suspend fun <T> directOperation(block: suspend (FirebaseUser) -> T): T {
     val user = currentUser() ?: throw InvitationException.NotAllowed()
 
-    val result = withContext(dispatcher) { block(user) }
+    val result =
+        withContext(dispatcher) { block(user) } // NOSONAR: keeps parsing off the main thread
 
     // The account may have changed while returning to the caller's dispatcher.
     ensureSession(user)

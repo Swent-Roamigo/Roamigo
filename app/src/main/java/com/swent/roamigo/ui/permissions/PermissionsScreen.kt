@@ -45,6 +45,10 @@ private val permissionRows =
         ),
     )
 
+/**
+ * Explains which permissions the app may ask for and that it asks for each one only when a feature
+ * needs it, then lets the user continue.
+ */
 @Composable
 fun PermissionsScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
   Column(

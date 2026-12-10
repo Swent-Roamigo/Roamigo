@@ -5,7 +5,7 @@ import java.io.File
 import java.io.IOException
 
 /** Sends a photo saved on the device to the server. */
-interface PhotoUploader {
+fun interface PhotoUploader {
   /**
    * Returns once the server has confirmed the photo.
    *

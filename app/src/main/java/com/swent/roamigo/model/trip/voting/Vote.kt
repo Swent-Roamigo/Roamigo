@@ -3,6 +3,7 @@ package com.swent.roamigo.model.trip.voting
 
 import com.google.firebase.Timestamp
 
+/** A question the members of a trip vote on. */
 data class Vote(
     val uid: String,
     val tripId: String,
@@ -23,6 +24,7 @@ data class Vote(
     val suggestionId: String? = null,
 )
 
+/** Whether a vote still takes ballots. */
 enum class VoteStatus {
   OPEN,
   CLOSED,

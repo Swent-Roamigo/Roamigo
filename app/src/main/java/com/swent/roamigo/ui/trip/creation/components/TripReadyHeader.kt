@@ -32,6 +32,10 @@ import com.swent.roamigo.R
 import com.swent.roamigo.ui.components.PhotoCreditsDialog
 import com.swent.roamigo.ui.trip.creation.TripReadyTestTags
 
+/**
+ * The header of the trip-ready screen: the destination photo, which can be tapped for its credits,
+ * and the dates.
+ */
 @Composable
 internal fun TripReadyHeader(dateSummary: String, photo: Bundle?) {
   var imageLoaded by remember(photo?.getString("url")) { mutableStateOf(false) }

@@ -47,7 +47,7 @@ class DestinationSelectionScreenTest {
 
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
 
-    composeRule.onNodeWithTag(DatesTravelersScreenTestTags.SCREEN).assertIsDisplayed()
+    composeRule.onNodeWithTag(DatesScreenTestTags.SCREEN).assertIsDisplayed()
     composeRule.onNodeWithTag(CreateTripScaffoldTestTags.BACK).performClick()
     composeRule.onNodeWithTag(barcelonaTag).assertIsSelected()
     composeRule

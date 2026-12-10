@@ -1,11 +1,14 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import com.swent.roamigo.model.toDomainInstant
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -46,15 +49,19 @@ interface ActivityRepository {
   suspend fun createActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
 
   /**
-   * Replaces the details of the accepted activity [activityId] in the trip [tripId] with [draft].
+   * Changes the details of the accepted activity [activityId] in the trip [tripId] to [draft].
    *
    * Any trip member may edit any accepted activity. Only the details chosen by the user change: the
-   * type, author and creation time are kept. When members edit concurrently, the last saved edit
-   * wins as a whole, so the stored details always come from one single edit.
+   * type, author and creation time are kept. With an [original], only the fields of [draft] that
+   * differ from it are written, so concurrent edits of different fields are all kept and the last
+   * committed edit wins for the same field. Without it, every detail is replaced.
    *
    * @param tripId the trip the activity belongs to.
    * @param activityId the identifier of the activity to edit.
    * @param draft the new details. It must have a start time, like any accepted activity.
+   * @param original the details the user started editing from, or `null` to replace them all.
+   * @param operationId a stable ID of this edit. An edit already applied with the same ID is not
+   *   applied again, so a retry after a lost answer cannot overwrite a later edit.
    * @return the activity as stored after the edit.
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID.
    * @throws ActivityChangeException.Validation if [draft] is invalid, including when it has no
@@ -64,7 +71,13 @@ interface ActivityRepository {
    * @throws ActivityChangeException.NotAccepted if [activityId] is a suggestion.
    * @throws ActivityChangeException for any other failure, using the matching subtype.
    */
-  suspend fun updateActivity(tripId: String, activityId: String, draft: ActivityDraft): Activity
+  suspend fun updateActivity(
+      tripId: String,
+      activityId: String,
+      draft: ActivityDraft,
+      original: ActivityDraft? = null,
+      operationId: String? = null,
+  ): Activity
 
   /**
    * Removes the accepted activity [activityId] from the trip [tripId].
@@ -92,7 +105,7 @@ interface ActivityRepository {
    * @throws IllegalArgumentException if [tripId] or [activityId] is not a valid document ID. This
    *   is a caller bug.
    * @throws IllegalStateException if the stored activity is malformed.
-   * @throws Exception if the server cannot be reached or the current user may not see the trip.
+   * @throws ActivityChangeException if the server cannot be reached or refuses the read.
    */
   suspend fun getAcceptedActivity(tripId: String, activityId: String): Activity?
 
@@ -109,32 +122,60 @@ interface ActivityRepository {
   /** Observes activity and suggestion data together with its server or cache status. */
   fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
       observeActivities(tripId).map { TripReadResult.Cached(it) }
-}
 
-/** Optional activity observation capability for repositories that can establish provenance. */
-interface ActivitySnapshotRepository {
   /**
-   * Emits provenance and availability, including changes without a new payload.
+   * Observes complete activity snapshots and changes in provenance or availability.
    *
-   * [TripReadResult.UnavailableOffline] keeps the subscription open. Collectors may retain the
-   * previous list for display, but must clear its confirmation. [TripReadResult.SignedOut] ends the
-   * observation and requires clearing any retained data.
+   * Unavailable offline results keep the subscription open. A previous payload can still be
+   * displayed, but its server confirmation no longer applies. Signed-out and permission-denied
+   * results invalidate previously retained data. Unexpected read failures can terminate the flow.
+   *
+   * Payload-only repositories report cached results with unknown provenance.
    */
-  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>>
+  fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      observeActivities(tripId).map {
+        TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
+      }
+
+  /**
+   * Hides the accepted activity [activityId] at once and saves that it is removed at [deadline],
+   * unless [undoRemoval] is called first. The removal is completed by [deleteActivity] at the
+   * deadline, or by the background sync when the app was closed meanwhile.
+   *
+   * By default nothing is saved, so the caller alone holds the removal until it calls
+   * [deleteActivity].
+   *
+   * @param name the activity name, shown again by [observeHeldRemovals] after a restart.
+   */
+  suspend fun holdRemoval(tripId: String, activityId: String, name: String, deadline: Instant) {
+    // Nothing to save: without a saved removal, the caller holds it until deleteActivity.
+  }
+
+  /**
+   * Cancels the held removal of [activityId] before its deadline.
+   *
+   * @return whether the activity is restored: `false` once the deadline has passed.
+   */
+  suspend fun undoRemoval(tripId: String, activityId: String): Boolean = true
+
+  /** The removals of the current user that can still be undone or are waiting to be sent. */
+  fun observeHeldRemovals(): Flow<List<HeldActivityRemoval>> = flowOf(emptyList())
+
+  /**
+   * Observes the current user's itinerary changes of the trip [tripId] saved on this device: those
+   * waiting to be sent, and those the server confirmed or rejected. Emits an empty state when no
+   * user is signed in, or when this repository saves no changes.
+   */
+  fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
 }
 
-/** List-only repositories expose their payload with unknown provenance. */
-fun ActivityRepository.observeActivitySnapshots(
-    tripId: String
-): Flow<TripReadResult<ActivitySnapshot>> =
-    if (this is ActivitySnapshotRepository) observeActivitySnapshots(tripId)
-    else
-        observeActivities(tripId).map {
-          TripReadResult.Cached(ActivitySnapshot(it, ActivitySnapshotSource.UNKNOWN))
-        }
-
+/** The activities of a trip together with where they come from. */
 data class ActivitySnapshot(val activities: List<Activity>, val source: ActivitySnapshotSource)
 
+/**
+ * Where the activities of an [ActivitySnapshot] come from: unknown, the local cache, the cache
+ * including writes the server has not confirmed yet, or the server itself.
+ */
 enum class ActivitySnapshotSource {
   UNKNOWN,
   CACHED,
@@ -142,6 +183,95 @@ enum class ActivitySnapshotSource {
   SERVER_CONFIRMED,
 }
 
+/** A removal saved by [ActivityRepository.holdRemoval], completed at [deadline] unless undone. */
+data class HeldActivityRemoval(
+    val tripId: String,
+    val activityId: String,
+    val name: String,
+    val deadline: Instant,
+)
+
+/**
+ * The itinerary changes of one trip saved on this device.
+ *
+ * @property pendingCount the changes waiting to be sent, or to be confirmed or rejected, including
+ *   held removals.
+ * @property outcomes the changes the server confirmed or rejected: creations first, then edits and
+ *   removals, each in the order they were saved.
+ */
+data class ActivitySyncState(
+    val pendingCount: Int = 0,
+    val outcomes: List<ActivitySyncOutcome> = emptyList(),
+)
+
+/**
+ * What happened to a saved change of the activity [activityId].
+ *
+ * @property operationId the stable ID of the change. A creation uses its activity ID.
+ * @property kind what the change does.
+ * @property failure why the server rejected the change, or `null` when it was confirmed.
+ */
+data class ActivitySyncOutcome(
+    val operationId: String,
+    val activityId: String,
+    val kind: ActivityChangeKind,
+    val failure: ActivitySyncFailure?,
+)
+
+/** The kind of a saved itinerary change. */
+enum class ActivityChangeKind {
+  Create,
+  Edit,
+  Remove,
+}
+
+/** Why the server rejected a saved itinerary change. */
+enum class ActivitySyncFailure {
+  /** The user is not allowed to change the trip, for example after leaving it. */
+  PermissionDenied,
+  /** The resulting details are invalid. */
+  InvalidDetails,
+  /** The activity no longer exists, for example because another member removed it. */
+  NotFound,
+  /** The activity cannot be changed this way, for example because it is a suggestion. */
+  Conflict,
+  /** The server failed for another reason, so the change is kept but not sent again. */
+  Unknown,
+}
+
+/** The details of this activity, as a draft an edit starts from. */
+internal fun Activity.toDraft(): ActivityDraft =
+    ActivityDraft(
+        name,
+        description,
+        location,
+        startTime?.toDomainInstant(),
+        endTime?.toDomainInstant(),
+    )
+
+/**
+ * Applies the fields of [draft] that differ from [original] onto [current], or all of them without
+ * an [original].
+ */
+internal fun patch(current: ActivityDraft, draft: ActivityDraft, original: ActivityDraft?) =
+    if (original == null) draft
+    else
+        ActivityDraft(
+            name = if (draft.name != original.name) draft.name else current.name,
+            description =
+                if (draft.description != original.description) draft.description
+                else current.description,
+            location =
+                if (draft.location != original.location) draft.location else current.location,
+            startTime =
+                if (draft.startTime != original.startTime) draft.startTime else current.startTime,
+            endTime = if (draft.endTime != original.endTime) draft.endTime else current.endTime,
+        )
+
+/**
+ * Returns this activity if [authorId] created it and it is of [type]; otherwise throws, since the
+ * document cannot be the one that was asked for.
+ */
 internal fun Activity.requireCreationMatch(authorId: String, type: ActivityType): Activity {
   if (createdByUserId != authorId) throw ActivityCreationException.PermissionDenied()
   if (activityType != type) throw ActivityCreationException.TypeConflict(type, activityType)

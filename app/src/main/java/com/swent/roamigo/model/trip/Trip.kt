@@ -4,6 +4,7 @@ package com.swent.roamigo.model.trip
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 
+/** A trip a group plans together. */
 data class Trip(
     val uid: String,
     val name: String,
@@ -31,12 +32,14 @@ fun Trip.isOrganizer(userId: String?): Boolean =
 fun Iterable<Trip>.sortedByStartDate(): List<Trip> = sortedBy { trip -> trip.startDate }
 
 // Placeholder
+/** Where a trip is in its life: not started, under way or over. */
 enum class TripStatus {
   PLANNED,
   ACTIVE,
   COMPLETED,
 }
 
+/** Whether a trip is made alone or with a group. */
 enum class TravelMode {
   SOLO,
   GROUP;

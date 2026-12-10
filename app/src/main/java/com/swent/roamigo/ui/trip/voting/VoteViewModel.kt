@@ -9,6 +9,7 @@ import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.trip.voting.confirmedResult
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -30,6 +33,7 @@ class VoteViewModel(
     private val voteId: String,
     private val userId: String,
     private val clock: Clock = Clock.systemUTC(),
+    private val canWrite: () -> Boolean = { true },
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VoteUiState>(VoteUiState.Loading)
   val uiState: StateFlow<VoteUiState> = _uiState.asStateFlow()
@@ -39,6 +43,7 @@ class VoteViewModel(
     loadVote()
   }
 
+  /** Loads the vote again after a failure. */
   fun retryLoad() {
     when (val state = _uiState.value) {
       is VoteUiState.LoadError -> if (state.canRetry) loadVote()
@@ -53,7 +58,7 @@ class VoteViewModel(
         }
       }
       VoteUiState.Loading,
-      is VoteUiState.Closed -> Unit
+      is VoteUiState.Final -> Unit
     }
   }
 
@@ -85,6 +90,10 @@ class VoteViewModel(
     if (!state.canClose) return
     updateReady { it.copy(closingState = VoteSubmissionState.Submitting) }
     viewModelScope.launch {
+      if (!canWrite()) {
+        updateReady { it.copy(closingState = VoteSubmissionState.Failed) }
+        return@launch
+      }
       try {
         voteRepository.closeVote(tripId, voteId)
         loadVote()
@@ -93,14 +102,7 @@ class VoteViewModel(
         throw cancelled
       } catch (_: Exception) {
         // A concurrent close (or an ambiguous write result) is confirmed by reading the backend.
-        val current =
-            try {
-              voteRepository.getVote(tripId, voteId)
-            } catch (cancelled: CancellationException) {
-              throw cancelled
-            } catch (_: Exception) {
-              null
-            }
+        val current = lookupAfterFailedClose()
         if (current?.status == VoteStatus.CLOSED) {
           loadVote()
         } else {
@@ -112,7 +114,11 @@ class VoteViewModel(
 
   private suspend fun observeBallots() {
     try {
-      voteRepository.observeVote(tripId, voteId).distinctUntilChanged().collectLatest { current ->
+      val votes =
+          voteRepository.observeVote(tripId, voteId).distinctUntilChanged().onEach {
+            clearFinalResult()
+          }
+      votes.collectLatest { current ->
         if (current == null) {
           _uiState.value = VoteUiState.LoadError(VoteLoadError.NOT_FOUND)
           return@collectLatest
@@ -132,22 +138,30 @@ class VoteViewModel(
   }
 
   private suspend fun observeCurrentBallots(current: Vote) {
-    val closed = current.status == VoteStatus.CLOSED
-    if (closed) _uiState.value = VoteUiState.Loading
-    // Final results intentionally require server confirmation, including when offline.
-    // Never promote the previous live/cache snapshot to a final result while waiting.
-    val ballotsFlow =
-        if (closed) voteRepository.observeFinalBallots(tripId, voteId)
-        else voteRepository.observeBallots(tripId, voteId)
-    ballotsFlow.collect { ballots -> publishBallots(current, ballots) }
+    if (current.status == VoteStatus.CLOSED) {
+      _uiState.value = VoteUiState.Loading
+      voteRepository
+          .observeFinalBallotSnapshots(tripId, voteId)
+          .onCompletion { clearFinalResult() }
+          .collect { snapshot ->
+            _uiState.value =
+                snapshot.confirmedResult(current.options, userId)?.let {
+                  VoteUiState.Closed(current, it)
+                } ?: VoteUiState.AwaitingFinal(snapshot.source)
+          }
+    } else {
+      voteRepository.observeBallots(tripId, voteId).collect { ballots ->
+        publishBallots(current, ballots)
+      }
+    }
+  }
+
+  private fun clearFinalResult() {
+    _uiState.update { if (it is VoteUiState.Final) VoteUiState.Loading else it }
   }
 
   private fun publishBallots(current: Vote, ballots: List<VoteBallot>) {
     val result = calculateVoteResult(current.options, ballots, userId)
-    if (current.status == VoteStatus.CLOSED) {
-      _uiState.value = VoteUiState.Closed(current, result)
-      return
-    }
     _uiState.update { state ->
       when (state) {
         is VoteUiState.Ready -> state.withBallotSnapshot(result.currentUserOptionId, result.counts)
@@ -163,15 +177,31 @@ class VoteViewModel(
     }
   }
 
+  /** Chooses the option the user votes for. */
   fun selectOption(optionId: String) {
     val state = _uiState.value as? VoteUiState.Ready ?: return
     if (!state.canSelect || state.vote.options.none { it.uid == optionId }) return
     updateReady { it.copy(selectedOptionId = optionId, submissionState = VoteSubmissionState.Idle) }
   }
 
+  private suspend fun lookupAfterFailedClose(): Vote? =
+      try {
+        voteRepository.getVote(tripId, voteId)
+      } catch (cancelled: CancellationException) {
+        updateReady { it.copy(closingState = VoteSubmissionState.Idle) }
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+
+  /** Sends the user's ballot. */
   fun submitVote() {
     val state = _uiState.value as? VoteUiState.Ready ?: return
     if (!state.canSubmit) return
+    if (!canWrite()) {
+      updateReady { it.copy(submissionState = VoteSubmissionState.Failed) }
+      return
+    }
     val optionId = requireNotNull(state.selectedOptionId)
     // Claim submission synchronously so repeated taps cannot schedule multiple writes.
     updateReady { it.copy(submissionState = VoteSubmissionState.Submitting) }
@@ -190,6 +220,10 @@ class VoteViewModel(
         require(currentVote.options.any { it.uid == optionId })
         val now = clock.instant()
         val ballot = VoteBallot(userId, optionId, Timestamp(now.epochSecond, now.nano))
+        if (!canWrite()) {
+          updateReady { it.copy(submissionState = VoteSubmissionState.Failed) }
+          return@launch
+        }
         voteRepository.submitBallot(tripId, voteId, ballot)
         // The listener, not this write's completion, confirms the persisted selection. It may
         // already have emitted the echo, or emit it later; neither ordering discards the draft.

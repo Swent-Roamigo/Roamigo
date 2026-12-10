@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 // Author : Constantin Dunoyer de Segonzac
 // Co-author : ChatGPT-Codex
 package com.swent.roamigo.ui.trip.creation
@@ -15,9 +16,6 @@ import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.destination.MAX_DESTINATION_RESULTS
 import com.swent.roamigo.model.destination.MIN_DESTINATION_QUERY_LENGTH
 import com.swent.roamigo.model.destination.PopularDestinations
-import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
-import com.swent.roamigo.model.trip.MIN_GROUP_TRAVELER_COUNT
-import com.swent.roamigo.model.trip.SOLO_TRAVELER_COUNT
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripCreationException
 import com.swent.roamigo.model.trip.TripDraft
@@ -40,6 +38,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
+/**
+ * Everything the trip-creation flow shows: the destination search, the dates, the number of
+ * travellers and the submission.
+ */
 data class CreateTripUiState(
     val destinationQuery: String = "",
     val destinations: List<Destination> = emptyList(),
@@ -55,9 +57,6 @@ data class CreateTripUiState(
     val startDate: LocalDate = LocalDate.now(),
     val endDate: LocalDate = startDate.plusDays(DEFAULT_TRIP_DURATION_DAYS - 1),
     val isSelectingEndDate: Boolean = false,
-    val flexibleDates: Boolean = false,
-    val travelMode: TravelMode = TravelMode.GROUP,
-    val travelerCount: Int = DEFAULT_GROUP_SIZE,
     val isSubmitting: Boolean = false,
     val creationError: TripCreationException? = null,
     val createdTripId: String? = null,
@@ -80,14 +79,18 @@ data class CreateTripUiState(
             !isSelectingEndDate &&
             !startDate.isBefore(LocalDate.now()) &&
             !endDate.isBefore(startDate) &&
-            selectedDestinations.isNotEmpty() &&
-            travelerCount in travelMode.allowedTravelerCounts
+            selectedDestinations.isNotEmpty()
 }
 
-private const val DEFAULT_GROUP_SIZE = 3
+/**
+ * Traveler count stored on new trips. The flow does not ask for it: members join through
+ * invitations, and the Firestore rules require a count for a group trip.
+ */
+internal const val DEFAULT_GROUP_SIZE = 3
 /** Length of the range offered before the user picks dates, in days. */
 internal const val DEFAULT_TRIP_DURATION_DAYS = 3L
 
+/** What the destination search is doing. */
 enum class DestinationSearchStatus {
   INITIAL,
   LOADING,
@@ -201,9 +204,9 @@ class CreateTripViewModel(
               },
           startDate = startDate.atStartOfDay(zone).toInstant(),
           endDate = endDate.atStartOfDay(zone).toInstant(),
-          flexibleDates = flexibleDates,
-          travelMode = travelMode,
-          travelerCount = travelerCount,
+          flexibleDates = false,
+          travelMode = TravelMode.GROUP,
+          travelerCount = DEFAULT_GROUP_SIZE,
       )
 
   private fun edit(update: (CreateTripUiState) -> CreateTripUiState) {
@@ -226,6 +229,7 @@ class CreateTripViewModel(
     }
   }
 
+  /** Searches for destinations matching [query] after a short pause. */
   fun updateDestinationQuery(query: String) {
     if (uiState.value.isSubmitting || uiState.value.createdTripId != null) return
     edit {
@@ -248,6 +252,7 @@ class CreateTripViewModel(
         }
   }
 
+  /** Selects [destination], or unselects it if it is already selected. */
   fun toggleDestination(destination: Destination) {
     if (
         destination.name.isBlank() ||
@@ -266,6 +271,7 @@ class CreateTripViewModel(
     }
   }
 
+  /** Removes [destination] from the selection. */
   fun removeDestination(destination: Destination) {
     edit { state ->
       state.copy(
@@ -275,6 +281,7 @@ class CreateTripViewModel(
     }
   }
 
+  /** Repeats the last destination search. */
   fun retryDestinationSearch() {
     if (uiState.value.isSubmitting || uiState.value.createdTripId != null) return
     val query = uiState.value.destinationQuery.trim()
@@ -283,6 +290,7 @@ class CreateTripViewModel(
     searchJob = viewModelScope.launch(requestDispatcher) { searchDestinations(query) }
   }
 
+  /** Asks for the photo of [destination], once. */
   fun requestDestinationPhoto(destination: Destination) {
     if (!synchronized(requestedPhotoIds) { requestedPhotoIds.add(destination.stableId) }) return
     viewModelScope.launch(requestDispatcher) {
@@ -348,6 +356,7 @@ class CreateTripViewModel(
     }
   }
 
+  /** Shows the previous month, never one before the current month. */
   fun showPreviousMonth() {
     val currentMonth = YearMonth.now()
     edit { state ->
@@ -359,10 +368,12 @@ class CreateTripViewModel(
     }
   }
 
+  /** Shows the next month. */
   fun showNextMonth() {
     edit { it.copy(visibleMonth = it.visibleMonth.plusMonths(1)) }
   }
 
+  /** Chooses [date] as the start or the end of the trip; days in the past are ignored. */
   fun selectDate(date: LocalDate) {
     if (date.isBefore(LocalDate.now())) return
     edit { state ->
@@ -376,48 +387,6 @@ class CreateTripViewModel(
         date.isBefore(state.startDate) -> state.copy(startDate = date, endDate = date)
         else -> state.copy(endDate = date, isSelectingEndDate = false)
       }
-    }
-  }
-
-  fun setFlexibleDates(flexible: Boolean) {
-    edit { it.copy(flexibleDates = flexible) }
-  }
-
-  fun selectTravelMode(mode: TravelMode) {
-    edit { state ->
-      if (state.travelMode == mode) {
-        state
-      } else {
-        state.copy(
-            travelMode = mode,
-            travelerCount =
-                if (mode == TravelMode.SOLO) SOLO_TRAVELER_COUNT
-                else {
-                  // Returning to Group starts a fresh group draft at its default size.
-                  DEFAULT_GROUP_SIZE
-                },
-        )
-      }
-    }
-  }
-
-  fun decrementTravelers() {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    updateTravelerCount { (it - 1).coerceAtLeast(MIN_GROUP_TRAVELER_COUNT) }
-  }
-
-  fun incrementTravelers() {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    updateTravelerCount { (it + 1).coerceAtMost(MAX_GROUP_TRAVELER_COUNT) }
-  }
-
-  private fun updateTravelerCount(update: (Int) -> Int) {
-    if (uiState.value.travelMode == TravelMode.SOLO) return
-    edit { state ->
-      state.copy(
-          travelerCount = update(state.travelerCount),
-          travelMode = TravelMode.GROUP,
-      )
     }
   }
 }

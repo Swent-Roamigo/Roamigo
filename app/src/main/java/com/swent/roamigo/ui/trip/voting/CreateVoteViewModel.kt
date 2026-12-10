@@ -13,6 +13,8 @@ import com.swent.roamigo.model.trip.voting.VoteStatus
 import java.time.Clock
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What the form for a new vote or a revote shows. */
 data class CreateVoteUiState(
     val isRevote: Boolean = false,
     val question: String = "",
@@ -40,11 +43,24 @@ data class CreateVoteUiState(
 
   val canSubmit: Boolean
     get() = isValid && !isSubmitting && createdVoteId == null
+
+  /**
+   * True when closing would lose text the member typed into a new vote. A revote starts from the
+   * old vote's options, so there is nothing of the member's own to lose until a vote is created.
+   */
+  val hasUnsavedDraft: Boolean
+    get() =
+        !isRevote &&
+            createdVoteId == null &&
+            (question.isNotBlank() || options.any { it.isNotBlank() })
 }
 
+/** Why a vote could not be created. */
 enum class CreateVoteError {
   INVALID_INPUT,
   SUBMISSION_FAILED,
+  REVOTE_RESULT_UNCONFIRMED,
+  REVOTE_RESULT_CHANGED,
 }
 
 /**
@@ -57,7 +73,7 @@ class CreateVoteViewModel(
     private val createdByUserId: String,
     private val clock: Clock = Clock.systemUTC(),
     private val revoteSource: Vote? = null,
-    private val beforeSubmit: suspend () -> Boolean = { true },
+    private val beforeSubmit: suspend (String?) -> RevoteCheck = { RevoteCheck.ALLOWED },
 ) : ViewModel() {
   private val _uiState =
       MutableStateFlow(
@@ -87,21 +103,26 @@ class CreateVoteViewModel(
     _uiState.value = updated
   }
 
+  /** Sets the question of the vote. */
   fun updateQuestion(question: String) = edit { it.copy(question = question) }
 
+  /** Adds an empty option, up to the maximum. */
   fun addOption() {
     if (!uiState.value.canAddOption) return
     edit { it.copy(options = it.options + "") }
   }
 
+  /** Sets the text of the option at [index]. */
   fun updateOption(index: Int, text: String) = edit { state ->
     state.copy(options = state.options.mapIndexed { i, option -> if (i == index) text else option })
   }
 
+  /** Removes the option at [index]. */
   fun removeOption(index: Int) = edit { state ->
     state.copy(options = state.options.filterIndexed { i, _ -> i != index })
   }
 
+  /** Creates the vote, or the revote, from the form. */
   fun submitVote() {
     val draft = _uiState.value
     if (draft.isSubmitting || draft.createdVoteId != null) return
@@ -113,10 +134,18 @@ class CreateVoteViewModel(
     _uiState.update { it.copy(isSubmitting = true, error = null) }
     viewModelScope.launch {
       try {
-        if (!beforeSubmit()) {
-          _uiState.update { it.copy(isSubmitting = false) }
+        val validation = beforeSubmit(pendingVote?.uid)
+        if (validation != RevoteCheck.ALLOWED) {
+          val error =
+              when (validation) {
+                RevoteCheck.RESULT_UNCONFIRMED -> CreateVoteError.REVOTE_RESULT_UNCONFIRMED
+                RevoteCheck.RESULT_CHANGED -> CreateVoteError.REVOTE_RESULT_CHANGED
+                else -> null // The eligibility component displays the permission failure.
+              }
+          _uiState.update { it.copy(isSubmitting = false, error = error) }
           return@launch
         }
+        currentCoroutineContext().ensureActive()
         val vote = pendingVote ?: buildVote(draft).also { pendingVote = it }
         if (revoteSource == null) voteRepository.createVote(vote)
         else voteRepository.createRevote(vote)

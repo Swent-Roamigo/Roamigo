@@ -6,8 +6,10 @@ import androidx.core.content.edit
 
 /** Remembers whether the user has dismissed the hint that explains how votes work. */
 interface VotesHintStore {
+  /** Whether the user has already dismissed the hint. */
   fun isSeen(): Boolean
 
+  /** Remembers that the user dismissed the hint. */
   fun markSeen()
 }
 

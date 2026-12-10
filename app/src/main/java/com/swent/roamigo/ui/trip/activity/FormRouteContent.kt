@@ -16,7 +16,12 @@ import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
 import java.io.Serializable
 
 // Each opening has its own identity so callbacks cannot affect a later opening of the same overlay.
+/**
+ * What covers the activity form: a picker or a dialog. It is saved with the state so the form
+ * returns to it after process death.
+ */
 internal class FormOverlay(val kind: Kind) : Serializable {
+  /** What can be shown above the form. */
   enum class Kind {
     PlacePicker,
     DiscardConfirmation,

@@ -22,9 +22,11 @@ import kotlinx.coroutines.flow.update
 internal sealed interface IncomingInvitationResponse {
   val key: DirectInvitationKey
 
+  /** The invitation was accepted and the user can open the trip [tripId]. */
   data class Accepted(override val key: DirectInvitationKey, val tripId: String) :
       IncomingInvitationResponse
 
+  /** The invitation was declined. */
   data class Declined(override val key: DirectInvitationKey) : IncomingInvitationResponse
 }
 
@@ -48,6 +50,7 @@ internal data class IncomingInvitationsUiState(
     @StringRes val actionError: Int? = null,
     val response: IncomingInvitationResponse? = null,
     val unconfirmedResponse: UnconfirmedInvitationResponse? = null,
+    val responseOrigin: String? = null,
 ) {
   val canAct: Boolean
     get() =
@@ -68,6 +71,7 @@ internal class IncomingInvitationsViewModel(
     currentUserId: String,
     private val service: TripInvitationService,
     authRepository: AuthRepository,
+    private val onMembershipMayHaveChanged: () -> Unit = {},
 ) : ViewModel() {
   private val mutableState = MutableStateFlow(IncomingInvitationsUiState())
   val uiState = mutableState.asStateFlow()
@@ -104,20 +108,20 @@ internal class IncomingInvitationsViewModel(
   }
 
   /** Accepts the displayed invitation generation and records the returned trip ID. */
-  fun accept(key: DirectInvitationKey) =
-      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.ACCEPT))
+  fun accept(key: DirectInvitationKey, origin: String? = null) =
+      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.ACCEPT), origin)
 
   /** Declines the displayed invitation generation without joining its trip. */
-  fun decline(key: DirectInvitationKey) =
-      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.DECLINE))
+  fun decline(key: DirectInvitationKey, origin: String? = null) =
+      respond(UnconfirmedInvitationResponse(key, IncomingInvitationAction.DECLINE), origin)
 
   /** Retries only the unresolved action, even if its invitation is no longer listed. */
-  fun retryResponse(request: UnconfirmedInvitationResponse) {
+  fun retryResponse(request: UnconfirmedInvitationResponse, origin: String? = null) {
     if (!session.isCurrent()) return
     val state = uiState.value
     if (!state.canRetryResponse || state.unconfirmedResponse != request) return
 
-    executeResponse(request)
+    executeResponse(request, origin)
   }
 
   /** Stops recovery without claiming that the original operation failed. */
@@ -125,6 +129,8 @@ internal class IncomingInvitationsViewModel(
     val state = uiState.value
     if (state.canRetryResponse && state.unconfirmedResponse == request) {
       mutableState.update { it.copy(unconfirmedResponse = null, actionError = null) }
+      // The original acceptance may have committed after the earlier refresh.
+      if (request.action == IncomingInvitationAction.ACCEPT) onMembershipMayHaveChanged()
     }
   }
 
@@ -132,36 +138,40 @@ internal class IncomingInvitationsViewModel(
   fun acknowledgeResponse(response: IncomingInvitationResponse) {
     if (!session.isCurrent()) return
     mutableState.update { state ->
-      if (state.response == response) state.copy(response = null) else state
+      if (state.response == response) state.copy(response = null, responseOrigin = null) else state
     }
   }
 
-  private fun respond(request: UnconfirmedInvitationResponse) {
+  private fun respond(request: UnconfirmedInvitationResponse, origin: String?) {
     if (!session.isCurrent()) return
     val state = uiState.value
     if (!state.canAct || state.invitations.none { it.key == request.key }) return
 
-    executeResponse(request)
+    executeResponse(request, origin)
   }
 
-  private fun executeResponse(request: UnconfirmedInvitationResponse) = session.runExclusive {
-    mutableState.update { it.copy(processingKey = request.key, actionError = null) }
+  private fun executeResponse(request: UnconfirmedInvitationResponse, origin: String?) =
+      session.runExclusive {
+        mutableState.update { it.copy(processingKey = request.key, actionError = null) }
 
-    val response =
-        try {
-          performResponse(request)
-        } catch (error: Exception) {
-          if (!canPublish()) return@runExclusive
-          recordActionFailure(request, error)
-          null
-        }
+        val response =
+            try {
+              performResponse(request)
+            } catch (error: Exception) {
+              if (!canPublish()) return@runExclusive
+              recordActionFailure(request, error)
+              null
+            }
 
-    if (!canPublish()) return@runExclusive
-    if (response != null) recordResponse(response)
+        if (!canPublish()) return@runExclusive
+        if (response != null) recordResponse(response, origin)
+        // Even a failed retry can follow a committed acceptance. Invalidate Trips after the
+        // attempt settles, independently of the invitation destination and list reload.
+        if (request.action == IncomingInvitationAction.ACCEPT) onMembershipMayHaveChanged()
 
-    // Reconcile confirmed writes and responses whose server outcome is unknown.
-    reload()
-  }
+        // Reconcile confirmed writes and responses whose server outcome is unknown.
+        reload()
+      }
 
   private suspend fun performResponse(
       request: UnconfirmedInvitationResponse,
@@ -194,11 +204,12 @@ internal class IncomingInvitationsViewModel(
     }
   }
 
-  private fun recordResponse(response: IncomingInvitationResponse) {
+  private fun recordResponse(response: IncomingInvitationResponse, origin: String?) {
     mutableState.update { state ->
       state.copy(
           invitations = state.invitations.filterNot { it.key == response.key },
           response = response,
+          responseOrigin = origin,
           unconfirmedResponse = null,
       )
     }
@@ -249,8 +260,16 @@ internal class IncomingInvitationsViewModel(
         currentUserId: String,
         service: TripInvitationService,
         authRepository: AuthRepository,
+        onMembershipMayHaveChanged: () -> Unit = {},
     ): ViewModelProvider.Factory = viewModelFactory {
-      initializer { IncomingInvitationsViewModel(currentUserId, service, authRepository) }
+      initializer {
+        IncomingInvitationsViewModel(
+            currentUserId,
+            service,
+            authRepository,
+            onMembershipMayHaveChanged,
+        )
+      }
     }
   }
 }

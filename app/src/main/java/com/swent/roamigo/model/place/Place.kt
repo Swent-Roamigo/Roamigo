@@ -1,3 +1,4 @@
+// AI assistance was used for implementation support.
 package com.swent.roamigo.model.place
 
 import com.swent.roamigo.model.TripLocation
@@ -25,6 +26,7 @@ data class Place(
     val countryCode: String? = null,
     val attribution: String? = null,
 ) {
+  /** The same place as a trip location, which keeps the name, the coordinates and the country. */
   fun toTripLocation(): TripLocation =
       TripLocation(
           latitude = latitude,

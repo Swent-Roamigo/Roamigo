@@ -66,6 +66,18 @@ class ActivityRepositoryFirestoreTest {
   private val votes = mock(CollectionReference::class.java)
   private val voteDocument = mock(DocumentReference::class.java)
   private val transaction = mock(Transaction::class.java)
+  private val changes = mock(CollectionReference::class.java)
+  private val marker = mock(DocumentReference::class.java)
+  private var markerStored = false
+  private var storedMarker: Map<String, Any?>? = null
+  private val deviceTime = Instant.ofEpochSecond(1_800_000_000)
+  private val markerData =
+      mapOf(
+          "activityId" to "activity-1",
+          "userId" to "alice",
+          "createdAt" to FieldValue.serverTimestamp(),
+          "expiresAt" to Timestamp(1_800_000_000 + 30L * 24 * 60 * 60, 0),
+      )
   private val registration = mock(ListenerRegistration::class.java)
   private var userId: String? = "alice"
   private var stored: Activity? = null
@@ -93,7 +105,13 @@ class ActivityRepositoryFirestoreTest {
       )
 
   private val repository =
-      ActivityRepositoryFirestore(db, observationDispatcher = observationDispatcher) { userId }
+      ActivityRepositoryFirestore(
+          db,
+          observationDispatcher = observationDispatcher,
+          clock = { deviceTime },
+      ) {
+        userId
+      }
 
   @Before
   fun setUp() {
@@ -108,6 +126,19 @@ class ActivityRepositoryFirestoreTest {
       voteSnapshot(vote?.uid.orEmpty(), vote?.toVoteFirestoreData())
     }
     `when`(transaction.get(document)).thenAnswer { snapshot(stored) }
+    `when`(tripDocument.collection("activityChanges")).thenReturn(changes)
+    `when`(changes.document("operation-1")).thenReturn(marker)
+    `when`(transaction.get(marker)).thenAnswer {
+      mock(DocumentSnapshot::class.java).also { `when`(it.exists()).thenReturn(markerStored) }
+    }
+    doAnswer {
+          val patch = it.getArgument<Map<String, Any?>>(1)
+          stagedWrites += patch
+          pendingWrites += document to stored!!.toFirestoreData() + patch
+          transaction
+        }
+        .`when`(transaction)
+        .update(any(DocumentReference::class.java), anyMap<String, Any?>())
     `when`(document.get(Source.SERVER)).thenAnswer { successfulTask(snapshot(stored)) }
     doAnswer {
           stagedWrites += it.getArgument<Map<String, Any?>>(1)
@@ -852,9 +883,10 @@ class ActivityRepositoryFirestoreTest {
         val pending = querySnapshotOf(listOf(activity))
         `when`(pending.metadata.hasPendingWrites()).thenReturn(true)
         val confirmed = querySnapshotOf(listOf(activity))
+        val delegated = object : ActivityRepository by repository {}
         val emitted = mutableListOf<TripReadResult<ActivitySnapshot>>()
         launch(observationDispatcher) {
-          repository.observeActivitySnapshots("trip-1").toList(emitted)
+          delegated.observeActivitySnapshots("trip-1").toList(emitted)
         }
 
         listener!!.onEvent(unconfirmedEmpty, null)
@@ -920,6 +952,32 @@ class ActivityRepositoryFirestoreTest {
 
         assertSame(failure, observedFailure)
         assertTrue(emitted.isEmpty())
+        verify(registration).remove()
+      }
+
+  @Test
+  fun downstreamPermissionFailureIsPropagatedEvenAfterAnAccountChange() =
+      runTest(observationDispatcher) {
+        val failure = FirebaseFirestoreException("collector denied", Code.PERMISSION_DENIED)
+        var observedFailure: Throwable? = null
+        var emissions = 0
+        launch(observationDispatcher) {
+          observedFailure =
+              runCatching {
+                repository.observeActivitySnapshots("trip-1").collect { result ->
+                  assertTrue(result is TripReadResult.ServerConfirmed)
+                  emissions++
+                  userId = null
+                  throw failure
+                }
+              }
+                  .exceptionOrNull()
+        }
+
+        listener!!.onEvent(querySnapshotOf(emptyList()), null)
+
+        assertSame(failure, observedFailure)
+        assertEquals(1, emissions)
         verify(registration).remove()
       }
 
@@ -1038,7 +1096,165 @@ class ActivityRepositoryFirestoreTest {
 
     val expected = stored!!.copy(name = "Lunch", description = null, endTime = null)
     assertEquals(expected, updated)
-    assertEquals(listOf(expected.toFirestoreData()), stagedWrites)
+    assertEquals(
+        listOf(mapOf("name" to "Lunch", "description" to null, "endTime" to null)),
+        stagedWrites,
+    )
+  }
+
+  @Test
+  fun update_sendsOnlyTheChangedFieldsSoConcurrentEditsOfOtherFieldsStay() = runTest {
+    val concurrent = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    stored = concurrent.copy(description = "Changed by Bob", name = "Bob's name")
+
+    val updated =
+        repository.updateActivity(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "Lunch"),
+            original = draft,
+        )
+
+    // The name was changed by both: the last committed edit wins. Bob's description stays.
+    assertEquals(stored!!.copy(name = "Lunch"), updated)
+    assertEquals("Changed by Bob", stored!!.description)
+    assertEquals(listOf(mapOf<String, Any?>("name" to "Lunch")), stagedWrites)
+  }
+
+  @Test
+  fun update_whoseMergeWithAConcurrentEditEndsBeforeItStartsFailsWithoutWriting() = runTest {
+    // Bob moved the activity two hours later, after Alice opened it.
+    stored =
+        draft
+            .toActivity("activity-1", "trip-1", "bob", serverTime)
+            .copy(
+                startTime = Timestamp(1_900_007_200, 0),
+                endTime = Timestamp(1_900_010_800, 0),
+            )
+    val bobs = stored
+    // Alice only extends the end, which is valid against the start she saw.
+    val edit = draft.copy(endTime = Instant.ofEpochSecond(1_900_005_400))
+
+    val failed = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+
+    val error = failed.exceptionOrNull()
+    assertTrue(error.toString(), error is ActivityChangeException.Validation)
+    assertEquals(
+        listOf(ActivityDraftError.EndBeforeStart),
+        (error as ActivityChangeException.Validation).errors,
+    )
+    assertEquals(bobs, stored)
+    assertTrue(stagedWrites.isEmpty())
+    assertTrue(!markerStored)
+  }
+
+  @Test
+  fun update_withAnAppliedOperationIdIsNotAppliedAgain() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    val edit = draft.copy(name = "Lunch")
+
+    repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    assertTrue(markerStored)
+    assertEquals(markerData, stagedWrites.last())
+    assertEquals(serverTime, storedMarker!!["createdAt"])
+    // Another member renames it after the first answer was lost.
+    stored = stored!!.copy(name = "Dinner")
+    stagedWrites.clear()
+
+    val retried = repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+
+    assertEquals("Dinner", retried.name)
+    assertTrue(stagedWrites.isEmpty())
+  }
+
+  @Test
+  fun update_appliesAnOperationWhoseCommitFailedWhenItIsRetried() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+    val edit = draft.copy(name = "Lunch")
+    commitFailure = { FirebaseFirestoreException("offline", Code.UNAVAILABLE) }
+
+    val failed = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+
+    // The edit and its marker were staged in one transaction, so neither was stored.
+    assertTrue(failed.exceptionOrNull() is ActivityChangeException.Network)
+    assertEquals(draft.name, stored!!.name)
+    assertTrue(!markerStored)
+    verify(transaction).set(marker, markerData)
+
+    val retried = repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+
+    assertEquals("Lunch", retried.name)
+    assertEquals("Lunch", stored!!.name)
+    assertTrue(markerStored)
+  }
+
+  @Test
+  fun update_withoutAnOperationIdWritesNoMarker() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime)
+
+    repository.updateActivity("trip-1", "activity-1", draft.copy(name = "Lunch"), draft)
+    repository.updateActivity("trip-1", "activity-1", draft.copy(name = "Lunch"), draft)
+
+    assertEquals("Lunch", stored!!.name)
+    verify(tripDocument, never()).collection("activityChanges")
+    verify(transaction, never()).set(any(DocumentReference::class.java), anyMap<String, Any?>())
+  }
+
+  @Test
+  fun update_thatChangesNothingOnlyRecordsItsOperation() = runTest {
+    stored = draft.toActivity("activity-1", "trip-1", "bob", serverTime).copy(name = "Lunch")
+
+    // Another member already made the same change.
+    val updated =
+        repository.updateActivity(
+            "trip-1",
+            "activity-1",
+            draft.copy(name = "Lunch"),
+            draft,
+            "operation-1",
+        )
+
+    assertEquals(stored, updated)
+    verify(transaction, never()).update(any(DocumentReference::class.java), anyMap<String, Any?>())
+    assertEquals(listOf(markerData), stagedWrites)
+    assertTrue(markerStored)
+  }
+
+  @Test
+  fun update_withAnOperationIdOfARemovedActivityOrSuggestionFailsWithoutAMarker() = runTest {
+    val edit = draft.copy(name = "Lunch")
+    val missing = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+    assertTrue(missing.exceptionOrNull() is ActivityChangeException.NotFound)
+    assertNull(stored)
+
+    stored =
+        draft
+            .toActivity("activity-1", "trip-1", "bob", serverTime)
+            .copy(activityType = ActivityType.SUGGESTION, linkedVoteId = "vote")
+    val suggestion = runCatching {
+      repository.updateActivity("trip-1", "activity-1", edit, draft, "operation-1")
+    }
+    assertTrue(suggestion.exceptionOrNull() is ActivityChangeException.NotAccepted)
+
+    assertEquals(draft.name, stored!!.name)
+    assertTrue(stagedWrites.isEmpty())
+    assertTrue(!markerStored)
+  }
+
+  @Test
+  fun update_withAnInvalidOperationIdSendsNoRequest() = runTest {
+    val invalid = runCatching {
+      repository.updateActivity("trip-1", "activity-1", draft, draft, "a/b")
+    }
+
+    assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+    verify(db, never()).runTransaction(any<Transaction.Function<Any?>>())
   }
 
   @Test
@@ -1176,15 +1392,20 @@ class ActivityRepositoryFirestoreTest {
   }
 
   @Test
-  fun getAccepted_reportsReadFailuresAndInvalidIds() = runTest {
+  fun getAccepted_reportsReadFailuresAsChangeFailuresAndInvalidIds() = runTest {
     val denied = FirebaseFirestoreException("denied", Code.PERMISSION_DENIED)
-    val failedRead = failedTask<DocumentSnapshot>(denied)
-    `when`(document.get(Source.SERVER)).thenReturn(failedRead)
-
+    val deniedRead = failedTask<DocumentSnapshot>(denied)
+    `when`(document.get(Source.SERVER)).thenReturn(deniedRead)
     val failure = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
+    val offlineRead =
+        failedTask<DocumentSnapshot>(FirebaseFirestoreException("offline", Code.UNAVAILABLE))
+    `when`(document.get(Source.SERVER)).thenReturn(offlineRead)
+    val offline = runCatching { repository.getAcceptedActivity("trip-1", "activity-1") }
     val invalid = runCatching { repository.getAcceptedActivity("trip-1", "a/b") }
 
-    assertSame(denied, failure.exceptionOrNull())
+    assertTrue(failure.exceptionOrNull() is ActivityChangeException.PermissionDenied)
+    assertSame(denied, failure.exceptionOrNull()?.cause)
+    assertTrue(offline.exceptionOrNull() is ActivityChangeException.Network)
     assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
   }
 
@@ -1236,6 +1457,10 @@ class ActivityRepositoryFirestoreTest {
       }
       when (reference) {
         document -> stored = activityFromFirestore("activity-1", "trip-1", committed)
+        marker -> {
+          markerStored = true
+          storedMarker = committed
+        }
         voteDocument -> {
           storedVote = voteSnapshot("suggestion-activity-1", committed).toVote("trip-1")
         }
