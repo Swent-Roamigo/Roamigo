@@ -222,13 +222,24 @@ class TripMembersViewModelTest {
   @Test
   fun aRemovalThatWorkedIsNotUndoneByAFailingReload() =
       runTest(dispatcher) {
-        val model = viewModel(currentUserId = "alex")
+        val delegate =
+            FakeTripRepository(trips = listOf(trip), membersByTripId = mapOf("trip" to members))
+        var readsFail = false
+        val repository =
+            object : TripRepository by delegate {
+              override suspend fun getMembersForTrip(tripId: String): List<TripMember> {
+                if (readsFail) throw IOException("offline")
+                return delegate.getMembersForTrip(tripId)
+              }
+            }
+        val model = viewModel(currentUserId = "alex", tripRepository = repository)
         advanceUntilIdle()
+        readsFail = true
 
         model.removeMember("sam")
         advanceUntilIdle()
 
-        // No reload happened, so the screen never went through Loading or Error.
+        // A reload after the removal would fail and turn the list into an error.
         assertEquals(
             listOf("alex"),
             (model.uiState.value as TripMembersUiState.Loaded).members.map { it.userId },
@@ -256,7 +267,7 @@ class TripMembersViewModelTest {
       runTest(dispatcher) {
         val model = viewModel(currentUserId = "alex")
         advanceUntilIdle()
-        service.gate = kotlinx.coroutines.CompletableDeferred()
+        service.gate = CompletableDeferred()
 
         model.removeMember("sam")
         advanceUntilIdle()

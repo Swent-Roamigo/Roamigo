@@ -37,6 +37,7 @@ sealed interface TripMembersUiState {
       val canRemove: Boolean = false,
       /** The member whose removal is in progress, so their row and the others stay disabled. */
       val removingUserId: String? = null,
+      /** The last removal failed and its message has not been dismissed yet. */
       val removalFailed: Boolean = false,
       val canDelete: Boolean = false,
   ) : TripMembersUiState

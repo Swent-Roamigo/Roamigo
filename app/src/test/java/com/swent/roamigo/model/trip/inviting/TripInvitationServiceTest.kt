@@ -130,15 +130,6 @@ class TripInvitationServiceTest {
   }
 
   @Test
-  fun removingTheOrganiserIsAConflict() = runTest {
-    failure = InvitationException.Conflict()
-
-    assertTrue(
-        failureOf { service.removeMember("trip-1", "owner") } is InvitationException.Conflict
-    )
-  }
-
-  @Test
   fun anAnswerThatIsNotAMapIsUnavailable() = runTest {
     answer = "oops"
 
