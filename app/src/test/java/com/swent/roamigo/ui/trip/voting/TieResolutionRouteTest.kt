@@ -583,7 +583,6 @@ class TieResolutionRouteTest {
             backend,
             "trip",
             "alex",
-            "Lisbon",
             opened::add,
             opened::add,
             {},
