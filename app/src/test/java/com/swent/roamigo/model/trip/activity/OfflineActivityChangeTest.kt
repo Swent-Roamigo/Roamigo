@@ -212,6 +212,28 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun anOnlineRemovalCommittedBeforeAnAccountChangeIsDoneAndConfirmed() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      online.value = true
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      // The server commits the removal, then the account changes before the result is returned.
+      failure = {
+        user = "second"
+        null
+      }
+
+      repository.deleteActivity("trip", "museum")
+
+      assertTrue(storedActivities().isEmpty())
+      val held = queue.observeChanges("owner").first().single()
+      assertEquals(ActivityCreationStatus.Confirmed, held.status)
+      assertTrue(queue.observeChanges("second").first().isEmpty())
+    }
+  }
+
+  @Test
   fun onlineRemovalKeepsTransientFailuresForTheSyncAndReportsRejections() = runBlocking {
     seed("museum", "park")
     withQueue { queue ->

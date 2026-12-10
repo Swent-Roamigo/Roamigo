@@ -110,7 +110,7 @@ internal class OfflineActivityRepository(
     if (!earlierWork && connectivity.isOnline.first()) {
       try {
         remote.deleteActivity(tripId, activityId)
-        requireChangeOwner(userId)
+        // Once committed, the removal is done even if the account changed: the caller checks it.
         held?.let { queue.setChangeStatus(it, ActivityCreationStatus.Confirmed) }
         return
       } catch (failure: ActivityChangeException) {
