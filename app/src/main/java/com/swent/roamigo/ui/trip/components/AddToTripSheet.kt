@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckBox
@@ -51,7 +53,13 @@ fun AddToTripSheet(
       onDismissRequest = onDismiss,
       modifier = Modifier.testTag(C.Tag.trip_add_sheet),
   ) {
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = Spacing.large)) {
+    // Four options don't fit a small phone in landscape.
+    Column(
+        Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(bottom = Spacing.large)
+    ) {
       Text(
           text =
               tripName

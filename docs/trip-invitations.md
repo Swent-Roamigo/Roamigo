@@ -9,7 +9,8 @@ security model, how to deploy the backend, and how to test it with two emulators
 ## The flow
 
 1. **Create.** The organiser taps Invite on the main trip card of Trips home, on the Trip Ready
-   screen, or on the Members card of a trip's Plan tab. The app calls `createTripInvitation` and
+   screen or on the Members card of a trip's Plan tab, or chooses "Invite people" in the trip's
+   "+" sheet. The app calls `createTripInvitation` and
    shows the invite sheet with the code. Asking again returns the same link while it is valid.
 2. **Share.** "Share link" opens Android's share sheet with the text
    `Join my trip on Roamigo: roamigo://invite/<code>` and the code on a second line. "Copy code"
