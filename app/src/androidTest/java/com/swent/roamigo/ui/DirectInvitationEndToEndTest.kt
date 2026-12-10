@@ -11,13 +11,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.EmulatorMember
+import com.swent.roamigo.awaitDestination
 import com.swent.roamigo.emulatorCall
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
@@ -246,13 +246,7 @@ class DirectInvitationEndToEndTest {
   }
 
   private fun waitForRoute(route: String) {
-    rule.waitUntil(30_000) {
-      rule.runOnUiThread {
-        ::navController.isInitialized &&
-            navController.currentDestination?.route == route &&
-            navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
-      }
-    }
+    rule.awaitDestination(route) { if (::navController.isInitialized) navController else null }
   }
 
   private fun back() = rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }

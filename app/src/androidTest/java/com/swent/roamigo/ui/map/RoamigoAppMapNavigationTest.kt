@@ -16,6 +16,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.awaitDestination
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
@@ -454,10 +455,7 @@ class RoamigoAppMapNavigationTest {
   }
 
   private fun waitForRoute(route: String) {
-    composeRule.waitUntil(timeoutMillis = MAP_TEST_TIMEOUT_MILLIS) {
-      composeRule.runOnIdle { navController.currentDestination?.route == route }
-    }
-    composeRule.waitForIdle()
+    composeRule.awaitDestination(route) { navController }
   }
 
   private fun waitForTag(tag: String) {
