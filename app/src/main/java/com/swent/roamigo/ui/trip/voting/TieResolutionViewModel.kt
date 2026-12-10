@@ -224,24 +224,7 @@ class TieResolutionViewModel(
     viewModelScope.launch {
       try {
         val eligibility = reloadEligibility()
-        if (_state.value.ownerVoteId != closed.vote.uid) return@launch
-        if (
-            eligibility is ResolutionEligibility.Ready &&
-                (!eligibility.canResolve || !eligibility.isOwner)
-        ) {
-          invalidateDraft()
-          return@launch
-        }
-        if (!eligibility.canResolve) return@launch
-        val refreshedTie = currentTie()
-        if (refreshedTie == null) {
-          _state.update { it.copy(failed = true) }
-          return@launch
-        }
-        if (refreshedTie.result.winningOptionIds != closed.result.winningOptionIds) {
-          invalidateDraft()
-          return@launch
-        }
+        if (!canConfirmOwnerDecision(closed, eligibility, currentTie)) return@launch
         repository.resolveByOwner(tripId, closed.vote.uid, selected, userId)
         _state.update {
           it.copy(
@@ -260,6 +243,32 @@ class TieResolutionViewModel(
         _state.update { it.copy(submitting = false) }
       }
     }
+  }
+
+  private fun canConfirmOwnerDecision(
+      closed: VoteUiState.Closed,
+      eligibility: ResolutionEligibility,
+      currentTie: () -> VoteUiState.Closed?,
+  ): Boolean {
+    if (_state.value.ownerVoteId != closed.vote.uid) return false
+    if (
+        eligibility is ResolutionEligibility.Ready &&
+            (!eligibility.canResolve || !eligibility.isOwner)
+    ) {
+      invalidateDraft()
+      return false
+    }
+    if (!eligibility.canResolve) return false
+    val refreshedTie = currentTie()
+    if (refreshedTie == null) {
+      _state.update { it.copy(failed = true) }
+      return false
+    }
+    if (refreshedTie.result.winningOptionIds != closed.result.winningOptionIds) {
+      invalidateDraft()
+      return false
+    }
+    return true
   }
 
   companion object {
