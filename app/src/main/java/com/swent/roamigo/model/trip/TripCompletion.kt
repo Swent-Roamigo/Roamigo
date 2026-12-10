@@ -10,6 +10,10 @@ internal fun Trip.isCompletedOn(
     zone: ZoneId,
 ): Boolean = endDate.isBeforeLocalDate(today, zone)
 
+/** Whether a member can write through the trip's final local calendar day, inclusive. */
+internal fun Trip.isWritableBy(userId: String, today: LocalDate, zone: ZoneId): Boolean =
+    userId in memberIds && !isCompletedOn(today, zone)
+
 /** The final local calendar day is inclusive, independently of the stored trip status. */
 internal fun Timestamp.isBeforeLocalDate(today: LocalDate, zone: ZoneId): Boolean =
     toLocalDate(zone).isBefore(today)

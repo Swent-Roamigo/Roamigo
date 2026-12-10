@@ -44,7 +44,6 @@
         <item quantity="one">Continue · %1$d stop</item>
         <item quantity="other">Continue · %1$d stops</item>
     </plurals>
-    <string name="create_trip_popular_destinations">Popular with students</string>
     <string name="destination_search_hint">Search cities</string>
     <string name="destination_search_description">Search cities</string>
     <string name="destination_popular_title">Popular destinations</string>
@@ -66,21 +65,14 @@
     <string name="destination_photo_view_license">View license</string>
     <string name="preview_step_content">Step content</string>
 
-    <!-- C2 dates and travelers -->
+    <!-- C2 dates -->
     <string name="c2_title">When are you going?</string>
-    <string name="c2_flexible_dates">Flexible ±2 days</string>
-    <string name="c2_who_is_coming">Who’s coming?</string>
-    <string name="c2_solo">Solo</string>
-    <string name="c2_group">Group</string>
-    <string name="c2_travelers">Travelers</string>
     <string name="c2_create_trip">Create trip</string>
     <string name="c2_date_range">%1$s → %2$s</string>
     <string name="c2_duration_summary">%1$s · %2$s</string>
     <string name="c2_previous_month">Previous month</string>
     <string name="c2_next_month">Next month</string>
     <string name="c2_select_end_date">Select your end date</string>
-    <string name="c2_decrease_travelers">Decrease travelers</string>
-    <string name="c2_increase_travelers">Increase travelers</string>
 
     <plurals name="c2_trip_days">
         <item quantity="one">%d day</item>
@@ -159,6 +151,7 @@
     <string name="trip_map_retry_activities">Retry loading activities</string>
     <string name="trip_map_show_all_locations">Show all locations</string>
     <string name="trip_map_trip_load_error">Unable to load this trip. Please try again.</string>
+    <string name="trip_unavailable_offline">This trip is unavailable offline. Reconnect and try again.</string>
     <string name="trip_map_sharing_off_title">Location off</string>
     <string name="trip_map_sharing_chip_turn_on">Turn on location sharing</string>
     <string name="trip_map_sharing_chip_pause">Pause location sharing</string>
@@ -206,9 +199,8 @@
     <string name="trip_map_photos_empty">No photos with a location yet</string>
     <string name="trip_map_photos_error">Unable to load photos.</string>
     <string name="trip_map_retry_photos">Retry loading photos</string>
-    <string name="trip_map_activity_marker_open">Show directions and details</string>
+    <string name="trip_map_activity_marker_open">Show directions</string>
     <string name="trip_map_activity_directions">Directions</string>
-    <string name="trip_map_activity_details">Details</string>
     <string name="trip_map_directions_no_app">No app available to show directions</string>
 
     <!-- Vote creation -->
@@ -359,6 +351,8 @@
     <string name="vote_syncing">Reconnecting…</string>
     <string name="vote_loading">Loading vote…</string>
     <string name="vote_closed">This vote is closed.</string>
+    <string name="vote_earlier_round">Earlier round</string>
+    <string name="vote_notification_unconfirmed">This vote is unavailable until votes can be confirmed.</string>
     <string name="vote_not_found">This vote could not be found.</string>
     <string name="vote_load_error">Unable to load the vote. Please try again.</string>
     <string name="vote_ballots_error">Unable to load your vote selection. Please try again.</string>
@@ -389,7 +383,7 @@
     <string name="create_trip_retry">Retry</string>
     <string name="create_trip_auth_error">Your session has ended. Sign in to create your trip.</string>
     <string name="create_trip_permission_error">Your account cannot save this trip. Please try again later.</string>
-    <string name="create_trip_validation_error">Check your destinations, dates, and travelers.</string>
+    <string name="create_trip_validation_error">Check your destinations and dates.</string>
     <string name="create_trip_network_error">Could not connect. Check your connection and retry.</string>
     <string name="create_trip_unknown_error">Could not save your trip. Please retry.</string>
     <string name="create_trip_draft_restore_error">Your trip draft could not be restored. Please choose your destinations again.</string>
@@ -455,11 +449,6 @@
 
     <!-- Trip Votes tab -->
     <string name="votes_title">Votes</string>
-    <string name="votes_trip_summary">%1$s · %2$s</string>
-    <plurals name="votes_open_count">
-        <item quantity="one">%d open</item>
-        <item quantity="other">%d open</item>
-    </plurals>
     <string name="votes_decided">Decided</string>
     <string name="votes_live_vote">Live vote</string>
     <string name="vote_from_notification">Vote from notification</string>
@@ -517,6 +506,21 @@
     <string name="direct_invite_revoke_for">Revoke invitation for %1$s</string>
     <string name="invite_friends_tab">Invite friends</string>
 
+    <string name="incoming_invites_title">Trip invitations</string>
+    <string name="incoming_invites_description">Accept or decline invitations from your friends.</string>
+    <string name="incoming_invites_profile_description">View incoming trip invitations</string>
+    <string name="incoming_invites_empty">You have no pending trip invitations.</string>
+    <string name="incoming_invites_expires">Expires %1$s</string>
+    <string name="incoming_invites_accept">Accept</string>
+    <string name="incoming_invites_decline">Decline</string>
+    <string name="incoming_invites_accept_for">Accept invitation to %1$s</string>
+    <string name="incoming_invites_decline_for">Decline invitation to %1$s</string>
+    <string name="incoming_invites_unconfirmed">Your response may have been processed. Retry to confirm its outcome.</string>
+    <string name="incoming_invites_retry_response">Retry response</string>
+    <string name="incoming_invites_dismiss_response">Dismiss recovery</string>
+    <string name="incoming_invites_dismiss_explanation">Dismissing recovery does not undo a response that has already been processed.</string>
+    <string name="incoming_invites_declined">Invitation declined.</string>
+
     <string name="join_loading">Checking the invitation…</string>
     <string name="join_invited_by">%1$s invited you to join</string>
     <string name="join_invited">You are invited to join</string>
@@ -538,14 +542,19 @@
     <string name="join_code_submit">Continue</string>
     <string name="trip_ready_suggest">Suggest places</string>
     <string name="trip_ready_suggest_detail">Add sights and hotels for the group to vote on</string>
-    <string name="trip_ready_location">Share your location (optional)</string>
-    <string name="trip_ready_location_detail">Off by default · trip members only</string>
+    <string name="trip_ready_location">See the trip map</string>
+    <string name="trip_ready_location_detail">Turn location sharing on from the Map tab</string>
     <string name="trip_ready_itinerary">Open trip detail</string>
     <string name="trip_ready_share">Share trip</string>
     <string name="trip_ready_error">Could not load this trip. Please try again.</string>
     <string name="trip_ready_photo_credit">Photo credits</string>
     <!-- Trip Details -->
     <string name="trip_details_tab">Plan</string>
+    <string name="trip_sync_synced">Synced</string>
+    <string name="trip_sync_offline">Offline</string>
+    <string name="trip_sync_last">Last: %1$s</string>
+    <string name="trip_sync_date_and_time">%1$s, %2$s</string>
+    <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
     <string name="trip_ended_banner">This trip has ended · view only. Photos and memories stay with the group.</string>
     <string name="trip_sharing_stop_failed">Couldn’t confirm that your location sharing stopped. Check your connection.</string>
     <string name="trip_sharing_stop_retry">Retry</string>
@@ -559,6 +568,7 @@
     <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
     <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
     <string name="itinerary_refresh_failed">The plan may be out of date.</string>
+    <string name="itinerary_unavailable_offline">The itinerary is unavailable offline.</string>
     <string name="itinerary_retry">Retry</string>
     <string name="itinerary_empty_trip">Nothing planned yet. Add the first activity for the group.</string>
     <string name="itinerary_empty_day">Nothing planned this day.</string>
@@ -577,15 +587,25 @@
     <string name="trip_members_organiser">Organiser</string>
     <string name="trip_members_member">Member</string>
     <string name="trip_members_unknown">Unknown traveler</string>
+    <string name="trip_members_remove">Remove</string>
+    <string name="trip_members_remove_title">Remove %1$s?</string>
+    <string name="trip_members_remove_message">They lose access to the trip and stop sharing their location. Their votes and photos stay, and the invite links you shared stop working.</string>
+    <string name="trip_members_remove_named">Remove %1$s</string>
+    <string name="trip_members_removing">Removing %1$s</string>
+    <string name="trip_members_remove_cancel">Keep</string>
+    <string name="trip_members_remove_error">Could not remove that person. Please try again.</string>
+    <string name="trip_members_remove_dismiss">Dismiss</string>
     <string name="trip_members_load_error">Unable to load members. Please try again.</string>
-    <string name="trip_details_unavailable">Not available yet</string>
-    <string name="trip_details_unavailable_count">—</string>
+    <string name="trip_delete_action">Delete trip</string>
+    <string name="trip_delete_title">Delete this trip?</string>
+    <string name="trip_delete_message">Every member loses access to the trip. Its itinerary, votes, suggestions and photos are removed for everyone. This cannot be undone.</string>
+    <string name="trip_delete_confirm">Delete</string>
+    <string name="trip_delete_in_progress">Deleting…</string>
+    <string name="trip_delete_cancel">Cancel</string>
+    <string name="trip_delete_failed">The trip could not be deleted. Check your connection and try again.</string>
+    <string name="trip_delete_not_allowed">Only the organiser can delete this trip.</string>
+
     <string name="trip_details_back">Back</string>
-    <string name="trip_details_subtitle">%1$s · %2$s</string>
-    <plurals name="trip_details_travelers">
-        <item quantity="one">%1$d traveler</item>
-        <item quantity="other">%1$d travelers</item>
-    </plurals>
     <plurals name="trip_details_member_count">
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>
@@ -699,6 +719,13 @@
     <string name="vote_resolution_read_only">This trip is read-only. Vote decisions are unavailable.</string>
     <string name="vote_resolution_not_member">Trip membership is required to resolve votes.</string>
     <string name="vote_resolution_ended">This trip has ended. Vote decisions are unavailable.</string>
+    <string name="vote_revote_result_unconfirmed">Final results need server confirmation. Try again once connected.</string>
+    <string name="vote_revote_result_changed">The tie changed. Return to Votes to check the latest results.</string>
+    <string name="vote_view">View</string>
+    <string name="vote_write_unavailable">Voting actions are unavailable. Check the latest trip and vote status.</string>
+    <string name="vote_tie_action_unavailable">Tie actions are unavailable. Check the latest results.</string>
+    <string name="vote_final_results_cached">Final results need a server connection.</string>
+    <string name="vote_final_results_unconfirmed">Final results are awaiting server confirmation.</string>
     <string name="vote_resolution_waiting_results">Waiting for current results before confirming.</string>
 
     <!-- Place picker -->
@@ -781,6 +808,8 @@
     <string name="activity_form_dialog_cancel">Cancel</string>
     <string name="activity_form_place">Place</string>
     <string name="activity_form_place_placeholder">Choose a place</string>
+    <string name="activity_form_saved_places">Saved trip places</string>
+    <string name="activity_form_no_saved_places">No trip places are available offline.</string>
     <string name="activity_form_description">Description</string>
     <string name="activity_form_description_placeholder">Notes for the group (optional)</string>
     <string name="activity_form_add">Add activity</string>
@@ -814,6 +843,7 @@
     <string name="itinerary_activity_removed">Removed “%1$s”</string>
     <string name="itinerary_undo">Undo</string>
     <string name="itinerary_removal_failed">Couldn\'t remove “%1$s”. Try again later.</string>
+    <string name="itinerary_undo_failed">Couldn\'t undo removing “%1$s”, so it stays removed.</string>
 
     <!-- Weather forecast on the trip screen -->
     <string name="weather_title">Weather in %1$s</string>
@@ -880,4 +910,18 @@
     <string name="suggestion_submit">Submit suggestion</string>
     <string name="suggestion_saving">Submitting suggestion…</string>
     <string name="suggestion_retry">Retry submission</string>
+    <string name="votes_suggestions">Suggestions</string>
+    <string name="suggestions_author">Suggested by %1$s</string>
+    <string name="suggestions_author_unknown">Suggestion author unavailable</string>
+    <string name="suggestions_proposed">Proposed · %1$s</string>
+    <string name="suggestions_proposed_range">Proposed · %1$s – %2$s</string>
+    <string name="suggestions_approved">Approved · Yes</string>
+    <string name="suggestions_rejected">Rejected · No</string>
+    <string name="suggestions_unavailable">Waiting for suggestion data or confirmed results.</string>
+    <string name="suggestions_loading">Loading suggestions…</string>
+    <string name="suggestions_link_unavailable">Linked suggestion unavailable</string>
+    <string name="suggestions_link_invalid">Suggestion vote link is invalid</string>
+    <string name="vote_result_inconsistent">Vote result is inconsistent</string>
+    <string name="suggestions_result_invalid">Suggestion result is inconsistent</string>
+    <string name="suggestions_converted">Added to the itinerary</string>
 </resources>

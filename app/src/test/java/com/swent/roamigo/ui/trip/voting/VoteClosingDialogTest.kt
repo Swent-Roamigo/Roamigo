@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
@@ -80,6 +81,7 @@ class VoteClosingDialogTest {
   @Test
   fun cardCloseFailureCanRetryThroughExistingViewModel() {
     val repository = InteractionVoteRepository()
+    repository.finalSource.value = VoteSnapshotSource.CACHED
     repository.vote = interactionVote().copy(createdByUserId = "member")
     repository.closeFailure = IllegalStateException("offline")
     var dismissals = 0

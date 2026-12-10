@@ -34,7 +34,7 @@ class InMemoryVoteRepositoryTest {
         repository.createRevote(next)
         assertEquals(2, repository.getVotes("trip").size)
         assertEquals("round2", repository.getVote("trip", "vote")?.nextRoundVoteId)
-        assertEquals(ballots, repository.observeFinalBallots("trip", "vote").first())
+        assertEquals(ballots, repository.observeBallots("trip", "vote").first())
         repository.emitBallots("trip", "round2", ballots)
         repository.closeVote("trip", "round2")
         repository.createRevote(next.copy(uid = "round3", parentVoteId = "round2", round = 3))
@@ -52,7 +52,7 @@ class InMemoryVoteRepositoryTest {
     repository.resolveByOwner("trip", "vote", "a", "owner")
     repository.resolveByOwner("trip", "vote", "a", "owner")
     assertEquals("a", repository.getVote("trip", "vote")?.resolvedOptionId)
-    assertEquals(ballots, repository.observeFinalBallots("trip", "vote").first())
+    assertEquals(ballots, repository.observeBallots("trip", "vote").first())
     assertTrue(runCatching { repository.resolveByOwner("trip", "vote", "b", "owner") }.isFailure)
   }
 }

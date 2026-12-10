@@ -63,7 +63,7 @@ fun CreateVoteRoute(
     revoteSource: Vote? = null,
     eligibility: ResolutionEligibility? = null,
     onRetryEligibility: () -> Unit = {},
-    beforeSubmit: suspend () -> Boolean = { true },
+    beforeSubmit: suspend (String?) -> RevoteCheck = { RevoteCheck.ALLOWED },
 ) {
   val viewModel =
       viewModel(key = revoteSource?.let { "create-${it.uid}" }) {
@@ -182,8 +182,12 @@ fun CreateVoteScreen(
     state.error?.let { error ->
       Text(
           stringResource(
-              if (error == CreateVoteError.INVALID_INPUT) R.string.vote_invalid
-              else R.string.vote_submission_error
+              when (error) {
+                CreateVoteError.INVALID_INPUT -> R.string.vote_invalid
+                CreateVoteError.SUBMISSION_FAILED -> R.string.vote_submission_error
+                CreateVoteError.REVOTE_RESULT_UNCONFIRMED -> R.string.vote_revote_result_unconfirmed
+                CreateVoteError.REVOTE_RESULT_CHANGED -> R.string.vote_revote_result_changed
+              }
           ),
           color = MaterialTheme.colorScheme.error,
           style = MaterialTheme.typography.bodyMedium,

@@ -59,6 +59,12 @@ class CreateVoteScreenTest {
   }
 
   @Test
+  fun invalidInputShowsTheValidationError() {
+    content(CreateVoteUiState(error = CreateVoteError.INVALID_INPUT))
+    composeRule.onNodeWithText("Enter a question and 2–10 non-empty options.").assertIsDisplayed()
+  }
+
+  @Test
   fun enteringQuestionAndOptionsEnablesSubmissionAndEmptyAddedOptionDisablesIt() {
     val repository = FakeVoteRepository()
     composeRule.setContent {

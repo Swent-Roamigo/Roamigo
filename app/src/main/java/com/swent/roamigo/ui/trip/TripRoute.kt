@@ -4,15 +4,18 @@
 package com.swent.roamigo.ui.trip
 
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -25,8 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
@@ -37,9 +42,11 @@ import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isCompletedOn
+import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.WeatherRepository
@@ -48,6 +55,7 @@ import com.swent.roamigo.ui.map.TripMapRoute
 import com.swent.roamigo.ui.map.TripMapUiState
 import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.photos.PhotosRoute
+import com.swent.roamigo.ui.photos.rememberPhotoUri
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.components.AddToTripSheet
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
@@ -59,12 +67,17 @@ import com.swent.roamigo.ui.trip.voting.VoteCloseDialog
 import com.swent.roamigo.ui.trip.voting.VoteDialog
 import com.swent.roamigo.ui.trip.voting.VoteViewModel
 import com.swent.roamigo.ui.trip.voting.VotesRoute
+import com.swent.roamigo.ui.trip.voting.VotesUiState
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
+import com.swent.roamigo.ui.trip.voting.invalidatesBallotDraft
+import java.io.File
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -104,22 +117,34 @@ internal fun TripRoute(
     onHighlightedVoteVisible: (() -> Unit)? = null,
     clock: Clock = Clock.systemDefaultZone(),
     onVotesTabSelected: () -> Unit = {},
+    entryOwner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
+    photoUri: (File) -> Uri = rememberPhotoUri(),
 ) {
-  val context = LocalContext.current
-  var tab by rememberSaveable {
-    mutableStateOf(
-        when {
-          highlightedVoteId != null -> TripSection.Votes
-          openMap -> TripSection.Map
-          else -> TripSection.Detail
-        }
-    )
-  }
-  val userId = authRepository.getCurrentUser()?.uid
-  if (userId == null) {
+  val scopeStore =
+      viewModel(TripScopeStore::class, entryOwner, factory = TripScopeStore.factory(authRepository))
+  val session by scopeStore.session.collectAsStateWithLifecycle()
+  val currentUserId = authRepository.getCurrentUser()?.uid
+  if (currentUserId == null) {
     LaunchedEffect(Unit) { onAuthenticationRequired() }
     return
   }
+  if (session.userId != currentUserId) return
+  val tripDataOwner = scopeStore.ownerFor(tripId, entryOwner)
+  val removalOwner = activityRemovals?.accountId?.collectAsStateWithLifecycle()?.value
+  val scopedRemovals = activityRemovals.takeIf { removalOwner == currentUserId }
+  val context = LocalContext.current
+  var tab by
+      key(tripDataOwner.saveKey) {
+        rememberSaveable {
+          mutableStateOf(
+              when {
+                highlightedVoteId != null -> TripSection.Votes
+                openMap -> TripSection.Map
+                else -> TripSection.Detail
+              }
+          )
+        }
+      }
   val tripMapFactory =
       remember(tripId, tripRepository, activityRepository, userRepository, photoRepository) {
         TripMapViewModel.factory(
@@ -130,37 +155,47 @@ internal fun TripRoute(
             photoRepository = photoRepository,
         )
       }
-  val tripModel: TripMapViewModel = viewModel(key = "trip_map_$tripId", factory = tripMapFactory)
+  val tripModel: TripMapViewModel =
+      viewModel(tripDataOwner, key = "trip_map_$tripId", factory = tripMapFactory)
   val tripState by tripModel.uiState.collectAsStateWithLifecycle()
+  val lastConfirmedAt by tripModel.lastConfirmedAt.collectAsStateWithLifecycle()
+  val connectivity =
+      remember(context, connectivityRepository) {
+        connectivityRepository ?: DefaultConnectivityRepository(context)
+      }
+  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = null)
+  LaunchedEffect(connectivity, tripModel) {
+    connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
+  }
   val loaded = tripState as? TripMapUiState.Loaded
   val zone = clock.zone
   val today by rememberLocalDate(clock)
   // Keep trip actions read-only until the trip has loaded and its end date is known.
   val readOnly = fromHistory || loaded?.trip?.isCompletedOn(today, zone) != false
-  var hasOpenedMap by rememberSaveable { mutableStateOf(false) }
+  var hasOpenedMap by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
   if (tab == TripSection.Map && !readOnly) SideEffect { hasOpenedMap = true }
   val locationFactory =
       if ((tab == TripSection.Map || hasOpenedMap) && (!readOnly || hasOpenedMap)) {
         val location = resolveLocationRepository(locationRepository, context)
-        val connectivity =
-            connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
-        remember(tripId, userId, location, connectivity) {
-          LocationViewModel.factory(tripId, userId, location, connectivity)
+        remember(tripId, currentUserId, location, connectivity) {
+          LocationViewModel.factory(tripId, currentUserId, location, connectivity)
         }
       } else null
   val locationModel: LocationViewModel? = locationFactory?.let {
-    viewModel(key = "trip_map_location_$tripId", factory = it)
+    viewModel(tripDataOwner, key = "trip_map_location_$tripId", factory = it)
   }
-  val endedSharing: EndedTripSharingViewModel =
-      viewModel(key = "ended_trip_sharing_$tripId") {
-        EndedTripSharingViewModel(tripId, resolveLocationRepository(locationRepository, context))
-      }
+  val endedSharing =
+      viewModel(
+          EndedTripSharingViewModel::class,
+          tripDataOwner,
+          factory =
+              EndedTripSharingViewModel.factory(tripId) {
+                resolveLocationRepository(locationRepository, context)
+              },
+      )
   val sharingStopFailed by endedSharing.stopFailed.collectAsStateWithLifecycle()
-  LaunchedEffect(tripId, loaded?.trip?.endDate, readOnly) {
-    if (loaded?.trip != null && readOnly) {
-      // The map's ViewModel also clears the member locations it shows, so it stops its own sharing.
-      if (locationModel != null) locationModel.onLeaveTrip() else endedSharing.stopSharing()
-    }
+  LaunchedEffect(tripDataOwner, loaded?.trip?.endDate, readOnly) {
+    stopEndedTripSharing(loaded?.trip, readOnly, locationModel, endedSharing)
   }
   val locationState = locationModel?.uiState?.collectAsStateWithLifecycle()?.value
   val header =
@@ -173,45 +208,29 @@ internal fun TripRoute(
             members = trip.memberIds.distinct().mapNotNull { loaded.members[it] },
         )
       }
-  val tabState = rememberSaveableStateHolder()
+  val tabState = key(tripDataOwner.saveKey) { rememberSaveableStateHolder() }
   BackHandler(onBack = onBack)
-  // The form shows the trip's name and dates; Add is only offered once the trip has loaded.
-  val formTrip = header?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
-  val openActivityForm: (LocalDate?) -> Unit = { day ->
-    formTrip?.let { onCreateActivity(it, day) }
+  fun canUseTrip(): Boolean {
+    val current = authRepository.getCurrentUser()?.uid
+    if (current == null) onAuthenticationRequired()
+    return current == currentUserId
   }
-  val editActivity: ((String) -> Unit)? =
-      if (readOnly || onEditActivity == null) null
-      else ({ activityId -> formTrip?.let { onEditActivity(it, activityId) } })
-  val writableTrip = formTrip.takeUnless { readOnly }
-  var showAdd by rememberSaveable { mutableStateOf(false) }
+
+  val writableTrip =
+      header?.takeUnless { readOnly }?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
+  val openActivityForm = onCreateActivity.forWritableTrip(writableTrip, ::canUseTrip)
+  val createVote = onCreateVote.forTripAccount(::canUseTrip)
+  val editActivity = onEditActivity?.forWritableTrip(writableTrip, ::canUseTrip)
+  var showAdd by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
   val openAdd =
       writableTrip
           ?.takeIf { tab == TripSection.Detail || tab == TripSection.Votes }
           ?.let { { showAdd = true } }
-  val openTab = { section: TripSection ->
-    if (authRepository.getCurrentUser() == null) onAuthenticationRequired() else tab = section
-  }
+  val votesReadOnly = fromHistory || loaded?.trip?.isWritableBy(currentUserId, today, zone) == false
+  val openTab = { section: TripSection -> if (canUseTrip()) tab = section }
   ShowSuggestionResult(consumeSuggestionResult) { openTab(TripSection.Votes) }
   val showMapTab = { openTab(TripSection.Map) }
-  TripScreen(
-      trip = header,
-      selectedTab = tab,
-      isSharing = locationState?.isSharing == true,
-      onBack = onBack,
-      onTabSelected = {
-        if (it == TripSection.Votes) onVotesTabSelected()
-        openTab(it)
-      },
-      onPauseSharing = { locationModel?.stopSharing() },
-      onMembersClick = onMembersClick,
-      onAddClick = openAdd,
-      showEndedBanner = readOnly && loaded?.trip != null,
-      onRetryStopSharing = if (sharingStopFailed) endedSharing::stopSharing else null,
-      onTripsClick = onTripsClick,
-      onMapClick = onMapClick,
-      onFriendsClick = onFriendsClick,
-  ) {
+  val renderTabs: @Composable () -> Unit = {
     tabState.SaveableStateProvider(tab.name) {
       if (highlightedVoteId != null && loaded == null) {
         TripLandingPlaceholder(tripState as? TripMapUiState.Error, tripModel::retryTrip)
@@ -221,18 +240,22 @@ internal fun TripRoute(
         TripSection.Detail ->
             ItineraryRoute(
                 tripId = tripId,
-                activityRepository = activityRepository,
+                activityObservation = tripModel,
                 voteRepository = voteRepository,
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
-                onAddActivity = if (readOnly) null else openActivityForm,
+                onAddActivity = openActivityForm,
                 onOpenActivity = editActivity,
-                activityRemovals = activityRemovals,
+                activityRemovals = scopedRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
                 placePhotos = placePhotoRepository,
                 tripError =
                     (tripState as? TripMapUiState.Error)?.let {
-                      if (it.notFound) TripLoadError.NOT_FOUND else TripLoadError.FAILED
+                      when {
+                        it.unavailableOffline -> TripLoadError.UNAVAILABLE_OFFLINE
+                        it.notFound -> TripLoadError.NOT_FOUND
+                        else -> TripLoadError.FAILED
+                      }
                     },
                 onRetryTrip = tripModel::retryTrip,
                 forecast =
@@ -247,20 +270,30 @@ internal fun TripRoute(
         TripSection.Map ->
             TripMapRoute(
                 tripId = tripId,
-                tripMapViewModelFactory = tripMapFactory,
                 locationViewModelFactory = locationFactory,
                 readOnly = readOnly,
-                currentUserId = userId,
+                currentUserId = currentUserId,
+                sharedTripModel = tripModel,
             )
         TripSection.Votes ->
             TripVotes(
                 tripId,
-                loaded?.trip?.name.orEmpty(),
-                authRepository,
-                readOnly,
+                currentUserId,
+                votesReadOnly,
                 voteRepository,
                 tripRepository,
-                onAuthenticationRequired,
+                tripModel,
+                loaded?.members.orEmpty().mapValues { it.value.displayName },
+                ::canUseTrip,
+                {
+                  hasVoteWriteAccess(
+                      tripModel.uiState.value,
+                      authRepository,
+                      currentUserId,
+                      fromHistory,
+                      clock,
+                  )
+                },
                 onOpenVote,
                 onCreateVote,
                 highlightedVoteId,
@@ -268,41 +301,88 @@ internal fun TripRoute(
                 clock,
             )
         TripSection.Photos -> {
-          val connectivity =
-              connectivityRepository ?: remember(context) { DefaultConnectivityRepository(context) }
           val location = resolveLocationRepository(locationRepository, context)
           PhotosRoute(
               photoRepository = photoRepository,
               connectivityRepository = connectivity,
               locationRepository = location,
               tripId = tripId,
-              currentUserId = userId,
+              currentUserId = currentUserId,
               onOpenMap = showMapTab,
-              tripName = loaded?.trip?.name.orEmpty(),
               memberCount = header?.memberCount,
               readOnly = readOnly,
+              photoUri = photoUri,
           )
         }
       }
     }
   }
+  TripScreen(
+      trip = header,
+      selectedTab = tab,
+      isSharing = locationState?.isSharing == true,
+      isOnline = isOnline,
+      lastConfirmedAt = lastConfirmedAt,
+      today = today,
+      zone = zone,
+      onBack = onBack,
+      onTabSelected = { section ->
+        if (canUseTrip()) {
+          if (section == TripSection.Votes) onVotesTabSelected()
+          tab = section
+        }
+      },
+      onPauseSharing = locationModel?.let { it::stopSharing } ?: {},
+      onMembersClick = onMembersClick.forTripAccount(::canUseTrip),
+      onAddClick = openAdd,
+      showEndedBanner = readOnly && loaded?.trip != null,
+      onRetryStopSharing = if (sharingStopFailed) endedSharing::stopSharing else null,
+      onTripsClick = onTripsClick,
+      onMapClick = onMapClick,
+      onFriendsClick = onFriendsClick,
+  ) {
+    CompositionLocalProvider(LocalViewModelStoreOwner provides tripDataOwner, content = renderTabs)
+  }
+  val canSuggest = loaded != null && currentUserId in loaded.trip.memberIds
   val dismissAdd = { showAdd = false }
   TripAddSheet(showAdd, writableTrip, dismissAdd) { trip ->
-    val suggest = onCreateSuggestion?.takeIf { userId in loaded?.trip?.memberIds.orEmpty() }
+    val suggest = onCreateSuggestion?.takeIf { canSuggest }
     AddToTripSheet(
         onDismiss = dismissAdd,
-        onActivity = { openActivityForm(null) },
+        onActivity = { openActivityForm?.invoke(null) },
         onSuggestion =
             suggest?.let { create ->
               {
-                create
-                    .takeIf { authRepository.getCurrentUser()?.uid == userId }
-                    ?.invoke(trip, userId)
+                if (authRepository.getCurrentUser()?.uid == currentUserId)
+                    create(trip, currentUserId)
               }
             },
-        onVote = onCreateVote,
+        onVote = createVote,
     )
   }
+}
+
+private fun stopEndedTripSharing(
+    trip: Trip?,
+    readOnly: Boolean,
+    locationModel: LocationViewModel?,
+    endedSharing: EndedTripSharingViewModel,
+) {
+  if (trip == null || !readOnly) return
+  // The map's ViewModel also clears the member locations it shows, so it stops its own sharing.
+  if (locationModel != null) locationModel.onLeaveTrip() else endedSharing.stopSharing()
+}
+
+private fun (() -> Unit).forTripAccount(canUseTrip: () -> Boolean): () -> Unit = {
+  if (canUseTrip()) this()
+}
+
+private fun <T> ((ActivityFormTrip, T) -> Unit).forWritableTrip(
+    trip: ActivityFormTrip?,
+    canUseTrip: () -> Boolean,
+): ((T) -> Unit)? {
+  if (trip == null) return null
+  return { input -> if (canUseTrip()) this(trip, input) }
 }
 
 @Composable
@@ -337,6 +417,7 @@ private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> 
     when {
       error == null -> Text(stringResource(R.string.trip_map_trip_loading))
       error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
+      error.unavailableOffline -> VoteErrorContent(R.string.trip_unavailable_offline, onRetry)
       else -> VoteErrorContent(R.string.trip_map_trip_load_error, onRetry)
     }
   }
@@ -362,15 +443,34 @@ internal fun rememberLocalDate(clock: Clock) =
       }
     }
 
+private fun hasVoteWriteAccess(
+    state: TripMapUiState,
+    auth: AuthRepository,
+    userId: String,
+    fromHistory: Boolean,
+    clock: Clock,
+): Boolean =
+    !fromHistory &&
+        auth.getCurrentUser()?.uid == userId &&
+        (state as? TripMapUiState.Loaded)
+            ?.trip
+            ?.isWritableBy(
+                userId,
+                LocalDate.now(clock),
+                clock.zone,
+            ) == true
+
 @Composable
 private fun TripVotes(
     tripId: String,
-    tripName: String,
-    auth: AuthRepository,
+    userId: String,
     readOnly: Boolean,
     repository: VoteRepository,
     tripRepository: TripRepository,
-    onAuthenticationRequired: () -> Unit,
+    activityObservation: TripActivityObservation,
+    authorNames: Map<String, String>,
+    isCurrentAccount: () -> Boolean,
+    canWrite: () -> Boolean,
     onOpenVote: (String, Boolean) -> Unit,
     onCreateVote: () -> Unit,
     highlightedVoteId: String?,
@@ -379,7 +479,6 @@ private fun TripVotes(
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
-  val userId = auth.getCurrentUser()?.uid
   val context = LocalContext.current
   val hintStore = remember(context) { PreferencesVotesHintStore(context) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -388,59 +487,72 @@ private fun TripVotes(
   VotesRoute(
       voteRepository = repository,
       tripRepository = tripRepository,
+      activityObservation = activityObservation,
       tripId = tripId,
-      currentUserId = userId.orEmpty(),
-      tripName = tripName,
-      onOpenVote = { voteId ->
-        if (auth.getCurrentUser() == null) onAuthenticationRequired()
-        else onOpenVote(voteId, readOnly)
-      },
+      currentUserId = userId,
+      // VotesRoute delegates exact-ID detail navigation with mutations disabled.
+      onOpenVote = { voteId -> if (isCurrentAccount()) onOpenVote(voteId, true) },
       onOpenLiveVote = { voteId ->
-        if (auth.getCurrentUser() == null) onAuthenticationRequired()
-        else {
-          confirmClose = false
-          selectedVoteId = voteId
-        }
+        confirmClose = false
+        selectedVoteId = voteId
       },
-      onCloseVote =
-          if (readOnly) null
-          else
-              { voteId ->
-                if (auth.getCurrentUser() == null) onAuthenticationRequired()
-                else {
-                  confirmClose = true
-                  selectedVoteId = voteId
-                }
-              },
-      onCreateVote = { if (!readOnly) onCreateVote() },
+      onCloseVote = { voteId ->
+        // VotesRoute checks current eligibility before forwarding the close action.
+        confirmClose = true
+        selectedVoteId = voteId
+      },
+      onCreateVote = onCreateVote,
       readOnly = readOnly,
       hintStore = hintStore,
       snackbarHostState = snackbarHostState,
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
+      authorNames = authorNames,
+      canWrite = canWrite,
+      checkAccount = isCurrentAccount,
+      interactionHost = { state, canAct ->
+        val id = selectedVoteId
+        val ready = state as? VotesUiState.Ready
+        val invalidated =
+            id != null &&
+                (readOnly ||
+                    ready?.invalidatesBallotDraft(id) == true ||
+                    state == VotesUiState.Empty)
+        LaunchedEffect(id, invalidated) {
+          if (invalidated && selectedVoteId == id) selectedVoteId = null
+        }
+        if (id != null && !invalidated) {
+          val model: (String) -> VoteViewModel = {
+            VoteViewModel(
+                repository,
+                tripId,
+                it,
+                userId,
+                canWrite = {
+                  val accountMatches = isCurrentAccount()
+                  if (!accountMatches && selectedVoteId == id) selectedVoteId = null
+                  accountMatches && selectedVoteId == id && canAct(id)
+                },
+            )
+          }
+          if (confirmClose) {
+            VoteCloseDialog(id, model, onDismiss = { selectedVoteId = null })
+          } else {
+            VoteDialog(
+                id,
+                model,
+                onDismiss = { selectedVoteId = null },
+                onVoteSaved = {
+                  selectedVoteId = null
+                  scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(voteSavedMessage, withDismissAction = true)
+                  }
+                },
+            )
+          }
+        }
+      },
   )
-  val voteId = selectedVoteId
-  if (voteId != null && userId != null) {
-    if (confirmClose) {
-      VoteCloseDialog(
-          voteId,
-          { VoteViewModel(repository, tripId, it, userId) },
-          onDismiss = { selectedVoteId = null },
-      )
-    } else {
-      VoteDialog(
-          voteId,
-          { VoteViewModel(repository, tripId, it, userId) },
-          onDismiss = { selectedVoteId = null },
-          onVoteSaved = {
-            selectedVoteId = null
-            scope.launch {
-              snackbarHostState.currentSnackbarData?.dismiss()
-              snackbarHostState.showSnackbar(voteSavedMessage, withDismissAction = true)
-            }
-          },
-      )
-    }
-  }
 }

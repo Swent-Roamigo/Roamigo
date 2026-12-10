@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.voting
 
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
@@ -362,7 +363,7 @@ class CreateVoteViewModelTest {
             revoteSource = original,
             beforeSubmit = {
               gate.await()
-              allowed
+              if (allowed) RevoteCheck.ALLOWED else RevoteCheck.NOT_ELIGIBLE
             },
         )
     vm.submitVote()
@@ -441,6 +442,9 @@ internal class FakeVoteRepository : VoteRepository {
   override fun observeVotes(tripId: String): Flow<List<Vote>> = error("Not used")
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) =
+      error("Not used")
+
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
       error("Not used")
 
   override fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =

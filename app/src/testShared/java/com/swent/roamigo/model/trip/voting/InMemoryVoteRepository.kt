@@ -3,9 +3,10 @@ package com.swent.roamigo.model.trip.voting
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 /** Shared test backend with trip isolation and controllable realtime snapshots/failures. */
 class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepository {
@@ -23,6 +24,19 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
   val ballotObserverStarts = mutableMapOf<String, Int>()
   val activeBallotObservers = mutableMapOf<String, Int>()
   private val ballots = mutableMapOf<Pair<String, String>, MutableStateFlow<List<VoteBallot>>>()
+
+  private val finalSources =
+      mutableMapOf<Pair<String, String>, MutableStateFlow<Result<VoteSnapshotSource>>>()
+
+  fun finalBallotSource(tripId: String, voteId: String) =
+      finalSources.getOrPut(tripId to voteId) {
+        MutableStateFlow(Result.success(VoteSnapshotSource.UNKNOWN))
+      }
+
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
+      observeBallots(tripId, voteId).combine(finalBallotSource(tripId, voteId)) { ballots, source ->
+        BallotSnapshot(ballots, source.getOrThrow())
+      }
 
   override fun observeVote(tripId: String, voteId: String): Flow<Vote?> =
       snapshots.map { result -> result.getOrThrow().firstOrNull { it.tripId == tripId && it.uid == voteId } }.distinctUntilChanged()

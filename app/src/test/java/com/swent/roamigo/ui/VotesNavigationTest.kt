@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -35,6 +38,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
@@ -44,21 +48,34 @@ import com.swent.roamigo.model.location.FakeLocationRepository
 import com.swent.roamigo.model.notification.FakeNotificationRepository
 import com.swent.roamigo.model.notification.Notification
 import com.swent.roamigo.model.notification.NotificationEvent
+import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
-import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
+import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
+import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.HIGHLIGHTED_VOTE_ID_ARG
 import com.swent.roamigo.ui.navigation.Route
+import com.swent.roamigo.ui.navigation.isReadOnly
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.place
 import com.swent.roamigo.ui.trip.activity.ActivityFormTestTags
@@ -70,7 +87,10 @@ import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,6 +123,28 @@ class VotesNavigationTest {
       InMemoryVoteRepository(
           listOf(vote, vote.copy(tripId = "other", question = "Other trip vote?"))
       )
+  private val activityReadFailure = MutableStateFlow<TripReadResult<Nothing>?>(null)
+  private val activityPayload = MutableStateFlow<List<Activity>>(emptyList())
+  private val activities = FakeActivityRepository(currentUserId = "member")
+  private val activitySource =
+      object : ActivityRepository by activities {
+        override fun observeActivitySnapshots(tripId: String) =
+            activityPayload.combine(activityReadFailure) { items, failure ->
+              failure
+                  ?: TripReadResult.ServerConfirmed(
+                      ActivitySnapshot(
+                          items.filter { it.tripId == tripId },
+                          ActivitySnapshotSource.SERVER_CONFIRMED,
+                      )
+                  )
+            }
+      }
+  private val voteProvenance = MutableStateFlow(VoteSnapshotSource.SERVER_CONFIRMED)
+  private val voteSource =
+      object : VoteRepository by repository {
+        override fun observeVoteSnapshots(tripId: String) =
+            repository.observeVotes(tripId).map { VoteSnapshot(it, voteProvenance.value) }
+      }
   private val auth =
       FakeAuthRepository(
           AuthenticatedUser("member", "Member", null, null),
@@ -122,10 +164,11 @@ class VotesNavigationTest {
           TestRoamigoApp(
               friendRepository = FakeFriendRepository("member"),
               userRepository = FakeUserRepository(User("member", "Member", null)),
-              voteRepository = repository,
+              voteRepository = voteSource,
               destinationRepository = sampleDestinationRepository(),
               tripRepository = tripRepository,
-              suggestionVoteRepository = FakeActivityRepository(currentUserId = "member"),
+              activityRepository = activitySource,
+              suggestionVoteRepository = activities,
               notificationRepository = inboxRepository,
               authRepository = authRepository,
               navController = navController,
@@ -136,7 +179,11 @@ class VotesNavigationTest {
     }
   }
 
-  private fun openVotes(historical: Boolean = false) {
+  private fun openVotes(
+      historical: Boolean = false,
+      authRepository: AuthRepository = auth,
+      expectedTitle: String = vote.question,
+  ) {
     val now = Instant.now().epochSecond
     val trip = navigationTestTrip(tripId, tripName, ended = historical)
     val otherTrip =
@@ -147,7 +194,7 @@ class VotesNavigationTest {
             endDate = Timestamp(now + 172800, 0),
             status = TripStatus.PLANNED,
         )
-    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)))
+    showApp(FakeTripRepository(trips = listOf(trip, otherTrip)), authRepository)
     if (historical) {
       composeRule.onNodeWithTag(C.Tag.trips_history_button).performClick()
       val cardTag = C.Tag.trip_history_card_prefix + tripId
@@ -156,7 +203,7 @@ class VotesNavigationTest {
       }
       composeRule.onNodeWithTag(cardTag).performClick()
       composeRule.onNodeWithText("Votes").performClick()
-      composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+      composeRule.onNodeWithText(expectedTitle).assertIsDisplayed()
       return
     }
     composeRule.waitUntil {
@@ -164,7 +211,7 @@ class VotesNavigationTest {
     }
     composeRule.onNodeWithTag(C.Tag.trips_main_trip_card).performClick()
     composeRule.onNodeWithText("Votes").performClick()
-    composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText(expectedTitle).assertIsDisplayed()
   }
 
   @Test
@@ -316,6 +363,26 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun cachedMissingNotificationRetriesAndFindsTheExactVote() {
+    val target = vote.copy(uid = "uncached-target", question = "Found after retry?")
+    voteProvenance.value = VoteSnapshotSource.CACHED
+    openVoteFromInbox(target.uid)
+    composeRule.onNodeWithText(label(R.string.vote_notification_unconfirmed)).assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.vote_not_found)).assertDoesNotExist()
+    assertVoteNotificationUnread()
+    val previousObservations = repository.observedTrips.size
+    composeRule.onNodeWithText(label(R.string.vote_retry)).performClick()
+    composeRule.runOnIdle {
+      assertTrue(repository.observedTrips.size > previousObservations)
+      voteProvenance.value = VoteSnapshotSource.SERVER_CONFIRMED
+      repository.snapshots.value = Result.success(listOf(vote, target))
+    }
+    composeRule.onNodeWithTag(C.Tag.voteAction(target.uid)).performClick()
+    dialogText(target.question).assertIsDisplayed()
+    assertVoteNotificationRead()
+  }
+
+  @Test
   fun unavailableNotifiedTripOffersRetryAndBack() {
     openVoteFromInbox(vote.uid, tripAvailable = false)
 
@@ -331,11 +398,12 @@ class VotesNavigationTest {
   fun notificationTripLoadFailureShowsRetryAndRecoversToTheHighlightedVote() {
     val trips = listOf(navigationTestTrip(tripId, tripName))
     val tripLookupFails = MutableStateFlow(false)
+    val delegate = FakeTripRepository(trips = trips)
     val tripRepository =
-        object : TripRepository by FakeTripRepository(trips = trips) {
-          override suspend fun getTrips(): List<Trip> {
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (tripLookupFails.value) throw IOException("Trip lookup unavailable")
-            return trips
+            return delegate.readTripPlan(tripId)
           }
         }
     openInboxWithVote(vote.uid, tripRepository)
@@ -363,11 +431,12 @@ class VotesNavigationTest {
     val trips = listOf(navigationTestTrip(tripId, tripName))
     val allowTripLookup = CompletableDeferred<Unit>()
     val holdTripLookup = MutableStateFlow(false)
+    val delegate = FakeTripRepository(trips = trips)
     val tripRepository =
-        object : TripRepository by FakeTripRepository(trips = trips) {
-          override suspend fun getTrips(): List<Trip> {
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (holdTripLookup.value) allowTripLookup.await()
-            return trips
+            return delegate.readTripPlan(tripId)
           }
         }
     openInboxWithVote(vote.uid, tripRepository)
@@ -513,6 +582,8 @@ class VotesNavigationTest {
 
   @Test
   fun creatorClosesFromCardAndListUpdatesWithoutRefresh() {
+    val finalSource = repository.finalBallotSource(tripId, vote.uid)
+    finalSource.value = Result.success(VoteSnapshotSource.CACHED)
     repository.snapshots.value = Result.success(listOf(vote.copy(createdByUserId = "member")))
     openVotes()
     composeRule.onNodeWithText("Close vote").assertIsDisplayed().performClick()
@@ -524,6 +595,11 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
+    composeRule.onNodeWithText("Vote closed · loading results…").assertIsDisplayed()
+    composeRule.onNodeWithText("Vote closed · no votes").assertDoesNotExist()
+    composeRule.runOnIdle {
+      finalSource.value = Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    }
     composeRule.onNodeWithText("Vote closed · no votes").assertIsDisplayed()
     composeRule.onNodeWithText("Vote").assertDoesNotExist()
     composeRule.runOnIdle {
@@ -853,7 +929,13 @@ class VotesNavigationTest {
     composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Park")
     composeRule.onNodeWithTag(C.Tag.voteOption(1)).performTextInput("Beach")
     composeRule.onNodeWithText("Start vote").performClick()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentBackStackEntry?.destination?.route)
+    }
+    val votesList = composeRule.onNode(hasScrollAction())
+    votesList.performScrollToNode(hasText("Where tomorrow?"))
     composeRule.onNodeWithText("Where tomorrow?").assertIsDisplayed()
+    votesList.performScrollToNode(hasText(vote.question))
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
     releasePlanListener()
     composeRule.runOnIdle {
@@ -865,9 +947,216 @@ class VotesNavigationTest {
       assertEquals(1, repository.activeObservers)
       assertEquals(PLAN_AND_VOTES_OBSERVERS, repository.maximumObservers)
     }
+    votesList.performScrollToNode(hasText("Where tomorrow?"))
     composeRule.onNode(hasText("Vote") and hasAnySibling(hasText("Where tomorrow?"))).performClick()
     dialogText("Park").assertIsDisplayed()
     dialogText("Beach").assertIsDisplayed()
+  }
+
+  private fun marketSuggestion() =
+      ActivityDraft(
+              "Time Out Market",
+              "Lunch near the river",
+              TripLocation(38.71, -9.14, "Lisbon"),
+              null,
+              null,
+          )
+          .newSuggestionPair(
+              tripId,
+              "market",
+              initialSuggestionVoteId("market"),
+              "member",
+              Timestamp(2, 0),
+          )
+
+  @Test
+  fun notificationForCurrentSuggestionShowsLiveCountsAndVotingActions() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVoteFromInbox(pair.vote.uid)
+    composeRule.onNodeWithTag(C.Tag.voteCount(pair.vote.uid, "YES")).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.closeVote(pair.vote.uid)).assertHasClickAction()
+    composeRule.onNodeWithTag(C.Tag.unavailableSuggestionVote(pair.vote.uid)).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").assertIsDisplayed()
+  }
+
+  @Test
+  fun notificationForAnEarlierSuggestionRoundOpensItReadOnlyAndAcknowledgesTheExactRow() {
+    val pair = marketSuggestion()
+    val current =
+        pair.vote.copy(
+            uid = "market-revote",
+            suggestionId = null,
+            parentVoteId = pair.vote.uid,
+            round = 2,
+        )
+    val historical = pair.vote.copy(status = VoteStatus.CLOSED, nextRoundVoteId = current.uid)
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(current, historical))
+    openVoteFromInbox(historical.uid)
+    val highlightedRound =
+        composeRule
+            .onNodeWithTag(C.Tag.unavailableSuggestionVote(historical.uid))
+            .assertIsDisplayed()
+    composeRule.onNodeWithText("Earlier round").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.voteAction(current.uid)).assertHasClickAction()
+    composeRule.onNodeWithTag(C.Tag.voteAction(historical.uid)).assertDoesNotExist()
+    assertVoteNotificationRead()
+    highlightedRound.performClick()
+    composeRule.runOnIdle {
+      assertEquals(Route.VOTE, navController.currentDestination?.route)
+      val arguments = navController.currentBackStackEntry?.arguments
+      assertEquals(historical.uid, arguments?.getString("voteId"))
+      assertTrue(navController.currentBackStackEntry?.isReadOnly() == true)
+    }
+  }
+
+  @Test
+  fun suggestionReusesVotingDialogAndClosesItWhenTheLinkedActivityBecomesConverted() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.votes_suggestions_heading).assertIsDisplayed()
+    composeRule.onNodeWithText("Suggested by Member").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    dialogText("Submit vote").performClick()
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed().performClick()
+    dialogText("No").performClick()
+    dialogText("Update vote").performClick()
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed().performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf("YES", "NO"), repository.submissions.map { it.third.optionId })
+      activityPayload.value =
+          listOf(
+              pair.activity.copy(
+                  activityType = ActivityType.ACCEPTED,
+                  startTime = Timestamp(3, 0),
+              )
+          )
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Added to the itinerary").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).assertDoesNotExist()
+    composeRule.runOnIdle { activityPayload.value = listOf(pair.activity) }
+    composeRule.onNodeWithText("Change vote").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, activityPayload.subscriptionCount.value) }
+  }
+
+  @Test
+  fun suggestionCloseRequiresTheLinkAndDoesNotReviveAnInvalidatedDialog() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithText("Close vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsDisplayed()
+
+    composeRule.runOnIdle { activityPayload.value = emptyList() }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Close vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(VoteStatus.OPEN, repository.snapshots.value.getOrThrow().single().status)
+      activityPayload.value = listOf(pair.activity)
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Close vote").performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).performClick()
+    composeRule.runOnIdle {
+      assertEquals(VoteStatus.CLOSED, repository.snapshots.value.getOrThrow().single().status)
+    }
+  }
+
+  @Test
+  fun suggestionDraftSurvivesTemporaryActivityLossAndSubmitsAfterRecovery() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
+    dialogText("Yes").assertIsSelected()
+    dialogText("Submit vote").performClick()
+    dialogText(label(R.string.vote_ballot_submission_error)).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertTrue(repository.submissions.isEmpty())
+      activityReadFailure.value = null
+    }
+    dialogText("Yes").assertIsSelected()
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle { assertEquals("YES", repository.submissions.single().third.optionId) }
+  }
+
+  @Test
+  fun temporarilyUnavailableSuggestionCanBeReadAndThenVotedOn() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    val action = composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid))
+    action.assertHasClickAction()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.UnavailableOffline }
+    action.performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText(label(R.string.vote_view)).assertIsDisplayed()
+    action.performClick()
+    composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(Route.VOTE, navController.currentDestination?.route)
+      assertTrue(navController.currentBackStackEntry?.isReadOnly() == true)
+      activityReadFailure.value = null
+    }
+    composeRule.onNodeWithText("Back").performClick()
+    action.performScrollTo().performClick()
+    dialogText("Yes").assertIsDisplayed()
+  }
+
+  @Test
+  fun permissionDeniedDiscardsTheSuggestionDraftEvenAfterRecovery() {
+    val pair = marketSuggestion()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.runOnIdle { activityReadFailure.value = null }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Submit vote").assertIsNotEnabled()
+    composeRule.runOnIdle { assertTrue(repository.submissions.isEmpty()) }
+  }
+
+  @Test
+  fun replacingTheAccountBeforeSessionDeliveryCannotSubmitTheOpenSuggestionDraft() {
+    val pair = marketSuggestion()
+    val account = auth.getCurrentUser()
+    activityPayload.value = listOf(pair.activity)
+    repository.snapshots.value = Result.success(listOf(pair.vote))
+    openVotes(authRepository = authBeforeObserverUpdate(), expectedTitle = pair.activity.name)
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Yes").performClick()
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("replacement", "Replacement", null, null))
+    }
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle {
+      assertTrue(repository.submissions.isEmpty())
+      auth.setCurrentAccount(account)
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voteAction(pair.vote.uid)).performClick()
+    dialogText("Submit vote").assertIsNotEnabled()
+    dialogText("Yes").performClick()
+    dialogText("Submit vote").performClick()
+    composeRule.runOnIdle {
+      assertEquals(listOf("member"), repository.submissions.map { it.third.userId })
+    }
   }
 
   @Test
@@ -883,13 +1172,37 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun retainedVoteCardLosesItsClickActionUntilPermissionRecovers() {
+    val closed = vote.copy(status = VoteStatus.CLOSED)
+    repository.snapshots.value = Result.success(listOf(closed))
+    openVotes()
+    val card = composeRule.onNodeWithText(closed.question).assertHasClickAction()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
+    card.assertHasNoClickAction()
+    composeRule.runOnIdle {
+      assertEquals(Route.TRIP_DETAILS, navController.currentDestination?.route)
+      activityReadFailure.value = null
+    }
+    card.performClick()
+    composeRule.runOnIdle { assertEquals(Route.VOTE, navController.currentDestination?.route) }
+  }
+
+  @Test
   fun closedVoteNavigatesToItsDetailScreenWithoutOpeningDialog() {
     openVotes()
     composeRule.runOnIdle {
+      repository.finalBallotSource(tripId, vote.uid).value =
+          Result.success(VoteSnapshotSource.CACHED)
       repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
     }
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).performClick()
+    composeRule.onNodeWithText("Final results need a server connection.").assertIsDisplayed()
+    composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
+    composeRule.runOnIdle {
+      repository.finalBallotSource(tripId, vote.uid).value =
+          Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    }
     composeRule.onNodeWithText("No votes cast · no winner").assertIsDisplayed()
     composeRule.onNodeWithText("Submit vote").assertDoesNotExist()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
@@ -906,6 +1219,8 @@ class VotesNavigationTest {
 
   @Test
   fun closedResultCardAndDetailedScreenShowTheSameBallotDerivedWinner() {
+    repository.finalBallotSource(tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
     repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
     repository.emitBallots(
         tripId,
@@ -970,8 +1285,27 @@ class VotesNavigationTest {
   }
 
   @Test
-  fun expiredSessionRedirectsOpeningVoteToAuthentication() {
+  fun signOutWhileViewingTripRedirectsToAuthenticationWithoutAnAction() {
     openVotes()
+    composeRule.runOnIdle { auth.signOut() }
+
+    composeRule
+        .onNodeWithTag(com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags.heading)
+        .assertIsDisplayed()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+  }
+
+  // Keep the observed session unchanged to exercise authorization at click time.
+  private fun authBeforeObserverUpdate(): AuthRepository {
+    val account = auth.getCurrentUser()
+    return object : AuthRepository by auth {
+      override fun observeCurrentUser() = flowOf(account)
+    }
+  }
+
+  @Test
+  fun expiredSessionRedirectsOpeningVoteToAuthentication() {
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("Vote").performClick()
     composeRule
@@ -984,8 +1318,21 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun historicalVoteCannotOpenAfterSessionExpires() {
+    openVotes(historical = true, authRepository = authBeforeObserverUpdate())
+    val historicalCard =
+        composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().assertIsDisplayed()
+    composeRule.runOnIdle { auth.signOut() }
+    historicalCard.performClick()
+    composeRule
+        .onNodeWithTag(com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags.heading)
+        .assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(repository.lookups.isEmpty()) }
+  }
+
+  @Test
   fun expiredSessionRedirectsSwitchingTripTabsToAuthentication() {
-    openVotes()
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("Photos").performClick()
 
@@ -997,7 +1344,7 @@ class VotesNavigationTest {
 
   @Test
   fun expiredSessionRedirectsCreatingVoteToAuthentication() {
-    openVotes()
+    openVotes(authRepository = authBeforeObserverUpdate())
     composeRule.runOnIdle { auth.signOut() }
     composeRule.onNodeWithText("New vote").performClick()
     composeRule

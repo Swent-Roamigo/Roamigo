@@ -306,6 +306,7 @@ private fun NotificationEvent.presentation(onOpen: () -> Unit): NotificationPres
               subtitle =
                   inviterName?.let { stringResource(R.string.notifications_trip_invited_by, it) }
                       ?: stringResource(R.string.notifications_trip_inviter_unknown),
+              onOpen = onOpen,
           )
     }
 
