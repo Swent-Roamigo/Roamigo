@@ -61,12 +61,68 @@ class FakeTripRepositoryTest {
       )
 
   @Test
+  fun offlineReadContractUsesConfiguredTripAndRelatedData() = runBlocking {
+    val repository =
+        FakeTripRepository(
+            trips = listOf(trip),
+            activitiesByTripId = mapOf(trip.uid to listOf(activity)),
+            membersByTripId = mapOf(trip.uid to listOf(member)),
+        )
+
+    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), repository.readTrips())
+    assertEquals(
+        TripReadResult.ServerConfirmed(listOf(member)),
+        repository.readMembersForTrip(trip.uid),
+    )
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(listOf(activity)),
+        ),
+        repository.readTripPlan(trip.uid),
+    )
+    assertEquals(
+        TripPlanRead(TripReadResult.ServerConfirmed(null)),
+        repository.readTripPlan("unknown-trip"),
+    )
+  }
+
+  @Test
+  fun signedOutFakeDoesNotExposeConfiguredTrips() = runBlocking {
+    val repository = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+
+    assertEquals(TripReadResult.SignedOut, repository.readTrips())
+    assertEquals(TripPlanRead(TripReadResult.SignedOut), repository.readTripPlan(trip.uid))
+  }
+
+  @Test
   fun getTripsReturnsConfiguredTrips() = runBlocking {
     val repository = FakeTripRepository(trips = listOf(trip))
 
     val result = repository.getTrips()
 
     assertEquals(listOf(trip), result)
+  }
+
+  @Test
+  fun sourceAwareReadsRespectAuthentication() = runBlocking {
+    val repository = FakeTripRepository(trips = listOf(trip))
+    assertEquals(TripReadResult.ServerConfirmed(listOf(trip)), repository.readTrips())
+    assertEquals(TripReadResult.ServerConfirmed(trip), repository.readTrip(trip.uid))
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<Activity>()),
+        repository.readActivitiesForTrip(trip.uid),
+    )
+    assertEquals(
+        TripReadResult.ServerConfirmed(emptyList<TripMember>()),
+        repository.readMembersForTrip(trip.uid),
+    )
+
+    val signedOut = FakeTripRepository(trips = listOf(trip), currentUserId = null)
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrips())
+    assertEquals(TripReadResult.SignedOut, signedOut.readTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readActivitiesForTrip(trip.uid))
+    assertEquals(TripReadResult.SignedOut, signedOut.readMembersForTrip(trip.uid))
   }
 
   @Test

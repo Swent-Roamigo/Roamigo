@@ -3,16 +3,24 @@ package com.swent.roamigo.ui.trip
 
 import android.Manifest
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -26,55 +34,82 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.location.FakeLocationRepository
+import com.swent.roamigo.model.location.LocationSharingException
 import com.swent.roamigo.model.photo.FakePhotoRepository
 import com.swent.roamigo.model.photo.PhotoCoordinates
 import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.photo.TripPhoto
+import com.swent.roamigo.model.photo.tripPhoto
 import com.swent.roamigo.model.trip.Activity
+import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripPlanRead
+import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySnapshot
+import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
+import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
+import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshot
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
+import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.model.weather.DailyForecast
 import com.swent.roamigo.model.weather.FakeWeatherRepository
 import com.swent.roamigo.model.weather.WeatherCondition
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.map.TripMapUiState
+import com.swent.roamigo.ui.map.TripMapViewModel
+import com.swent.roamigo.ui.map.toTripMarkerUiState
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
 import com.swent.roamigo.ui.trip.voting.interactionVote
 import java.io.File
 import java.io.IOException
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,21 +139,9 @@ private class RecordingRegistry : ActivityResultRegistry() {
 class TripRouteTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-  /** FileProvider keeps the first test's data directory otherwise, and rejects the next one's. */
-  @Before
-  fun forgetCachedFileProviderRoots() {
-    val cache = FileProvider::class.java.getDeclaredField("sCache")
-    cache.isAccessible = true
-    (cache.get(null) as MutableMap<*, *>).clear()
-  }
-
   @Test
   fun staysReadOnlyAcrossTabsUntilTripLoadSucceeds() {
-    val auth =
-        FakeAuthRepository(
-            AuthenticatedUser("member", "Member", null, null),
-            initiallySignedIn = true,
-        )
+    val auth = signedInAuth()
     composeRule.setContent {
       RoamigoTheme {
         TripRoute(
@@ -160,13 +183,7 @@ class TripRouteTest {
   fun tripPhotosAreRequestedOnlyOnceTheMapTabIsOpened() {
     val trip = trip()
     val photoRequests = mutableListOf<String>()
-    val photos =
-        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
-          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
-            photoRequests += tripId
-            return flowOf(emptyList())
-          }
-        }
+    val photos = countingPhotos(photoRequests)
     composeRule.setContent {
       RoamigoTheme {
         CompositionLocalProvider(LocalInspectionMode provides true) {
@@ -219,16 +236,10 @@ class TripRouteTest {
   fun slowActivitiesDoNotDelayTheHeaderTripActionsOrLocationObservation() {
     val trip = trip()
     val photoRequests = mutableListOf<String>()
-    val photos =
-        object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
-          override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
-            photoRequests += tripId
-            return flowOf(emptyList())
-          }
-        }
+    val photos = countingPhotos(photoRequests)
     val pendingActivities = CompletableDeferred<List<Activity>>()
     val activities =
-        object : ActivityRepository by FakeActivityRepository() {
+        object : PayloadActivityRepository() {
           override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
             emit(pendingActivities.await())
           }
@@ -333,7 +344,11 @@ class TripRouteTest {
   fun offLocationPillAsksASignedOutUserToSignInInsteadOfOpeningTheMap() {
     val auth = signedInAuth()
     var authenticationRequests = 0
-    showOffLocationPhotoPreview(auth, RecordingRegistry(), FakeLocationRepository()) {
+    showOffLocationPhotoPreview(
+        authBeforeObserverUpdate(auth),
+        RecordingRegistry(),
+        FakeLocationRepository(),
+    ) {
       authenticationRequests++
     }
 
@@ -405,7 +420,7 @@ class TripRouteTest {
   }
 
   private fun showOffLocationPhotoPreview(
-      auth: FakeAuthRepository,
+      auth: AuthRepository,
       registry: RecordingRegistry,
       locations: FakeLocationRepository,
       connectivity: FakeConnectivityRepository = FakeConnectivityRepository(),
@@ -435,6 +450,7 @@ class TripRouteTest {
               userRepository = FakeUserRepository(User("member", "Member", null)),
               voteRepository = InMemoryVoteRepository(),
               photoRepository = photos,
+              photoUri = Uri::fromFile,
               connectivityRepository = connectivity,
               locationRepository = locations,
               onBack = {},
@@ -454,8 +470,7 @@ class TripRouteTest {
     composeRule
         .onNodeWithText(composeRule.activity.getString(R.string.trips_nav_photos))
         .performClick()
-    composeRule.onNodeWithTag(C.Tag.photos_take_photo).performClick()
-    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.photos_take_photo).assertIsDisplayed().performClick()
     composeRule.waitUntil(5_000) {
       runCatching {
         composeRule
@@ -464,6 +479,7 @@ class TripRouteTest {
       }
           .isSuccess
     }
+    composeRule.onNodeWithTag(C.Tag.photo_preview).assertIsDisplayed()
   }
 
   @Test
@@ -473,10 +489,24 @@ class TripRouteTest {
     var failLoads = true
     val repository =
         object : TripRepository by delegate {
-          override suspend fun getTrips(): List<Trip> {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
             if (failLoads) throw IOException("temporary failure")
-            return delegate.getTrips()
+            return delegate.readTripPlan(tripId)
           }
+        }
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(tripId: String) =
+              MutableStateFlow(
+                  TripReadResult.ServerConfirmed(
+                      ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                  )
+              )
+        }
+    val votes =
+        object : VoteRepository by InMemoryVoteRepository() {
+          override fun observeVoteSnapshots(tripId: String) =
+              MutableStateFlow(VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED))
         }
     composeRule.setContent {
       RoamigoTheme {
@@ -486,9 +516,9 @@ class TripRouteTest {
             openMap = false,
             authRepository = signedInAuth(),
             tripRepository = repository,
-            activityRepository = FakeActivityRepository(),
+            activityRepository = activities,
             userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = InMemoryVoteRepository(),
+            voteRepository = votes,
             photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
             connectivityRepository = FakeConnectivityRepository(),
             locationRepository = FakeLocationRepository(),
@@ -555,6 +585,151 @@ class TripRouteTest {
   }
 
   @Test
+  fun aFailedStopOnACompletedTripIsShownAndCanBeRetried() {
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing("trip-id") }
+    locations.stopSharingError = LocationSharingException("offline")
+
+    showRoute(fromHistory = false, ended = true, locationRepository = locations)
+
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_error).assertIsDisplayed()
+    composeRule.runOnIdle { locations.stopSharingError = null }
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_retry).performClick()
+
+    composeRule.onNodeWithTag(C.Tag.trip_sharing_stop_error).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf("trip-id", "trip-id"), locations.stopSharingCalls) }
+  }
+
+  @Test
+  fun thePhotosTabCountsThePhotosWithoutReadingThemTwice() {
+    val photoRequests = mutableListOf<String>()
+    val photos = countingPhotos(photoRequests, listOf(tripPhoto("a"), tripPhoto("b")))
+    showRoute(fromHistory = false, photoRepository = photos)
+
+    composeRule.onNodeWithText("Photos").performClick()
+
+    composeRule.onNodeWithTag(C.Tag.photos_summary).assertTextEquals("2 photos · 1 person")
+    composeRule.runOnIdle { assertEquals(listOf("trip-id"), photoRequests) }
+  }
+
+  @Test
+  fun aTripThatEndsWhileItsMapIsOpenStopsSharingAndListeningToMembers() {
+    val zone = ZoneId.systemDefault()
+    val lastDay = LocalDate.now(zone)
+    val clock = MutableClock(lastDay.atTime(23, 59).atZone(zone).toInstant(), zone)
+    val trip = trip(endDate = lastDay)
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing(trip.uid) }
+    composeRule.setContent {
+      RoamigoTheme {
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          TripRoute(
+              tripId = trip.uid,
+              fromHistory = false,
+              openMap = true,
+              authRepository = signedInAuth(),
+              tripRepository = FakeTripRepository(trips = listOf(trip)),
+              activityRepository = FakeActivityRepository(),
+              userRepository = FakeUserRepository(User("member", "Member", null)),
+              voteRepository = InMemoryVoteRepository(),
+              photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+              connectivityRepository = FakeConnectivityRepository(),
+              locationRepository = locations,
+              onBack = {},
+              onAuthenticationRequired = {},
+              onOpenVote = { _, _ -> },
+              onCreateVote = {},
+              onCreateActivity = { _, _ -> },
+              onMembersClick = {},
+              onTripsClick = {},
+              onMapClick = {},
+              onFriendsClick = {},
+              clock = clock,
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.trip_map_map).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_ended_banner).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, locations.memberLocations.subscriptionCount.value) }
+
+    clock.instant = lastDay.plusDays(1).atStartOfDay(zone).toInstant()
+    composeRule.mainClock.advanceTimeBy(Duration.ofMinutes(2).toMillis())
+
+    composeRule.onNodeWithTag(C.Tag.trip_ended_banner).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(listOf(trip.uid), locations.stopSharingCalls)
+      assertTrue(locations.sharedTripIds.isEmpty())
+      // Only the map's ViewModel stops observing the members, who must no longer be seen.
+      assertEquals(0, locations.memberLocations.subscriptionCount.value)
+    }
+  }
+
+  @Test
+  fun anOpenBallotDialogCannotSubmitAfterTheTripEndsBeforeTheNextFrame() {
+    val zone = ZoneId.systemDefault()
+    val lastDay = LocalDate.now(zone).plusDays(1)
+    val clock = MutableClock(lastDay.atTime(23, 59).atZone(zone).toInstant(), zone)
+    fun dialogText(text: String) =
+        composeRule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(C.Tag.vote_dialog)))
+    val vote = interactionVote().copy(tripId = "trip-id", createdByUserId = "member")
+    val votes = InMemoryVoteRepository(listOf(vote))
+    showRoute(fromHistory = false, voteRepository = votes, clock = clock)
+    composeRule.onNodeWithText("Votes").performClick()
+    val openClose =
+        checkNotNull(
+            composeRule
+                .onNodeWithTag(C.Tag.closeVote(vote.uid))
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action
+        )
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performClick()
+    dialogText("Market").performClick()
+    dialogText("Submit vote").performClick()
+    composeRule.onNodeWithText("Change vote").performClick()
+    dialogText("Restaurant").performClick()
+    val submit =
+        checkNotNull(
+            dialogText("Update vote").fetchSemanticsNode().config[SemanticsActions.OnClick].action
+        )
+    composeRule.runOnIdle {
+      assertEquals(1, votes.submissions.size)
+      clock.instant = lastDay.plusDays(1).atStartOfDay(zone).toInstant()
+      submit()
+      openClose()
+    }
+    composeRule.runOnIdle { assertEquals(1, votes.submissions.size) }
+    composeRule.mainClock.advanceTimeBy(Duration.ofMinutes(2).toMillis())
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+  }
+
+  @Test
+  fun aRetainedTripWithoutMembershipCannotOpenOrCreateABallot() {
+    val vote = interactionVote().copy(tripId = "trip-id")
+    val votes = InMemoryVoteRepository(listOf(vote))
+    var created = 0
+    showRoute(
+        fromHistory = false,
+        voteRepository = votes,
+        onCreateVote = { created++ },
+        tripRepositoryFor = { trip ->
+          FakeTripRepository(trips = listOf(trip.copy(memberIds = listOf("different-member"))))
+        },
+    )
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("New vote").assertDoesNotExist()
+    composeRule.onNodeWithText("Start a vote").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(0, created)
+      assertTrue(votes.submissions.isEmpty())
+    }
+  }
+
+  @Test
   fun votesHintIsShownOnceAndStaysDismissedOnALaterVisit() {
     val hintPreferences =
         composeRule.activity.getSharedPreferences("roamigo_hints", Context.MODE_PRIVATE)
@@ -604,19 +779,284 @@ class TripRouteTest {
     composeRule.onNodeWithTag(C.Tag.votes_hint).assertDoesNotExist()
   }
 
+  @Test
+  fun planAndMapShareOneActivityListenerAndRetryFromEitherTab() {
+    val activities = ControlledTripActivities()
+    var profileLookups = 0
+    val users =
+        object : UserRepository by FakeUserRepository(User("member", "Member", null)) {
+          override suspend fun getUsers(userIds: Set<String>): List<User> {
+            profileLookups++
+            return listOf(User("member", "Member", null))
+          }
+        }
+
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        users = users,
+        inspectMap = true,
+    )
+    val lunch = activities.activity("lunch")
+    composeRule.runOnIdle {
+      assertEquals(1, activities.requests.size)
+      activities.emit(
+          0,
+          listOf(lunch, lunch.copy(uid = "suggestion", activityType = ActivityType.SUGGESTION)),
+      )
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("lunch")).assertExists()
+    assertTrue(!activityRowExists("suggestion"))
+
+    composeRule.runOnIdle { activities.fail(0) }
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("lunch")).assertExists()
+    openMapTab()
+    composeRule.runOnIdle {
+      assertEquals(2, activities.requests.size)
+      assertEquals(1, activities.active)
+      activities.fail(1)
+    }
+
+    composeRule.onNodeWithTag(C.Tag.trip_map_retry_activities).performClick()
+    composeRule.runOnIdle {
+      assertEquals(3, activities.requests.size)
+      activities.emit(2, listOf(lunch.copy(name = "Updated lunch")))
+    }
+    openPlanTab()
+    composeRule.onNodeWithText("Updated lunch").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(3, activities.requests.size)
+      assertEquals(1, activities.maxActive)
+      assertEquals(1, profileLookups)
+    }
+  }
+
+  @Test
+  fun replacingTheAccountOrTripDiscardsTheOldPlan() {
+    val activities = ControlledTripActivities()
+    val auth = signedInAuth()
+    val currentTrip = mutableStateOf("trip-id")
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        authRepository = auth,
+        displayedTripId = { currentTrip.value },
+    )
+
+    composeRule.runOnIdle { activities.emit(0, listOf(activities.activity("old"))) }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertExists()
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", "other@example.com", null))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(listOf("trip-id", "trip-id"), activities.requests.map { it.first })
+      assertEquals(1, activities.active)
+      activities.emit(0, listOf(activities.activity("obsolete-account")))
+      activities.emit(1, listOf(activities.activity("new-account")))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("new-account")).assertExists()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("obsolete-account")).assertDoesNotExist()
+
+    composeRule.runOnIdle { currentTrip.value = "another-trip" }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("new-account")).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals("another-trip", activities.requests.last().first)
+      assertEquals(1, activities.active)
+      activities.emit(1, listOf(activities.activity("obsolete-trip")))
+      activities.emit(2, listOf(activities.activity("new-trip", "another-trip")))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("new-trip")).assertExists()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("obsolete-trip")).assertDoesNotExist()
+  }
+
+  @Test
+  fun editingKeepsTheTripEntryAndItsPlanAndMapStateUntilTheTripIsPopped() {
+    val activities = ControlledTripActivities()
+    var tripFetches = 0
+    var profileLookups = 0
+    val users =
+        object : UserRepository by FakeUserRepository(User("member", "Member", null)) {
+          override suspend fun getUsers(userIds: Set<String>): List<User> {
+            profileLookups++
+            return listOf(User("member", "Member", null))
+          }
+        }
+    lateinit var nav: NavHostController
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        users = users,
+        onTripFetch = { tripFetches++ },
+        onNavReady = { nav = it },
+        onEditActivity = { _, _ -> nav.navigate("edit") },
+    )
+
+    fun modelForEntry(): TripMapViewModel {
+      val entry = nav.getBackStackEntry("trip")
+      val holder = ViewModelProvider.create(entry)[TripScopeStore::class]
+      return ViewModelProvider.create(holder.ownerFor("trip-id", entry))[
+              "trip_map_trip-id", TripMapViewModel::class]
+    }
+
+    composeRule.onNodeWithText("Open trip").performClick()
+    val tomorrow = today().plusDays(1)
+    val lunch = lunchOn(tomorrow).toActivity("lunch", "trip-id", "member", Timestamp(900, 0))
+    val markerId = lunch.toTripMarkerUiState().id
+    lateinit var originalModel: TripMapViewModel
+    lateinit var originalMap: TripMapUiState.Loaded
+    composeRule.runOnIdle {
+      activities.emit(0, listOf(lunch))
+      originalModel = modelForEntry()
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryDay(tomorrow)).performClick()
+    composeRule.runOnIdle {
+      originalModel.selectActivity(markerId)
+      originalMap = originalModel.uiState.value as TripMapUiState.Loaded
+      assertEquals(markerId, originalMap.selectedActivityId)
+    }
+    composeRule.onNode(clickableInRow(lunch.uid)).performClick()
+    composeRule.onNodeWithText("Editing activity").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(1, activities.active)
+      nav.popBackStack()
+    }
+
+    composeRule.onNodeWithTag(C.Tag.itineraryDay(tomorrow)).assertIsSelected()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity(lunch.uid)).assertExists()
+    composeRule.runOnIdle {
+      assertSame(originalModel, modelForEntry())
+      val map = modelForEntry().uiState.value as TripMapUiState.Loaded
+      assertSame(originalMap.viewport, map.viewport)
+      assertEquals(markerId, map.selectedActivityId)
+      assertEquals(1, tripFetches)
+      assertEquals(1, profileLookups)
+      assertEquals(1, activities.requests.size)
+      nav.popBackStack()
+    }
+
+    composeRule.onNodeWithText("Open trip").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(0, activities.active) }
+    composeRule.onNodeWithText("Open trip").performClick()
+    composeRule.runOnIdle {
+      assertTrue(originalModel !== modelForEntry())
+      assertEquals(2, activities.requests.size)
+      assertEquals(2, tripFetches)
+      assertEquals(2, profileLookups)
+      assertEquals(1, activities.active)
+    }
+  }
+
+  @Test
+  fun accountChangeWhileEditingCancelsTheHiddenTripAndDoesNotRestoreItsRows() {
+    val activities = ControlledTripActivities()
+    val auth = signedInAuth()
+    lateinit var nav: NavHostController
+    showRoute(
+        fromHistory = false,
+        authRepository = auth,
+        activityRepository = activities,
+        onNavReady = { nav = it },
+        onEditActivity = { _, _ -> nav.navigate("edit") },
+    )
+    composeRule.onNodeWithText("Open trip").performClick()
+    composeRule.runOnIdle { activities.emit(0, listOf(activities.activity("old"))) }
+    composeRule.onNode(clickableInRow("old")).performClick()
+    composeRule.onNodeWithText("Editing activity").assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(1, activities.active)
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+    composeRule.runOnIdle {
+      assertEquals(0, activities.active)
+      activities.emit(0, listOf(activities.activity("obsolete")))
+      nav.popBackStack()
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(2, activities.requests.size)
+      assertEquals(1, activities.maxActive)
+      activities.emit(1, listOf(activities.activity("new")))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("new")).assertExists()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("obsolete")).assertDoesNotExist()
+  }
+
+  private fun openMapTab() {
+    composeRule
+        .onAllNodesWithText(composeRule.activity.getString(R.string.trips_nav_map))[0]
+        .performClick()
+  }
+
+  private fun openPlanTab() {
+    composeRule
+        .onNodeWithText(composeRule.activity.getString(R.string.trip_details_tab))
+        .performClick()
+  }
+
+  private inner class ControlledTripActivities : PayloadActivityRepository() {
+    val requests = mutableListOf<Pair<String, Channel<Result<List<Activity>>>>>()
+    var active = 0
+      private set
+
+    var maxActive = 0
+      private set
+
+    override fun observeActivities(tripId: String): Flow<List<Activity>> = flow {
+      val updates = Channel<Result<List<Activity>>>(Channel.UNLIMITED)
+      requests += tripId to updates
+      active++
+      maxActive = maxOf(maxActive, active)
+      try {
+        for (update in updates) emit(update.getOrThrow())
+      } finally {
+        active--
+      }
+    }
+
+    fun emit(index: Int, activities: List<Activity>) {
+      requests[index].second.trySend(Result.success(activities))
+    }
+
+    fun fail(index: Int) {
+      requests[index].second.trySend(Result.failure(IOException("Activity listener failed")))
+    }
+
+    fun activity(id: String, tripId: String = "trip-id"): Activity =
+        lunchOn(today()).toActivity(id, tripId, "member", Timestamp(900, 0))
+  }
+
   private fun showRoute(
       fromHistory: Boolean,
+      clock: Clock = Clock.systemDefaultZone(),
       ended: Boolean = fromHistory,
+      historyMode: () -> Boolean = { fromHistory },
       onCreateVote: () -> Unit = {},
       onCreateActivity: (ActivityFormTrip, LocalDate?) -> Unit = { _, _ -> },
       onEditActivity: ((ActivityFormTrip, String) -> Unit)? = null,
+      onMembersClick: () -> Unit = {},
+      onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
+      suggestionAction: () -> ((ActivityFormTrip, String) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
       voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
-      authRepository: FakeAuthRepository = signedInAuth(),
+      authRepository: AuthRepository = signedInAuth(),
       onAuthenticationRequired: () -> Unit = {},
       tripStored: Boolean = true,
+      users: UserRepository = FakeUserRepository(User("member", "Member", null)),
+      inspectMap: Boolean = false,
+      displayedTripId: () -> String = { "trip-id" },
+      onTripFetch: () -> Unit = {},
+      onNavReady: ((NavHostController) -> Unit)? = null,
+      highlightedVoteId: String? = null,
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
+      connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
+      tripRepositoryFor: (Trip) -> TripRepository = {
+        FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
+      },
+      locationRepository: FakeLocationRepository = FakeLocationRepository(),
+      photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
   ) {
     val trip =
         trip(
@@ -625,34 +1065,245 @@ class TripRouteTest {
                 else LocalDate.now(ZoneId.systemDefault()).plusDays(1),
             destinations = destinations,
         )
+    val delegate = tripRepositoryFor(trip)
+    val trips =
+        object : TripRepository by delegate {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            onTripFetch()
+            val result = delegate.readTripPlan(tripId)
+            val loadedTrip =
+                when (val read = result.trip) {
+                  is TripReadResult.ServerConfirmed -> read.value
+                  is TripReadResult.Cached -> read.value
+                  else -> null
+                }
+            if (loadedTrip != null) return result
+            if (
+                result.trip == TripReadResult.UnavailableOffline ||
+                    result.trip == TripReadResult.PermissionDenied ||
+                    result.trip == TripReadResult.SignedOut
+            )
+                return result
+            val fallbackTrip =
+                listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
+                    .firstOrNull { it.uid == tripId }
+            return fallbackTrip?.let {
+              TripPlanRead(
+                  TripReadResult.ServerConfirmed(it),
+                  TripReadResult.ServerConfirmed(emptyList()),
+              )
+            } ?: result
+          }
+
+          override suspend fun getTrips(): List<Trip> {
+            return listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
+          }
+        }
     composeRule.setContent {
       RoamigoTheme {
-        TripRoute(
-            tripId = trip.uid,
-            fromHistory = fromHistory,
-            openMap = false,
-            authRepository = authRepository,
-            tripRepository = FakeTripRepository(trips = listOfNotNull(trip.takeIf { tripStored })),
-            activityRepository = activityRepository,
-            userRepository = FakeUserRepository(User("member", "Member", null)),
-            voteRepository = voteRepository,
-            photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
-            connectivityRepository = FakeConnectivityRepository(),
-            locationRepository = FakeLocationRepository(),
-            weatherRepository = weatherRepository,
-            onBack = {},
-            onAuthenticationRequired = onAuthenticationRequired,
-            onOpenVote = { _, _ -> },
-            onCreateVote = onCreateVote,
-            onCreateActivity = onCreateActivity,
-            onEditActivity = onEditActivity,
-            onMembersClick = {},
-            onTripsClick = {},
-            onMapClick = {},
-            onFriendsClick = {},
-        )
+        val route: @Composable () -> Unit = {
+          CompositionLocalProvider(LocalInspectionMode provides inspectMap) {
+            TripRoute(
+                tripId = displayedTripId(),
+                fromHistory = historyMode(),
+                openMap = false,
+                authRepository = authRepository,
+                tripRepository = trips,
+                activityRepository = activityRepository,
+                userRepository = users,
+                voteRepository = voteRepository,
+                photoRepository = photoRepository,
+                connectivityRepository = connectivity,
+                locationRepository = locationRepository,
+                weatherRepository = weatherRepository,
+                onBack = {},
+                onAuthenticationRequired = onAuthenticationRequired,
+                onOpenVote = { _, _ -> },
+                onCreateVote = onCreateVote,
+                onCreateActivity = onCreateActivity,
+                onCreateSuggestion = suggestionAction(),
+                onEditActivity = onEditActivity,
+                onMembersClick = onMembersClick,
+                onTripsClick = {},
+                onMapClick = {},
+                onFriendsClick = {},
+                highlightedVoteId = highlightedVoteId,
+                clock = clock,
+            )
+          }
+        }
+        if (onNavReady == null) route()
+        else {
+          val nav = rememberNavController()
+          SideEffect { onNavReady(nav) }
+          NavHost(nav, startDestination = "home") {
+            composable("home") { Button(onClick = { nav.navigate("trip") }) { Text("Open trip") } }
+            composable("trip") { route() }
+            composable("edit") { Text("Editing activity") }
+          }
+        }
       }
     }
+  }
+
+  @Test
+  fun reconnectRefreshesTheCachedPlanAndPublishesItsFirstConfirmedTime() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              assertEquals(trip.uid, tripId)
+              reads++
+              return if (connectivity.online.value) {
+                TripPlanRead(TripReadResult.ServerConfirmed(trip), lastConfirmedAt = Instant.EPOCH)
+              } else {
+                TripPlanRead(TripReadResult.Cached(trip))
+              }
+            }
+          }
+        },
+    )
+
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = true
+    }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_sync_last).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(2, reads) }
+  }
+
+  @Test
+  fun reconnectRefreshFailureKeepsTheCachedPlanVisible() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    val activities = ControlledTripActivities()
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        activityRepository = activities,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              if (reads > 1) throw IOException("Refresh failed")
+              return TripPlanRead(
+                  TripReadResult.Cached(trip),
+                  TripReadResult.Cached(emptyList()),
+              )
+            }
+          }
+        },
+    )
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+    composeRule.runOnIdle {
+      activities.emit(0, listOf(activities.activity("cached")))
+      connectivity.online.value = true
+    }
+    composeRule.waitUntil(timeoutMillis = 5_000) { reads == 2 }
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("cached")).assertExists()
+    composeRule.runOnIdle { assertEquals(1, activities.requests.size) }
+  }
+
+  @Test
+  fun tripUnavailableOfflineShowsDedicatedMessage() {
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = FakeConnectivityRepository(isOnlineInitially = false),
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.UnavailableOffline)
+            }
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
+        .assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { reads == 2 }
+  }
+
+  @Test
+  fun highlightedVoteShowsOfflineMessageWhenTripIsUnavailable() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
+        connectivity = FakeConnectivityRepository(isOnlineInitially = false),
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                TripPlanRead(TripReadResult.UnavailableOffline)
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText("This trip is unavailable offline. Reconnect and try again.")
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun highlightedVoteShowsRetryableMessageWhenTripLoadFails() {
+    showRoute(
+        fromHistory = false,
+        highlightedVoteId = "vote-id",
+        tripRepositoryFor = {
+          object : TripRepository by FakeTripRepository() {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                throw IOException("Trip load failed")
+          }
+        },
+    )
+
+    composeRule
+        .onNodeWithText(composeRule.activity.getString(R.string.trip_map_trip_load_error))
+        .assertIsDisplayed()
+  }
+
+  @Test
+  fun defaultConnectivityRepositoryCanBeCreated() {
+    showRoute(fromHistory = false, connectivity = null)
+
+    composeRule.onNodeWithText("Lisbon & Porto").assertIsDisplayed()
+  }
+
+  @Test
+  fun goingOfflineDoesNotRefreshTheTrip() {
+    val connectivity = FakeConnectivityRepository()
+    var reads = 0
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            override suspend fun readTripPlan(tripId: String): TripPlanRead {
+              reads++
+              return TripPlanRead(TripReadResult.ServerConfirmed(trip))
+            }
+          }
+        },
+    )
+
+    composeRule.runOnIdle {
+      assertEquals(1, reads)
+      connectivity.online.value = false
+    }
+    composeRule.onNodeWithText("Offline").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, reads) }
   }
 
   @Test
@@ -733,9 +1384,168 @@ class TripRouteTest {
               hasAnyAncestor(hasTestTag(C.Tag.itineraryActivity(activityId))))
 
   @Test
+  fun anOpenAddSheetClosesWhenTheTripBecomesReadOnly() {
+    val historyMode = mutableStateOf(false)
+    showRoute(
+        fromHistory = false,
+        historyMode = { historyMode.value },
+        onCreateSuggestion = { _, _ -> error("A read-only trip cannot open suggestion creation") },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithText("Suggest a place").assertIsDisplayed()
+
+    composeRule.runOnIdle { historyMode.value = true }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).assertDoesNotExist()
+
+    composeRule.runOnIdle { historyMode.value = false }
+
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_sheet).assertIsDisplayed()
+  }
+
+  @Test
+  fun openAddSheetUsesTheUpdatedSuggestionAction() {
+    val calls = mutableListOf<String>()
+    val action =
+        mutableStateOf<(ActivityFormTrip, String) -> Unit>({ _, _ -> calls.add("initial") })
+    showRoute(fromHistory = false, suggestionAction = { action.value })
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val suggest = composeRule.onNodeWithText("Suggest a place")
+    suggest.assertIsDisplayed()
+
+    composeRule.runOnIdle { action.value = { _, author -> calls.add("updated by $author") } }
+    suggest.performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf("updated by member"), calls) }
+  }
+
+  @Test
+  fun accountChangeBeforeTheObserverUpdatesBlocksOldPlanActionsAndRendering() {
+    val auth = signedInAuth()
+    val reported = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = reported
+        }
+    val activities = ControlledTripActivities()
+    val history = mutableStateOf(false)
+    var editClicks = 0
+    var memberClicks = 0
+    showRoute(
+        fromHistory = false,
+        historyMode = { history.value },
+        authRepository = delayedAuth,
+        activityRepository = activities,
+        onEditActivity = { _, _ -> editClicks++ },
+        onMembersClick = { memberClicks++ },
+    )
+    composeRule.runOnIdle { activities.emit(0, listOf(activities.activity("old"))) }
+    val edit = composeRule.onNode(clickableInRow("old"))
+    val members = composeRule.onNodeWithTag(C.Tag.trip_member_avatars)
+    edit.performClick()
+    members.performClick()
+
+    val next = AuthenticatedUser("second", "Second", null, null)
+    composeRule.runOnIdle { auth.setCurrentAccount(next) }
+    edit.performClick()
+    members.performClick()
+    composeRule.runOnIdle {
+      assertEquals(1, editClicks)
+      assertEquals(1, memberClicks)
+      history.value = true
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+
+    composeRule.runOnIdle { reported.value = next }
+    composeRule.runOnIdle {
+      assertEquals(2, activities.requests.size)
+      activities.emit(1, listOf(activities.activity("current")))
+    }
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("current")).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+  }
+
+  @Test
+  fun addMenuChecksAuthenticationAgainWhenStartingAVote() {
+    val auth = signedInAuth()
+    var votesStarted = 0
+    var signInRequests = 0
+    showRoute(
+        fromHistory = false,
+        authRepository = authBeforeObserverUpdate(auth),
+        onCreateVote = { votesStarted++ },
+        onAuthenticationRequired = { signInRequests++ },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val vote = composeRule.onNodeWithText("Start a vote")
+    vote.assertIsDisplayed()
+    auth.signOut()
+
+    vote.performClick()
+
+    composeRule.runOnIdle {
+      assertEquals(0, votesStarted)
+      assertTrue(signInRequests > 0)
+    }
+  }
+
+  @Test
+  fun aSuggestionChoiceFromTheOldAccountCannotOpenTheForm() {
+    val auth = signedInAuth()
+    var formsOpened = 0
+    showRoute(
+        fromHistory = false,
+        authRepository = authBeforeObserverUpdate(auth),
+        onCreateSuggestion = { _, _ -> formsOpened++ },
+    )
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    val suggest = composeRule.onNodeWithText("Suggest a place")
+    suggest.assertIsDisplayed()
+    auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+
+    suggest.performClick()
+
+    composeRule.runOnIdle { assertEquals(0, formsOpened) }
+  }
+
+  @Test
+  fun addMenuOmitsSuggestionsForAnAccountOutsideTheTrip() {
+    val auth =
+        FakeAuthRepository(
+            AuthenticatedUser("visitor", "Visitor", null, null),
+            initiallySignedIn = true,
+        )
+    showRoute(fromHistory = false, authRepository = auth, onCreateSuggestion = { _, _ -> })
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    addActivityInSheet().assertIsDisplayed()
+    composeRule.onNodeWithText("Suggest a place").assertDoesNotExist()
+  }
+
+  @Test
+  fun pausingSharingFromThePlanStopsTheMapSession() {
+    val locations = FakeLocationRepository(hasPermission = true)
+    runBlocking { locations.startSharing("trip-id") }
+    showRoute(fromHistory = false, inspectMap = true, locationRepository = locations)
+    openMapTab()
+    openPlanTab()
+
+    composeRule.onNodeWithText("Pause sharing").performClick()
+
+    composeRule.onNodeWithText("Pause sharing").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf("trip-id"), locations.stopSharingCalls) }
+  }
+
+  @Test
   fun addSheetOffersThreeActionsAndStartsAVote() {
     var createVoteClicks = 0
-    showRoute(fromHistory = false, onCreateVote = { createVoteClicks++ })
+    showRoute(
+        fromHistory = false,
+        onCreateVote = { createVoteClicks++ },
+        onCreateSuggestion = { _, _ -> },
+    )
 
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
     addActivityInSheet().assertIsDisplayed()
@@ -775,19 +1585,17 @@ class TripRouteTest {
     composeRule.runOnIdle { assertEquals(listOf<LocalDate?>(tomorrow), days) }
   }
 
-  /** A sunny forecast for every day of the trip [showRoute] opens. */
-  private fun sunnyTrip() =
-      FakeWeatherRepository(
-          (-1L..1L).map {
-            DailyForecast(
-                LocalDate.now(ZoneId.systemDefault()).plusDays(it),
-                WeatherCondition.SUNNY,
-                16,
-                10,
-                5,
-            )
-          }
-      )
+  /** A sunny forecast for the remaining days of the trip [showRoute] opens. */
+  private fun sunnyTrip(): FakeWeatherRepository {
+    val destinationToday = today()
+    return FakeWeatherRepository(
+        days =
+            (0L..1L).map {
+              DailyForecast(destinationToday.plusDays(it), WeatherCondition.SUNNY, 16, 10, 5)
+            },
+        destinationToday = destinationToday,
+    )
+  }
 
   @Test
   fun thePlanShowsTheForecastOfTheFirstDestination() {
@@ -872,7 +1680,7 @@ class TripRouteTest {
         fromHistory = false,
         activityRepository = FakeActivityRepository(listOf(suggestion)),
         voteRepository = InMemoryVoteRepository(listOf(vote)),
-        authRepository = auth,
+        authRepository = authBeforeObserverUpdate(auth),
         onAuthenticationRequired = { authenticationRequests++ },
     )
 
@@ -890,6 +1698,26 @@ class TripRouteTest {
 
     composeRule.onAllNodesWithTag(C.Tag.trip_add_button).assertCountEquals(0)
   }
+
+  // Let the click see the new session before the auth observer delivers it to the route.
+  private fun authBeforeObserverUpdate(auth: FakeAuthRepository): AuthRepository {
+    val account = auth.getCurrentUser()
+    return object : AuthRepository by auth {
+      override fun observeCurrentUser() = flowOf(account)
+    }
+  }
+
+  /** A photo repository that records each read of the trip's photos in [requests]. */
+  private fun countingPhotos(
+      requests: MutableList<String>,
+      photos: List<TripPhoto> = emptyList(),
+  ): PhotoRepository =
+      object : PhotoRepository by FakePhotoRepository(composeRule.activity.cacheDir) {
+        override fun tripPhotos(tripId: String): Flow<List<TripPhoto>> {
+          requests += tripId
+          return flowOf(photos)
+        }
+      }
 
   private fun signedInAuth() =
       FakeAuthRepository(
@@ -926,4 +1754,13 @@ class TripRouteTest {
       composeRule.onNode(
           hasText("Add an activity") and hasAnyAncestor(hasTestTag(C.Tag.trip_add_sheet))
       )
+}
+
+/** A clock whose time a test moves forward, e.g. past midnight. */
+private class MutableClock(var instant: Instant, private val zone: ZoneId) : Clock() {
+  override fun getZone(): ZoneId = zone
+
+  override fun withZone(zone: ZoneId): Clock = MutableClock(instant, zone)
+
+  override fun instant(): Instant = instant
 }

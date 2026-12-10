@@ -54,9 +54,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.swent.roamigo.R
+import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.MAX_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.MIN_PLACE_QUERY_LENGTH
 import com.swent.roamigo.model.place.PlaceCandidate
+import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PopularPlace
 import com.swent.roamigo.ui.theme.Spacing
 import java.text.NumberFormat
@@ -84,22 +86,7 @@ fun PlacePickerScreen(
           Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(Spacing.medium),
       ) {
-        Row {
-          IconButton(
-              onClick = onCancel,
-              enabled = !state.finished,
-              modifier = Modifier.testTag(PlacePickerTestTags.CANCEL),
-          ) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.place_picker_cancel),
-            )
-          }
-          Text(
-              stringResource(R.string.place_picker_title),
-              style = MaterialTheme.typography.headlineMedium,
-          )
-        }
+        PickerHeader(finished = state.finished, onCancel = onCancel)
         PlaceQueryField(
             initialQuery = state.query,
             prefilled = state.queryIsPrefilled,
@@ -107,159 +94,247 @@ fun PlacePickerScreen(
             onQueryChange = onQueryChange,
             onSearch = onRetry,
         )
-        state.selectedLocation?.let {
-          Text(
-              stringResource(R.string.place_picker_selected, it.name),
-              style = MaterialTheme.typography.titleMedium,
-              modifier =
-                  Modifier.testTag(PlacePickerTestTags.SELECTED).semantics {
-                    liveRegion = LiveRegionMode.Polite
-                  },
-          )
-        }
-        if (state.resolvingCandidateId != null) {
-          Column(Modifier.testTag(PlacePickerTestTags.RESOLVING)) {
-            CircularProgressIndicator()
-            Text(stringResource(R.string.place_picker_resolving))
-          }
-        } else
-            when (state.searchStatus) {
-              PlaceSearchStatus.INITIAL ->
-                  InitialHint(state) { PopularSuggestions(state, onPopularPlaceClick) }
-              PlaceSearchStatus.LOADING -> {
-                CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
-                Text(stringResource(R.string.place_picker_searching))
-              }
-              PlaceSearchStatus.EMPTY -> {
-                Text(
-                    stringResource(R.string.place_picker_empty),
-                    Modifier.testTag(PlacePickerTestTags.EMPTY),
-                )
-                if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
-              }
-              PlaceSearchStatus.ERROR -> Unit
-              PlaceSearchStatus.RESULTS -> {
-                state.candidates.forEach { candidate ->
-                  OutlinedButton(
-                      onClick = { onCandidateClick(candidate) },
-                      enabled = !state.finished,
-                      modifier =
-                          Modifier.fillMaxWidth()
-                              .testTag(PlacePickerTestTags.candidate(candidate.id)),
-                  ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Column(Modifier.weight(1f)) {
-                        Text(candidate.name, style = MaterialTheme.typography.titleSmall)
-                        candidate.address?.takeIf(String::isNotBlank)?.let {
-                          Text(it, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        candidate.distanceMeters?.let {
-                          Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
-                        }
-                      }
-                      state.photos[candidate.id]?.let {
-                        AsyncImage(
-                            model = it.imageUrl,
-                            // Decorative: the button already says the name.
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier =
-                                Modifier.size(CANDIDATE_PHOTO_SIZE)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
-                        )
-                      }
-                    }
-                  }
-                }
-                if (state.photos.isNotEmpty()) {
-                  Text(
-                      stringResource(R.string.place_picker_photo_credit),
-                      style = MaterialTheme.typography.bodySmall,
-                  )
-                }
-                if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
-              }
-            }
-        (state.resolutionError ?: state.searchError)?.let { error ->
-          Text(
-              stringResource(error.messageResource()),
-              color = MaterialTheme.colorScheme.error,
-              modifier =
-                  Modifier.testTag(PlacePickerTestTags.ERROR).semantics {
-                    liveRegion = LiveRegionMode.Polite
-                  },
-          )
-          if (error == PlacePickerError.UNAVAILABLE || error == PlacePickerError.INVALID_PLACE) {
-            TextButton(
-                onClick = onRetry,
-                enabled = !state.finished,
-                modifier = Modifier.testTag(PlacePickerTestTags.RETRY),
-            ) {
-              Text(stringResource(R.string.place_picker_retry))
-            }
-          }
-        }
-        if (
-            state.searchStatus == PlaceSearchStatus.INITIAL &&
-                state.resolvingCandidateId == null &&
-                state.query.trim().length >= MIN_PLACE_QUERY_LENGTH &&
-                state.resolutionError == null
-        ) {
-          TextButton(
-              onClick = onRetry,
-              enabled = !state.finished,
-              modifier = Modifier.testTag(PlacePickerTestTags.RETRY),
-          ) {
-            Text(stringResource(R.string.place_picker_retry))
-          }
-        }
+        SelectedPlaceLabel(state.selectedLocation)
+        SearchContent(
+            state,
+            onCandidateClick = onCandidateClick,
+            onSearchEverywhere = onSearchEverywhere,
+            onPopularPlaceClick = onPopularPlaceClick,
+        )
+        SearchErrorSection(state, onRetry)
+        IdleRetryButton(state, onRetry)
         // Search Box supplies a plain-text notice. Never interpret provider text as markup or URLs.
         state.attribution?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
       }
-      OutlinedButton(
-          onClick = onChooseOnMap,
-          enabled = !state.finished,
-          modifier =
-              Modifier.fillMaxWidth()
-                  .testTag(
-                      if (state.selectedLocation == null) PlacePickerTestTags.CHOOSE_ON_MAP
-                      else PlacePickerTestTags.VIEW_ON_MAP
-                  ),
-      ) {
-        Text(
-            stringResource(
-                if (state.selectedLocation == null) R.string.place_picker_choose_on_map
-                else R.string.place_picker_view_on_map
-            )
-        )
+      PickerActions(
+          state,
+          onChooseOnMap = onChooseOnMap,
+          onConfirm = onConfirm,
+      )
+    }
+  }
+}
+
+@Composable
+private fun PickerHeader(finished: Boolean, onCancel: () -> Unit) {
+  Row {
+    IconButton(
+        onClick = onCancel,
+        enabled = !finished,
+        modifier = Modifier.testTag(PlacePickerTestTags.CANCEL),
+    ) {
+      Icon(
+          Icons.AutoMirrored.Filled.ArrowBack,
+          contentDescription = stringResource(R.string.place_picker_cancel),
+      )
+    }
+    Text(
+        stringResource(R.string.place_picker_title),
+        style = MaterialTheme.typography.headlineMedium,
+    )
+  }
+}
+
+@Composable
+private fun SelectedPlaceLabel(selected: TripLocation?) {
+  selected?.let {
+    Text(
+        stringResource(R.string.place_picker_selected, it.name),
+        style = MaterialTheme.typography.titleMedium,
+        modifier =
+            Modifier.testTag(PlacePickerTestTags.SELECTED).semantics {
+              liveRegion = LiveRegionMode.Polite
+            },
+    )
+  }
+}
+
+/** What fills the page under the field: the resolving spinner, or the content of the search. */
+@Composable
+private fun SearchContent(
+    state: PlacePickerUiState,
+    onCandidateClick: (PlaceCandidate) -> Unit,
+    onSearchEverywhere: () -> Unit,
+    onPopularPlaceClick: (PopularPlace) -> Unit,
+) {
+  if (state.resolvingCandidateId != null) {
+    Column(Modifier.testTag(PlacePickerTestTags.RESOLVING)) {
+      CircularProgressIndicator()
+      Text(stringResource(R.string.place_picker_resolving))
+    }
+    return
+  }
+  when (state.searchStatus) {
+    PlaceSearchStatus.INITIAL ->
+        InitialHint(state) { PopularSuggestions(state, onPopularPlaceClick) }
+    PlaceSearchStatus.LOADING -> {
+      CircularProgressIndicator(Modifier.testTag(PlacePickerTestTags.LOADING))
+      Text(stringResource(R.string.place_picker_searching))
+    }
+    PlaceSearchStatus.EMPTY -> {
+      Text(
+          stringResource(R.string.place_picker_empty),
+          Modifier.testTag(PlacePickerTestTags.EMPTY),
+      )
+      if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
+    }
+    PlaceSearchStatus.ERROR -> Unit
+    PlaceSearchStatus.RESULTS -> {
+      CandidateResults(state, onCandidateClick)
+      if (state.limitedToCountries) SearchEverywhereButton(onSearchEverywhere)
+    }
+  }
+}
+
+@Composable
+private fun CandidateResults(
+    state: PlacePickerUiState,
+    onCandidateClick: (PlaceCandidate) -> Unit,
+) {
+  state.candidates.forEach { candidate ->
+    CandidateRow(
+        candidate = candidate,
+        photo = state.photos[candidate.id],
+        enabled = !state.finished,
+        onClick = { onCandidateClick(candidate) },
+    )
+  }
+  if (state.photos.isNotEmpty()) {
+    Text(
+        stringResource(R.string.place_picker_photo_credit),
+        style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
+
+@Composable
+private fun CandidateRow(
+    candidate: PlaceCandidate,
+    photo: PlacePhoto?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+  OutlinedButton(
+      onClick = onClick,
+      enabled = enabled,
+      modifier = Modifier.fillMaxWidth().testTag(PlacePickerTestTags.candidate(candidate.id)),
+  ) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(Modifier.weight(1f)) {
+        Text(candidate.name, style = MaterialTheme.typography.titleSmall)
+        candidate.address?.takeIf(String::isNotBlank)?.let {
+          Text(it, style = MaterialTheme.typography.bodyMedium)
+        }
+        candidate.distanceMeters?.let {
+          Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+        }
       }
-      val uriHandler = LocalUriHandler.current
-      TextButton(
-          onClick = { uriHandler.openUri("https://www.mapbox.com/about/maps/") },
-          modifier = Modifier.testTag(PlacePickerTestTags.ATTRIBUTION),
-      ) {
-        Text(stringResource(R.string.place_picker_attribution))
-      }
-      Button(
-          onClick = onConfirm,
-          enabled = state.canConfirm,
-          modifier = Modifier.fillMaxWidth().testTag(PlacePickerTestTags.CONFIRM),
-      ) {
-        Text(
-            text =
-                state.selectedLocation?.let {
-                  stringResource(R.string.place_picker_confirm_named, it.name)
-                } ?: stringResource(R.string.place_picker_confirm),
-            modifier = Modifier.weight(1f),
-            textAlign = TextAlign.Center,
+      photo?.let {
+        AsyncImage(
+            model = it.imageUrl,
+            // Decorative: the button already says the name.
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier =
+                Modifier.size(CANDIDATE_PHOTO_SIZE)
+                    .clip(MaterialTheme.shapes.small)
+                    .testTag(PlacePickerTestTags.candidatePhoto(candidate.id)),
         )
       }
     }
+  }
+}
+
+/** The error under the results, with a retry when trying again can help. */
+@Composable
+private fun SearchErrorSection(state: PlacePickerUiState, onRetry: () -> Unit) {
+  val error = state.resolutionError ?: state.searchError ?: return
+  Text(
+      stringResource(error.messageResource()),
+      color = MaterialTheme.colorScheme.error,
+      modifier =
+          Modifier.testTag(PlacePickerTestTags.ERROR).semantics {
+            liveRegion = LiveRegionMode.Polite
+          },
+  )
+  if (error == PlacePickerError.UNAVAILABLE || error == PlacePickerError.INVALID_PLACE) {
+    RetryButton(enabled = !state.finished, onRetry = onRetry)
+  }
+}
+
+/** Retry for a query that was typed but never searched, for instance after the keyboard closed. */
+@Composable
+private fun IdleRetryButton(state: PlacePickerUiState, onRetry: () -> Unit) {
+  val neverSearched =
+      state.searchStatus == PlaceSearchStatus.INITIAL &&
+          state.resolvingCandidateId == null &&
+          state.query.trim().length >= MIN_PLACE_QUERY_LENGTH &&
+          state.resolutionError == null
+  if (neverSearched) RetryButton(enabled = !state.finished, onRetry = onRetry)
+}
+
+@Composable
+private fun RetryButton(enabled: Boolean, onRetry: () -> Unit) {
+  TextButton(
+      onClick = onRetry,
+      enabled = enabled,
+      modifier = Modifier.testTag(PlacePickerTestTags.RETRY),
+  ) {
+    Text(stringResource(R.string.place_picker_retry))
+  }
+}
+
+/**
+ * The actions pinned under the scrolling content: the map, the attribution and the confirmation.
+ */
+@Composable
+private fun PickerActions(
+    state: PlacePickerUiState,
+    onChooseOnMap: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+  val hasSelection = state.selectedLocation != null
+  OutlinedButton(
+      onClick = onChooseOnMap,
+      enabled = !state.finished,
+      modifier =
+          Modifier.fillMaxWidth()
+              .testTag(
+                  if (hasSelection) PlacePickerTestTags.VIEW_ON_MAP
+                  else PlacePickerTestTags.CHOOSE_ON_MAP
+              ),
+  ) {
+    Text(
+        stringResource(
+            if (hasSelection) R.string.place_picker_view_on_map
+            else R.string.place_picker_choose_on_map
+        )
+    )
+  }
+  val uriHandler = LocalUriHandler.current
+  TextButton(
+      onClick = { uriHandler.openUri("https://www.mapbox.com/about/maps/") },
+      modifier = Modifier.testTag(PlacePickerTestTags.ATTRIBUTION),
+  ) {
+    Text(stringResource(R.string.place_picker_attribution))
+  }
+  Button(
+      onClick = onConfirm,
+      enabled = state.canConfirm,
+      modifier = Modifier.fillMaxWidth().testTag(PlacePickerTestTags.CONFIRM),
+  ) {
+    Text(
+        text =
+            state.selectedLocation?.let {
+              stringResource(R.string.place_picker_confirm_named, it.name)
+            } ?: stringResource(R.string.place_picker_confirm),
+        modifier = Modifier.weight(1f),
+        textAlign = TextAlign.Center,
+    )
   }
 }
 

@@ -4,7 +4,6 @@ package com.swent.roamigo.ui.trip.creation
 import androidx.lifecycle.SavedStateHandle
 import com.swent.roamigo.model.destination.Destination
 import com.swent.roamigo.model.destination.DestinationKind
-import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_COUNTRY_CODES
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_COUNTRY_NAMES
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_GEONAME_IDS
@@ -14,11 +13,8 @@ import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_L
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_LONGITUDES
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.DESTINATION_NAMES
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.END_DATE
-import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.FLEXIBLE_DATES
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.SELECTING_END_DATE
 import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.START_DATE
-import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.TRAVELER_COUNT
-import com.swent.roamigo.ui.trip.creation.CreateTripSavedStateKeys.TRAVEL_MODE
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.YearMonth
@@ -40,9 +36,6 @@ internal object CreateTripSavedStateKeys {
   const val START_DATE = "draft_start_date"
   const val END_DATE = "draft_end_date"
   const val SELECTING_END_DATE = "draft_selecting_end_date"
-  const val FLEXIBLE_DATES = "draft_flexible_dates"
-  const val TRAVEL_MODE = "draft_travel_mode"
-  const val TRAVELER_COUNT = "draft_traveler_count"
   const val DESTINATION_IDS = "draft_destination_ids"
   const val DESTINATION_KINDS = "draft_destination_kinds"
   const val DESTINATION_NAMES = "draft_destination_names"
@@ -55,15 +48,15 @@ internal object CreateTripSavedStateKeys {
   const val SUBMISSION_ZONE = "submission_zone"
   const val CREATED_TRIP_ID = "created_trip_id"
 
+  /** Keys of the flexible-dates and traveler choices that older versions saved; only cleared. */
+  val REMOVED = listOf("draft_flexible_dates", "draft_travel_mode", "draft_traveler_count")
+
   /** Keys written by [saveTripDraft]. */
   val DRAFT =
       listOf(
           START_DATE,
           END_DATE,
           SELECTING_END_DATE,
-          FLEXIBLE_DATES,
-          TRAVEL_MODE,
-          TRAVELER_COUNT,
           DESTINATION_IDS,
           DESTINATION_KINDS,
           DESTINATION_NAMES,
@@ -81,9 +74,6 @@ internal fun SavedStateHandle.saveTripDraft(state: CreateTripUiState) {
   this[START_DATE] = state.startDate.toString()
   this[END_DATE] = state.endDate.toString()
   this[SELECTING_END_DATE] = state.isSelectingEndDate
-  this[FLEXIBLE_DATES] = state.flexibleDates
-  this[TRAVEL_MODE] = state.travelMode.name
-  this[TRAVELER_COUNT] = state.travelerCount
   this[DESTINATION_IDS] = ArrayList(destinations.map { it.stableId })
   this[DESTINATION_KINDS] = ArrayList(destinations.map { it.kind.name })
   this[DESTINATION_NAMES] = ArrayList(destinations.map { it.name })
@@ -116,16 +106,13 @@ internal fun SavedStateHandle.restoreTripDraft(today: LocalDate): SavedTripDraft
 
 /** Removes the selections saved by [saveTripDraft]. */
 internal fun SavedStateHandle.clearTripDraft() {
-  CreateTripSavedStateKeys.DRAFT.forEach { remove<Any?>(it) }
+  (CreateTripSavedStateKeys.DRAFT + CreateTripSavedStateKeys.REMOVED).forEach { remove<Any?>(it) }
 }
 
 private fun SavedStateHandle.readTripDraft(today: LocalDate): CreateTripUiState {
   val startDate = LocalDate.parse(value<String>(START_DATE))
   val endDate = LocalDate.parse(value<String>(END_DATE))
   require(!endDate.isBefore(startDate))
-  val travelMode = TravelMode.valueOf(value(TRAVEL_MODE))
-  val travelerCount = value<Int>(TRAVELER_COUNT)
-  require(travelerCount in travelMode.allowedTravelerCounts)
 
   val ids = strings(DESTINATION_IDS)
   val kinds = strings(DESTINATION_KINDS)
@@ -172,9 +159,6 @@ private fun SavedStateHandle.readTripDraft(today: LocalDate): CreateTripUiState 
           startDate = startDate,
           endDate = endDate,
           isSelectingEndDate = value(SELECTING_END_DATE),
-          flexibleDates = value(FLEXIBLE_DATES),
-          travelMode = travelMode,
-          travelerCount = travelerCount,
       )
   // Dates that have passed can no longer be picked, so the user starts from today again.
   return if (startDate.isBefore(today)) {

@@ -332,7 +332,7 @@ class PlacePickerViewModelTest {
   fun searchEverywhereRepeatsTheSearchWithoutTheCountryLimitAndKeepsTheProximity() =
       runTest(dispatcher) {
         val repo = repository()
-        val vm = picker(repo, proximity = PlaceProximity(51.5, -0.12), countryCodes = setOf("GB"))
+        val vm = picker(repo, proximity = londonProximity, countryCodes = setOf("GB"))
         vm.updateQuery("big ben")
         advanceUntilIdle()
         assertTrue(vm.uiState.value.limitedToCountries)
@@ -341,12 +341,15 @@ class PlacePickerViewModelTest {
         runCurrent()
 
         assertFalse(vm.uiState.value.limitedToCountries)
-        assertEquals(listOf(setOf("GB"), emptySet<String>()), repo.searchCountries)
-        assertEquals(PlaceProximity(51.5, -0.12), repo.searchRequests.last().second)
+        assertEquals(
+            listOf(setOf("GB"), emptySet<String>()),
+            repo.searchRequests.map { it.countryCodes },
+        )
+        assertEquals(londonProximity, repo.searchRequests.last().proximity)
         // The choice lasts: the next search is not limited again.
         vm.updateQuery("tower bridge")
         advanceUntilIdle()
-        assertEquals(emptySet<String>(), repo.searchCountries.last())
+        assertEquals(emptySet<String>(), repo.searchRequests.last().countryCodes)
       }
 
   @Test
@@ -417,7 +420,10 @@ class PlacePickerViewModelTest {
         advanceUntilIdle()
 
         assertFalse(restored.uiState.value.limitedToCountries)
-        assertEquals(listOf(emptySet<String>()), restoredRepo.searchCountries)
+        assertEquals(
+            listOf(emptySet<String>()),
+            restoredRepo.searchRequests.map { it.countryCodes },
+        )
       }
 
   @Test
@@ -436,7 +442,10 @@ class PlacePickerViewModelTest {
         vm.retry()
         runCurrent()
 
-        assertEquals(listOf("Louvre Museum" to PlaceProximity(48.86, 2.35)), repo.searchRequests)
+        assertEquals(
+            listOf(SearchRequest("Louvre Museum", PlaceProximity(48.86, 2.35), emptySet())),
+            repo.searchRequests,
+        )
         assertEquals(listOf(candidate), vm.uiState.value.candidates)
       }
 
@@ -515,7 +524,7 @@ class PlacePickerViewModelTest {
         advanceUntilIdle()
         assertEquals(boundary, vm.uiState.value.query)
         assertEquals(1, repo.searchRequests.size)
-        assertEquals(boundary, repo.searchRequests.single().first)
+        assertEquals(boundary, repo.searchRequests.single().query)
       }
 
   @Test
@@ -536,7 +545,7 @@ class PlacePickerViewModelTest {
         assertTrue(repo.searchRequests.isEmpty())
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("café" to null), repo.searchRequests)
+        assertEquals(listOf(SearchRequest("café", null, emptySet())), repo.searchRequests)
         assertEquals(listOf(candidate), vm.uiState.value.candidates)
         vm.updateQuery("café ")
         advanceUntilIdle()
@@ -629,13 +638,13 @@ class PlacePickerViewModelTest {
   fun everySearchCarriesTheCountriesOfTheTrip() =
       runTest(dispatcher) {
         val repo = repository()
-        val vm = picker(repo, proximity = PlaceProximity(51.5, -0.12), countryCodes = setOf("GB"))
+        val vm = picker(repo, proximity = londonProximity, countryCodes = setOf("GB"))
 
         vm.updateQuery("big ben")
         advanceUntilIdle()
 
-        assertEquals(PlaceProximity(51.5, -0.12), repo.searchRequests.single().second)
-        assertEquals(listOf(setOf("GB")), repo.searchCountries)
+        assertEquals(londonProximity, repo.searchRequests.single().proximity)
+        assertEquals(listOf(setOf("GB")), repo.searchRequests.map { it.countryCodes })
       }
 
   @Test
@@ -649,7 +658,7 @@ class PlacePickerViewModelTest {
         assertNull(vm.consumeResult())
         vm.updateQuery("café")
         advanceUntilIdle()
-        assertEquals(PlaceProximity(46.0, 6.0), repo.searchRequests.single().second)
+        assertEquals(PlaceProximity(46.0, 6.0), repo.searchRequests.single().proximity)
         vm.selectCandidate(candidate)
         vm.selectCandidate(candidate)
         runCurrent()
@@ -735,7 +744,7 @@ class PlacePickerViewModelTest {
         assertEquals(1, repo.searchRequests.size)
         first.complete(listOf(PlaceCandidate("stale", "Stale", null)))
         runCurrent()
-        assertEquals(listOf("AAA", "AAA"), repo.searchRequests.map { it.first })
+        assertEquals(listOf("AAA", "AAA"), repo.searchRequests.map { it.query })
         assertEquals(listOf(candidate), vm.uiState.value.candidates)
         assertEquals(1, maximum)
         val retryAnswer = CompletableDeferred<List<PlaceCandidate>>()
@@ -808,7 +817,7 @@ class PlacePickerViewModelTest {
         first.selectCandidate(candidate)
         runCurrent()
         assertTrue(repo.resolveRequests.isEmpty())
-        assertEquals(listOf("first", "second", "first"), repo.searchRequests.map { it.first })
+        assertEquals(listOf("first", "second", "first"), repo.searchRequests.map { it.query })
         assertEquals(listOf(candidate), first.uiState.value.candidates)
       }
 
@@ -914,7 +923,7 @@ class PlacePickerViewModelTest {
         restored.selectCandidate(candidate)
         runCurrent()
         assertTrue(repo.resolveRequests.isEmpty())
-        assertEquals(listOf("café" to null), repo.searchRequests)
+        assertEquals(listOf(SearchRequest("café", null, emptySet())), repo.searchRequests)
       }
 
   @Test
@@ -1003,7 +1012,7 @@ class PlacePickerViewModelTest {
         val vm = picker(repo, proximity = PlaceProximity(Double.NaN, 0.0))
         vm.updateQuery("café")
         advanceUntilIdle()
-        assertNull(repo.searchRequests.single().second)
+        assertNull(repo.searchRequests.single().proximity)
         vm.stop()
         assertTrue(vm.uiState.value.candidates.isEmpty())
         vm.updateQuery("another")

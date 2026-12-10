@@ -40,9 +40,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.PlaceCandidate
-import com.swent.roamigo.model.place.PlaceProximity
+import com.swent.roamigo.model.place.londonProximity
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.Trip
@@ -62,6 +63,7 @@ import com.swent.roamigo.ui.trip.activity.ActivityFormFixtures.trip
 import java.time.LocalTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -94,6 +96,7 @@ class ActivityFormRouteTest {
       lifecycleOwner: LifecycleOwner? = null,
       onDelete: () -> (() -> Unit)? = { null },
       restoration: StateRestorationTester? = null,
+      connectivity: ConnectivityRepository? = null,
   ) {
     val content: @Composable () -> Unit = {
       CompositionLocalProvider(
@@ -111,6 +114,7 @@ class ActivityFormRouteTest {
               tripRepository = tripRepository,
               viewModelFactory = viewModelFactory,
               onDelete = onDelete(),
+              connectivityRepository = connectivity,
           )
         }
       }
@@ -155,9 +159,11 @@ class ActivityFormRouteTest {
               tripId: String,
               activityId: String,
               draft: ActivityDraft,
+              original: ActivityDraft?,
+              operationId: String?,
           ): Activity {
             gate.await()
-            return stored.updateActivity(tripId, activityId, draft)
+            return stored.updateActivity(tripId, activityId, draft, original, operationId)
           }
         }
     return if (mode is ActivityFormMode.Edit) {
@@ -170,6 +176,57 @@ class ActivityFormRouteTest {
   }
 
   private fun ActivityFormViewModel.factory() = viewModelFactory { initializer { this@factory } }
+
+  @Test
+  fun offlinePlacePickerUsesTheTripDestinations() {
+    tripRepository =
+        FakeTripRepository(
+            trips = listOf(navigationTestTrip(TRIP_ID, "Trip").copy(destinations = listOf(place)))
+        )
+    show(
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            }
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertDoesNotExist()
+    compose.onNodeWithTag(ActivityFormTestTags.SAVED_PLACES_DIALOG).assertIsDisplayed()
+    compose.onNodeWithTag(ActivityFormTestTags.savedPlace(0)).performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+    compose.onNodeWithText(place.name).assertIsDisplayed()
+  }
+
+  @Test
+  fun offlinePlacePickerExplainsWhenTripPlacesCannotBeLoaded() {
+    tripRepository = FakeTripRepository(failure = IllegalStateException("Trip unavailable"))
+    show(
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            }
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithText("No trip places are available offline.").assertIsDisplayed()
+    compose.onNodeWithText("Cancel").performClick()
+    compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
+  }
+
+  @Test
+  fun editingKeepsTheExistingPlacePickerWhenConnectivityIsLost() {
+    show(
+        mode = ActivityFormMode.Edit(TRIP_ID, storedActivity()),
+        connectivity =
+            object : ConnectivityRepository {
+              override val isOnline = flowOf(false)
+            },
+    )
+
+    compose.onNodeWithTag(ActivityFormTestTags.PLACE).performClick()
+    compose.onNodeWithTag(PlacePickerTestTags.QUERY).assertIsDisplayed()
+  }
 
   private fun pressBack() {
     compose.waitForIdle()
@@ -211,13 +268,22 @@ class ActivityFormRouteTest {
 
   @Test
   fun thePlaceSearchIsLimitedToTheAreaOfTheTrip() {
-    val london = PlaceProximity(51.5, -0.12)
     tripRepository =
         FakeTripRepository(
             trips =
                 listOf(
                     navigationTestTrip(TRIP_ID, "London")
-                        .copy(destinations = listOf(TripLocation(51.5, -0.12, "London", "GB")))
+                        .copy(
+                            destinations =
+                                listOf(
+                                    TripLocation(
+                                        londonProximity.latitude,
+                                        londonProximity.longitude,
+                                        "London",
+                                        "GB",
+                                    )
+                                )
+                        )
                 )
         )
     show()
@@ -225,8 +291,8 @@ class ActivityFormRouteTest {
     compose.pickPlace(candidate)
 
     compose.runOnIdle {
-      assertEquals(london, places.searchRequests.last().second)
-      assertEquals(setOf("GB"), places.searchCountries.last())
+      assertEquals(londonProximity, places.searchRequests.last().proximity)
+      assertEquals(setOf("GB"), places.searchRequests.last().countryCodes)
     }
   }
 
@@ -257,8 +323,8 @@ class ActivityFormRouteTest {
     compose.pickPlace(candidate)
 
     compose.runOnIdle {
-      assertEquals(null, places.searchRequests.last().second)
-      assertEquals(emptySet<String>(), places.searchCountries.last())
+      assertEquals(null, places.searchRequests.last().proximity)
+      assertEquals(emptySet<String>(), places.searchRequests.last().countryCodes)
     }
   }
 

@@ -135,7 +135,7 @@ class PhotosNavigationTest {
 
     composeRule.onNodeWithText("0 photos · 2 people").assertIsDisplayed()
 
-    repository.setUploaded(listOf(TripPhoto("photo-1", "member", 0, null, null, byteArrayOf())))
+    repository.setUploaded(listOf(TripPhoto("photo-1", "member", 0, null, byteArrayOf())))
 
     composeRule.onNodeWithText("1 photo · 2 people").assertIsDisplayed()
   }

@@ -101,6 +101,34 @@ class TripOverviewMapViewModelTest {
   }
 
   @Test
+  fun tripsReturnedOutOfOrderAreListedByStartDate() = runTest {
+    val london = TripLocation(latitude = 51.5074, longitude = -0.1278, name = "London")
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(
+                trips =
+                    listOf(
+                        trip("summer", startSeconds = 300),
+                        trip("spring", listOf(paris, london), startSeconds = 200),
+                        // A newly created trip comes last from the repository.
+                        trip("winter", startSeconds = 100),
+                    )
+            )
+        )
+
+    advanceUntilIdle()
+
+    assertEquals(
+        listOf("winter", "spring", "spring", "summer"),
+        viewModel.uiState.value.markers.map { it.tripId },
+    )
+    assertEquals(
+        listOf("Paris", "Paris", "London", "Paris"),
+        viewModel.uiState.value.markers.map { it.locationName },
+    )
+  }
+
+  @Test
   fun failedInitialLoadStopsLoadingAndExposesTheError() = runTest {
     val viewModel =
         createViewModel(FakeTripRepository(failure = IllegalStateException("Load failed")))
@@ -256,13 +284,17 @@ class TripOverviewMapViewModelTest {
         override suspend fun getTrips(): List<Trip> = load()
       }
 
-  private fun trip(id: String, destinations: List<TripLocation> = listOf(paris)): Trip =
+  private fun trip(
+      id: String,
+      destinations: List<TripLocation> = listOf(paris),
+      startSeconds: Long = 0,
+  ): Trip =
       Trip(
           uid = id,
           name = "$id trip",
           description = null,
           destinations = destinations,
-          startDate = Timestamp(0, 0),
+          startDate = Timestamp(startSeconds, 0),
           endDate = Timestamp(0, 0),
           flexibleDates = false,
           travelMode = TravelMode.SOLO,
