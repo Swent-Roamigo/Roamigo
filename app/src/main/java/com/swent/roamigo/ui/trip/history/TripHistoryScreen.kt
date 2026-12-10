@@ -4,14 +4,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -19,7 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
@@ -123,6 +130,11 @@ fun TripHistoryScreen(
                 onClick = onOpenWorldMapClick,
             )
           }
+          (heatmapUiState as? TravelHeatmapUiState.Success)
+              ?.visitCounts
+              ?.size
+              ?.takeIf { it > 0 }
+              ?.let { countries -> item(key = "explored_summary") { ExploredSummary(countries) } }
           if (state.trips.isEmpty()) {
             item {
               Box(
@@ -137,18 +149,49 @@ fun TripHistoryScreen(
               }
             }
           } else {
-            items(
-                items = state.trips,
-                key = { it.id },
-            ) { trip ->
-              TripHistoryCard(
-                  trip = trip,
-                  onClick = { onOpenTrip(trip.id) },
-              )
-            }
+            // Trips arrive newest first (selectCompletedTrips), which keeps the year headings in
+            // descending order.
+            state.trips
+                .groupBy { it.endDate.year }
+                .forEach { (year, trips) ->
+                  item(key = "year_$year") {
+                    Text(
+                        text = year.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                  }
+                  items(items = trips, key = { it.id }) { trip ->
+                    TripHistoryCard(
+                        trip = trip,
+                        onClick = { onOpenTrip(trip.id) },
+                    )
+                  }
+                }
           }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun ExploredSummary(countries: Int) {
+  Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+  ) {
+    Icon(
+        Icons.Outlined.Public,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        text =
+            pluralStringResource(R.plurals.trip_history_countries_explored, countries, countries),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.testTag(C.Tag.trip_history_explored),
+    )
   }
 }

@@ -101,6 +101,7 @@ import com.swent.roamigo.ui.trip.creation.TripReadyRoute
 import com.swent.roamigo.ui.trip.history.TripHistoryRoute
 import com.swent.roamigo.ui.trip.inviting.DirectInvitationSheetRoute
 import com.swent.roamigo.ui.trip.inviting.IncomingInvitationsRoute
+import com.swent.roamigo.ui.trip.inviting.IncomingInvitationsViewModel
 import com.swent.roamigo.ui.trip.inviting.JoinTripRoute
 import com.swent.roamigo.ui.trip.inviting.JoinWithCodeDialog
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -961,7 +962,34 @@ private fun IncomingInvitationsDestination(
     invitationService: TripInvitationService,
 ) {
   SignedIn(authRepository, navController) { userId ->
+    // Keep an in-flight response and its recovery when the invitation destination is popped.
+    val owner =
+        remember(entry) {
+          try {
+            navController.getBackStackEntry(Route.TRIPS)
+          } catch (_: IllegalArgumentException) {
+            null
+          }
+        }
+    if (owner == null) {
+      // A restored or malformed stack without Trips cannot own a recipient operation.
+      LaunchedEffect(entry) {
+        if (navController.currentBackStackEntry == entry) leaveForTrips(navController)
+      }
+      return@SignedIn
+    }
+    val refreshHandle = owner.savedStateHandle
+    val model: IncomingInvitationsViewModel =
+        viewModel(
+            viewModelStoreOwner = owner,
+            key = "incoming_invitations_$userId",
+            factory =
+                IncomingInvitationsViewModel.factory(userId, invitationService, authRepository) {
+                  refreshHandle[TRIP_CREATED_KEY] = true
+                },
+        )
     IncomingInvitationsRoute(
+        sharedModel = model,
         service = invitationService,
         authRepository = authRepository,
         currentUserId = userId,
@@ -976,8 +1004,6 @@ private fun IncomingInvitationsDestination(
               authRepository.getCurrentUser()?.uid == userId &&
                   navController.currentBackStackEntry == entry
           ) {
-            requestTripsRefresh(navController)
-
             navController.navigate(Route.tripDetails(tripId)) {
               popUpTo(Route.TRIPS)
               launchSingleTop = true

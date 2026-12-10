@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -48,6 +49,7 @@ import com.swent.roamigo.ui.theme.Spacing
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.UUID
 import kotlinx.coroutines.launch
 
 /** Binds the screen to the account that originally opened the destination. */
@@ -59,6 +61,7 @@ internal fun IncomingInvitationsRoute(
     onBack: () -> Unit,
     onSessionEnded: () -> Unit,
     onAccepted: (String) -> Unit,
+    sharedModel: IncomingInvitationsViewModel? = null,
 ) {
   val originUserId =
       rememberInvitationAccount(
@@ -68,17 +71,20 @@ internal fun IncomingInvitationsRoute(
       ) ?: return
 
   val accepted by rememberUpdatedState(onAccepted)
+  // Survives configuration changes, but a newly opened destination gets a different identity.
+  val responseOrigin = rememberSaveable { UUID.randomUUID().toString() }
 
   val model: IncomingInvitationsViewModel =
-      viewModel(
-          key = "incoming_invitations_$originUserId",
-          factory =
-              IncomingInvitationsViewModel.factory(
-                  originUserId,
-                  service,
-                  authRepository,
-              ),
-      )
+      sharedModel
+          ?: viewModel(
+              key = "incoming_invitations_$originUserId",
+              factory =
+                  IncomingInvitationsViewModel.factory(
+                      originUserId,
+                      service,
+                      authRepository,
+                  ),
+          )
 
   val state by model.uiState.collectAsStateWithLifecycle()
   val snackbar = remember { SnackbarHostState() }
@@ -97,6 +103,12 @@ internal fun IncomingInvitationsRoute(
   LaunchedEffect(state.response) {
     val response = state.response ?: return@LaunchedEffect
     if (!model.isSessionActive()) return@LaunchedEffect
+    if (state.responseOrigin != responseOrigin) {
+      // The previous screen was left. Its result has already invalidated Trips; do not
+      // navigate or show a snackbar as though the newly opened screen sent the response.
+      model.acknowledgeResponse(response)
+      return@LaunchedEffect
+    }
 
     when (response) {
       is IncomingInvitationResponse.Accepted -> {
@@ -114,9 +126,9 @@ internal fun IncomingInvitationsRoute(
       state = state,
       onBack = onBack,
       onRefresh = model::refresh,
-      onAccept = model::accept,
-      onDecline = model::decline,
-      onRetryResponse = model::retryResponse,
+      onAccept = { model.accept(it, responseOrigin) },
+      onDecline = { model.decline(it, responseOrigin) },
+      onRetryResponse = { model.retryResponse(it, responseOrigin) },
       onDismissResponse = model::dismissUnconfirmedResponse,
       snackbar = snackbar,
   )
