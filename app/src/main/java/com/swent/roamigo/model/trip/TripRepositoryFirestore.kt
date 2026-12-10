@@ -252,6 +252,10 @@ private fun FirebaseFirestoreException.toTripCreationException(): TripCreationEx
       else -> TripCreationException.Unknown(this)
     }
 
+/**
+ * Returns [id] if it can name a Firestore document, and throws otherwise. An ID with a slash would
+ * address another collection.
+ */
 internal fun validDocumentId(id: String): String {
   require(id.isNotBlank() && '/' !in id && id != "." && id != "..") {
     "Expected a non-blank Firestore document ID without path separators"
@@ -259,6 +263,7 @@ internal fun validDocumentId(id: String): String {
   return id
 }
 
+/** The document's data, or an error naming the document when it has none. */
 internal fun DocumentSnapshot.requireData(): Map<String, Any?> =
     requireNotNull(data) { "Missing data at $reference" }
 
@@ -299,6 +304,7 @@ private fun TripDraft.toTrip(tripId: String, ownerId: String, createdAt: Timesta
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.
 // IDs come from the document path, so they are not stored as fields.
 
+/** The Firestore fields of the trip. */
 internal fun Trip.toFirestoreData(): Map<String, Any?> = buildMap {
   put("name", name)
   put("description", description)
@@ -326,6 +332,10 @@ internal fun Trip.toFirestoreData(): Map<String, Any?> = buildMap {
 internal fun Trip.toNewFirestoreData(): Map<String, Any?> =
     toFirestoreData() + ("createdAt" to FieldValue.serverTimestamp())
 
+/**
+ * Builds a trip from the Firestore fields [data] of the document [id]; a missing or invalid field
+ * is an error.
+ */
 internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
     Trip(
         uid = id,
@@ -357,9 +367,11 @@ private fun destinationsFromFirestore(data: Map<String, Any?>): List<TripLocatio
   }
 }
 
+/** The Firestore fields of the member. */
 internal fun TripMember.toFirestoreData(): Map<String, Any?> =
     mapOf("userId" to userId, "role" to role.name, "joinTime" to joinTime)
 
+/** Builds a member from the Firestore fields [data]; a missing or invalid field is an error. */
 internal fun tripMemberFromFirestore(data: Map<String, Any?>): TripMember =
     TripMember(
         userId = data.requiredString("userId"),
@@ -374,6 +386,9 @@ internal fun tripMemberFromFirestore(data: Map<String, Any?>): TripMember =
 internal fun Activity.toNewFirestoreData(): Map<String, Any?> =
     toFirestoreData() + ("creationTime" to FieldValue.serverTimestamp())
 
+/**
+ * Builds an activity from the Firestore fields [data] of the document [id] of the trip [tripId].
+ */
 internal fun activityFromFirestore(id: String, tripId: String, data: Map<String, Any?>): Activity {
   val activityType = data.requiredEnum<ActivityType>("activityType")
   val startTime = data.optionalTimestamp("startTime")
@@ -397,6 +412,7 @@ internal fun activityFromFirestore(id: String, tripId: String, data: Map<String,
 }
 
 // The ID and trip come from the document path, so they are not stored as fields.
+/** The Firestore fields of the activity. */
 internal fun Activity.toFirestoreData(): Map<String, Any?> =
     mapOf(
         "activityType" to activityType.name,

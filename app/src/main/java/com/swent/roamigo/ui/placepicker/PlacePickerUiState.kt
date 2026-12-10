@@ -62,6 +62,7 @@ data class PlacePickerUiState(
                     resolvingCandidateId == null
 }
 
+/** What the search of the place picker is doing. */
 enum class PlaceSearchStatus {
   INITIAL,
   LOADING,
@@ -70,6 +71,10 @@ enum class PlaceSearchStatus {
   ERROR,
 }
 
+/**
+ * Why the place picker could not search or pick: the service is not configured, its token or quota
+ * is refused, the place is invalid, or it is unavailable.
+ */
 enum class PlacePickerError {
   CONFIGURATION,
   INVALID_TOKEN,

@@ -82,10 +82,13 @@ data class WeatherChipUiModel(
 
 /** Trip status rendered with localized strings by the main card. */
 sealed interface MainTripBadge {
+  /** The trip is under way. */
   data object InProgress : MainTripBadge
 
+  /** The trip starts today. */
   data object StartsToday : MainTripBadge
 
+  /** The trip starts in [days] days. */
   data class StartsIn(val days: Int) : MainTripBadge
 }
 

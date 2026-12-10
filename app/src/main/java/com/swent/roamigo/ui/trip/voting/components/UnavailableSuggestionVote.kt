@@ -21,6 +21,7 @@ import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.Spacing
 
+/** Stands for a suggestion's vote that cannot be shown, and opens it as an ordinary vote. */
 @Composable
 internal fun UnavailableSuggestionVote(
     vote: Vote,

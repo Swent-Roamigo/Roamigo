@@ -37,5 +37,6 @@ internal object ActivityFormTestTags {
   /** The preset chip that sets [duration]. */
   fun durationChip(duration: Duration) = "activity_form_duration_${duration.toMinutes()}"
 
+  /** The tag of the saved place at [index]. */
   fun savedPlace(index: Int) = "activity_form_saved_place_$index"
 }

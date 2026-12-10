@@ -43,6 +43,7 @@ import java.time.ZoneOffset
 /** A time picker opened on an activity without a time starts at this hour. */
 private const val DEFAULT_PICKER_HOUR = 12
 
+/** Lets the user pick one of the trip's saved places. */
 @Composable
 internal fun SavedPlacesDialog(
     places: List<TripLocation>,

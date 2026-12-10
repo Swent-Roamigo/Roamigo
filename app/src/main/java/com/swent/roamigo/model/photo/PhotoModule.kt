@@ -38,6 +38,10 @@ class PhotoModule(
           currentUserId = currentUserId,
       )
 
+  /**
+   * Cancels the scheduled upload work, for example on sign-out. An upload that is already running
+   * may still reach the server.
+   */
   internal suspend fun cancelSync() {
     // This records cancellation; an already-running worker may still reach its uploader.
     WorkManager.getInstance(appContext)

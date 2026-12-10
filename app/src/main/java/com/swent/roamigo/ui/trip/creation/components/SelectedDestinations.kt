@@ -25,12 +25,15 @@ import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.destination.Destination
 
+/** Test tags of the selected destinations. */
 internal object SelectedDestinationsTestTags {
   const val REMOVE_PREFIX = "selected_destination_remove_"
 
+  /** The tag of the button that removes the destination [destinationId]. */
   fun removeFor(destinationId: String): String = "$REMOVE_PREFIX${destinationId.lowercase()}"
 }
 
+/** The destinations already chosen, each with a button to remove it. */
 @Composable
 fun SelectedDestinations(
     destinations: List<Destination>,

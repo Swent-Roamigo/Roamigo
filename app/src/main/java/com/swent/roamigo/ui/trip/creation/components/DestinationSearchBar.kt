@@ -30,10 +30,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.swent.roamigo.R
 
+/** Test tags of the destination search bar. */
 internal object DestinationSearchBarTestTags {
   const val SEARCH_FIELD = "destination_search_field"
 }
 
+/** The field in which the user types the destination to search. */
 @Composable
 fun DestinationSearchBar(
     query: String,

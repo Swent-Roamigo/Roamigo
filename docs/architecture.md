@@ -74,6 +74,9 @@ for read-only notification navigation. Voting and resolution use the existing di
 entry rechecks account, writability and current-round eligibility before submitting, using the
 same observations that drive the cards.
 
+The offline read results, the activity write queue and the removal Undo window are explained in
+[offline.md](offline.md).
+
 ### Firestore session ownership and sign-out
 
 `RoamigoApplication` owns the `FirestoreSession`, which owns the active `FirebaseFirestore`
@@ -181,5 +184,6 @@ The Android side calls callables through a service interface (for example `TripI
 - [AGENTS.md](../AGENTS.md): conventions every contributor and agent follows.
 - [testing.md](testing.md): test layers, commands and the emulator setup.
 - [agentic-workflow.md](agentic-workflow.md) and [review-checklist.md](review-checklist.md): how work moves from issue to merge.
+- [offline.md](offline.md): the cache, the write queue, sync, conflicts and removal with Undo.
 - [trip-invitations.md](trip-invitations.md): the invitation flows in detail.
 - [ci-performance.md](ci-performance.md): how CI is organised and timed.

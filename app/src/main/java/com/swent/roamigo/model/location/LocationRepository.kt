@@ -4,6 +4,7 @@ package com.swent.roamigo.model.location
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.Flow
 
+/** Gives access to the device's location. Asking the user for the permission is the UI's job. */
 interface LocationRepository {
   /**
    * Whether the app currently holds a location permission (fine or coarse). The permission itself

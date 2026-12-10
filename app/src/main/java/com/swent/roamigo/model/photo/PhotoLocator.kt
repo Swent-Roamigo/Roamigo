@@ -25,6 +25,7 @@ val PHOTO_LAST_KNOWN_MAX_AGE: Duration = 2.minutes
 
 /** Outcome of [PhotoLocator.locate]. */
 sealed interface PhotoLocationResult {
+  /** The photo's position was found at [coordinates]. */
   data class Found(val coordinates: PhotoCoordinates) : PhotoLocationResult
 
   /** The location permission is not granted. */

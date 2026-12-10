@@ -25,12 +25,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * What could not be loaded on the Friends screen: the relationships, the profiles behind them, or
+ * the session itself.
+ */
 enum class FriendsLoadError {
   RELATIONSHIPS,
   PROFILES,
   SESSION,
 }
 
+/** What the user can do with a friend or a request. */
 enum class FriendsAction {
   ACCEPT,
   DECLINE,
@@ -38,6 +43,7 @@ enum class FriendsAction {
   REMOVE,
 }
 
+/** Why a friends action failed. */
 enum class FriendsActionFailureReason {
   CONFLICT,
   NETWORK,
@@ -104,8 +110,10 @@ class FriendsViewModel(
     }
   }
 
+  /** Accepts the incoming friend request [requestId]. */
   fun acceptRequest(requestId: String) = respond(requestId, FriendsAction.ACCEPT)
 
+  /** Declines the incoming friend request [requestId]. */
   fun declineRequest(requestId: String) = respond(requestId, FriendsAction.DECLINE)
 
   private fun respond(requestId: String, action: FriendsAction) {
@@ -122,6 +130,7 @@ class FriendsViewModel(
     }
   }
 
+  /** Ends the friendship [friendshipId]. */
   fun removeFriend(friendshipId: String) {
     val friendship = _uiState.value.friends.find { it.uid == friendshipId } ?: return
     val otherUserId =
@@ -272,6 +281,7 @@ class FriendsViewModel(
     }
   }
 
+  /** Withdraws the friend request [requestId] that the user sent. */
   fun cancelRequest(requestId: String) {
     val request =
         _uiState.value.outgoingRequests.find {
