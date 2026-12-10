@@ -19,10 +19,11 @@ import kotlinx.coroutines.CompletableDeferred
  */
 internal class FakeCredentialManager(
     context: Context,
-    val credential: Credential = CustomCredential("test-credential", Bundle()),
+    var credential: Credential = CustomCredential("test-credential", Bundle()),
 ) : CredentialManager by CredentialManager.create(context) {
-  /** The response returned when no [failure] or [pendingResponse] is set. */
-  var response = GetCredentialResponse(credential)
+  /** The response returned when no [failure] or [pendingResponse] is set; follows [credential]. */
+  val response: GetCredentialResponse
+    get() = GetCredentialResponse(credential)
   /** Number of sign-in requests received, including failed and pending ones. */
   var requests = 0
     private set
