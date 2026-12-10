@@ -3,7 +3,6 @@ package com.swent.roamigo.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -105,12 +104,7 @@ class RoamigoAppIncomingInvitationsTest {
     rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
     rule.onNodeWithText("Trip invitations").assertIsDisplayed()
 
-    rule
-        .onNode(
-            hasAnyAncestor(hasTestTag(C.Tag.incoming_invites_profile)) and
-                androidx.compose.ui.test.hasText("View")
-        )
-        .performClick()
+    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performClick()
 
     waitForRoute(Route.INCOMING_INVITATIONS)
 

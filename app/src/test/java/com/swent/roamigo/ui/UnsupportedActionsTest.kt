@@ -58,7 +58,7 @@ class UnsupportedActionsTest {
   @Test
   fun profileActionsAndUnavailableTabsShowFeedback() {
     composeRule.setContent {
-      RoamigoTheme { ProfileScreen(ProfileUiState(User("u1", "Sam", null), "sam@epfl.ch", 2)) }
+      RoamigoTheme { ProfileScreen(ProfileUiState(User("u1", "Sam", null), "sam@epfl.ch")) }
     }
     composeRule.assertNotImplementedActionsShowFeedback()
   }

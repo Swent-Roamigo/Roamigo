@@ -231,10 +231,8 @@ class DirectInvitationEndToEndTest {
 
   private fun openIncoming() {
     openProfile()
-    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo()
-    rule
-        .onNode(hasAnyAncestor(hasTestTag(C.Tag.incoming_invites_profile)) and hasText("View"))
-        .performClick()
+    // The whole card opens the list.
+    rule.onNodeWithTag(C.Tag.incoming_invites_profile).performScrollTo().performClick()
     waitForRoute(Route.INCOMING_INVITATIONS)
   }
 
