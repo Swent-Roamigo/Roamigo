@@ -3,9 +3,7 @@ package com.swent.roamigo.ui
 
 import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -20,30 +18,41 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.credentials.GetCredentialResponse
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
-import com.swent.roamigo.EmulatorMember
+import com.swent.roamigo.FirebaseEmulators
 import com.swent.roamigo.R
 import com.swent.roamigo.emulatorCall
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.authentication.AuthRepositoryFirebase
+import com.swent.roamigo.model.authentication.FakeCredentialManager
+import com.swent.roamigo.model.authentication.emulatorGoogleCredential
 import com.swent.roamigo.model.destination.FakeDestinationRepository
+import com.swent.roamigo.model.friends.FriendRepositoryFirestore
 import com.swent.roamigo.model.place.FakePlaceRepository
 import com.swent.roamigo.model.place.Place
 import com.swent.roamigo.model.place.PlaceCandidate
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripDraft
+import com.swent.roamigo.model.trip.TripRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
+import com.swent.roamigo.model.trip.inviting.EmulatorCallableInvoker
+import com.swent.roamigo.model.trip.inviting.TripInvitationServiceFunctions
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
+import com.swent.roamigo.model.users.UserRepositoryFirestore
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.authentication.AuthenticationScreenTestTags
 import com.swent.roamigo.ui.components.bestPatternFormatter
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.navigation.tripIdOrNull
@@ -59,22 +68,33 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.tasks.await
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Drives the production NavHost with two independent Auth and Firestore emulator sessions. */
+/** Drives two trip members through the production NavHost against the Firebase emulators. */
 @RunWith(AndroidJUnit4::class)
 class SuggestionEndToEndTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-  private lateinit var creator: EmulatorMember
-  private lateinit var teammate: EmulatorMember
+  private lateinit var app: FirebaseApp
+  private lateinit var auth: FirebaseAuth
+  private lateinit var db: FirebaseFirestore
+  private lateinit var observerApp: FirebaseApp
+  private lateinit var observerDb: FirebaseFirestore
+  private lateinit var trips: TripRepositoryFirestore
+  private lateinit var invitations: TripInvitationServiceFunctions
   private lateinit var nav: NavHostController
-  private val session = mutableStateOf<EmulatorMember?>(null)
+  private lateinit var credentialManager: FakeCredentialManager
+  private val appVisible = mutableStateOf(true)
+  private val creator = Account("Maya")
+  private val teammate = Account("Alex")
+  private lateinit var creatorId: String
+  private lateinit var teammateId: String
   private val tripId = "suggestion-e2e-${UUID.randomUUID()}"
   private val tripName = "Lisbon market weekend"
   private val suggestionName = "Explore the market"
@@ -85,19 +105,11 @@ class SuggestionEndToEndTest {
   private val tripDay = LocalDate.now(zone)
   private val scheduledStart = tripDay.atTime(12, 0).atZone(zone)
 
-  @Before
-  fun setUp() {
-    creator = emulatorCall { EmulatorMember.signIn(compose.activity, "creator", "Maya") }
-    teammate = emulatorCall { EmulatorMember.signIn(compose.activity, "teammate", "Alex") }
-    emulatorCall {
-      for (member in listOf(creator, teammate)) {
-        requireNotNull(member.auth.currentUser)
-            .updateProfile(
-                UserProfileChangeRequest.Builder().setDisplayName(member.displayName).build()
-            )
-            .await()
-      }
-      creator.trips.createTrip(
+  private fun setUpTrip() {
+    launchApp()
+    creatorId = signInAtWelcome(creator)
+    val inviteToken = emulatorCall {
+      trips.createTrip(
           tripId,
           TripDraft(
               name = tripName,
@@ -109,27 +121,34 @@ class SuggestionEndToEndTest {
               travelerCount = 2,
           ),
       )
-      teammate.invitations.accept(creator.invitations.createLink(tripId).token)
+      invitations.createLink(tripId).token
     }
+    continueToTrips()
+    signOutFromTrips()
+    teammateId = signInAtWelcome(teammate)
+    assertNotEquals(creatorId, teammateId)
+    assertEquals(tripId, emulatorCall { invitations.accept(inviteToken) })
+    continueToTrips()
   }
 
   @After
   fun tearDown() {
     try {
-      compose.runOnIdle { session.value = null }
+      compose.runOnIdle { appVisible.value = false }
       compose.waitForIdle()
     } finally {
       try {
-        if (::teammate.isInitialized) teammate.close()
+        if (::observerApp.isInitialized)
+            closeApp(observerApp, if (::observerDb.isInitialized) observerDb else null)
       } finally {
-        if (::creator.isInitialized) creator.close()
+        if (::app.isInitialized) closeApp(app, if (::db.isInitialized) db else null)
       }
     }
   }
 
   @Test
   fun suggestionIsApprovedByTwoMembersAndScheduledManually() {
-    launchApp()
+    setUpTrip()
     val origin = openTripAs(creator)
     openAddForm(R.string.trip_add_suggestion, Route.NEW_SUGGESTION)
     fillPlaceDetails(suggestionName)
@@ -139,13 +158,13 @@ class SuggestionEndToEndTest {
     compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
     assertSuggestionDetails()
 
-    val suggestion = serverDocuments(creator, "activities").single()
-    val vote = serverDocuments(creator, "votes").single()
+    val suggestion = serverDocuments("activities").single()
+    val vote = serverDocuments("votes").single()
     assertSuggestionRecord(suggestion, vote.id)
     assertEquals(initialSuggestionVoteId(suggestion.id), vote.id)
     assertEquals(suggestion.id, vote.getString("suggestionId"))
     assertEquals(tripId, vote.getString("tripId"))
-    assertEquals(creator.uid, vote.getString("createdByUserId"))
+    assertEquals(creatorId, vote.getString("createdByUserId"))
     assertEquals("OPEN", vote.getString("status"))
     assertNull(vote.getString("parentVoteId"))
     val options = vote.get("options") as List<*>
@@ -163,14 +182,15 @@ class SuggestionEndToEndTest {
     assertSuggestionDetails()
     castYes(vote.id)
     assertCounts(vote.id, 1)
-    assertBallots(teammate, vote.id, setOf(teammate.uid))
+    assertBallots(vote.id, setOf(teammateId))
+    startTeammateObserver()
 
     openTripAs(creator)
     openVotes()
     assertCounts(vote.id, 1)
     castYes(vote.id)
     assertCounts(vote.id, 2)
-    assertBallots(creator, vote.id, setOf(creator.uid, teammate.uid))
+    assertBallots(vote.id, setOf(creatorId, teammateId))
     closeWithTeammateObserving(vote.id)
     assertApproved()
     assertCounts(vote.id, 2)
@@ -191,13 +211,13 @@ class SuggestionEndToEndTest {
     clickTag(ActivityFormTestTags.SUBMIT)
     awaitDestination(Route.TRIP_DETAILS)
 
-    val activities = serverDocuments(teammate, "activities")
+    val activities = serverDocuments("activities")
     assertEquals(2, activities.size)
     assertSuggestionRecord(activities.single { it.id == suggestion.id }, vote.id)
     val accepted = activities.single { it.id != suggestion.id }
     assertEquals("ACCEPTED", accepted.getString("activityType"))
     assertEquals(activityName, accepted.getString("name"))
-    assertEquals(teammate.uid, accepted.getString("createdByUserId"))
+    assertEquals(teammateId, accepted.getString("createdByUserId"))
     assertEquals(
         scheduledStart.toInstant(),
         accepted.getTimestamp("startTime")?.toDate()?.toInstant(),
@@ -220,49 +240,125 @@ class SuggestionEndToEndTest {
 
     openVotes()
     assertApproved()
-    val closed = serverDocuments(teammate, "votes").single()
+    val closed = serverDocuments("votes").single()
     assertEquals(vote.id, closed.id)
     assertEquals(suggestion.id, closed.getString("suggestionId"))
     assertEquals("CLOSED", closed.getString("status"))
-    assertBallots(teammate, vote.id, setOf(creator.uid, teammate.uid))
+    assertBallots(vote.id, setOf(creatorId, teammateId))
+    signOutFromTrips()
   }
 
   private fun launchApp() {
+    app = FirebaseEmulators.newApp(compose.activity, tripId)
+    auth = FirebaseEmulators.auth(app)
+    db = FirebaseEmulators.firestore(app)
+    val authRepository = AuthRepositoryFirebase(auth)
+    trips = TripRepositoryFirestore(db) { auth.uid }
+    invitations =
+        TripInvitationServiceFunctions(
+            currentUser = { auth.currentUser },
+            invoker = EmulatorCallableInvoker(auth),
+        )
+    val activities = ActivityRepositoryFirestore(db) { auth.uid }
+    val votes = VoteRepositoryFirestore(db)
+    val users = UserRepositoryFirestore(db, auth) {}
+    val friends = FriendRepositoryFirestore(db, auth)
+    val destinations = FakeDestinationRepository()
+    val places = FakePlaceRepository(search = { _, _ -> listOf(candidate) }, resolve = { place })
+    credentialManager = FakeCredentialManager(compose.activity)
     compose.setContent {
-      session.value?.let { member ->
-        key(member.uid) {
-          nav = rememberNavController()
-          val auth = remember { AuthRepositoryFirebase(member.auth) }
-          val activities = remember { ActivityRepositoryFirestore(member.db) { member.auth.uid } }
-          val votes = remember { VoteRepositoryFirestore(member.db) }
-          val places = remember {
-            FakePlaceRepository(search = { _, _ -> listOf(candidate) }, resolve = { place })
-          }
-          RoamigoTheme {
-            TestRoamigoApp(
-                navController = nav,
-                authRepository = auth,
-                tripRepository = member.trips,
-                userRepository = member.users,
-                friendRepository = member.friends,
-                destinationRepository = remember { FakeDestinationRepository() },
-                activityRepository = activities,
-                suggestionVoteRepository = activities,
-                voteRepository = votes,
-                placeRepository = places,
-            )
-          }
+      if (appVisible.value) {
+        nav = rememberNavController()
+        RoamigoTheme {
+          TestRoamigoApp(
+              navController = nav,
+              authRepository = authRepository,
+              credentialManager = credentialManager,
+              tripRepository = trips,
+              userRepository = users,
+              friendRepository = friends,
+              destinationRepository = destinations,
+              activityRepository = activities,
+              suggestionVoteRepository = activities,
+              voteRepository = votes,
+              placeRepository = places,
+          )
         }
       }
     }
   }
 
-  private fun openTripAs(member: EmulatorMember): NavBackStackEntry {
-    compose.runOnIdle { session.value = member }
-    compose.waitFor(hasTestTag(C.Tag.trips_main_trip_card))
+  private fun signInAtWelcome(account: Account): String {
+    assertNull(auth.currentUser)
+    val requestsBefore = compose.runOnIdle {
+      credentialManager.response = GetCredentialResponse(account.credential)
+      credentialManager.requests
+    }
+    compose.waitFor(hasTestTag(AuthenticationScreenTestTags.signInButton))
+    awaitDestination(Route.AUTHENTICATION)
+    clickTag(AuthenticationScreenTestTags.signInButton, scroll = true)
+    compose.waitFor(hasTestTag(C.Tag.permissions_continue))
+    val user = requireNotNull(auth.currentUser)
+    assertEquals(account.email, user.email)
+    assertFalse(user.isAnonymous)
+    assertEquals(requestsBefore + 1, credentialManager.requests)
+    return user.uid
+  }
+
+  private fun continueToTrips() {
+    awaitDestination(Route.PERMISSIONS)
+    clickTag(C.Tag.permissions_continue)
     awaitDestination(Route.TRIPS)
+  }
+
+  private fun signOutFromTrips() {
+    if (compose.runOnIdle { nav.currentDestination?.route } == Route.TRIP_DETAILS) {
+      compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+      awaitDestination(Route.TRIPS)
+    }
+    val clearsBefore = compose.runOnIdle { credentialManager.clearRequests }
+    clickTag(C.Tag.trips_profile_avatar)
+    awaitDestination(Route.PROFILE)
+    clickTag(C.Tag.profile_log_out)
+    clickTag(C.Tag.profile_log_out_confirm)
+    awaitDestination(Route.AUTHENTICATION)
+    assertNull(auth.currentUser)
+    assertEquals(clearsBefore + 1, credentialManager.clearRequests)
+  }
+
+  private fun openTripAs(account: Account): NavBackStackEntry {
+    signOutFromTrips()
+    val uid = signInAtWelcome(account)
+    assertEquals(if (account == creator) creatorId else teammateId, uid)
+    continueToTrips()
     clickTag(C.Tag.trips_main_trip_card)
     return awaitDestination(Route.TRIP_DETAILS).also { assertEquals(tripId, it.tripIdOrNull()) }
+  }
+
+  private fun startTeammateObserver() {
+    // The app signs out to switch accounts. A separate client observes as the same teammate.
+    observerApp = FirebaseEmulators.newApp(compose.activity, "$tripId-observer")
+    val observerAuth = FirebaseEmulators.auth(observerApp)
+    observerDb = FirebaseEmulators.firestore(observerApp)
+    val user = emulatorCall {
+      AuthRepositoryFirebase(observerAuth).signInWithGoogle(teammate.credential).getOrThrow()
+    }
+    assertEquals(teammateId, user.uid)
+  }
+
+  private fun closeApp(firebaseApp: FirebaseApp, firestore: FirebaseFirestore?) {
+    try {
+      if (firestore != null) emulatorCall { firestore.terminate().await() }
+    } finally {
+      firebaseApp.delete()
+    }
+  }
+
+  private class Account(val displayName: String) {
+    private val subject = UUID.randomUUID().toString()
+    val email = "$subject@example.test"
+    val credential
+      get() = emulatorGoogleCredential(subject, email, displayName)
   }
 
   private fun openAddForm(label: Int, route: String) {
@@ -348,7 +444,7 @@ class SuggestionEndToEndTest {
     val open = CompletableDeferred<Unit>()
     val closed = CompletableDeferred<Unit>()
     val listener =
-        trip(teammate).collection("votes").document(voteId).addSnapshotListener(
+        trip(observerDb).collection("votes").document(voteId).addSnapshotListener(
             MetadataChanges.INCLUDE
         ) { snapshot, error ->
           if (error != null) {
@@ -386,7 +482,7 @@ class SuggestionEndToEndTest {
 
   private fun assertSuggestionRecord(suggestion: DocumentSnapshot, voteId: String) {
     assertEquals("SUGGESTION", suggestion.getString("activityType"))
-    assertEquals(creator.uid, suggestion.getString("createdByUserId"))
+    assertEquals(creatorId, suggestion.getString("createdByUserId"))
     assertEquals(suggestionName, suggestion.getString("name"))
     assertEquals(description, suggestion.getString("description"))
     assertEquals(place.name, suggestion.getString("location.name"))
@@ -396,9 +492,9 @@ class SuggestionEndToEndTest {
     assertNull(suggestion.getTimestamp("startTime"))
   }
 
-  private fun assertBallots(member: EmulatorMember, voteId: String, voters: Set<String>) {
+  private fun assertBallots(voteId: String, voters: Set<String>) {
     val ballots = emulatorCall {
-      trip(member)
+      trip(db)
           .collection("votes")
           .document(voteId)
           .collection("ballots")
@@ -414,11 +510,11 @@ class SuggestionEndToEndTest {
     }
   }
 
-  private fun serverDocuments(member: EmulatorMember, collection: String) = emulatorCall {
-    trip(member).collection(collection).get(Source.SERVER).await().documents
+  private fun serverDocuments(collection: String) = emulatorCall {
+    trip(db).collection(collection).get(Source.SERVER).await().documents
   }
 
-  private fun trip(member: EmulatorMember) = member.db.collection("trips").document(tripId)
+  private fun trip(firestore: FirebaseFirestore) = firestore.collection("trips").document(tripId)
 
   private fun clickTag(tag: String, scroll: Boolean = false) {
     val enabled = hasTestTag(tag) and isEnabled()
