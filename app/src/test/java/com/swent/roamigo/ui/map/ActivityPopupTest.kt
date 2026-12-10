@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.map
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -55,6 +56,14 @@ class ActivityPopupTest {
   }
 
   @Test
+  fun aBlankDescriptionAddsNoEmptyLine() {
+    show(marker(TripMarkerKind.SUGGESTION, description = BLANK_DESCRIPTION))
+
+    composeRule.onNodeWithText("Pastry tasting").assertIsDisplayed()
+    composeRule.onAllNodes(hasText(BLANK_DESCRIPTION)).assertCountEquals(0)
+  }
+
+  @Test
   fun aPlaceNamedLikeTheActivityIsShownOnce() {
     show(marker(TripMarkerKind.ACTIVITY, locationName = "pastry tasting"))
 
@@ -78,4 +87,8 @@ class ActivityPopupTest {
           kind = kind,
           start = start,
       )
+
+  private companion object {
+    const val BLANK_DESCRIPTION = "   "
+  }
 }
