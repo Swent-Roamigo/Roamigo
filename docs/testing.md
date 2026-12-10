@@ -82,6 +82,7 @@ End-to-end tests drive the real app through a whole user journey against the emu
 
 - `TripCreationEndToEndTest`: one user signs in, creates a trip, checks the profile and signs out.
 - `VotingEndToEndTest`: a created vote persists, and changing a ballot updates the counts without duplicates.
+- `SuggestionEndToEndTest`: one trip member suggests a place. Two members cast Yes ballots and see the approved outcome, then one manually schedules a separate activity in the Shared Plan. The original suggestion and its closed vote remain linked.
 
 - `DirectInvitationEndToEndTest`: two authenticated users exercise sending, accepting, declining and revoking direct invitations, including recipient Trips refresh and organiser membership refresh. Membership is checked against the emulator backend.
 
