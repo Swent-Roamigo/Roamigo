@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -51,6 +52,7 @@ internal object TripReadyTestTags {
   const val ERROR = "trip_ready_error"
   const val ITINERARY = "trip_ready_itinerary"
   const val SHARE = "trip_ready_share"
+  const val BACK_TO_TRIPS = "trip_ready_back_to_trips"
   const val INVITE_CARD = "trip_ready_invite"
   const val SUGGEST_CARD = "trip_ready_suggest"
   const val LOCATION_CARD = "trip_ready_location"
@@ -63,6 +65,7 @@ internal object TripReadyTestTags {
  *   is eligible to invite.
  * @param onSuggestClick Opens place suggestions; the card is hidden while it is null.
  * @param onShareTripClick Shares the trip; the button is hidden while it is null.
+ * @param onBackToTripsClick Returns to Trips home, where the new trip is listed.
  */
 @Composable
 fun TripReadyRoute(
@@ -72,6 +75,7 @@ fun TripReadyRoute(
     onInviteClick: () -> Unit,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
+    onBackToTripsClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
     onShareTripClick: (() -> Unit)? = null,
     currentUserId: String,
@@ -91,6 +95,7 @@ fun TripReadyRoute(
       onSuggestClick = onSuggestClick,
       onShareLocationClick = onShareLocationClick,
       onOpenItineraryClick = onOpenItineraryClick,
+      onBackToTripsClick = onBackToTripsClick,
       onShareTripClick = onShareTripClick,
   )
 }
@@ -110,6 +115,7 @@ internal fun TripReadyScreen(
     onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
+    onBackToTripsClick: () -> Unit,
     onSuggestClick: (() -> Unit)? = null,
     onShareTripClick: (() -> Unit)? = null,
 ) {
@@ -143,6 +149,7 @@ internal fun TripReadyScreen(
             onSuggestClick = onSuggestClick,
             onShareLocationClick = onShareLocationClick,
             onOpenItineraryClick = onOpenItineraryClick,
+            onBackToTripsClick = onBackToTripsClick,
             onShareTripClick = onShareTripClick,
         )
   }
@@ -155,6 +162,7 @@ private fun TripReadySuccessContent(
     onInviteClick: (() -> Unit)?,
     onShareLocationClick: () -> Unit,
     onOpenItineraryClick: () -> Unit,
+    onBackToTripsClick: () -> Unit,
     onSuggestClick: (() -> Unit)?,
     onShareTripClick: (() -> Unit)?,
 ) {
@@ -227,6 +235,13 @@ private fun TripReadySuccessContent(
         ) {
           Text(stringResource(R.string.trip_ready_share))
         }
+      }
+      TextButton(
+          onClick = onBackToTripsClick,
+          modifier =
+              Modifier.fillMaxWidth().semantics { testTag = TripReadyTestTags.BACK_TO_TRIPS },
+      ) {
+        Text(stringResource(R.string.trip_ready_back_to_trips))
       }
     }
   }

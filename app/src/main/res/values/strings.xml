@@ -551,6 +551,7 @@
     <string name="trip_ready_location_detail">Turn location sharing on from the Map tab</string>
     <string name="trip_ready_itinerary">Open trip detail</string>
     <string name="trip_ready_share">Share trip</string>
+    <string name="trip_ready_back_to_trips">Back to my trips</string>
     <string name="trip_ready_error">Could not load this trip. Please try again.</string>
     <string name="trip_ready_photo_credit">Photo credits</string>
     <!-- Trip Details -->

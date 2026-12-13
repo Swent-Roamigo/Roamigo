@@ -49,6 +49,7 @@ private fun TripReadyPreview() {
         onSuggestClick = {},
         onShareLocationClick = {},
         onOpenItineraryClick = {},
+        onBackToTripsClick = {},
         onShareTripClick = {},
     )
   }

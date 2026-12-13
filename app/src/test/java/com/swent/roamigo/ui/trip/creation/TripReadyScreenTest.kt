@@ -108,6 +108,39 @@ class TripReadyScreenTest {
   }
 
   @Test
+  fun backToTripsIsOfferedAndReturnsToTripsHome() {
+    var returned = 0
+    rule.setContent {
+      RoamigoTheme {
+        TripReadyScreen(
+            state = ready(trip()),
+            photo = null,
+            onRetry = {},
+            onInviteClick = null,
+            onShareLocationClick = {},
+            onOpenItineraryClick = {},
+            onBackToTripsClick = { returned++ },
+        )
+      }
+    }
+
+    rule
+        .onNodeWithTag(TripReadyTestTags.BACK_TO_TRIPS)
+        .performScrollTo()
+        .assertIsDisplayed()
+        .assertTextEquals("Back to my trips")
+        .performClick()
+    assertEquals(1, returned)
+  }
+
+  @Test
+  fun backToTripsStaysReachableWhenOtherActionsAreHidden() {
+    rule.setContent { RoamigoTheme { TestTripReadyScreen(ready(trip()), null) } }
+
+    rule.onNodeWithTag(TripReadyTestTags.BACK_TO_TRIPS).performScrollTo().assertHasClickAction()
+  }
+
+  @Test
   fun injectedInviteCallbackRunsWithoutPlaceholderMarker() {
     var invited = false
     rule.setContent {
@@ -120,6 +153,7 @@ class TripReadyScreenTest {
             onSuggestClick = {},
             onShareLocationClick = {},
             onOpenItineraryClick = {},
+            onBackToTripsClick = {},
             onShareTripClick = {},
         )
       }
@@ -145,6 +179,7 @@ class TripReadyScreenTest {
             onInviteClick = {},
             onShareLocationClick = {},
             onOpenItineraryClick = {},
+            onBackToTripsClick = {},
         )
       }
     }
@@ -168,6 +203,7 @@ class TripReadyScreenTest {
             onInviteClick = invite.value,
             onShareLocationClick = {},
             onOpenItineraryClick = {},
+            onBackToTripsClick = {},
             onShareTripClick = {},
         )
       }
@@ -333,6 +369,7 @@ class TripReadyScreenTest {
         onSuggestClick = actions.onSuggestClick,
         onShareLocationClick = actions.onShareLocationClick,
         onOpenItineraryClick = actions.onOpenItineraryClick,
+        onBackToTripsClick = actions.onBackToTripsClick,
         onShareTripClick = actions.onShareTripClick,
     )
   }
@@ -352,6 +389,7 @@ class TripReadyScreenTest {
         onSuggestClick = actions.onSuggestClick,
         onShareLocationClick = actions.onShareLocationClick,
         onOpenItineraryClick = actions.onOpenItineraryClick,
+        onBackToTripsClick = actions.onBackToTripsClick,
         onShareTripClick = actions.onShareTripClick,
         currentUserId = currentUserId,
     )
@@ -364,6 +402,7 @@ class TripReadyScreenTest {
           onSuggestClick = rememberNotImplementedAction(),
           onShareLocationClick = rememberNotImplementedAction(),
           onOpenItineraryClick = rememberNotImplementedAction(),
+          onBackToTripsClick = rememberNotImplementedAction(),
           onShareTripClick = rememberNotImplementedAction(),
       )
 
@@ -372,6 +411,7 @@ class TripReadyScreenTest {
       val onSuggestClick: () -> Unit,
       val onShareLocationClick: () -> Unit,
       val onOpenItineraryClick: () -> Unit,
+      val onBackToTripsClick: () -> Unit,
       val onShareTripClick: () -> Unit,
   )
 }

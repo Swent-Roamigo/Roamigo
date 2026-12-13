@@ -377,6 +377,27 @@ class RoamigoAppTest {
   }
 
   @Test
+  fun backToMyTripsAfterCreatingATripShowsTheNewTripOnTripsHome() {
+    waitForTrips()
+    composeRule.onNodeWithTag(C.Tag.trips_new_trip_button).performClick()
+    composeRule.searchSampleDestinations()
+    composeRule
+        .onNodeWithTag(DestinationCardTestTags.forDestination(sampleDestination("Lisbon").stableId))
+        .performClick()
+    composeRule.onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION).performClick()
+    composeRule
+        .onNodeWithTag(CreateTripScaffoldTestTags.PRIMARY_ACTION)
+        .assertIsEnabled()
+        .performClick()
+    waitForTag("trip_ready")
+
+    composeRule.onNodeWithText("Back to my trips").performScrollTo().performClick()
+
+    waitForTag(C.Tag.trips_main_trip_card)
+    composeRule.onAllNodesWithTag("trip_ready").assertCountEquals(0)
+  }
+
+  @Test
   fun backFromTripsLeavesTheAppInsteadOfShowingPermissionsAgain() {
     waitForTrips()
 
