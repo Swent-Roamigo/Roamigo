@@ -94,9 +94,8 @@ class ActivityFormPickersTest {
   }
 
   @Test
-  fun timeCanBeTypedAfterSwitchingToTheKeyboard() {
+  fun timeIsTypedByDefaultAndTheClockIsOneToggleAway() {
     showTimeDialog()
-    compose.onNodeWithContentDescription("Type the time").performClick()
     compose.onNodeWithContentDescription("Use the clock").assertIsDisplayed()
     compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("8")
     compose.onNodeWithText("OK").performClick()

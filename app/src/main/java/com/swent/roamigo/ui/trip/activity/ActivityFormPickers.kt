@@ -136,7 +136,8 @@ internal fun ActivityTimeDialog(
           initialMinute = time?.minute ?: 0,
           is24Hour = DateFormat.is24HourFormat(LocalContext.current),
       )
-  var typing by rememberSaveable { mutableStateOf(false) }
+  // Typing is the default: the dial starts at noon and takes several taps to set a minute.
+  var typing by rememberSaveable { mutableStateOf(true) }
   TimePickerDialog(
       onDismissRequest = onDismiss,
       title = { Text(stringResource(R.string.activity_form_time_dialog_title)) },

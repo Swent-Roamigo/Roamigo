@@ -277,15 +277,39 @@ class ActivityFormViewModelTest {
     assertNull(repository.stored().single().description)
   }
 
+  // Name follows the place
+
+  @Test
+  fun anEmptyNameBecomesThePlaceNameAndFollowsLaterPlaceChanges() = runTest {
+    val form = createForm(FakeActivityRepository())
+
+    form.updatePlace(place)
+    assertEquals("Time Out Market", form.uiState.value.fields.name)
+
+    form.updatePlace(TripLocation(38.7, -9.1, "Belém Tower"))
+    assertEquals("Belém Tower", form.uiState.value.fields.name)
+  }
+
+  @Test
+  fun aNameTheUserWroteIsKeptWhenAPlaceIsPicked() = runTest {
+    val form = createForm(FakeActivityRepository())
+    form.updateName("Dinner with Sam")
+
+    form.updatePlace(place)
+    form.updatePlace(TripLocation(38.7, -9.1, "Belém Tower"))
+
+    assertEquals("Dinner with Sam", form.uiState.value.fields.name)
+  }
+
   // Validation
 
   @Test
   fun blankNameIsReportedAndNothingIsSaved() = runTest {
     val repository = FakeActivityRepository()
     val form = createForm(repository)
-    form.updateName("   ")
     form.updateTime(LocalTime.NOON)
     form.updatePlace(place)
+    form.updateName("   ")
     form.save()
     advanceUntilIdle()
 

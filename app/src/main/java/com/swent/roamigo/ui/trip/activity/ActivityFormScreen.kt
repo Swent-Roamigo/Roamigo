@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -369,33 +371,55 @@ internal fun ActivityFormTimeField(
 ) {
   val timeFormat = rememberTimeFormatter()
   var pickingTime by rememberSaveable { mutableStateOf(false) }
-  PickerField(
-      label = stringResource(label),
-      value = time?.format(timeFormat) ?: stringResource(R.string.activity_form_time_placeholder),
-      isPlaceholder = time == null,
-      icon = Icons.Outlined.Schedule,
-      onClick = { pickingTime = true },
-      enabled = enabled,
-      tag = ActivityFormTestTags.TIME,
-      error = error,
-      trailing =
-          if (time == null) null
-          else {
-            {
-              IconButton(
-                  onClick = { onTimeChange(null) },
-                  enabled = enabled,
-                  modifier = Modifier.testTag(ActivityFormTestTags.TIME_CLEAR),
-              ) {
-                Icon(Icons.Default.Close, stringResource(R.string.activity_form_time_clear))
+  Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+    PickerField(
+        label = stringResource(label),
+        value = time?.format(timeFormat) ?: stringResource(R.string.activity_form_time_placeholder),
+        isPlaceholder = time == null,
+        icon = Icons.Outlined.Schedule,
+        onClick = { pickingTime = true },
+        enabled = enabled,
+        tag = ActivityFormTestTags.TIME,
+        error = error,
+        trailing =
+            if (time == null) null
+            else {
+              {
+                IconButton(
+                    onClick = { onTimeChange(null) },
+                    enabled = enabled,
+                    modifier = Modifier.testTag(ActivityFormTestTags.TIME_CLEAR),
+                ) {
+                  Icon(Icons.Default.Close, stringResource(R.string.activity_form_time_clear))
+                }
               }
-            }
-          },
-  )
+            },
+    )
+    // A tap on a usual time replaces the dialog, which is the longest step of the form.
+    if (time == null) {
+      FlowRow(
+          Modifier.testTag(ActivityFormTestTags.TIME_SUGGESTIONS),
+          horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+      ) {
+        SUGGESTED_START_TIMES.forEach { suggestion ->
+          SuggestionChip(
+              onClick = { onTimeChange(suggestion) },
+              label = { Text(suggestion.format(timeFormat)) },
+              enabled = enabled,
+              modifier = Modifier.testTag(ActivityFormTestTags.timeSuggestion(suggestion)),
+          )
+        }
+      }
+    }
+  }
   if (pickingTime) {
     ActivityTimeDialog(time, onTimeChange, onDismiss = { pickingTime = false })
   }
 }
+
+/** Start times offered as one-tap choices while none is chosen: morning to evening. */
+private val SUGGESTED_START_TIMES: List<LocalTime> =
+    listOf(LocalTime.of(9, 0), LocalTime.of(12, 0), LocalTime.of(15, 0), LocalTime.of(19, 0))
 
 @Composable
 private fun Header(title: String, subtitle: String, closeEnabled: Boolean, onClose: () -> Unit) {

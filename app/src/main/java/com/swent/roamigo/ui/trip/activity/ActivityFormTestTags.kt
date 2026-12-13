@@ -18,6 +18,7 @@ internal object ActivityFormTestTags {
   const val TIME_DIALOG = "activity_form_time_dialog"
   const val TIME_MODE = "activity_form_time_mode"
   const val TIME_CLEAR = "activity_form_time_clear"
+  const val TIME_SUGGESTIONS = "activity_form_time_suggestions"
   const val DURATION = "activity_form_duration"
   const val DURATION_END = "activity_form_duration_end"
   const val DURATION_CUSTOM = "activity_form_duration_custom"
@@ -39,4 +40,7 @@ internal object ActivityFormTestTags {
 
   /** The tag of the saved place at [index]. */
   fun savedPlace(index: Int) = "activity_form_saved_place_$index"
+
+  /** The tag of the suggested start time chip for [time]. */
+  fun timeSuggestion(time: java.time.LocalTime) = "activity_form_time_suggestion_$time"
 }

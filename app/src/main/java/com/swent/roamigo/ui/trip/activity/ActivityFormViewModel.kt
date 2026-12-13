@@ -112,8 +112,15 @@ class ActivityFormViewModel(
   /** Changes how long the activity lasts, or removes its end with `null`. */
   fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
-  /** Sets the place picked in the place picker. */
-  fun updatePlace(place: TripLocation) = edit { it.copy(place = place) }
+  /**
+   * Sets the place picked in the place picker. An activity is usually the place itself, so a name
+   * that is still empty, or still the previous place's name, becomes the new place's name; a name
+   * the user wrote is kept.
+   */
+  fun updatePlace(place: TripLocation) = edit {
+    val followsPlace = it.name.isBlank() || it.name == it.place?.name
+    it.copy(place = place, name = if (followsPlace) place.name else it.name)
+  }
 
   /** Changes the optional description. */
   fun updateDescription(description: String) = edit { it.copy(description = description) }
