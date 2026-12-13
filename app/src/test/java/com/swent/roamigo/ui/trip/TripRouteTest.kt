@@ -1560,6 +1560,19 @@ class TripRouteTest {
   }
 
   @Test
+  fun addMenuOpensTheActivityFormOnTheDayShownInThePlan() {
+    val days = mutableListOf<LocalDate?>()
+    showRoute(fromHistory = false, onCreateActivity = { _, day -> days += day })
+    val tomorrow = today().plusDays(1)
+
+    composeRule.onNodeWithTag(C.Tag.itineraryDay(tomorrow)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    addActivityInSheet().performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf<LocalDate?>(tomorrow), days) }
+  }
+
+  @Test
   fun addSheetLetsTheOrganizerInvitePeople() {
     var inviteClicks = 0
     showRoute(fromHistory = false, onInviteClick = { inviteClicks++ })
@@ -1588,11 +1601,13 @@ class TripRouteTest {
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
     addActivityInSheet().performClick()
 
-    // The sheet is the same on every tab, so it doesn't pick the day shown on the Plan.
+    // Without another choice the form starts on the day the Plan shows, which is today.
     val today = LocalDate.now(ZoneId.systemDefault())
     composeRule.runOnIdle {
       assertEquals(
-          listOf(ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1)) to null),
+          listOf(
+              ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1)) to today
+          ),
           opened,
       )
     }
