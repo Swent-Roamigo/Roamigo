@@ -457,6 +457,45 @@ class PlacePickerScreenTest {
   }
 
   @Test
+  fun resultsShowTheirTypeAndIdenticalOnesAreNumbered() {
+    val stadium = candidate.copy(id = "stadium", name = "Camp Nou", category = "stadium")
+    val rambla1 = candidate.copy(id = "r1", name = "La Rambla", address = "08002 Barcelona")
+    val rambla2 = rambla1.copy(id = "r2", distanceMeters = 400)
+    compose.setContent {
+      RoamigoTheme {
+        PlacePickerScreen(
+            PlacePickerUiState(
+                query = "x",
+                searchStatus = PlaceSearchStatus.RESULTS,
+                candidates = listOf(stadium, rambla1, rambla2),
+            ),
+            {},
+            {},
+            {},
+            {},
+            {},
+        )
+      }
+    }
+
+    compose
+        .onNodeWithTag(PlacePickerTestTags.candidateCategory("stadium"), useUnmergedTree = true)
+        .assertTextEquals("Stadium")
+    compose
+        .onNodeWithTag(PlacePickerTestTags.candidateCategory("r1"), useUnmergedTree = true)
+        .assertDoesNotExist()
+    compose
+        .onNodeWithTag(PlacePickerTestTags.candidatePosition("stadium"), useUnmergedTree = true)
+        .assertDoesNotExist()
+    compose
+        .onNodeWithTag(PlacePickerTestTags.candidatePosition("r1"), useUnmergedTree = true)
+        .assertTextEquals("Result 1 of 2 with this name")
+    compose
+        .onNodeWithTag(PlacePickerTestTags.candidatePosition("r2"), useUnmergedTree = true)
+        .assertTextEquals("Result 2 of 2 with this name")
+  }
+
+  @Test
   fun everyErrorIsLocalizedAndOnlyRecoverableErrorsOfferSearchAgain() {
     val state = mutableStateOf(PlacePickerUiState())
     var retries = 0

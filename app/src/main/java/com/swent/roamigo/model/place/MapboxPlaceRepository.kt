@@ -130,6 +130,7 @@ class MapboxPlaceRepository(
         name = name,
         address = address(),
         distanceMeters = meters?.takeIf { withDistance && it.isFinite() && it >= 0 }?.roundToInt(),
+        category = optJSONArray("poi_category")?.optString(0)?.takeIf(String::isNotBlank),
     )
   }
 

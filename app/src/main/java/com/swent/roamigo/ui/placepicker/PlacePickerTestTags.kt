@@ -33,4 +33,10 @@ object PlacePickerTestTags {
 
   /** The tag of the photo of the search result [id]. */
   fun candidatePhoto(id: String) = "place_picker_candidate_photo_$id"
+
+  /** The tag of the type, such as "Museum", shown under the name of the search result [id]. */
+  fun candidateCategory(id: String) = "place_picker_candidate_category_$id"
+
+  /** The tag of the "result n of m" line of the search result [id]. */
+  fun candidatePosition(id: String) = "place_picker_candidate_position_$id"
 }

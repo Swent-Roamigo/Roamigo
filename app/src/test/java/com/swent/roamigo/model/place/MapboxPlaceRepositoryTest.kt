@@ -112,6 +112,19 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun aResultCarriesTheProvidersFirstCategoryWhenThereIsOne() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi",
+           "poi_category":["stadium","sports"],"poi_category_ids":["stadium"]},
+          {"name":"La Rambla","mapbox_id":"b","feature_type":"street"}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertEquals(listOf("stadium", null), found.map { it.category })
+  }
+
+  @Test
   fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
     assertEquals("id", supportedLanguage("in"))
     assertEquals("he", supportedLanguage("iw"))

@@ -191,9 +191,13 @@ private fun CandidateResults(
     state: PlacePickerUiState,
     onCandidateClick: (PlaceCandidate) -> Unit,
 ) {
+  // Results that read identically are numbered, since only their distance tells them apart.
+  val twins = state.candidates.groupBy { it.name to it.address }
   state.candidates.forEach { candidate ->
+    val group = twins.getValue(candidate.name to candidate.address)
     CandidateRow(
         candidate = candidate,
+        position = if (group.size > 1) group.indexOf(candidate) + 1 to group.size else null,
         photo = state.photos[candidate.id],
         enabled = !state.finished,
         onClick = { onCandidateClick(candidate) },
@@ -210,6 +214,7 @@ private fun CandidateResults(
 @Composable
 private fun CandidateRow(
     candidate: PlaceCandidate,
+    position: Pair<Int, Int>?,
     photo: PlacePhoto?,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -226,11 +231,26 @@ private fun CandidateRow(
     ) {
       Column(Modifier.weight(1f)) {
         Text(candidate.name, style = MaterialTheme.typography.titleSmall)
+        candidate.category?.let {
+          Text(
+              it.replaceFirstChar(Char::uppercase),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.testTag(PlacePickerTestTags.candidateCategory(candidate.id)),
+          )
+        }
         candidate.address?.takeIf(String::isNotBlank)?.let {
           Text(it, style = MaterialTheme.typography.bodyMedium)
         }
         candidate.distanceMeters?.let {
           Text(distanceText(it), style = MaterialTheme.typography.bodySmall)
+        }
+        position?.let { (index, count) ->
+          Text(
+              stringResource(R.string.place_picker_same_name, index, count),
+              style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.testTag(PlacePickerTestTags.candidatePosition(candidate.id)),
+          )
         }
       }
       photo?.let {

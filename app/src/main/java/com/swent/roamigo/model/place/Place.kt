@@ -7,7 +7,8 @@ import com.swent.roamigo.model.TripLocation
  * A possible match for a search query that is not yet resolved: the provider only gives its
  * coordinates when the candidate is resolved into a [Place]. [attribution] is the provider notice
  * to display alongside its results. [distanceMeters] is the distance from the search's proximity
- * point, or null when the search had none.
+ * point, or null when the search had none. [category] says what the place is, such as "museum",
+ * when the provider knows.
  */
 data class PlaceCandidate(
     val id: String,
@@ -15,6 +16,7 @@ data class PlaceCandidate(
     val address: String?,
     val attribution: String? = null,
     val distanceMeters: Int? = null,
+    val category: String? = null,
 )
 
 /** A place with validated coordinates, as returned by a [PlaceRepository]. */
