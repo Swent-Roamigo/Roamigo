@@ -14,6 +14,16 @@ class VoteResultTest {
   }
 
   @Test
+  fun aggregateCountsCannotClaimVerifiedVoters() {
+    val aggregate = VoteResult(mapOf("a" to 1), setOf("a"))
+    assertNull(aggregate.optionByVoter)
+    assertTrue(aggregate.hasInvalidBallots)
+    val empty = calculateVoteResult(options, emptyList())
+    assertEquals(emptyMap<String, String>(), empty.optionByVoter)
+    assertFalse(empty.hasInvalidBallots)
+  }
+
+  @Test
   fun summaryUsesCastBallotsAndRequiresAnAbsoluteMajority() {
     val unanimous = calculateVoteResult(options, ballots("a", "a", "a"))
     assertEquals(VoteSummary.UNANIMOUS, unanimous.summary)

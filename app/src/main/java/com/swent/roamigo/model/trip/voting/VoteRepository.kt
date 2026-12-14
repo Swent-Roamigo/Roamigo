@@ -127,12 +127,18 @@ interface VoteRepository {
   fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>>
 
   /**
-   * Live ballots including metadata transitions. Payload-only sources cannot confirm participation.
+   * Live ballots including metadata-only changes in either direction. Only a server-confirmed
+   * snapshot can establish participation. Payload-only sources emit [VoteSnapshotSource.UNKNOWN].
+   * Listener lifetime and decoding errors follow [observeBallots].
    */
   fun observeBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
       observeBallots(tripId, voteId).map { BallotSnapshot(it, VoteSnapshotSource.UNKNOWN) }
 
-  /** Distinct server-confirmed trip members, or null while membership cannot be verified. */
+  /**
+   * Observes distinct trip member IDs for the lifetime of the collector. Emits null for cached,
+   * pending or malformed membership, including metadata-only confirmation loss. Listener failure
+   * terminates observation and invalidates the previous set.
+   */
   fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = flowOf(null)
 
   /**

@@ -141,10 +141,10 @@ class VoteClosingDialogTest {
     }
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
-    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsDisplayed().assertIsEnabled()
     composeRule.onNodeWithText("Market").assertDoesNotExist()
     composeRule.onNodeWithText("Update vote").assertDoesNotExist()
-    composeRule.onNodeWithText("Keep it open").performClick()
+    composeRule.onNodeWithText("Keep it open").assertIsDisplayed().assertIsEnabled().performClick()
     composeRule.runOnIdle { assertEquals(1, dismissals) }
   }
 

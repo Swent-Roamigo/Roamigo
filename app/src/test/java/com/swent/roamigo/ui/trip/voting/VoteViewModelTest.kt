@@ -97,10 +97,13 @@ class VoteViewModelTest {
 
   private fun ballot(optionId: String) = VoteBallot("member", optionId, Timestamp(1, 0))
 
-  private fun TestScope.openConfirmation(vote: Vote = interactionVote()) {
-    repository.vote = vote.copy(createdByUserId = "member")
+  private fun TestScope.openConfirmation(
+      vote: Vote = interactionVote().copy(createdByUserId = "member"),
+      source: VoteRepository = repository,
+  ) {
+    repository.vote = vote
     repository.liveSource.value = SERVER_CONFIRMED
-    viewModel = VoteViewModel(repository, "trip", vote.uid, "member", observeParticipation = true)
+    viewModel = VoteViewModel(source, vote.tripId, vote.uid, "member", observeParticipation = true)
     store.put("vote", viewModel)
     runCurrent()
   }
@@ -153,7 +156,10 @@ class VoteViewModelTest {
 
   @Test
   fun revoteUsesOnlySelectedRoundAndReleasesBothListeners() = runTest {
-    openConfirmation(interactionVote().copy(uid = "new", parentVoteId = "vote", round = 2))
+    openConfirmation(
+        interactionVote()
+            .copy(uid = "new", parentVoteId = "vote", round = 2, createdByUserId = "member")
+    )
     confirmMembers("member")
     assertEquals("new", repository.ballotRound)
     assertEquals(1, ready().missingVoters)
@@ -163,8 +169,28 @@ class VoteViewModelTest {
     runCurrent()
     assertEquals(0, repository.activeObservers)
     assertEquals(0, repository.members.subscriptionCount.value)
+    assertNull(ready().missingVoters)
     confirmMembers("member", "other")
+    assertNull(ready().missingVoters)
+  }
+
+  @Test
+  fun changedVoteRevokesParticipationAndCreatorAccessBeforeReplacementBallots() = runTest {
+    openConfirmation()
+    confirmMembers("member")
     assertEquals(1, ready().missingVoters)
+    val gate = CompletableDeferred<Unit>()
+    repository.observationGate = gate
+    repository.vote = interactionVote().copy(createdByUserId = "other")
+    runCurrent()
+    assertNull(ready().missingVoters)
+    assertFalse(ready().canClose)
+    assertEquals(0, repository.members.subscriptionCount.value)
+    gate.complete(Unit)
+    runCurrent()
+    assertEquals(repository.vote, ready().vote)
+    assertFalse(ready().canClose)
+    assertNull(ready().missingVoters)
   }
 
   @Test
@@ -195,11 +221,14 @@ class VoteViewModelTest {
   fun malformedBallotsHideParticipationButPreserveOrdinaryCounts() = runTest {
     openConfirmation()
     confirmMembers("member", "other")
-    for (bad in listOf(ballot("a"), ballot("a").copy(userId = " "), ballot("unknown"))) {
+    assertEquals(2, ready().missingVoters)
+    val unknown = ballot("unknown").copy(userId = "former")
+    for (bad in listOf(ballot("a"), ballot("a").copy(userId = " "), unknown)) {
       repository.ballots.value = listOf(ballot("a"), bad)
       runCurrent()
       assertNull(ready().missingVoters)
-      assertEquals(if (bad.optionId == "a") 2 else 1, ready().voteCounts["a"])
+      val count = if (bad == unknown) 1 else 2
+      assertEquals(mapOf("a" to count, "b" to 0), ready().voteCounts)
       assertTrue(ready().canClose)
     }
   }
@@ -215,6 +244,7 @@ class VoteViewModelTest {
     viewModel.closeVote()
     runCurrent()
     assertEquals(1, repository.closeCalls)
+    assertEquals(VoteStatus.CLOSED, repository.vote?.status)
   }
 
   @Test
@@ -227,9 +257,7 @@ class VoteViewModelTest {
             finish.await()
           }
         }
-    repository.vote = interactionVote().copy(createdByUserId = "member")
-    viewModel = VoteViewModel(source, "trip", "vote", "member", observeParticipation = true)
-    store.put("vote", viewModel)
+    openConfirmation(source = source)
     confirmMembers("member")
     assertEquals(1, ready().missingVoters)
     finish.complete(Unit)
@@ -491,10 +519,7 @@ class VoteViewModelTest {
 
   @Test
   fun nonCreatorCannotCloseOrObserveParticipation() = runTest {
-    repository.vote = interactionVote().copy(createdByUserId = "other")
-    viewModel = VoteViewModel(repository, "trip", "vote", "member", observeParticipation = true)
-    store.put("vote", viewModel)
-    advanceUntilIdle()
+    openConfirmation(interactionVote().copy(createdByUserId = "other"))
     assertEquals(0, repository.members.subscriptionCount.value)
     assertFalse(ready().canClose)
     viewModel.closeVote()

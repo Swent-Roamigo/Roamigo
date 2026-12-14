@@ -1295,7 +1295,7 @@ class VoteRepositoryFirestoreTest {
       listener.onEvent(confirmed, null)
       listener.onEvent(unavailable, null)
       runCurrent()
-      assertEquals(listOf(setOf("one", "two"), null), changes.takeLast(2))
+      assertEquals(listOf(setOf("one", "two"), null), changes)
       changes.clear()
     }
     val denied =

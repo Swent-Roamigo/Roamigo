@@ -8,9 +8,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.voting.Vote
+import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteResult
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.voting.components.VotesList
@@ -34,9 +36,11 @@ private val dinnerVote =
     )
 
 private val dinnerWinnerResult =
-    VoteResult(
-        counts = mapOf("market" to 2, "restaurant" to 1, "pizza" to 0),
-        winningOptionIds = setOf("market"),
+    calculateVoteResult(
+        dinnerVote.options,
+        listOf("market", "market", "restaurant").mapIndexed { index, choice ->
+          VoteBallot("member-$index", choice, dinnerVote.creationTime)
+        },
     )
 
 @Preview(showBackground = true, widthDp = 390, heightDp = 600)

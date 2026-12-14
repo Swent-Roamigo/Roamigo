@@ -53,6 +53,10 @@ class VoteViewModel(
     loadVote()
   }
 
+  override fun onCleared() {
+    if (observeParticipation) updateReady { it.copy(missingVoters = null) }
+  }
+
   /** Loads the vote again after a failure. */
   fun retryLoad() {
     when (val state = _uiState.value) {
@@ -125,8 +129,19 @@ class VoteViewModel(
   private suspend fun observeBallots() {
     try {
       val votes =
-          voteRepository.observeVote(tripId, voteId).distinctUntilChanged().onEach {
+          voteRepository.observeVote(tripId, voteId).distinctUntilChanged().onEach { current ->
             clearFinalResult()
+            if (observeParticipation && current?.status == VoteStatus.OPEN) {
+              // The replacement ballot listener may take time to deliver its first snapshot.
+              updateReady {
+                it.copy(
+                    vote = current,
+                    isCreator = current.createdByUserId == userId,
+                    missingVoters = null,
+                    syncState = VoteSyncState.Retrying,
+                )
+              }
+            }
           }
       votes.collectLatest { current ->
         if (current == null) {

@@ -50,7 +50,8 @@ sealed interface VoteUiState {
    * @property syncState The state of realtime ballot synchronization after initial readiness.
    * @property isCreator Whether the authenticated member created this vote.
    * @property closingState The close operation's progress or failure, independent of ballots.
-   * @property missingVoters Positive outstanding participation, omitted without fresh evidence.
+   * @property missingVoters Number of current members who have yet to vote in this round, or null
+   *   when the count is zero or either source is unconfirmed.
    * @property voteCounts Map from option ID to the current count derived from ballots. Options
    *   normally have an entry initialized to 0.
    */

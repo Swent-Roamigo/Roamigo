@@ -78,7 +78,9 @@ The creator's close dialog uses the selected round's ballot listener with metada
 enabled. Its ViewModel combines that stream with one temporary listener on the trip document.
 Only server-confirmed ballots with unique, valid voter choices and confirmed `memberIds` that
 include the creator support a participation count. Former members' ballots still count toward
-the result. These reads are independent and advisory. Losing membership confirmation hides
+the result. Only a result calculated from valid ballots exposes voter choices. Aggregate
+counts alone cannot establish participation or verify a suggestion outcome.
+These reads are independent and advisory. Losing membership confirmation hides
 the count without changing write authorization. Dismissal releases both listeners.
 
 The offline read results, the activity write queue, the removal Undo window and the trip header's
