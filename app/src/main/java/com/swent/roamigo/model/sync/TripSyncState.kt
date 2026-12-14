@@ -47,10 +47,13 @@ class ConnectivityTripSyncRepository(private val connectivity: ConnectivityRepos
 
 /**
  * Online, the trip is [TripSyncState.Synced] only once nothing waits, so the header never says
- * synced while work is still on the device. Waiting work is [TripSyncState.Syncing] while a job is
- * scheduled or running, and also in the moment between saving a change and scheduling its job. It
- * is [TripSyncState.NotSent] only when no job is left and an upload has failed, so the header does
- * not say syncing forever.
+ * synced while work is still on the device. Waiting work is [TripSyncState.Syncing] while a job
+ * that sends it is scheduled or running, and also in the moment between saving a change and
+ * scheduling its job. It is [TripSyncState.NotSent] only when no such job is left and an upload has
+ * failed, so the header does not say syncing forever.
+ *
+ * @param workActive whether a job that sends this trip's waiting work is scheduled or running; a
+ *   job busy with another trip's work does not count.
  */
 internal fun tripSyncState(
     online: Boolean,

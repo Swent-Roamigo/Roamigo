@@ -8,10 +8,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * Whether each background job that sends a user's offline work is scheduled or running.
+ *
+ * The two jobs are reported apart because each one only sends its own kind of work: an activity job
+ * does not upload a photo, and a photo job does not send an itinerary change.
+ *
+ * @property activityActive the user's job that replays queued activity creations and changes.
+ * @property photoActive the job that uploads the queued photos.
+ */
+data class SyncWorkState(val activityActive: Boolean, val photoActive: Boolean)
+
 /** Tells whether the background jobs that send a user's offline work are scheduled or running. */
 fun interface SyncWorkMonitor {
-  /** Emits whether a sync job of [userId] is waiting to run or running, then on every change. */
-  fun isActive(userId: String): Flow<Boolean>
+  /** Emits the state of the sync jobs of [userId], then again on every change. */
+  fun state(userId: String): Flow<SyncWorkState>
 }
 
 /**
@@ -26,13 +37,16 @@ fun interface SyncWorkMonitor {
  */
 internal class WorkManagerSyncWorkMonitor(private val workManager: () -> WorkManager) :
     SyncWorkMonitor {
-  override fun isActive(userId: String): Flow<Boolean> {
+  override fun state(userId: String): Flow<SyncWorkState> {
     val manager = workManager()
     return combine(
             manager.getWorkInfosForUniqueWorkFlow(ActivityCreationWork.workName(userId)),
             manager.getWorkInfosForUniqueWorkFlow(PhotoSchedulerWorkManager.WORK_NAME),
         ) { activityJobs, photoJobs ->
-          (activityJobs + photoJobs).any { !it.state.isFinished }
+          SyncWorkState(
+              activityActive = activityJobs.any { !it.state.isFinished },
+              photoActive = photoJobs.any { !it.state.isFinished },
+          )
         }
         .distinctUntilChanged()
   }

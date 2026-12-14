@@ -21,6 +21,11 @@ import kotlinx.coroutines.flow.map
  * Only the work of the signed-in user counts: the queues keep another account's work until it signs
  * in again, and the sync jobs do not send it meanwhile.
  *
+ * A sync job only counts as working for the trip when it sends what the trip is waiting for: the
+ * activity job when an itinerary change of the trip waits, the photo job when a photo of the trip
+ * waits. The activity job is per account and the photo job is shared, so either may be busy with
+ * another trip while this trip's failed photo has no job left.
+ *
  * @param currentUserId the signed-in user, read when [observe] is called.
  * @param dispatcher decodes the queues off the main thread, since the header collects on it.
  */
@@ -36,22 +41,29 @@ internal class DefaultTripSyncRepository(
   override fun observe(tripId: String): Flow<TripSyncState> {
     val userId =
         currentUserId() ?: return ConnectivityTripSyncRepository(connectivity).observe(tripId)
-    val activityStatuses =
+    val waitingActivities =
         combine(activities.observe(userId), activities.observeChanges(userId)) { creations, changes
           ->
-          creations.filter { it.key.tripId == tripId }.map { it.status } +
-              changes.filter { it.key.tripId == tripId }.map { it.status }
+          creations.count {
+            it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
+          } +
+              changes.count {
+                it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
+              }
         }
     val tripPhotos = photos.observe(tripId).map { list -> list.filter { it.userId == userId } }
-    return combine(connectivity.isOnline, activityStatuses, tripPhotos, work.isActive(userId)) {
+    return combine(connectivity.isOnline, waitingActivities, tripPhotos, work.state(userId)) {
             online,
-            statuses,
+            waitingActivityCount,
             waitingPhotos,
-            workActive ->
+            jobs ->
           // A failed photo stays on the device and is tried again, so it still counts as waiting.
-          val waiting = statuses.count { it == ActivityCreationStatus.Waiting } + waitingPhotos.size
+          val waiting = waitingActivityCount + waitingPhotos.size
           val failedUpload = waitingPhotos.any { it.status == PhotoUploadStatus.FAILED }
-          tripSyncState(online, waiting, failedUpload, workActive)
+          val relevantWorkActive =
+              (waitingActivityCount > 0 && jobs.activityActive) ||
+                  (waitingPhotos.isNotEmpty() && jobs.photoActive)
+          tripSyncState(online, waiting, failedUpload, relevantWorkActive)
         }
         .distinctUntilChanged()
         .flowOn(dispatcher)

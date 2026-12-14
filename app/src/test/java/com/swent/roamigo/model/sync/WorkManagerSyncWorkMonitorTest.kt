@@ -46,33 +46,44 @@ class WorkManagerSyncWorkMonitorTest {
     monitor = WorkManagerSyncWorkMonitor { workManager }
   }
 
-  @Test fun nothingScheduledIsIdle() = runBlocking { awaitActive("owner", false) }
+  @Test fun nothingScheduledIsIdle() = runBlocking { awaitState("owner", idle) }
 
   @Test
   fun theUsersActivitySyncIsActiveUntilItIsCancelled() = runBlocking {
     val activityWork = ActivityCreationWork { workManager }
     activityWork.schedule("owner")
-    awaitActive("owner", true)
+    awaitState("owner", SyncWorkState(activityActive = true, photoActive = false))
 
     activityWork.cancel("owner")
-    awaitActive("owner", false)
+    awaitState("owner", idle)
   }
 
   @Test
   fun anotherAccountsActivitySyncDoesNotCount() = runBlocking {
     ActivityCreationWork { workManager }.schedule("guest")
 
-    awaitActive("guest", true)
-    awaitActive("owner", false)
+    awaitState("guest", SyncWorkState(activityActive = true, photoActive = false))
+    awaitState("owner", idle)
   }
 
   @Test
   fun thePhotoUploadIsActiveUntilItIsCancelled() = runBlocking {
     PhotoSchedulerWorkManager { workManager }.schedule()
-    awaitActive("owner", true)
+    awaitState("owner", SyncWorkState(activityActive = false, photoActive = true))
 
     workManager.cancelUniqueWork(PhotoSchedulerWorkManager.WORK_NAME)
-    awaitActive("owner", false)
+    awaitState("owner", idle)
+  }
+
+  @Test
+  fun bothJobsAreReportedApartWhileTheyRunTogether() = runBlocking {
+    val activityWork = ActivityCreationWork { workManager }
+    activityWork.schedule("owner")
+    PhotoSchedulerWorkManager { workManager }.schedule()
+    awaitState("owner", SyncWorkState(activityActive = true, photoActive = true))
+
+    activityWork.cancel("owner")
+    awaitState("owner", SyncWorkState(activityActive = false, photoActive = true))
   }
 
   @Test
@@ -88,12 +99,16 @@ class WorkManagerSyncWorkMonitorTest {
         .result
         .get()
 
-    awaitActive("owner", false)
+    awaitState("owner", idle)
     assertEquals(WorkInfo.State.SUCCEEDED, workManager.getWorkInfoById(request.id).get()?.state)
   }
 
-  private suspend fun awaitActive(userId: String, expected: Boolean) {
-    withTimeout(5_000) { monitor.isActive(userId).first { it == expected } }
+  private suspend fun awaitState(userId: String, expected: SyncWorkState) {
+    withTimeout(5_000) { monitor.state(userId).first { it == expected } }
+  }
+
+  private companion object {
+    val idle = SyncWorkState(activityActive = false, photoActive = false)
   }
 }
 

@@ -137,14 +137,19 @@ the signed-in user only:
 - the trip's photos still in `PhotoQueue`, whatever their status (a failed photo is retried),
 - `ConnectivityRepository.isOnline`,
 - `SyncWorkMonitor`, which reads WorkManager's state of the user's activity sync work and of the
-  photo work. A job that is enqueued, blocked or running counts as active.
+  photo work, each on its own. A job that is enqueued, blocked or running counts as active.
+
+A job only counts for the trip when it sends what the trip is waiting for: the activity job when a
+change of the trip waits, the photo job when a photo of the trip waits. The activity job serves all
+the user's trips and the photo job all photos, so a job busy with another trip does not turn this
+trip's failed photo into *Syncing…*.
 
 | Chip | When |
 | --- | --- |
 | **Offline** | Offline and nothing of the trip waits. |
 | **Offline · N waiting** | Offline with N changes and photos waiting. |
-| **Syncing…** | Online and something waits, while a sync job is scheduled or running, or before its job is scheduled. |
-| **N not sent** | Online, N changes and photos wait, no job is left and a photo upload failed. |
+| **Syncing…** | Online and something waits, while a job that sends it is scheduled or running, or before its job is scheduled. |
+| **N not sent** | Online, N changes and photos wait, no job that sends them is left and a photo upload failed. |
 | **Synced** | Online and nothing of the trip waits. |
 
 WorkManager is the source of "running" rather than a flag in `ActivityCreationSync`: the jobs may

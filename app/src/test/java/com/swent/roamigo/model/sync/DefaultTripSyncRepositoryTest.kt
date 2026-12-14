@@ -48,14 +48,14 @@ class DefaultTripSyncRepositoryTest {
   }
   private val photos = InMemoryPhotoQueue()
   private val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
-  private val workActive = MutableStateFlow(false)
+  private val work = MutableStateFlow(idle)
   private var user: String? = "owner"
   private val repository by lazy {
     DefaultTripSyncRepository(
         activities,
         photos,
         connectivity,
-        { userId -> workActive.also { assertEquals(user, userId) } },
+        { userId -> work.also { assertEquals(user, userId) } },
         { user },
     )
   }
@@ -81,7 +81,7 @@ class DefaultTripSyncRepositoryTest {
   fun reconnectSyncsThenReportsSyncedOnceTheQueueIsEmpty() = runBlocking {
     activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
     photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
-    workActive.value = true
+    work.value = bothActive
     awaitState(TripSyncState.Offline(2))
 
     connectivity.online.value = true
@@ -98,7 +98,7 @@ class DefaultTripSyncRepositoryTest {
   @Test
   fun aFailedPhotoTheJobsGaveUpOnIsNotSentRatherThanSynced() = runBlocking {
     connectivity.online.value = true
-    workActive.value = true
+    work.value = bothActive
     // A refused change no longer waits, so it does not keep the trip from being synced.
     activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
     activities.setStatus(key("a1"), ActivityCreationStatus.AccessRejected)
@@ -109,11 +109,50 @@ class DefaultTripSyncRepositoryTest {
     awaitState(TripSyncState.Syncing)
 
     // The upload job gave up: the photo stays on the device, so the trip is not synced.
-    workActive.value = false
+    work.value = idle
     awaitState(TripSyncState.NotSent(1))
 
     photos.remove("p1")
     awaitState(TripSyncState.Synced)
+  }
+
+  @Test
+  fun anActivityJobForAnotherTripDoesNotHideThisTripsFailedPhoto() = runBlocking {
+    connectivity.online.value = true
+    activities.enqueue(QueuedActivityCreation(key("a1", tripId = "t2"), draft, Instant.EPOCH))
+    photos.add(
+        pendingPhoto("p1", tripId = "t1", userId = "owner", status = PhotoUploadStatus.FAILED)
+    )
+    work.value = SyncWorkState(activityActive = true, photoActive = false)
+
+    assertEquals(TripSyncState.NotSent(1), repository.observe("t1").first())
+  }
+
+  @Test
+  fun anActivityJobCountsWhileAChangeOfThisTripWaitsNextToAFailedPhoto() = runBlocking {
+    connectivity.online.value = true
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    photos.add(
+        pendingPhoto("p1", tripId = "t1", userId = "owner", status = PhotoUploadStatus.FAILED)
+    )
+    work.value = SyncWorkState(activityActive = true, photoActive = false)
+    assertEquals(TripSyncState.Syncing, repository.observe("t1").first())
+
+    work.value = idle
+    assertEquals(TripSyncState.NotSent(2), repository.observe("t1").first())
+  }
+
+  @Test
+  fun aPhotoJobCountsForThisTripsFailedPhotoUntilItEnds() = runBlocking {
+    connectivity.online.value = true
+    photos.add(
+        pendingPhoto("p1", tripId = "t1", userId = "owner", status = PhotoUploadStatus.FAILED)
+    )
+    work.value = SyncWorkState(activityActive = false, photoActive = true)
+    assertEquals(TripSyncState.Syncing, repository.observe("t1").first())
+
+    work.value = idle
+    assertEquals(TripSyncState.NotSent(1), repository.observe("t1").first())
   }
 
   @Test
@@ -141,7 +180,7 @@ class DefaultTripSyncRepositoryTest {
         "remove",
         ActivityChange.Removal("Park", Instant.EPOCH),
     )
-    workActive.value = true
+    work.value = bothActive
     awaitState(TripSyncState.Offline(2))
 
     connectivity.online.value = true
@@ -239,7 +278,7 @@ class DefaultTripSyncRepositoryTest {
     activities.enqueue(QueuedActivityCreation(key("b1", userId = "guest"), draft, Instant.EPOCH))
     activities.enqueue(QueuedActivityCreation(key("b2", userId = "guest"), draft, Instant.EPOCH))
     connectivity.online.value = true
-    workActive.value = true
+    work.value = bothActive
 
     awaitState(TripSyncState.Syncing)
     connectivity.online.value = false
@@ -249,7 +288,7 @@ class DefaultTripSyncRepositoryTest {
   @Test
   fun anUnchangedStateIsNotEmittedAgain() = runBlocking {
     connectivity.online.value = true
-    workActive.value = true
+    work.value = bothActive
     photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
     val states = mutableListOf<TripSyncState>()
     val observer = launch { repository.observe("t1").collect { states += it } }
@@ -274,19 +313,24 @@ class DefaultTripSyncRepositoryTest {
     val observer = launch { repository.observe("t1").collect {} }
     withTimeout(5_000) {
       connectivity.online.subscriptionCount.first { it == 1 }
-      workActive.subscriptionCount.first { it == 1 }
+      work.subscriptionCount.first { it == 1 }
     }
 
     observer.cancelAndJoin()
 
     assertEquals(0, connectivity.online.subscriptionCount.value)
-    assertEquals(0, workActive.subscriptionCount.value)
+    assertEquals(0, work.subscriptionCount.value)
   }
 
   private suspend fun settle() = repeat(20) { yield() }
 
   private suspend fun awaitState(expected: TripSyncState, tripId: String = "t1") {
     withTimeout(5_000) { repository.observe(tripId).first { it == expected } }
+  }
+
+  private companion object {
+    val idle = SyncWorkState(activityActive = false, photoActive = false)
+    val bothActive = SyncWorkState(activityActive = true, photoActive = true)
   }
 
   private fun key(activityId: String, tripId: String = "t1", userId: String = "owner") =
