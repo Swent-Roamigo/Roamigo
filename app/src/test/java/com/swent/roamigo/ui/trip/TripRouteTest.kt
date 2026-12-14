@@ -107,6 +107,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -1165,6 +1166,34 @@ class TripRouteTest {
     composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
     composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
     composeRule.onNodeWithText("Synced").assertIsDisplayed()
+  }
+
+  @Test
+  fun anAccountChangeDropsTheOldAccountsSyncStateBeforeTheNewOneArrives() {
+    val auth = signedInAuth()
+    val first = MutableStateFlow<TripSyncState>(TripSyncState.Offline(2))
+    // The second account's queues have not been read yet: its first state comes later.
+    val second = MutableStateFlow<TripSyncState?>(null)
+    val sync = TripSyncRepository {
+      if (auth.getCurrentUser()?.uid == "member") first else second.filterNotNull()
+    }
+    showRoute(fromHistory = false, authRepository = auth, tripSync = sync)
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+    composeRule.onNodeWithText("Offline · 2 waiting").assertDoesNotExist()
+    composeRule.onNodeWithText("Synced").assertDoesNotExist()
+
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(5) }
+    composeRule.onNodeWithText("Offline · 5 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { second.value = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(7) }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithText("Offline · 7 waiting").assertDoesNotExist()
   }
 
   @Test

@@ -170,11 +170,16 @@ internal fun TripRoute(
       remember(context, connectivityRepository) {
         connectivityRepository ?: DefaultConnectivityRepository(context)
       }
-  val syncStates =
-      remember(tripId, currentUserId, tripSyncRepository, connectivity) {
-        (tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity)).observe(tripId)
+  // The key restarts the collection for each trip, account and session, so the header never keeps
+  // the previous one's state while the new observation has not emitted yet.
+  val syncState =
+      key(tripDataOwner.saveKey) {
+        val syncStates =
+            remember(tripSyncRepository, connectivity) {
+              (tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity)).observe(tripId)
+            }
+        syncStates.collectAsStateWithLifecycle(initialValue = null).value
       }
-  val syncState by syncStates.collectAsStateWithLifecycle(initialValue = null)
   LaunchedEffect(connectivity, tripModel) {
     connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
   }
