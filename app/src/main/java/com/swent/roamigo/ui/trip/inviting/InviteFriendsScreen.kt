@@ -138,6 +138,20 @@ internal fun InviteFriendsScreen(
         emptyText = R.string.direct_invite_no_friends,
     )
 
+    if (state.loadState == InvitationLoadState.READY) {
+      val profileMessage =
+          when (state.profileAvailability) {
+            ProfileAvailability.COMPLETE -> null
+            ProfileAvailability.PARTIAL -> R.string.direct_invite_profiles_partial
+            ProfileAvailability.UNAVAILABLE -> R.string.direct_invite_profiles_unavailable
+          }
+      profileMessage?.let { message ->
+        item(key = "profile-feedback") {
+          InvitationError(message, tag = C.Tag.invite_friend_profile_feedback)
+        }
+      }
+    }
+
     if (state.isFull) {
       item(key = "full") { Text(stringResource(R.string.direct_invite_full)) }
     }
@@ -223,7 +237,7 @@ private fun InviteFriendItem(
 
         Button(
             onClick = onSend,
-            enabled = enabled && !full,
+            enabled = enabled && !full && friend.canSend,
             modifier =
                 Modifier.testTag(C.Tag.invite_friend_send_prefix + friend.userId).semantics {
                   contentDescription = label

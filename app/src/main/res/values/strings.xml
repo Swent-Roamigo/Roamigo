@@ -934,4 +934,6 @@
     <string name="vote_result_inconsistent">Vote result is inconsistent</string>
     <string name="suggestions_result_invalid">Suggestion result is inconsistent</string>
     <string name="suggestions_converted">Added to the itinerary</string>
+    <string name="direct_invite_profiles_partial">Some friend profiles are unavailable. Refresh to identify them before inviting.</string>
+    <string name="direct_invite_profiles_unavailable">Friend profiles are unavailable. Refresh before sending new invitations.</string>
 </resources>

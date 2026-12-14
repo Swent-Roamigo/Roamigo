@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.friends
 
+import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.users.User
 
 /**
@@ -83,10 +84,8 @@ internal fun FriendsState.toUiState(
 ): FriendsUiState =
     FriendsUiState(
         friends =
-            friends.map { friendship ->
-              val otherUserId =
-                  if (friendship.firstUserId == currentUserId) friendship.secondUserId
-                  else friendship.firstUserId
+            friends.mapNotNull { friendship ->
+              val otherUserId = friendship.otherUserId(currentUserId) ?: return@mapNotNull null
               val profile = profiles[otherUserId]
               FriendUiModel(
                   userId = otherUserId,

@@ -12,6 +12,7 @@ import com.swent.roamigo.model.friends.FriendRepositoryException
 import com.swent.roamigo.model.friends.FriendRequest
 import com.swent.roamigo.model.friends.FriendRequestStatus
 import com.swent.roamigo.model.friends.Friendship
+import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.users.MAX_USER_EMAIL_LENGTH
 import com.swent.roamigo.model.users.MAX_USER_NAME_LENGTH
 import com.swent.roamigo.model.users.User
@@ -495,16 +496,7 @@ private data class Relationships(
         outgoing: List<FriendRequest>,
     ): Relationships =
         Relationships(
-            friends =
-                friends
-                    .mapNotNull { friendship ->
-                      when (actor) {
-                        friendship.firstUserId -> friendship.secondUserId
-                        friendship.secondUserId -> friendship.firstUserId
-                        else -> null
-                      }
-                    }
-                    .toSet(),
+            friends = friends.mapNotNull { it.otherUserId(actor) }.toSet(),
             incoming =
                 incoming.filter { it.recipientUserId == actor }.map { it.senderUserId }.toSet(),
             outgoing =

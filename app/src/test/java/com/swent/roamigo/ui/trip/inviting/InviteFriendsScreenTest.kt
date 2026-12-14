@@ -75,6 +75,31 @@ class InviteFriendsScreenTest {
   }
 
   @Test
+  fun unidentifiedFriendCannotBeInvitedUntilRefreshResolvesProfile() {
+    val state =
+        mutableStateOf(
+            InviteFriendsUiState(InvitationLoadState.READY, listOf(eligible.copy(name = null)))
+        )
+    var refreshes = 0
+    val sends = mutableListOf<String>()
+    rule.setContent {
+      RoamigoTheme {
+        InviteFriendsScreen(state.value, { refreshes++ }, { sends += it }, { _, _ -> })
+      }
+    }
+    val tag = C.Tag.invite_friend_send_prefix + eligible.userId
+    rule
+        .onNodeWithText("Friend profiles are unavailable. Refresh before sending new invitations.")
+        .assertIsDisplayed()
+    rule.onNodeWithTag(tag).assertIsNotEnabled()
+    rule.onNodeWithTag(C.Tag.direct_invite_refresh).performClick()
+    assertEquals(1, refreshes)
+    rule.runOnIdle { state.value = state.value.copy(friends = listOf(eligible)) }
+    rule.onNodeWithTag(tag).performClick()
+    assertEquals(listOf(eligible.userId), sends)
+  }
+
+  @Test
   fun fullAndFailedStatesDisableSendingAndAllowRefresh() {
     val state =
         mutableStateOf(

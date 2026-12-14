@@ -14,10 +14,8 @@ import com.swent.roamigo.model.trip.MAX_GROUP_TRAVELER_COUNT
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.inviting.DirectInvitationKey
 import com.swent.roamigo.model.trip.inviting.InvitationException
-import com.swent.roamigo.model.trip.inviting.OutgoingTripInvitation
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.model.trip.isOrganizer
-import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -35,7 +33,11 @@ internal data class InviteFriendRow(
     val photoUrl: String?,
     val isMember: Boolean,
     val pendingKey: DirectInvitationKey?,
-)
+) {
+  /** A missing or blank name cannot identify a new invitation recipient. */
+  val canSend: Boolean
+    get() = !isMember && pendingKey == null && !name.isNullOrBlank()
+}
 
 /** Presentation state for the organizer's direct invitation tab. */
 internal data class InviteFriendsUiState(
@@ -45,6 +47,9 @@ internal data class InviteFriendsUiState(
     val processingUserId: String? = null,
     @StringRes val actionError: Int? = null,
 ) {
+  val profileAvailability: ProfileAvailability
+    get() = profileAvailability(friends)
+
   val canAct: Boolean
     get() = loadState == InvitationLoadState.READY && processingUserId == null
 }
@@ -94,7 +99,7 @@ internal class InviteFriendsViewModel(
 
     val row = state.friends.firstOrNull { it.userId == userId } ?: return
 
-    if (row.isMember || row.pendingKey != null || userId == currentUserId) return
+    if (!row.canSend || userId == currentUserId) return
 
     change(row) {
       val sent = service.sendDirectInvitation(tripId, userId)
@@ -164,7 +169,8 @@ internal class InviteFriendsViewModel(
       if (!session.isCurrent()) return
 
       val ids = friends.mapNotNull { it.otherUserId(currentUserId) }.toSet()
-      val profiles = loadProfiles(ids)
+      val profiles = loadInviteProfiles(userRepository, ids)
+      currentCoroutineContext().ensureActive()
       if (!session.isCurrent()) return
 
       val members = trip.memberIds.toSet()
@@ -191,36 +197,6 @@ internal class InviteFriendsViewModel(
     val invitations = async { service.listSentInvitations(tripId) }
     relationships.await() to invitations.await()
   }
-
-  private suspend fun loadProfiles(ids: Set<String>): Map<String, User> =
-      try {
-        if (ids.isEmpty()) emptyMap() else userRepository.getUsers(ids).associateBy { it.uid }
-      } catch (cancelled: CancellationException) {
-        currentCoroutineContext().ensureActive()
-        emptyMap()
-      } catch (_: Exception) {
-        // Missing profiles must not hide established friendships.
-        emptyMap()
-      }
-
-  private fun inviteRows(
-      ids: Set<String>,
-      members: Set<String>,
-      pending: Map<String, OutgoingTripInvitation>,
-      profiles: Map<String, User>,
-  ): List<InviteFriendRow> =
-      ids.map { id ->
-            InviteFriendRow(
-                userId = id,
-                name = profiles[id]?.displayName?.takeIf { it.isNotBlank() },
-                photoUrl = profiles[id]?.profilePictureUrl?.takeIf { it.isNotBlank() },
-                isMember = id in members,
-                pendingKey = pending[id]?.key?.takeUnless { id in members },
-            )
-          }
-          .sortedWith(
-              compareBy({ it.name == null }, { it.name.orEmpty().lowercase() }, { it.userId })
-          )
 
   private fun InviteFriendsUiState.afterFailedReload(error: Exception) =
       if (error is InvitationException.NotAllowed) {

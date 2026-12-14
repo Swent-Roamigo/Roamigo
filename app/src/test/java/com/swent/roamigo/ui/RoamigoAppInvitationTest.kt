@@ -31,6 +31,8 @@ import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.TripStatus
 import com.swent.roamigo.model.trip.inviting.FakeTripInvitationService
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -50,6 +52,12 @@ class RoamigoAppInvitationTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
   private val service = FakeTripInvitationService()
+
+  private val users =
+      FakeUserRepository(
+          User("alex", "Alex", null),
+          listOf(User("bob", "Bob", null)),
+      )
 
   private val friendStore = FakeFriendRepository.Store()
   private val friends = FakeFriendRepository("alex", friendStore)
@@ -109,6 +117,7 @@ class RoamigoAppInvitationTest {
             destinationRepository = sampleDestinationRepository(),
             authRepository = auth,
             friendRepository = friends,
+            userRepository = users,
             navController = navController,
             locationRepository = FakeLocationRepository(),
             invitationService = service,

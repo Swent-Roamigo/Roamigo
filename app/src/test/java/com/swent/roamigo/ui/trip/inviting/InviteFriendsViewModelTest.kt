@@ -146,6 +146,10 @@ class InviteFriendsViewModelTest {
         runCurrent()
         assertNull(vm.row("bob").name)
         assertTrue(vm.uiState.value.canAct)
+        assertEquals(ProfileAvailability.UNAVAILABLE, vm.uiState.value.profileAvailability)
+        vm.send("bob")
+        runCurrent()
+        assertTrue(fake.directSentFor.isEmpty())
 
         failure = CancellationException("Cancelled task")
         vm.refresh()
@@ -156,6 +160,31 @@ class InviteFriendsViewModelTest {
         vm.refresh()
         runCurrent()
         assertEquals("Same name", vm.row("bob").name)
+        assertEquals(ProfileAvailability.COMPLETE, vm.uiState.value.profileAvailability)
+        vm.send("bob")
+        runCurrent()
+        assertEquals(listOf("trip" to "bob"), fake.directSentFor)
+      }
+
+  @Test
+  fun missingProfilesPreservePendingAndMemberStatusAndAllowRevocation() =
+      runTest(dispatcher) {
+        befriend("unknown", "blank")
+        trip = trip.copy(memberIds = listOf("alice", "blank"))
+        val key = DirectInvitationKey("invitation", "generation")
+        fake.sentInvitations += OutgoingTripInvitation(key, "trip", "unknown", Instant.MAX)
+        val vm = model()
+        runCurrent()
+        assertEquals(ProfileAvailability.UNAVAILABLE, vm.uiState.value.profileAvailability)
+        assertTrue(vm.row("blank").isMember)
+        assertEquals(key, vm.row("unknown").pendingKey)
+        vm.revoke("unknown", key)
+        runCurrent()
+        assertEquals(listOf(key), fake.directRevoked)
+        assertNull(vm.row("unknown").pendingKey)
+        vm.send("unknown")
+        runCurrent()
+        assertTrue(fake.directSentFor.isEmpty())
       }
 
   @Test
@@ -208,6 +237,9 @@ class InviteFriendsViewModelTest {
         assertTrue(vm.row("carol").isMember)
         assertNull(vm.row("carol").pendingKey)
 
+        assertEquals(ProfileAvailability.PARTIAL, vm.uiState.value.profileAvailability)
+        vm.send("unknown")
+        vm.send("blank")
         vm.send("carol")
         vm.send("alice")
         vm.send("pending-friend")

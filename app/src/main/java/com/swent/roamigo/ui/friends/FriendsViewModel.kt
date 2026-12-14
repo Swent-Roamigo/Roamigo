@@ -11,6 +11,7 @@ import com.swent.roamigo.model.friends.FriendRepository
 import com.swent.roamigo.model.friends.FriendRepositoryException
 import com.swent.roamigo.model.friends.FriendRequest
 import com.swent.roamigo.model.friends.Friendship
+import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
@@ -133,12 +134,7 @@ class FriendsViewModel(
   /** Ends the friendship [friendshipId]. */
   fun removeFriend(friendshipId: String) {
     val friendship = _uiState.value.friends.find { it.uid == friendshipId } ?: return
-    val otherUserId =
-        when (currentUserId) {
-          friendship.firstUserId -> friendship.secondUserId
-          friendship.secondUserId -> friendship.firstUserId
-          else -> return
-        }
+    val otherUserId = friendship.otherUserId(currentUserId) ?: return
     performAction(friendshipId, FriendsAction.REMOVE) {
       friendRepository.removeFriend(otherUserId, friendship.uid)
     }
@@ -205,7 +201,7 @@ class FriendsViewModel(
       outgoing: List<FriendRequest>,
   ): Set<String> {
     val ids =
-        (friends.flatMap { listOf(it.firstUserId, it.secondUserId) } +
+        (friends.mapNotNull { it.otherUserId(currentUserId) } +
                 incoming.map { it.senderUserId } +
                 outgoing.map { it.recipientUserId })
             .toSet() - currentUserId
