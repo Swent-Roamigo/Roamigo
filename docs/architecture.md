@@ -74,6 +74,13 @@ for read-only notification navigation. Voting and resolution use the existing di
 entry rechecks account, writability and current-round eligibility before submitting, using the
 same observations that drive the cards.
 
+The creator's close dialog uses the selected round's ballot listener with metadata changes
+enabled. Its ViewModel combines that stream with one temporary listener on the trip document.
+Only server-confirmed ballots with unique, valid voter choices and confirmed `memberIds` that
+include the creator support a participation count. Former members' ballots still count toward
+the result. These reads are independent and advisory. Losing membership confirmation hides
+the count without changing write authorization. Dismissal releases both listeners.
+
 The offline read results, the activity write queue, the removal Undo window and the trip header's
 sync state (`TripSyncRepository`) are explained in [offline.md](offline.md).
 

@@ -1245,6 +1245,93 @@ class VoteRepositoryFirestoreTest {
     assertEquals(error.message, failure?.message)
   }
 
+  private fun membership(
+      ids: Any?,
+      cached: Boolean = false,
+      pending: Boolean = false,
+  ): DocumentSnapshot {
+    val snapshot = mock(DocumentSnapshot::class.java)
+    val metadata = mock(SnapshotMetadata::class.java)
+    `when`(snapshot.metadata).thenReturn(metadata)
+    `when`(metadata.isFromCache).thenReturn(cached)
+    `when`(metadata.hasPendingWrites()).thenReturn(pending)
+    `when`(snapshot.get("memberIds")).thenReturn(ids)
+    return snapshot
+  }
+
+  @Test
+  fun tripListenerOnlyPublishesCompleteConfirmedMembershipAndDetaches() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    lateinit var listener: EventListener<DocumentSnapshot>
+    `when`(
+            trip.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<DocumentSnapshot>>(),
+            )
+        )
+        .thenAnswer {
+          listener = it.getArgument(1)
+          registration
+        }
+    val changes = mutableListOf<Set<String>?>()
+    val job = async {
+      runCatching { repository.observeConfirmedMemberIds("trip-1").toList(changes) }
+          .exceptionOrNull()
+    }
+    runCurrent()
+    val ids = listOf("one", "one", "two")
+    val confirmed = membership(ids)
+    for (unavailable in
+        listOf(
+            membership(ids, cached = true),
+            membership(ids, pending = true),
+            membership(listOf("one", " ")),
+            membership(listOf("one", 1)),
+            membership(listOf("one", ".")),
+            membership(listOf("one", "..")),
+            membership(null),
+            null,
+        )) {
+      listener.onEvent(confirmed, null)
+      listener.onEvent(unavailable, null)
+      runCurrent()
+      assertEquals(listOf(setOf("one", "two"), null), changes.takeLast(2))
+      changes.clear()
+    }
+    val denied =
+        FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+    listener.onEvent(null, denied)
+    assertSame(denied, job.await())
+    verify(registration).remove()
+  }
+
+  @Test
+  fun liveBallotMetadataRevokesConfirmationWithoutLosingChoices() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            ballots.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
+            )
+        )
+        .thenReturn(registration)
+    val updates = async { repository.observeBallotSnapshots("trip-1", "vote-1").take(2).toList() }
+    runCurrent()
+    val listener = capturedListener(includeMetadata = true)
+    val ballot = VoteBallot("user-1", "option-2", timestamp)
+    val document = document("user-1", ballotData(ballot))
+    listener.onEvent(voteQuery(document), null)
+    listener.onEvent(voteQuery(document, pending = true), null)
+    assertEquals(
+        listOf(
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.SERVER_CONFIRMED),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.PENDING_WRITES),
+        ),
+        updates.await(),
+    )
+    verify(registration).remove()
+  }
+
   @Test
   fun finalBallotSnapshotsPreserveMetadataTransitionsAndReuseDecodedBallots() = runTest {
     val registration = mock(ListenerRegistration::class.java)

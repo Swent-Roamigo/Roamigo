@@ -669,6 +669,53 @@ class TripRouteTest {
     }
   }
 
+  private fun fadoSuggestion() =
+      ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
+          .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+
+  @Test
+  fun signOutDisposesSuggestionParticipationAndRejectsRetainedConfirmation() {
+    val (suggestion, vote) = fadoSuggestion()
+    val backend = InMemoryVoteRepository(listOf(vote))
+    val members = MutableStateFlow(setOf("member"))
+    val votes =
+        object : VoteRepository by backend {
+          override fun observeConfirmedMemberIds(tripId: String) = members
+
+          override fun observeBallotSnapshots(tripId: String, voteId: String) =
+              backend.observeFinalBallotSnapshots(tripId, voteId)
+        }
+    backend.finalBallotSource(vote.tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    val auth = signedInAuth()
+    showRoute(
+        fromHistory = false,
+        voteRepository = votes,
+        authRepository = auth,
+        activityRepository = FakeActivityRepository(listOf(suggestion)),
+    )
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.closeVote(vote.uid)).performClick()
+    composeRule.onNodeWithText("1 member hasn't voted yet.").assertIsDisplayed()
+    val confirm =
+        checkNotNull(
+            composeRule
+                .onNodeWithTag(C.Tag.vote_close_confirm)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action
+        )
+    composeRule.runOnIdle {
+      auth.signOut()
+      confirm()
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(0, members.subscriptionCount.value)
+      assertEquals(listOf(vote), backend.snapshots.value.getOrThrow())
+    }
+  }
+
   @Test
   fun anOpenBallotDialogCannotSubmitAfterTheTripEndsBeforeTheNextFrame() {
     val zone = ZoneId.systemDefault()
@@ -1043,7 +1090,7 @@ class TripRouteTest {
       onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
       suggestionAction: () -> ((ActivityFormTrip, String) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
-      voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
+      voteRepository: VoteRepository = InMemoryVoteRepository(),
       authRepository: AuthRepository = signedInAuth(),
       onAuthenticationRequired: () -> Unit = {},
       tripStored: Boolean = true,
@@ -1747,9 +1794,7 @@ class TripRouteTest {
 
   @Test
   fun aSuggestionWithAnOpenVoteLeadsFromThePlanToItsVote() {
-    val (suggestion, vote) =
-        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
-            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    val (suggestion, vote) = fadoSuggestion()
     showRoute(
         fromHistory = false,
         activityRepository = FakeActivityRepository(listOf(suggestion)),
@@ -1764,9 +1809,7 @@ class TripRouteTest {
 
   @Test
   fun theSuggestionsRowAsksASignedOutUserToSignInAndStaysOnThePlan() {
-    val (suggestion, vote) =
-        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
-            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    val (suggestion, vote) = fadoSuggestion()
     val auth = signedInAuth()
     var authenticationRequests = 0
     showRoute(

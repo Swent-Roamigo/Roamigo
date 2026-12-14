@@ -12,6 +12,11 @@ Roamigo has four layers of tests. Each protects something the others cannot, and
 
 Shared fakes and sample data live in `app/src/testShared` and are used by both `test` and `androidTest`. Fakes record the calls they receive and can be told to fail (for example `FakeTripInvitationService`), so a test can cover failures and slow responses without a network.
 
+For vote closing, JVM tests drive ballot and membership confirmation independently, including
+metadata-only changes and listener failure. The linked-vote case in
+`ActivityRepositoryFirestoreEmulatorTest` checks the real trip and ballot document paths
+before closing a suggestion vote.
+
 ## Commands
 
 Run everything CI runs for a pull request:

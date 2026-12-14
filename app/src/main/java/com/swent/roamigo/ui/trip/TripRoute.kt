@@ -548,6 +548,7 @@ private fun TripVotes(
                 tripId,
                 it,
                 userId,
+                observeParticipation = confirmClose,
                 canWrite = {
                   val accountMatches = isCurrentAccount()
                   if (!accountMatches && selectedVoteId == id) selectedVoteId = null

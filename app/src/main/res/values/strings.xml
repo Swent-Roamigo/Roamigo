@@ -722,7 +722,11 @@
     <string name="vote_closing">Closing vote…</string>
     <string name="vote_close_title">Close this vote?</string>
     <string name="vote_close_title_named">Close “%1$s” now?</string>
-    <string name="vote_close_confirmation">Once closed, the winning option is final and votes can\'t be changed.</string>
+    <plurals name="vote_missing_voters">
+        <item quantity="one">%1$d member hasn\'t voted yet.</item>
+        <item quantity="other">%1$d members haven\'t voted yet.</item>
+    </plurals>
+    <string name="vote_close_confirmation">Closing locks the ballots. No one can vote or change their choice in this round.</string>
     <string name="vote_close_keep_open">Keep it open</string>
     <string name="vote_close_error">Could not close the vote. Please try again.</string>
     <string name="vote_close_unavailable">Only the creator can close an open vote.</string>

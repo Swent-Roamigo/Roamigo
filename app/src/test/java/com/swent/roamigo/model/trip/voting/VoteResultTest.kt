@@ -31,6 +31,10 @@ class VoteResultTest {
   @Test
   fun clearWinnerCountsEveryBallotExactlyOnceAndIncludesZeroOptions() {
     val result = calculateVoteResult(options, ballots("a", "a", "b", "a"))
+    assertEquals(
+        mapOf("member-0" to "a", "member-1" to "a", "member-2" to "b", "member-3" to "a"),
+        result.optionByVoter,
+    )
     assertFalse(result.hasInvalidBallots)
     assertEquals(mapOf("a" to 3, "b" to 1, "c" to 0), result.counts)
     assertEquals(4, result.counts.values.sum())

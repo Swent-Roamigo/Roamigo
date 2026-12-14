@@ -7,6 +7,8 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteResult
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
 import com.swent.roamigo.model.trip.voting.confirmedResult
@@ -16,8 +18,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -26,6 +33,8 @@ import kotlinx.coroutines.launch
 /**
  * Interacts with an existing vote. The caller supplies the authenticated member's ID; membership
  * authorization and one ballot per user are enforced by the repository/backend.
+ *
+ * @param observeParticipation Enabled only for the dialog that confirms closing this round.
  */
 class VoteViewModel(
     private val voteRepository: VoteRepository,
@@ -33,6 +42,7 @@ class VoteViewModel(
     private val voteId: String,
     private val userId: String,
     private val clock: Clock = Clock.systemUTC(),
+    private val observeParticipation: Boolean = false,
     private val canWrite: () -> Boolean = { true },
 ) : ViewModel() {
   private val _uiState = MutableStateFlow<VoteUiState>(VoteUiState.Loading)
@@ -130,7 +140,7 @@ class VoteViewModel(
     } catch (_: Exception) {
       _uiState.update { state ->
         when (state) {
-          is VoteUiState.Ready -> state.copy(syncState = VoteSyncState.Failed)
+          is VoteUiState.Ready -> state.copy(syncState = VoteSyncState.Failed, missingVoters = null)
           else -> VoteUiState.LoadError(VoteLoadError.BALLOTS_FAILED)
         }
       }
@@ -149,9 +159,11 @@ class VoteViewModel(
                   VoteUiState.Closed(current, it)
                 } ?: VoteUiState.AwaitingFinal(snapshot.source)
           }
+    } else if (observeParticipation && current.createdByUserId == userId) {
+      observeClosingParticipation(current)
     } else {
       voteRepository.observeBallots(tripId, voteId).collect { ballots ->
-        publishBallots(current, ballots)
+        publishBallots(current, calculateVoteResult(current.options, ballots, userId))
       }
     }
   }
@@ -160,17 +172,45 @@ class VoteViewModel(
     _uiState.update { if (it is VoteUiState.Final) VoteUiState.Loading else it }
   }
 
-  private fun publishBallots(current: Vote, ballots: List<VoteBallot>) {
-    val result = calculateVoteResult(current.options, ballots, userId)
+  private suspend fun observeClosingParticipation(current: Vote) {
+    // Membership is advisory. Never wait for it or propagate its errors to ballot sync.
+    val members =
+        flow<Set<String>?> {
+              emit(null)
+              emitAll(voteRepository.observeConfirmedMemberIds(tripId))
+              emit(null)
+            }
+            .catch { emit(null) }
+    voteRepository
+        .observeBallotSnapshots(tripId, voteId)
+        .onCompletion { if (it == null) error("Ballot listener ended") }
+        .map { calculateVoteResult(current.options, it.ballots, userId) to it.source }
+        .combine(members) { (result, source), ids -> result to missingVoters(result, source, ids) }
+        .collect { (result, missing) -> publishBallots(current, result, missing) }
+  }
+
+  private fun missingVoters(
+      result: VoteResult,
+      source: VoteSnapshotSource,
+      members: Set<String>?,
+  ): Int? {
+    if (source != VoteSnapshotSource.SERVER_CONFIRMED || members == null || userId !in members)
+        return null
+    val choices = result.optionByVoter ?: return null
+    return members.count { it !in choices }.takeIf { it > 0 }
+  }
+
+  private fun publishBallots(current: Vote, result: VoteResult, missing: Int? = null) {
     _uiState.update { state ->
       when (state) {
-        is VoteUiState.Ready -> state.withBallotSnapshot(result.currentUserOptionId, result.counts)
+        is VoteUiState.Ready -> state.withBallotSnapshot(result, missing)
         VoteUiState.Loading ->
             VoteUiState.Ready(
                 current,
                 result.currentUserOptionId,
                 isCreator = current.createdByUserId == userId,
                 voteCounts = result.counts,
+                missingVoters = missing,
             )
         else -> state
       }
@@ -244,12 +284,15 @@ class VoteViewModel(
 
 /** Remote changes follow a clean selection, but cannot replace a draft or an in-flight choice. */
 private fun VoteUiState.Ready.withBallotSnapshot(
-    optionId: String?,
-    voteCounts: Map<String, Int>,
+    result: VoteResult,
+    missing: Int?,
 ): VoteUiState.Ready =
     copy(
-        persistedOptionId = optionId,
-        voteCounts = voteCounts,
-        selectedOptionId = if (hasUnsavedSelection || isSubmitting) selectedOptionId else optionId,
+        persistedOptionId = result.currentUserOptionId,
+        missingVoters = missing,
+        voteCounts = result.counts,
+        selectedOptionId =
+            if (hasUnsavedSelection || isSubmitting) selectedOptionId
+            else result.currentUserOptionId,
         syncState = VoteSyncState.Synced,
     )

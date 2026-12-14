@@ -50,6 +50,7 @@ sealed interface VoteUiState {
    * @property syncState The state of realtime ballot synchronization after initial readiness.
    * @property isCreator Whether the authenticated member created this vote.
    * @property closingState The close operation's progress or failure, independent of ballots.
+   * @property missingVoters Positive outstanding participation, omitted without fresh evidence.
    * @property voteCounts Map from option ID to the current count derived from ballots. Options
    *   normally have an entry initialized to 0.
    */
@@ -61,6 +62,7 @@ sealed interface VoteUiState {
       val syncState: VoteSyncState = VoteSyncState.Synced,
       val isCreator: Boolean = false,
       val closingState: VoteSubmissionState = VoteSubmissionState.Idle,
+      val missingVoters: Int? = null,
       val voteCounts: Map<String, Int> = vote.options.associate { it.uid to 0 },
   ) : VoteUiState {
     val hasUnsavedSelection: Boolean

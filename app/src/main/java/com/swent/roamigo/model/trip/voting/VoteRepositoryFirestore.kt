@@ -207,25 +207,57 @@ class VoteRepositoryFirestore(
       observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
           .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
-  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
-      flow {
-        var decoded: List<VoteBallot>? = null
-        observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
-            .collect { snapshot ->
-              val update =
-                  withContext(collectionDispatcher) {
-                    val source = snapshot.voteSnapshotSource()
-                    val previous = decoded
-                    val ballots =
-                        if (previous != null && snapshot.documentChanges.isEmpty()) previous
-                        else snapshot.decodeFinalBallots(source)
-                    // A malformed unconfirmed payload is never a reusable decode.
-                    decoded = ballots
-                    BallotSnapshot(ballots.orEmpty(), source)
-                  }
-              emit(update)
-            }
-      }
+  override fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = callbackFlow {
+    requireDocumentId(tripId)
+    val registration =
+        db.collection("trips").document(tripId).addSnapshotListener(MetadataChanges.INCLUDE) {
+            snapshot,
+            error ->
+          if (error != null) close(error) else trySend(snapshot?.confirmedMembers())
+        }
+    awaitClose { registration.remove() }
+  }
+      .buffer(Channel.UNLIMITED)
+      .distinctUntilChanged()
+
+  private fun DocumentSnapshot.confirmedMembers(): Set<String>? {
+    if (metadata.isFromCache || metadata.hasPendingWrites()) return null
+    val ids = get("memberIds") as? List<*> ?: return null
+    return ids.mapTo(mutableSetOf()) {
+      if (it !is String || !isDocumentId(it)) return null
+      it
+    }
+  }
+
+  override fun observeBallotSnapshots(tripId: String, voteId: String) =
+      ballotSnapshots(tripId, voteId, finalOnly = false)
+
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String) =
+      ballotSnapshots(tripId, voteId, finalOnly = true)
+
+  private fun ballotSnapshots(
+      tripId: String,
+      voteId: String,
+      finalOnly: Boolean,
+  ): Flow<BallotSnapshot> = flow {
+    var decoded: List<VoteBallot>? = null
+    observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
+        .collect { snapshot ->
+          val update =
+              withContext(collectionDispatcher) {
+                val source = snapshot.voteSnapshotSource()
+                val previous = decoded
+                val ballots =
+                    if (previous != null && snapshot.documentChanges.isEmpty()) previous
+                    else if (finalOnly) snapshot.decodeFinalBallots(source)
+                    else snapshot.decodeBallots()
+                // A malformed unconfirmed payload is never a reusable decode.
+                decoded = ballots
+                BallotSnapshot(ballots.orEmpty(), source)
+              }
+          emit(update)
+        }
+  }
       .distinctUntilChanged()
 
   private fun observeQuery(
@@ -259,10 +291,10 @@ class VoteRepositoryFirestore(
   }
 }
 
+private fun isDocumentId(id: String) = id.isNotBlank() && '/' !in id && id != "." && id != ".."
+
 private fun requireDocumentId(id: String) {
-  require(id.isNotBlank() && '/' !in id && id != "." && id != "..") {
-    "Expected a non-blank Firestore document ID without path separators"
-  }
+  require(isDocumentId(id)) { "Expected a non-blank Firestore document ID without path separators" }
 }
 
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.

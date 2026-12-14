@@ -276,6 +276,17 @@ class ActivityRepositoryFirestoreEmulatorTest {
     val voting = VoteRepositoryFirestore(alice.db)
     val ballot = VoteBallot(bob.userId, "YES", Timestamp(1_900_000_000, 0))
     VoteRepositoryFirestore(bob.db).submitBallot(tripId, vote.uid, ballot)
+    withTimeout(10_000) {
+      assertEquals(
+          setOf(alice.userId, bob.userId),
+          voting.observeConfirmedMemberIds(tripId).first { it != null },
+      )
+      val live =
+          voting.observeBallotSnapshots(tripId, vote.uid).first {
+            it.source == VoteSnapshotSource.SERVER_CONFIRMED
+          }
+      assertEquals(listOf(ballot), live.ballots)
+    }
     voting.closeVote(tripId, vote.uid)
     assertEquals(
         listOf(ballot),

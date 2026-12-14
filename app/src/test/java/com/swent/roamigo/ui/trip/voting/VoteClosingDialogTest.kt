@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class VoteClosingDialogTest {
@@ -36,6 +37,25 @@ class VoteClosingDialogTest {
     composeRule.waitForIdle()
     pressBack()
     composeRule.waitForIdle()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h480dp-port-mdpi")
+  fun namedConfirmationExplainsLockAndOnlyShowsOutstandingParticipation() {
+    var state by mutableStateOf(creator().copy(missingVoters = 1))
+    composeRule.setContent { RoamigoTheme { VoteCloseDialogContent(state, {}, {}, {}) } }
+    composeRule.onNodeWithText("Close “Dinner?” now?").assertIsDisplayed()
+    composeRule
+        .onNodeWithText(
+            "Closing locks the ballots. No one can vote or change their choice in this round."
+        )
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("1 member hasn't voted yet.").assertIsDisplayed()
+    composeRule.runOnIdle { state = state.copy(missingVoters = 3) }
+    composeRule.onNodeWithText("3 members haven't voted yet.").assertIsDisplayed()
+    composeRule.runOnIdle { state = state.copy(missingVoters = null) }
+    composeRule.onNodeWithText("voted yet", substring = true).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsEnabled()
   }
 
   @Test
@@ -111,13 +131,17 @@ class VoteClosingDialogTest {
   }
 
   @Test
-  fun cardConfirmationHasNoVotingDialogAndCancelDismisses() {
+  @Config(qualifiers = "en-rUS-w640dp-h360dp-land-mdpi")
+  fun landscapeConfirmationKeepsBothActionsReachableAndCancelDismisses() {
     var dismissals = 0
     composeRule.setContent {
-      RoamigoTheme { VoteCloseDialogContent(creator(), {}, {}, { dismissals++ }) }
+      RoamigoTheme {
+        VoteCloseDialogContent(creator().copy(missingVoters = 2), {}, {}, { dismissals++ })
+      }
     }
     composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.vote_close_confirm).assertIsDisplayed()
     composeRule.onNodeWithText("Market").assertDoesNotExist()
     composeRule.onNodeWithText("Update vote").assertDoesNotExist()
     composeRule.onNodeWithText("Keep it open").performClick()
