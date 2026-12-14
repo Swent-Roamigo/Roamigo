@@ -1197,6 +1197,28 @@ class TripRouteTest {
   }
 
   @Test
+  fun aTripChangeDropsTheOldTripsSyncStateBeforeTheNewOneArrives() {
+    val currentTrip = mutableStateOf("trip-id")
+    val first = MutableStateFlow<TripSyncState>(TripSyncState.Offline(2))
+    // The second trip's queues have not been read yet: its first state comes later.
+    val second = MutableStateFlow<TripSyncState?>(null)
+    val sync = TripSyncRepository { tripId ->
+      if (tripId == "trip-id") first else second.filterNotNull()
+    }
+    showRoute(fromHistory = false, displayedTripId = { currentTrip.value }, tripSync = sync)
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+
+    composeRule.runOnIdle { currentTrip.value = "another-trip" }
+    composeRule.onNodeWithText("Offline · 2 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(5) }
+    composeRule.onNodeWithText("Offline · 5 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { second.value = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+  }
+
+  @Test
   fun reconnectRefreshesTheCachedPlanAndPublishesItsFirstConfirmedTime() {
     val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
     var reads = 0
