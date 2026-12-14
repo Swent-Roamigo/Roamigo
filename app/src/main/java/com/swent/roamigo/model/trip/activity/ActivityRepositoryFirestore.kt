@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
@@ -52,6 +53,8 @@ import kotlinx.coroutines.withContext
  * after weeks offline, still finds it. The rules accept one day of device clock error around it.
  */
 internal val ACTIVITY_CHANGE_RETENTION: Duration = Duration.ofDays(30)
+
+private const val TAG = "ActivityRepository"
 
 /**
  * Firestore activity, snapshot, and suggestion repository, following
@@ -435,7 +438,7 @@ class ActivityRepositoryFirestore(
                       withContext(observationDispatcher) {
                         snapshot.toTripReadResult(db, userId, query, queryCache, isCurrentAccount) {
                           ActivitySnapshot(
-                              documents.map { it.toActivity(tripId) },
+                              documents.mapNotNull { it.toActivityOrNull(tripId) },
                               snapshotSource(),
                           )
                         }
@@ -470,8 +473,16 @@ class ActivityRepositoryFirestore(
     awaitClose { registration.remove() }
   }
 
-  private fun DocumentSnapshot.toActivity(tripId: String): Activity =
-      activityFromFirestore(id, tripId, requireData())
+  // The rules refuse malformed activities, but older or externally written documents may still be
+  // stored. Skipping one keeps the rest of the trip's activities readable; to this client it is
+  // absent, as for an activity it cannot see.
+  private fun DocumentSnapshot.toActivityOrNull(tripId: String): Activity? =
+      try {
+        activityFromFirestore(id, tripId, requireData())
+      } catch (error: IllegalArgumentException) {
+        Log.w(TAG, "Skipping malformed activity $id", error)
+        null
+      }
 
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")

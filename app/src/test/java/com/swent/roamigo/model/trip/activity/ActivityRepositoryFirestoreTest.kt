@@ -1044,15 +1044,36 @@ class ActivityRepositoryFirestoreTest {
       }
 
   @Test
-  fun observe_failsWhenAStoredActivityIsMalformed() =
+  fun observe_skipsMalformedStoredActivitiesAndKeepsTheOthers() =
       runTest(observationDispatcher) {
-        val activity = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
-        val result = launchObserver()
-        val malformed = snapshot(activity, data = activity.toFirestoreData() - "name")
+        val first = draft.toActivity("activity-1", "trip-1", "alice", Timestamp(900, 0))
+        val second = draft.toActivity("activity-2", "trip-1", "bob", Timestamp(950, 0))
+        val broken = draft.toActivity("broken", "trip-1", "alice", Timestamp(900, 0))
+        val data = broken.toFirestoreData()
+        val withoutLatitude =
+            data + ("location" to (data["location"] as Map<*, *>).filterKeys { it != "latitude" })
+        val emitted = mutableListOf<List<Activity>>()
+        val job =
+            launch(observationDispatcher) { repository.observeActivities("trip-1").toList(emitted) }
 
-        listener!!.onEvent(querySnapshot(listOf(malformed)), null)
+        listener!!.onEvent(
+            querySnapshot(
+                listOf(
+                    snapshot(first),
+                    snapshot(broken, data = withoutLatitude),
+                    snapshot(broken, data = data - "name"),
+                    snapshot(broken, data = data + ("activityType" to "UNKNOWN")),
+                    snapshot(broken, data = null),
+                    snapshot(second),
+                )
+            ),
+            null,
+        )
+        listener!!.onEvent(querySnapshot(listOf(snapshot(broken, data = data - "name"))), null)
 
-        assertTrue(result() is IllegalArgumentException)
+        assertEquals(listOf(listOf(first, second), emptyList()), emitted)
+        job.cancel()
+        verify(registration).remove()
       }
 
   @Test

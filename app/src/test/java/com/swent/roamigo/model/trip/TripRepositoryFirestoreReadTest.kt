@@ -520,10 +520,6 @@ class TripRepositoryFirestoreReadTest {
   fun liveActivityReadPropagatesUnexpectedFailures() = runBlocking {
     val unavailable = FirebaseFirestoreException("Listener unavailable", Code.UNAVAILABLE)
     assertSame(unavailable, activityReadAfter { it.onEvent(null, unavailable) }.exceptionOrNull())
-
-    val malformed = querySnapshot(false, document("bad", emptyMap()))
-    val failure = activityReadAfter { it.onEvent(malformed, null) }.exceptionOrNull()
-    assertEquals("Missing or invalid activityType", failure?.message)
   }
 
   private suspend fun activityReadAfter(
