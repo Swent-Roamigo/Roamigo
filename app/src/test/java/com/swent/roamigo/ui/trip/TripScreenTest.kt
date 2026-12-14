@@ -15,6 +15,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -173,6 +174,38 @@ class TripScreenTest {
     composeRule.runOnIdle { syncState = TripSyncState.Synced(hasFailure = true) }
     composeRule.onNodeWithText("Synced").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Synced").assertIsDisplayed()
+  }
+
+  @Test
+  fun syncChipLabelsEachStateForScreenReaders() {
+    syncState = TripSyncState.Offline(0, hasFailure = true)
+    show()
+    assertChip(text = "Offline", description = "Offline")
+
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(1) }
+    assertChip(text = "Offline · 1 waiting", description = "Offline, 1 change waiting to be sent")
+
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(2, hasFailure = true) }
+    assertChip(text = "Offline · 2 waiting", description = "Offline, 2 changes waiting to be sent")
+
+    composeRule.runOnIdle { syncState = TripSyncState.Syncing(hasFailure = true) }
+    assertChip(text = "Syncing…", description = "Syncing…")
+
+    composeRule.runOnIdle { syncState = TripSyncState.Synced() }
+    assertChip(text = "Synced", description = "Synced")
+  }
+
+  private fun assertChip(text: String, description: String) {
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assertIsDisplayed()
+        .assertTextEquals(text)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ContentDescription,
+                listOf(description),
+            )
+        )
   }
 
   @Test
