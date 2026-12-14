@@ -17,23 +17,28 @@ class TripSyncStateTest {
 
   @Test
   fun onlineWithWaitingWorkAndAnActiveJobIsSyncing() {
-    assertEquals(TripSyncState.Syncing(), tripSyncState(true, 2, false, workActive = true))
+    assertEquals(TripSyncState.Syncing, tripSyncState(true, 2, false, workActive = true))
+    assertEquals(TripSyncState.Syncing, tripSyncState(true, 2, true, workActive = true))
+  }
+
+  @Test
+  fun onlineWithWaitingWorkBeforeItsJobIsScheduledIsSyncing() {
+    assertEquals(TripSyncState.Syncing, tripSyncState(true, 1, false, workActive = false))
   }
 
   @Test
   fun onlineWithNothingWaitingIsSyncedEvenWhileAnotherTripsJobRuns() {
-    assertEquals(TripSyncState.Synced(), tripSyncState(true, 0, false, workActive = true))
+    assertEquals(TripSyncState.Synced, tripSyncState(true, 0, false, workActive = true))
   }
 
   @Test
-  fun onlineWithWorkTheJobsGaveUpOnIsSyncedWithAFailure() {
-    assertEquals(TripSyncState.Synced(true), tripSyncState(true, 1, true, workActive = false))
+  fun onlineWithAFailedUploadTheJobsGaveUpOnIsNotSentRatherThanSynced() {
+    assertEquals(TripSyncState.NotSent(2), tripSyncState(true, 2, true, workActive = false))
   }
 
   @Test
-  fun failureIsKeptWhileOfflineAndSyncing() {
-    assertEquals(TripSyncState.Offline(1, true), tripSyncState(false, 1, true, false))
-    assertEquals(TripSyncState.Syncing(true), tripSyncState(true, 1, true, true))
+  fun offlineIgnoresFailedUploads() {
+    assertEquals(TripSyncState.Offline(1), tripSyncState(false, 1, true, false))
   }
 
   @Test
@@ -43,6 +48,6 @@ class TripSyncStateTest {
 
     assertEquals(TripSyncState.Offline(0), repository.observe("trip").first())
     connectivity.online.value = true
-    assertEquals(TripSyncState.Synced(), repository.observe("trip").first())
+    assertEquals(TripSyncState.Synced, repository.observe("trip").first())
   }
 }

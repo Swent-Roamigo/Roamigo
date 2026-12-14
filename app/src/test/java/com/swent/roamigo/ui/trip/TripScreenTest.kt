@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
 class TripScreenTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private var selectedTab by mutableStateOf(TripSection.Detail)
-  private var syncState by mutableStateOf<TripSyncState?>(TripSyncState.Synced())
+  private var syncState by mutableStateOf<TripSyncState?>(TripSyncState.Synced)
   private var today by mutableStateOf(LocalDate.of(2026, 11, 5))
   private val zone = ZoneId.systemDefault()
   private var lastConfirmedAt by mutableStateOf<Instant?>(null)
@@ -157,41 +157,59 @@ class TripScreenTest {
 
     composeRule.onNodeWithText("Offline · 3 waiting").assertIsDisplayed()
     composeRule
-        .onNodeWithContentDescription("Offline, 3 changes waiting to be sent")
+        .onNodeWithContentDescription("Offline, 3 changes or photos waiting to be sent")
         .assertIsDisplayed()
 
     composeRule.runOnIdle { syncState = TripSyncState.Offline(1) }
     composeRule
-        .onNodeWithContentDescription("Offline, 1 change waiting to be sent")
+        .onNodeWithContentDescription("Offline, 1 change or photo waiting to be sent")
         .assertIsDisplayed()
 
-    composeRule.runOnIdle { syncState = TripSyncState.Syncing() }
+    composeRule.runOnIdle { syncState = TripSyncState.Syncing }
     composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
     composeRule
         .onNodeWithTag(C.Tag.trip_sync_status)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-    composeRule.runOnIdle { syncState = TripSyncState.Synced(hasFailure = true) }
+    composeRule.runOnIdle { syncState = TripSyncState.Synced }
     composeRule.onNodeWithText("Synced").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Synced").assertIsDisplayed()
   }
 
   @Test
   fun syncChipLabelsEachStateForScreenReaders() {
-    syncState = TripSyncState.Offline(0, hasFailure = true)
+    syncState = TripSyncState.Offline(0)
     show()
     assertChip(text = "Offline", description = "Offline")
 
     composeRule.runOnIdle { syncState = TripSyncState.Offline(1) }
-    assertChip(text = "Offline · 1 waiting", description = "Offline, 1 change waiting to be sent")
+    assertChip(
+        text = "Offline · 1 waiting",
+        description = "Offline, 1 change or photo waiting to be sent",
+    )
 
-    composeRule.runOnIdle { syncState = TripSyncState.Offline(2, hasFailure = true) }
-    assertChip(text = "Offline · 2 waiting", description = "Offline, 2 changes waiting to be sent")
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(2) }
+    assertChip(
+        text = "Offline · 2 waiting",
+        description = "Offline, 2 changes or photos waiting to be sent",
+    )
 
-    composeRule.runOnIdle { syncState = TripSyncState.Syncing(hasFailure = true) }
+    composeRule.runOnIdle { syncState = TripSyncState.Syncing }
     assertChip(text = "Syncing…", description = "Syncing…")
 
-    composeRule.runOnIdle { syncState = TripSyncState.Synced() }
+    composeRule.runOnIdle { syncState = TripSyncState.NotSent(1) }
+    assertChip(
+        text = "1 not sent",
+        description = "1 change or photo could not be sent, it will be tried again later",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.NotSent(3) }
+    assertChip(
+        text = "3 not sent",
+        description = "3 changes or photos could not be sent, they will be tried again later",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.Synced }
     assertChip(text = "Synced", description = "Synced")
   }
 

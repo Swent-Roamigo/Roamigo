@@ -263,27 +263,42 @@ private fun SyncChip(state: TripSyncState, modifier: Modifier) {
   val colors = MaterialTheme.colorScheme
   val (container, content) =
       when (state) {
-        is TripSyncState.Offline -> colors.errorContainer to colors.onErrorContainer
-        is TripSyncState.Syncing -> colors.tertiaryContainer to colors.onTertiaryContainer
-        is TripSyncState.Synced -> colors.primaryContainer to colors.onPrimaryContainer
+        is TripSyncState.Offline,
+        is TripSyncState.NotSent -> colors.errorContainer to colors.onErrorContainer
+        TripSyncState.Syncing -> colors.tertiaryContainer to colors.onTertiaryContainer
+        TripSyncState.Synced -> colors.primaryContainer to colors.onPrimaryContainer
       }
-  val waiting = (state as? TripSyncState.Offline)?.waitingCount ?: 0
-  val label =
+  val (label, description) =
       when (state) {
         is TripSyncState.Offline ->
-            if (waiting == 0) stringResource(R.string.trip_sync_offline)
-            else pluralStringResource(R.plurals.trip_sync_offline_waiting, waiting, waiting)
-        is TripSyncState.Syncing -> stringResource(R.string.trip_sync_syncing)
-        is TripSyncState.Synced -> stringResource(R.string.trip_sync_synced)
+            if (state.waitingCount == 0) {
+              stringResource(R.string.trip_sync_offline).let { it to it }
+            } else {
+              pluralStringResource(
+                  R.plurals.trip_sync_offline_waiting,
+                  state.waitingCount,
+                  state.waitingCount,
+              ) to
+                  pluralStringResource(
+                      R.plurals.trip_sync_offline_waiting_accessibility,
+                      state.waitingCount,
+                      state.waitingCount,
+                  )
+            }
+        is TripSyncState.NotSent ->
+            pluralStringResource(
+                R.plurals.trip_sync_not_sent,
+                state.waitingCount,
+                state.waitingCount,
+            ) to
+                pluralStringResource(
+                    R.plurals.trip_sync_not_sent_accessibility,
+                    state.waitingCount,
+                    state.waitingCount,
+                )
+        TripSyncState.Syncing -> stringResource(R.string.trip_sync_syncing).let { it to it }
+        TripSyncState.Synced -> stringResource(R.string.trip_sync_synced).let { it to it }
       }
-  val description =
-      if (waiting == 0) label
-      else
-          pluralStringResource(
-              R.plurals.trip_sync_offline_waiting_accessibility,
-              waiting,
-              waiting,
-          )
   Surface(shape = CircleShape, color = container, contentColor = content, modifier = modifier) {
     Text(
         text = label,

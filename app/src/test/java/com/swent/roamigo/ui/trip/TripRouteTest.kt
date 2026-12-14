@@ -1161,9 +1161,9 @@ class TripRouteTest {
     showRoute(fromHistory = false, tripSync = sync)
 
     composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
-    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing() }
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing }
     composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
-    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced() }
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
     composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
 

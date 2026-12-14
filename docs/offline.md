@@ -143,16 +143,23 @@ the signed-in user only:
 | --- | --- |
 | **Offline** | Offline and nothing of the trip waits. |
 | **Offline · N waiting** | Offline with N changes and photos waiting. |
-| **Syncing…** | Online, something waits and a sync job is scheduled or running. |
-| **Synced** | Online and nothing waits, or the jobs gave up on what is left. |
+| **Syncing…** | Online and something waits, while a sync job is scheduled or running, or before its job is scheduled. |
+| **N not sent** | Online, N changes and photos wait, no job is left and a photo upload failed. |
+| **Synced** | Online and nothing of the trip waits. |
 
-WorkManager is the source of "running" rather than a flag in `ActivityCreationSync`: the jobs may run
-in a process with no screen, and between two attempts of a retry with backoff a flag would say idle.
-When the jobs have given up, for example on a photo that keeps failing, the chip says *Synced* rather
-than syncing forever, and the state carries `hasFailure`. `hasFailure` is also set by an activity
-change the server refused. Because the queue keeps finished records, it stays set for that trip until
-those records are cleaned up. Showing the failures in context and a confirmation after reconnect are
-the second part of #275.
+WorkManager is the source of "running" rather than a flag in `ActivityCreationSync`: the jobs may
+run in a process with no screen, and between two attempts of a retry with backoff a flag would say
+idle. A photo job that gives up ends as succeeded, so the photo stays on the device as failed while
+no job is active. The chip then says *N not sent* rather than *Synced*, which would hide unsent
+work, or *Syncing…* forever. The photo is tried again by the next sync: at the next sign-in or app
+start, when uploads are resumed, or when a new photo is taken. Without a failed upload, waiting work
+with no job counts as *Syncing…*: the change is saved before its job is scheduled, and *Synced*
+would flash in between.
+
+An activity change the server refused is no longer waiting and does not hold the chip back. A removal
+held for its Undo window is waiting, so the chip shows *Syncing…* online, and counts it offline, until
+the window ends. Showing failed changes next to the activity, the Plan tab banner and a confirmation
+after reconnect are the second part of #275.
 
 ## Testing it
 

@@ -563,8 +563,16 @@
         <item quantity="other">Offline · %d waiting</item>
     </plurals>
     <plurals name="trip_sync_offline_waiting_accessibility">
-        <item quantity="one">Offline, %d change waiting to be sent</item>
-        <item quantity="other">Offline, %d changes waiting to be sent</item>
+        <item quantity="one">Offline, %d change or photo waiting to be sent</item>
+        <item quantity="other">Offline, %d changes or photos waiting to be sent</item>
+    </plurals>
+    <plurals name="trip_sync_not_sent">
+        <item quantity="one">%d not sent</item>
+        <item quantity="other">%d not sent</item>
+    </plurals>
+    <plurals name="trip_sync_not_sent_accessibility">
+        <item quantity="one">%d change or photo could not be sent, it will be tried again later</item>
+        <item quantity="other">%d changes or photos could not be sent, they will be tried again later</item>
     </plurals>
     <string name="trip_sync_last">Last: %1$s</string>
     <string name="trip_sync_date_and_time">%1$s, %2$s</string>

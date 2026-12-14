@@ -6,9 +6,12 @@ import com.swent.roamigo.model.photo.PhotoQueue
 import com.swent.roamigo.model.photo.PhotoUploadStatus
 import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
 import com.swent.roamigo.model.trip.activity.ActivityCreationStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.map
  * in again, and the sync jobs do not send it meanwhile.
  *
  * @param currentUserId the signed-in user, read when [observe] is called.
+ * @param dispatcher decodes the queues off the main thread, since the header collects on it.
  */
 internal class DefaultTripSyncRepository(
     private val activities: ActivityCreationQueue,
@@ -26,6 +30,7 @@ internal class DefaultTripSyncRepository(
     private val connectivity: ConnectivityRepository,
     private val work: SyncWorkMonitor,
     private val currentUserId: () -> String?,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : TripSyncRepository {
 
   override fun observe(tripId: String): Flow<TripSyncState> {
@@ -45,12 +50,10 @@ internal class DefaultTripSyncRepository(
             workActive ->
           // A failed photo stays on the device and is tried again, so it still counts as waiting.
           val waiting = statuses.count { it == ActivityCreationStatus.Waiting } + waitingPhotos.size
-          val failed =
-              statuses.any {
-                it != ActivityCreationStatus.Waiting && it != ActivityCreationStatus.Confirmed
-              } || waitingPhotos.any { it.status == PhotoUploadStatus.FAILED }
-          tripSyncState(online, waiting, failed, workActive)
+          val failedUpload = waitingPhotos.any { it.status == PhotoUploadStatus.FAILED }
+          tripSyncState(online, waiting, failedUpload, workActive)
         }
         .distinctUntilChanged()
+        .flowOn(dispatcher)
   }
 }

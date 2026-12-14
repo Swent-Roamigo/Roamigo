@@ -85,31 +85,44 @@ class DefaultTripSyncRepositoryTest {
     awaitState(TripSyncState.Offline(2))
 
     connectivity.online.value = true
-    awaitState(TripSyncState.Syncing())
+    awaitState(TripSyncState.Syncing)
 
     photos.setStatus("p1", PhotoUploadStatus.UPLOADING)
     activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
-    awaitState(TripSyncState.Syncing())
+    awaitState(TripSyncState.Syncing)
 
     photos.remove("p1")
-    awaitState(TripSyncState.Synced())
+    awaitState(TripSyncState.Synced)
   }
 
   @Test
-  fun aRejectedChangeAndAFailedPhotoAreReportedAsFailures() = runBlocking {
+  fun aFailedPhotoTheJobsGaveUpOnIsNotSentRatherThanSynced() = runBlocking {
     connectivity.online.value = true
     workActive.value = true
+    // A refused change no longer waits, so it does not keep the trip from being synced.
     activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
     activities.setStatus(key("a1"), ActivityCreationStatus.AccessRejected)
-    awaitState(TripSyncState.Synced(hasFailure = true))
+    awaitState(TripSyncState.Synced)
 
     photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
     photos.setStatus("p1", PhotoUploadStatus.FAILED)
-    awaitState(TripSyncState.Syncing(hasFailure = true))
+    awaitState(TripSyncState.Syncing)
 
-    // The upload job gave up: the photo stays on the device, the header no longer says syncing.
+    // The upload job gave up: the photo stays on the device, so the trip is not synced.
     workActive.value = false
-    awaitState(TripSyncState.Synced(hasFailure = true))
+    awaitState(TripSyncState.NotSent(1))
+
+    photos.remove("p1")
+    awaitState(TripSyncState.Synced)
+  }
+
+  @Test
+  fun waitingWorkWhoseJobIsNotScheduledYetIsSyncingNotSynced() = runBlocking {
+    connectivity.online.value = true
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
+
+    awaitState(TripSyncState.Syncing)
   }
 
   @Test
@@ -132,15 +145,15 @@ class DefaultTripSyncRepositoryTest {
     awaitState(TripSyncState.Offline(2))
 
     connectivity.online.value = true
-    awaitState(TripSyncState.Syncing())
+    awaitState(TripSyncState.Syncing)
 
     activities.setChangeStatus(edit, ActivityCreationStatus.Confirmed)
-    awaitState(TripSyncState.Syncing())
+    awaitState(TripSyncState.Syncing)
     activities.setChangeStatus(
         activities.observeChanges("owner").first().single { it.operationId == "remove" },
         ActivityCreationStatus.Confirmed,
     )
-    awaitState(TripSyncState.Synced())
+    awaitState(TripSyncState.Synced)
   }
 
   @Test
@@ -152,31 +165,28 @@ class DefaultTripSyncRepositoryTest {
   }
 
   @Test
-  fun partialFailureReportsTheFailureWithoutCountingFailedOrConfirmedItemsAsWaiting() =
-      runBlocking {
-        activities.enqueue(QueuedActivityCreation(key("waiting"), draft, Instant.EPOCH))
-        activities.enqueue(QueuedActivityCreation(key("sent"), draft, Instant.EPOCH))
-        activities.setStatus(key("sent"), ActivityCreationStatus.Confirmed)
-        activities.enqueue(QueuedActivityCreation(key("refused"), draft, Instant.EPOCH))
-        activities.setStatus(key("refused"), ActivityCreationStatus.DraftRejected)
-        activities.enqueueChange(key("a1"), "pending", ActivityChange.Edit(draft, draft))
-        val conflict =
-            activities.enqueueChange(key("a2"), "conflict", ActivityChange.Edit(draft, draft))
-        activities.setChangeStatus(conflict, ActivityCreationStatus.Conflict)
-        val confirmed =
-            activities.enqueueChange(key("a3"), "confirmed", ActivityChange.Edit(draft, draft))
-        activities.setChangeStatus(confirmed, ActivityCreationStatus.Confirmed)
+  fun partialFailureCountsOnlyTheItemsStillWaiting() = runBlocking {
+    activities.enqueue(QueuedActivityCreation(key("waiting"), draft, Instant.EPOCH))
+    activities.enqueue(QueuedActivityCreation(key("sent"), draft, Instant.EPOCH))
+    activities.setStatus(key("sent"), ActivityCreationStatus.Confirmed)
+    activities.enqueue(QueuedActivityCreation(key("refused"), draft, Instant.EPOCH))
+    activities.setStatus(key("refused"), ActivityCreationStatus.DraftRejected)
+    activities.enqueueChange(key("a1"), "pending", ActivityChange.Edit(draft, draft))
+    val conflict =
+        activities.enqueueChange(key("a2"), "conflict", ActivityChange.Edit(draft, draft))
+    activities.setChangeStatus(conflict, ActivityCreationStatus.Conflict)
+    val confirmed =
+        activities.enqueueChange(key("a3"), "confirmed", ActivityChange.Edit(draft, draft))
+    activities.setChangeStatus(confirmed, ActivityCreationStatus.Confirmed)
 
-        awaitState(TripSyncState.Offline(2, hasFailure = true))
-      }
+    awaitState(TripSyncState.Offline(2))
+  }
 
   @Test
-  fun everyFinalFailureStatusOfAQueuedCreationOrChangeIsAFailure() = runBlocking {
-    val failures =
-        ActivityCreationStatus.entries -
-            setOf(ActivityCreationStatus.Waiting, ActivityCreationStatus.Confirmed)
-    for (status in failures) {
-      // Each status gets its own trips, so it is the only failure each trip has.
+  fun noFinalStatusOfAQueuedCreationOrChangeCountsAsWaiting() = runBlocking {
+    val finalStatuses = ActivityCreationStatus.entries - ActivityCreationStatus.Waiting
+    for (status in finalStatuses) {
+      // Each status gets its own trips, so it is the only entry each trip has.
       val creationTrip = "creation-${status.name}"
       activities.enqueue(QueuedActivityCreation(key("a1", creationTrip), draft, Instant.EPOCH))
       activities.setStatus(key("a1", creationTrip), status)
@@ -185,18 +195,18 @@ class DefaultTripSyncRepositoryTest {
           activities.enqueueChange(key("a1", changeTrip), "op", ActivityChange.Edit(draft, draft))
       activities.setChangeStatus(change, status)
 
-      awaitState(TripSyncState.Offline(0, hasFailure = true), creationTrip)
-      awaitState(TripSyncState.Offline(0, hasFailure = true), changeTrip)
+      awaitState(TripSyncState.Offline(0), creationTrip)
+      awaitState(TripSyncState.Offline(0), changeTrip)
     }
   }
 
   @Test
-  fun failedPhotoIsRetriedSoItStillWaitsAndIsReportedAsAFailure() = runBlocking {
+  fun failedPhotoIsRetriedSoItStillWaits() = runBlocking {
     photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
     photos.add(pendingPhoto("p2", tripId = "t1", userId = "owner"))
     photos.setStatus("p2", PhotoUploadStatus.FAILED)
 
-    awaitState(TripSyncState.Offline(2, hasFailure = true))
+    awaitState(TripSyncState.Offline(2))
   }
 
   @Test
@@ -231,7 +241,7 @@ class DefaultTripSyncRepositoryTest {
     connectivity.online.value = true
     workActive.value = true
 
-    awaitState(TripSyncState.Syncing())
+    awaitState(TripSyncState.Syncing)
     connectivity.online.value = false
     awaitState(TripSyncState.Offline(2))
   }
@@ -256,7 +266,7 @@ class DefaultTripSyncRepositoryTest {
     withTimeout(5_000) { while (states.size < 2) yield() }
     observer.cancelAndJoin()
 
-    assertEquals(listOf(TripSyncState.Syncing(), TripSyncState.Synced()), states)
+    assertEquals(listOf(TripSyncState.Syncing, TripSyncState.Synced), states)
   }
 
   @Test

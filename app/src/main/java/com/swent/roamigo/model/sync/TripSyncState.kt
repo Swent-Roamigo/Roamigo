@@ -10,18 +10,21 @@ import kotlinx.coroutines.flow.map
  * photos, to the server.
  */
 sealed interface TripSyncState {
-  /** Whether a queued itinerary change or photo of the trip ended in a failure. */
-  val hasFailure: Boolean
-
   /** The device is offline. [waitingCount] changes and photos wait to be sent; it may be zero. */
-  data class Offline(val waitingCount: Int, override val hasFailure: Boolean = false) :
-      TripSyncState
+  data class Offline(val waitingCount: Int) : TripSyncState
 
-  /** The device is online and the trip's waiting work is being sent or about to be retried. */
-  data class Syncing(override val hasFailure: Boolean = false) : TripSyncState
+  /** The device is online and the trip's waiting work is being sent or about to be. */
+  data object Syncing : TripSyncState
 
-  /** The device is online and nothing of the trip is being sent anymore. */
-  data class Synced(override val hasFailure: Boolean = false) : TripSyncState
+  /**
+   * The device is online but the background jobs gave up on [waitingCount] changes and photos of
+   * the trip, for example a photo whose upload kept failing. They stay on the device and are tried
+   * again by the next sync.
+   */
+  data class NotSent(val waitingCount: Int) : TripSyncState
+
+  /** The device is online and nothing of the trip waits to be sent. */
+  data object Synced : TripSyncState
 }
 
 /** Tells the UI how far the offline work of a trip has reached the server. */
@@ -38,24 +41,26 @@ class ConnectivityTripSyncRepository(private val connectivity: ConnectivityRepos
     TripSyncRepository {
   override fun observe(tripId: String): Flow<TripSyncState> =
       connectivity.isOnline.map { online ->
-        tripSyncState(online, waitingCount = 0, hasFailure = false, workActive = false)
+        tripSyncState(online, waitingCount = 0, hasFailedUpload = false, workActive = false)
       }
 }
 
 /**
- * Online, the trip is [TripSyncState.Syncing] only while it has waiting work **and** a background
- * job is scheduled or running. Once the jobs have given up, for example on photos that keep
- * failing, it is [TripSyncState.Synced] with [TripSyncState.hasFailure], instead of syncing
- * forever.
+ * Online, the trip is [TripSyncState.Synced] only once nothing waits, so the header never says
+ * synced while work is still on the device. Waiting work is [TripSyncState.Syncing] while a job is
+ * scheduled or running, and also in the moment between saving a change and scheduling its job. It
+ * is [TripSyncState.NotSent] only when no job is left and an upload has failed, so the header does
+ * not say syncing forever.
  */
 internal fun tripSyncState(
     online: Boolean,
     waitingCount: Int,
-    hasFailure: Boolean,
+    hasFailedUpload: Boolean,
     workActive: Boolean,
 ): TripSyncState =
     when {
-      !online -> TripSyncState.Offline(waitingCount, hasFailure)
-      waitingCount > 0 && workActive -> TripSyncState.Syncing(hasFailure)
-      else -> TripSyncState.Synced(hasFailure)
+      !online -> TripSyncState.Offline(waitingCount)
+      waitingCount == 0 -> TripSyncState.Synced
+      workActive || !hasFailedUpload -> TripSyncState.Syncing
+      else -> TripSyncState.NotSent(waitingCount)
     }

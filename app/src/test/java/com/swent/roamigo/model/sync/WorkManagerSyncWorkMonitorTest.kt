@@ -4,13 +4,20 @@ package com.swent.roamigo.model.sync
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.swent.roamigo.model.photo.PhotoSchedulerWorkManager
 import com.swent.roamigo.model.trip.activity.ActivityCreationWork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,8 +25,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Runs against WorkManager's in-memory test instance: jobs are only enqueued and cancelled, never
- * run, so no sync and no network call happens.
+ * Runs against WorkManager's in-memory test instance: the real sync jobs wait for a network that
+ * never comes and are only enqueued and cancelled, so no sync and no network call happens. Only
+ * [FinishingWorker], which does nothing, is run.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -30,7 +38,10 @@ class WorkManagerSyncWorkMonitorTest {
 
   @Before
   fun setUp() {
-    WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().build())
+    WorkManagerTestInitHelper.initializeTestWorkManager(
+        context,
+        Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
+    )
     workManager = WorkManager.getInstance(context)
     monitor = WorkManagerSyncWorkMonitor { workManager }
   }
@@ -64,7 +75,29 @@ class WorkManagerSyncWorkMonitorTest {
     awaitActive("owner", false)
   }
 
+  @Test
+  fun aJobThatFinishedWithoutBeingCancelledIsIdle() = runBlocking {
+    // A photo job that gave up after its last attempt ends as SUCCEEDED, not CANCELLED.
+    val request = OneTimeWorkRequestBuilder<FinishingWorker>().build()
+    workManager
+        .enqueueUniqueWork(
+            ActivityCreationWork.workName("owner"),
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+        .result
+        .get()
+
+    awaitActive("owner", false)
+    assertEquals(WorkInfo.State.SUCCEEDED, workManager.getWorkInfoById(request.id).get()?.state)
+  }
+
   private suspend fun awaitActive(userId: String, expected: Boolean) {
     withTimeout(5_000) { monitor.isActive(userId).first { it == expected } }
   }
+}
+
+/** Ends at once, as a sync job does once it has nothing left or has given up. */
+class FinishingWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+  override fun doWork(): Result = Result.success()
 }
