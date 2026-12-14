@@ -185,5 +185,6 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
       tripDeletionService = remember { TripDeletionServiceFunctions() },
       accountSignOut = app.accountSignOut,
       connectivityRepository = app.connectivityRepository,
+      tripSyncRepository = app.tripSyncRepository,
   )
 }

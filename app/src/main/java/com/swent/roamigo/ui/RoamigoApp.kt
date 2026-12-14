@@ -57,6 +57,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.trip.TripDeletionService
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -128,6 +129,8 @@ import kotlinx.coroutines.launch
  * @param voteRepository Shared backend for trip vote discovery, creation, and individual ballots.
  * @param photoRepository Takes trip photos and keeps them until they are uploaded.
  * @param connectivityRepository Tells whether the device is online; the device's own by default.
+ * @param tripSyncRepository Tells the trip header how far the trip's offline work has been sent;
+ *   without it the header only follows [connectivityRepository].
  * @param invitationService Creates, previews and accepts the links that invite people to a trip.
  * @param tripDeletionService Lets the organiser delete a trip from its Members screen.
  * @param locationRepository Shares the user's location on a trip map, and resumes at startup the
@@ -156,6 +159,7 @@ fun RoamigoApp(
     destinationRepository: DestinationRepository,
     photoRepository: PhotoRepository,
     connectivityRepository: ConnectivityRepository? = null,
+    tripSyncRepository: TripSyncRepository? = null,
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository? = null,
     placePhotoRepository: PlacePhotoRepository? = null,
@@ -181,6 +185,7 @@ fun RoamigoApp(
         destinationRepository = destinationRepository,
         photoRepository = photoRepository,
         connectivityRepository = connectivityRepository,
+        tripSyncRepository = tripSyncRepository,
         locationRepository = locationRepository,
         placeRepository = placeRepository,
         weatherRepository = weatherRepository,
@@ -209,6 +214,7 @@ private fun RoamigoNavigation(
     destinationRepository: DestinationRepository,
     photoRepository: PhotoRepository,
     connectivityRepository: ConnectivityRepository?,
+    tripSyncRepository: TripSyncRepository?,
     locationRepository: LocationRepository,
     placeRepository: PlaceRepository?,
     weatherRepository: WeatherRepository?,
@@ -610,6 +616,7 @@ private fun RoamigoNavigation(
           photoRepository = photoRepository,
           connectivityRepository = connectivityRepository,
           locationRepository = locationRepository,
+          tripSyncRepository = tripSyncRepository,
           weatherRepository = weatherRepository,
           placePhotoRepository = placePhotoRepository,
           onBack = dropUnlessResumed { navController.leaveTripDetails(entry) },
