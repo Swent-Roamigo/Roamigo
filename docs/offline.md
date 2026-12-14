@@ -140,9 +140,10 @@ the signed-in user only:
   photo work, each on its own. A job that is enqueued, blocked or running counts as active.
 
 A job only counts for the trip when it sends what the trip is waiting for: the activity job when a
-change of the trip waits, the photo job when a photo of the trip waits. The activity job serves all
-the user's trips and the photo job all photos, so a job busy with another trip does not turn this
-trip's failed photo into *Syncing…*.
+change of the trip waits, the photo job when a photo of the trip waits. An activity job busy with
+another trip's change does not turn this trip's failed photo into *Syncing…*. A photo job does count
+for it, whichever photo it was scheduled for: each round tries every photo of the user, failed ones
+included.
 
 | Chip | When |
 | --- | --- |

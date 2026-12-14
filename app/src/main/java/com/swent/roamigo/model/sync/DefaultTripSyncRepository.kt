@@ -23,8 +23,9 @@ import kotlinx.coroutines.flow.map
  *
  * A sync job only counts as working for the trip when it sends what the trip is waiting for: the
  * activity job when an itinerary change of the trip waits, the photo job when a photo of the trip
- * waits. The activity job is per account and the photo job is shared, so either may be busy with
- * another trip while this trip's failed photo has no job left.
+ * waits. An activity job busy with another trip's change does not send this trip's failed photo. A
+ * photo job does, whichever photo it was scheduled for, since each round tries every photo of the
+ * user.
  *
  * @param currentUserId the signed-in user, read when [observe] is called.
  * @param dispatcher decodes the queues off the main thread, since the header collects on it.
