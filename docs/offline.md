@@ -21,8 +21,8 @@ the [README](../README.md#offline-mode); the design problems behind it are in th
 
 Nothing the user did offline is shown as confirmed. The activity snapshots tell whether their data
 is **server confirmed**, **cached** (possibly stale) or includes **writes still waiting to be
-sent**. The *Synced* chip in the trip header is a different, weaker signal: it shows that the device
-is online, not that the write queue is empty (see [What the user sees](#what-the-user-sees)).
+sent**. The sync chip in the trip header sums this up for the whole trip: how many changes and
+photos wait, and whether they are being sent (see [What the user sees](#what-the-user-sees)).
 
 ## Reading: `TripReadResult`
 
@@ -126,16 +126,33 @@ left the trip) is not retried. See the wiki's *Hard part 3* for why photos live 
 
 ## What the user sees
 
-The trip screen shows a **Synced** or **Offline** chip (a live region, so a screen reader announces
-the change) and the time of the last confirmed refresh. The map shows an offline banner. The chip and
-the banner are driven by `ConnectivityRepository.isOnline`, which emits the current state first and
-then every change.
+The trip header shows a sync chip (a live region, so a screen reader announces the change) next to
+the time of the last confirmed refresh. The map shows an offline banner, driven by
+`ConnectivityRepository.isOnline`.
 
-The chip therefore means "the device is online", **not** "everything has been sent": right after
-the connection returns, the background worker may still be waiting for its next attempt while the
-header already says *Synced*. Whether a particular activity is confirmed, cached or has unsent
-writes is carried by the activity snapshot (`ActivitySnapshotSource`), not by the chip. A waiting
-count and a *Syncing* state are tracked in issue #275.
+The chip comes from `TripSyncRepository.observe(tripId)`. `DefaultTripSyncRepository` combines, for
+the signed-in user only:
+
+- the trip's creations and changes still `Waiting` in `ActivityCreationQueue`,
+- the trip's photos still in `PhotoQueue`, whatever their status (a failed photo is retried),
+- `ConnectivityRepository.isOnline`,
+- `SyncWorkMonitor`, which reads WorkManager's state of the user's activity sync work and of the
+  photo work. A job that is enqueued, blocked or running counts as active.
+
+| Chip | When |
+| --- | --- |
+| **Offline** | Offline and nothing of the trip waits. |
+| **Offline · N waiting** | Offline with N changes and photos waiting. |
+| **Syncing…** | Online, something waits and a sync job is scheduled or running. |
+| **Synced** | Online and nothing waits, or the jobs gave up on what is left. |
+
+WorkManager is the source of "running" rather than a flag in `ActivityCreationSync`: the jobs may run
+in a process with no screen, and between two attempts of a retry with backoff a flag would say idle.
+When the jobs have given up, for example on a photo that keeps failing, the chip says *Synced* rather
+than syncing forever, and the state carries `hasFailure`. `hasFailure` is also set by an activity
+change the server refused. Because the queue keeps finished records, it stays set for that trip until
+those records are cleaned up. Showing the failures in context and a confirmation after reconnect are
+the second part of #275.
 
 ## Testing it
 

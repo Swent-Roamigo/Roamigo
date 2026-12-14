@@ -74,8 +74,8 @@ for read-only notification navigation. Voting and resolution use the existing di
 entry rechecks account, writability and current-round eligibility before submitting, using the
 same observations that drive the cards.
 
-The offline read results, the activity write queue and the removal Undo window are explained in
-[offline.md](offline.md).
+The offline read results, the activity write queue, the removal Undo window and the trip header's
+sync state (`TripSyncRepository`) are explained in [offline.md](offline.md).
 
 ### Firestore session ownership and sign-out
 
