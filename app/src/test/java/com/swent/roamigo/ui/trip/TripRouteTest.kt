@@ -58,6 +58,9 @@ import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.photo.tripPhoto
+import com.swent.roamigo.model.sync.FakeTripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -1052,6 +1055,7 @@ class TripRouteTest {
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
       connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
+      tripSync: TripSyncRepository? = null,
       tripRepositoryFor: (Trip) -> TripRepository = {
         FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
       },
@@ -1118,6 +1122,7 @@ class TripRouteTest {
                 photoRepository = photoRepository,
                 connectivityRepository = connectivity,
                 locationRepository = locationRepository,
+                tripSyncRepository = tripSync,
                 weatherRepository = weatherRepository,
                 onBack = {},
                 onAuthenticationRequired = onAuthenticationRequired,
@@ -1148,6 +1153,18 @@ class TripRouteTest {
         }
       }
     }
+  }
+
+  @Test
+  fun headerFollowsTheTripsSyncStateRatherThanTheConnectionAlone() {
+    val sync = FakeTripSyncRepository(TripSyncState.Offline(2))
+    showRoute(fromHistory = false, tripSync = sync)
+
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing() }
+    composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced() }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
 
   @Test

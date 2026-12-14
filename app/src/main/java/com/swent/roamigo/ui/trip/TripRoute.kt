@@ -42,6 +42,8 @@ import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.sync.ConnectivityTripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -84,6 +86,8 @@ import kotlinx.coroutines.launch
 /**
  * Hosts the tabs and shared UI state for a single trip.
  *
+ * @param tripSyncRepository tells the header whether the trip's offline work is waiting, being sent
+ *   or sent; without it the header only follows the connection.
  * @param clock tells today's date, which decides when the trip has ended and becomes read-only.
  */
 @Composable
@@ -99,6 +103,7 @@ internal fun TripRoute(
     photoRepository: PhotoRepository,
     connectivityRepository: ConnectivityRepository?,
     locationRepository: LocationRepository?,
+    tripSyncRepository: TripSyncRepository? = null,
     weatherRepository: WeatherRepository? = null,
     placePhotoRepository: PlacePhotoRepository? = null,
     onBack: () -> Unit,
@@ -165,7 +170,11 @@ internal fun TripRoute(
       remember(context, connectivityRepository) {
         connectivityRepository ?: DefaultConnectivityRepository(context)
       }
-  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = null)
+  val syncStates =
+      remember(tripId, currentUserId, tripSyncRepository, connectivity) {
+        (tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity)).observe(tripId)
+      }
+  val syncState by syncStates.collectAsStateWithLifecycle(initialValue = null)
   LaunchedEffect(connectivity, tripModel) {
     connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
   }
@@ -323,7 +332,7 @@ internal fun TripRoute(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
-      isOnline = isOnline,
+      syncState = syncState,
       lastConfirmedAt = lastConfirmedAt,
       today = today,
       zone = zone,

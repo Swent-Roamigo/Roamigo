@@ -557,6 +557,15 @@
     <string name="trip_details_tab">Plan</string>
     <string name="trip_sync_synced">Synced</string>
     <string name="trip_sync_offline">Offline</string>
+    <string name="trip_sync_syncing">Syncing…</string>
+    <plurals name="trip_sync_offline_waiting">
+        <item quantity="one">Offline · %d waiting</item>
+        <item quantity="other">Offline · %d waiting</item>
+    </plurals>
+    <plurals name="trip_sync_offline_waiting_accessibility">
+        <item quantity="one">Offline, %d change waiting to be sent</item>
+        <item quantity="other">Offline, %d changes waiting to be sent</item>
+    </plurals>
     <string name="trip_sync_last">Last: %1$s</string>
     <string name="trip_sync_date_and_time">%1$s, %2$s</string>
     <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
