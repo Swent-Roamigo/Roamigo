@@ -91,13 +91,40 @@ class DottedWorldMapTest {
   }
 
   @Test
-  fun mapsVisitCountsToCorrectColors() {
-    assertEquals(HeatmapUnvisited, colorForVisits(0))
-    assertEquals(HeatmapUnvisited, colorForVisits(-1))
-    assertEquals(HeatmapLight, colorForVisits(1))
-    assertEquals(HeatmapMedium, colorForVisits(2))
-    assertEquals(HeatmapDark, colorForVisits(3))
-    assertEquals(HeatmapDark, colorForVisits(100))
+  fun unvisitedCountriesUseTheUnvisitedColor() {
+    assertEquals(HeatmapUnvisited, colorForVisits(0, maxCount = 5))
+    assertEquals(HeatmapUnvisited, colorForVisits(-1, maxCount = 5))
+    assertEquals(HeatmapUnvisited, colorForVisits(0, maxCount = 0))
+  }
+
+  @Test
+  fun singleTripCountryUsesTheDarkestColor() {
+    assertEquals(HeatmapDark, colorForVisits(1, maxCount = 1))
+  }
+
+  @Test
+  fun mostVisitedCountryUsesTheDarkestColor() {
+    listOf(1, 2, 3, 7, 100).forEach { max ->
+      assertEquals("maxCount = $max", HeatmapDark, colorForVisits(max, maxCount = max))
+    }
+  }
+
+  @Test
+  fun colorsScaleInThirdsOfTheMostVisitedCount() {
+    assertEquals(HeatmapLight, colorForVisits(1, maxCount = 3))
+    assertEquals(HeatmapMedium, colorForVisits(2, maxCount = 3))
+    assertEquals(HeatmapDark, colorForVisits(3, maxCount = 3))
+
+    assertEquals(HeatmapLight, colorForVisits(3, maxCount = 9))
+    assertEquals(HeatmapMedium, colorForVisits(4, maxCount = 9))
+    assertEquals(HeatmapMedium, colorForVisits(6, maxCount = 9))
+    assertEquals(HeatmapDark, colorForVisits(7, maxCount = 9))
+  }
+
+  @Test
+  fun lessVisitedCountryIsNeverShownAsUnvisited() {
+    assertEquals(HeatmapMedium, colorForVisits(1, maxCount = 2))
+    assertEquals(HeatmapLight, colorForVisits(1, maxCount = 100))
   }
 
   @Test

@@ -67,16 +67,20 @@ internal fun parseWorldDots(lines: Sequence<String>): List<WorldDot> =
         .toList()
 
 internal val HeatmapUnvisited = Color(0xFFD7DFDC)
-internal val HeatmapLight = Color(0xFFB7E9DF)
+internal val HeatmapLight = Color(0xFF9BDDD0)
 internal val HeatmapMedium = Color(0xFF66C9B8)
 internal val HeatmapDark = Color(0xFF078C79)
 
-/** The colour of a country visited [count] times; the more visits, the darker. */
-internal fun colorForVisits(count: Int): Color =
+/**
+ * The colour of a country visited [count] times, relative to the user's most-visited country
+ * ([maxCount] visits): that country gets the darkest shade, and the others are scaled down in
+ * thirds, so even a single trip stands out.
+ */
+internal fun colorForVisits(count: Int, maxCount: Int): Color =
     when {
       count <= 0 -> HeatmapUnvisited
-      count == 1 -> HeatmapLight
-      count == 2 -> HeatmapMedium
+      count <= maxCount / 3 -> HeatmapLight
+      count <= 2 * maxCount / 3 -> HeatmapMedium
       else -> HeatmapDark
     }
 
@@ -131,6 +135,7 @@ internal fun DottedWorldMap(
   val mapUnavailable = isWorldMapUnavailable(dotsResult)
 
   val drawingDots = remember(dots, visitCounts) { orderWorldDots(dots, visitCounts) }
+  val maxCount = remember(visitCounts) { visitCounts.values.maxOrNull() ?: 0 }
 
   val description = stringResource(R.string.heatmap_map_description)
 
@@ -163,7 +168,7 @@ internal fun DottedWorldMap(
 
         drawingDots.forEach { dot ->
           drawCircle(
-              color = colorForVisits(visitCounts[dot.countryCode] ?: 0),
+              color = colorForVisits(visitCounts[dot.countryCode] ?: 0, maxCount),
               radius = radius,
               center =
                   Offset(
