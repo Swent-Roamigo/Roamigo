@@ -126,14 +126,12 @@ class ActivityFormViewModel(
 
   /**
    * Sets the place picked in the place picker. When creating, an activity is usually the place
-   * itself, so a name that is still empty, or still the previous place's name, becomes the new
-   * place's name, trimmed and cut to the name limit. A name the user wrote is kept, even when it
-   * matches the previous place, and so is the name of an activity being edited.
+   * itself, so a name that is still empty, or was filled in from the previous place, becomes the
+   * new place's name, trimmed and cut to the name limit. A name the user wrote is kept, even when
+   * it matches the previous place, and so is the name of an activity being edited.
    */
   fun updatePlace(place: TripLocation) = edit {
-    val followsPlace =
-        editedActivity == null &&
-            (it.name.isBlank() || (nameAutoFilled && it.name == it.place?.name?.asActivityName()))
+    val followsPlace = editedActivity == null && (it.name.isBlank() || nameAutoFilled)
     if (followsPlace) nameAutoFilled = true
     it.copy(place = place, name = if (followsPlace) place.name.asActivityName() else it.name)
   }

@@ -136,6 +136,18 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun anEmptyOrBlankCategoryListGivesNoCategory() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi","poi_category":[],"poi_category_ids":["x"]},
+          {"name":"Camp Nou Museum","mapbox_id":"b","feature_type":"poi","poi_category":["  "],"poi_category_ids":["x"]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertEquals(listOf(null, null), found.map { it.category })
+  }
+
+  @Test
   fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
     assertEquals("id", supportedLanguage("in"))
     assertEquals("he", supportedLanguage("iw"))
