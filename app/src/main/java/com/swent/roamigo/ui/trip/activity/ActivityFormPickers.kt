@@ -41,7 +41,7 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 
 /** A time picker opened on an activity without a time starts at this hour. */
-private const val DEFAULT_PICKER_HOUR = 12
+private const val DEFAULT_PICKER_HOUR = 9
 
 /** Lets the user pick one of the trip's saved places. */
 @Composable
@@ -119,7 +119,7 @@ internal fun ActivityDateDialog(
 }
 
 /**
- * Lets the user choose the start time, starting on [time] or at noon when there is none. The user
+ * Lets the user choose the start time, starting on [time] or at 9:00 when there is none. The user
  * can switch between the clock and typing the time.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,7 +136,7 @@ internal fun ActivityTimeDialog(
           initialMinute = time?.minute ?: 0,
           is24Hour = DateFormat.is24HourFormat(LocalContext.current),
       )
-  // Typing is the default: the dial starts at noon and takes several taps to set a minute.
+  // Typing is the default: the dial starts at 9:00 and takes several taps to set a minute.
   var typing by rememberSaveable { mutableStateOf(true) }
   TimePickerDialog(
       onDismissRequest = onDismiss,

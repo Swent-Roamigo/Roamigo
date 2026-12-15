@@ -354,11 +354,11 @@ class ActivityFormScreenTest {
   }
 
   @Test
-  fun timeDialogWithoutATimeStartsAtNoon() {
+  fun timeDialogWithoutATimeStartsAtNineInTheMorning() {
     show(createState)
     compose.onNodeWithTag(ActivityFormTestTags.TIME).performClick()
     compose.onNodeWithText("OK").performClick()
-    assertEquals(listOf<Any>(LocalTime.NOON), events)
+    assertEquals(listOf<Any>(LocalTime.of(9, 0)), events)
   }
 
   @Test

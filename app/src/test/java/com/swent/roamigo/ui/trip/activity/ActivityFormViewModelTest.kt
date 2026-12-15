@@ -302,6 +302,28 @@ class ActivityFormViewModelTest {
   }
 
   @Test
+  fun aTypedNameThatMatchesThePlaceIsStillKeptWhenThePlaceChanges() = runTest {
+    val form = createForm(FakeActivityRepository())
+    form.updateName("Time Out Market")
+    form.updatePlace(place)
+
+    form.updatePlace(TripLocation(38.7, -9.1, "Belém Tower"))
+
+    assertEquals("Time Out Market", form.uiState.value.fields.name)
+  }
+
+  @Test
+  fun typingOverAnAutoFilledNameStopsItFollowingThePlace() = runTest {
+    val form = createForm(FakeActivityRepository())
+    form.updatePlace(place)
+    form.updateName("Time Out Market")
+
+    form.updatePlace(TripLocation(38.7, -9.1, "Belém Tower"))
+
+    assertEquals("Time Out Market", form.uiState.value.fields.name)
+  }
+
+  @Test
   fun editingAnActivityNeverRenamesItWhenThePlaceChanges() = runTest {
     val stored = storedActivity().copy(name = place.name)
     val form = editForm(stored)

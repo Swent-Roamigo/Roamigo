@@ -738,7 +738,8 @@
     <string name="vote_resolution_waiting_results">Waiting for current results before confirming.</string>
 
     <!-- Place picker -->
-    <string name="place_picker_same_name">Result %1$d of %2$d with this name</string>
+    <!-- A position in a list ("Result 2 of 3"), not a quantity, so it has no plural forms. -->
+    <string name="place_picker_same_name" tools:ignore="PluralsCandidate">Result %1$d of %2$d with this name and address</string>
     <string name="place_picker_choose_on_map">Choose on map</string>
     <string name="place_picker_view_on_map">View on map</string>
     <string name="place_picker_map_title">Choose on map</string>

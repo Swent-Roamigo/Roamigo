@@ -221,10 +221,7 @@ internal fun TripRoute(
   val writableTrip =
       header?.takeUnless { readOnly }?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
   val openActivityForm = onCreateActivity.forWritableTrip(writableTrip, ::canUseTrip)
-  // Saved as text, since a day is not a type the saved state can hold.
-  var planDayText by
-      key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf<String?>(null) } }
-  val planDay = planDayText?.let(LocalDate::parse)
+  val (planDay, onPlanDayChange) = key(tripDataOwner.saveKey) { rememberPlanDay() }
   val createVote = onCreateVote.forTripAccount(::canUseTrip)
   val editActivity = onEditActivity?.forWritableTrip(writableTrip, ::canUseTrip)
   var showAdd by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
@@ -251,8 +248,7 @@ internal fun TripRoute(
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
                 onAddActivity = openActivityForm,
-                // A plan that is not showing a day yet keeps the last chosen one.
-                onSelectedDayChange = { day -> if (day != null) planDayText = day.toString() },
+                onSelectedDayChange = onPlanDayChange,
                 onOpenActivity = editActivity,
                 activityRemovals = scopedRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
@@ -566,4 +562,14 @@ private fun TripVotes(
         }
       },
   )
+}
+
+/**
+ * The day the plan shows, and how to change it. A plan that shows no day yet keeps the last chosen
+ * one. It is saved as text, since a day is not a type the saved state can hold.
+ */
+@Composable
+private fun rememberPlanDay(): Pair<LocalDate?, (LocalDate?) -> Unit> {
+  var text by rememberSaveable { mutableStateOf<String?>(null) }
+  return text?.let(LocalDate::parse) to { day -> day?.let { text = it.toString() } }
 }

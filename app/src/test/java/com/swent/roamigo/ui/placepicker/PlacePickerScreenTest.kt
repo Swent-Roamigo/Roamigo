@@ -489,10 +489,10 @@ class PlacePickerScreenTest {
         .assertDoesNotExist()
     compose
         .onNodeWithTag(PlacePickerTestTags.candidatePosition("r1"), useUnmergedTree = true)
-        .assertTextEquals("Result 1 of 2 with this name")
+        .assertTextEquals("Result 1 of 2 with this name and address")
     compose
         .onNodeWithTag(PlacePickerTestTags.candidatePosition("r2"), useUnmergedTree = true)
-        .assertTextEquals("Result 2 of 2 with this name")
+        .assertTextEquals("Result 2 of 2 with this name and address")
   }
 
   @Test

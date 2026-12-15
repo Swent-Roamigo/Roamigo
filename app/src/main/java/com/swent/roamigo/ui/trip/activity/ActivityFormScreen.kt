@@ -419,7 +419,7 @@ internal fun ActivityFormTimeField(
 
 /** Start times offered as one-tap choices while none is chosen: morning to evening. */
 private val SUGGESTED_START_TIMES: List<LocalTime> =
-    listOf(LocalTime.of(9, 0), LocalTime.of(12, 0), LocalTime.of(15, 0), LocalTime.of(19, 0))
+    listOf(9, 10, 12, 15, 18).map { LocalTime.of(it, 0) }
 
 @Composable
 private fun Header(title: String, subtitle: String, closeEnabled: Boolean, onClose: () -> Unit) {
