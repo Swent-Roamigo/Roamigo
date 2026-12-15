@@ -18,6 +18,7 @@ import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
 import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.activity.toDraft
 import java.time.Duration
@@ -113,14 +114,18 @@ class ActivityFormViewModel(
   fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
   /**
-   * Sets the place picked in the place picker. An activity is usually the place itself, so a name
-   * that is still empty, or still the previous place's name, becomes the new place's name; a name
-   * the user wrote is kept.
+   * Sets the place picked in the place picker. When creating, an activity is usually the place
+   * itself, so a name that is still empty, or still the previous place's name, becomes the new
+   * place's name, trimmed and cut to the name limit. A name the user wrote is kept, and so is the
+   * name of an activity being edited.
    */
   fun updatePlace(place: TripLocation) = edit {
-    val followsPlace = it.name.isBlank() || it.name == it.place?.name
-    it.copy(place = place, name = if (followsPlace) place.name else it.name)
+    val followsPlace =
+        editedActivity == null && (it.name.isBlank() || it.name == it.place?.name?.asActivityName())
+    it.copy(place = place, name = if (followsPlace) place.name.asActivityName() else it.name)
   }
+
+  private fun String.asActivityName() = trim().take(MAX_ACTIVITY_NAME_LENGTH)
 
   /** Changes the optional description. */
   fun updateDescription(description: String) = edit { it.copy(description = description) }

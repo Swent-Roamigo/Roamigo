@@ -125,6 +125,17 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun aNullCategoryIsNotShownAsText() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi","poi_category":[null]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertNull(found.single().category)
+  }
+
+  @Test
   fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
     assertEquals("id", supportedLanguage("in"))
     assertEquals("he", supportedLanguage("iw"))

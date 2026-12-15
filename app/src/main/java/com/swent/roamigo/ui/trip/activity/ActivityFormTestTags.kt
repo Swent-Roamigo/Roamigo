@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.activity
 
 import java.time.Duration
+import java.time.LocalTime
 
 /**
  * Stable semantics for the activity form and the screen that loads an activity to edit, shared by
@@ -42,5 +43,6 @@ internal object ActivityFormTestTags {
   fun savedPlace(index: Int) = "activity_form_saved_place_$index"
 
   /** The tag of the suggested start time chip for [time]. */
-  fun timeSuggestion(time: java.time.LocalTime) = "activity_form_time_suggestion_$time"
+  fun timeSuggestion(time: LocalTime) =
+      "activity_form_time_suggestion_%02d%02d".format(time.hour, time.minute)
 }

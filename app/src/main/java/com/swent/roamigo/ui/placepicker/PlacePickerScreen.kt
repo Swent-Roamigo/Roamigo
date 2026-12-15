@@ -192,12 +192,20 @@ private fun CandidateResults(
     onCandidateClick: (PlaceCandidate) -> Unit,
 ) {
   // Results that read identically are numbered, since only their distance tells them apart.
-  val twins = state.candidates.groupBy { it.name to it.address }
+  val positions =
+      remember(state.candidates) {
+        buildMap {
+          state.candidates
+              .groupBy { it.name to it.address }
+              .values
+              .filter { it.size > 1 }
+              .forEach { group -> group.forEachIndexed { i, c -> put(c.id, i + 1 to group.size) } }
+        }
+      }
   state.candidates.forEach { candidate ->
-    val group = twins.getValue(candidate.name to candidate.address)
     CandidateRow(
         candidate = candidate,
-        position = if (group.size > 1) group.indexOf(candidate) + 1 to group.size else null,
+        position = positions[candidate.id],
         photo = state.photos[candidate.id],
         enabled = !state.finished,
         onClick = { onCandidateClick(candidate) },

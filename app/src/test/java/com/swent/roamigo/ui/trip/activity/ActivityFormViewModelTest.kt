@@ -301,6 +301,25 @@ class ActivityFormViewModelTest {
     assertEquals("Dinner with Sam", form.uiState.value.fields.name)
   }
 
+  @Test
+  fun editingAnActivityNeverRenamesItWhenThePlaceChanges() = runTest {
+    val stored = storedActivity().copy(name = place.name)
+    val form = editForm(stored)
+
+    form.updatePlace(TripLocation(38.7, -9.1, "Belém Tower"))
+
+    assertEquals(place.name, form.uiState.value.fields.name)
+  }
+
+  @Test
+  fun aPlaceNameUsedAsTheNameIsTrimmedAndCutToTheNameLimit() = runTest {
+    val form = createForm(FakeActivityRepository())
+
+    form.updatePlace(TripLocation(38.7, -9.1, "  " + "a".repeat(MAX_ACTIVITY_NAME_LENGTH + 50)))
+
+    assertEquals("a".repeat(MAX_ACTIVITY_NAME_LENGTH), form.uiState.value.fields.name)
+  }
+
   // Validation
 
   @Test
