@@ -15,6 +15,7 @@ import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -73,6 +75,8 @@ data class FriendsState(
     val incomingRequests: List<FriendRequest> = emptyList(),
     val outgoingRequests: List<FriendRequest> = emptyList(),
     val profiles: Map<String, User> = emptyMap(),
+    val friendCount: Int? = null,
+    val hasMoreFriends: Boolean = false,
     val isLoading: Boolean = true,
     val loadError: FriendsLoadError? = null,
     val processingIds: Set<String> = emptySet(),
@@ -84,6 +88,7 @@ data class FriendsState(
  * observations own the relationship state; successful actions do not optimistically remove requests
  * or add friendships before those observations confirm the change.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class FriendsViewModel(
     private val friendRepository: FriendRepository,
     private val userRepository: UserRepository,
@@ -92,6 +97,7 @@ class FriendsViewModel(
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(FriendsState())
   val uiState: StateFlow<FriendsState> = _uiState.asStateFlow()
+  private val friendLimit = MutableStateFlow(FRIEND_PAGE_SIZE)
   private var observationJob: Job? = null
   private var sessionJob: Job? = null
   private val actionJobs = mutableMapOf<String, Job>()
@@ -108,6 +114,11 @@ class FriendsViewModel(
     ) {
       observe()
     }
+  }
+
+  /** Shows more friends: twice as many as now, so a long list is reached in a few steps. */
+  fun showMoreFriends() {
+    if (_uiState.value.hasMoreFriends) friendLimit.update { it * 2 }
   }
 
   /** Accepts the incoming friend request [requestId]. */
@@ -178,15 +189,18 @@ class FriendsViewModel(
 
         userRepository.ensureCurrentUser(currentUserId)
 
-        friendRepository.observeRelationshipSnapshots().collectLatest { snapshot ->
-          val ids =
-              publishRelationships(
-                  snapshot.friends,
-                  snapshot.incoming,
-                  snapshot.outgoing,
-              )
-          loadProfiles(ids)
-        }
+        friendLimit
+            .flatMapLatest { limit -> friendRepository.observeRelationshipSnapshots(limit) }
+            .collectLatest { snapshot ->
+              val ids =
+                  publishRelationships(
+                      snapshot.friends,
+                      snapshot.incoming,
+                      snapshot.outgoing,
+                  )
+              loadProfiles(ids)
+              loadFriendCount(snapshot.friends.size)
+            }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Exception) {
@@ -220,6 +234,26 @@ class FriendsViewModel(
       )
     }
     return ids
+  }
+
+  // A page that is not full is everything there is. A full one may have more, which a count tells
+  // without loading them; if the count fails, more is still offered, since it may exist.
+  private suspend fun loadFriendCount(shown: Int) {
+    if (shown < friendLimit.value) {
+      _uiState.update { it.copy(friendCount = null, hasMoreFriends = false) }
+      return
+    }
+    val total =
+        try {
+          friendRepository.countFriends()
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+    _uiState.update {
+      it.copy(friendCount = total, hasMoreFriends = total == null || total > shown)
+    }
   }
 
   private suspend fun loadProfiles(ids: Set<String>) {
@@ -327,3 +361,6 @@ class FriendsViewModel(
     }
   }
 }
+
+/** How many friends the first screen loads. */
+internal const val FRIEND_PAGE_SIZE = 30

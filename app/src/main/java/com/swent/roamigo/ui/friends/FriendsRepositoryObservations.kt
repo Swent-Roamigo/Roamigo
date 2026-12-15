@@ -48,12 +48,15 @@ internal fun Exception.isSessionFailure(): Boolean =
         this is UserRepositoryException.NotAuthenticated
 
 /**
- * Combines the three relationship observers and reconciles overlapping generations without changing
- * the underlying repository data.
+ * Combines the three relationship observers, with the [friendLimit] newest friends, and reconciles
+ * overlapping generations without changing the underlying repository data.
  */
-internal fun FriendRepository.observeRelationshipSnapshots(): Flow<RelationshipSnapshot> =
+internal fun FriendRepository.observeRelationshipSnapshots(
+    friendLimit: Int = Int.MAX_VALUE
+): Flow<RelationshipSnapshot> =
     combine(
-        observeFriends().requireSession(),
+        (if (friendLimit == Int.MAX_VALUE) observeFriends() else observeFriends(friendLimit))
+            .requireSession(),
         observeIncomingRequests().requireSession(),
         observeOutgoingRequests().requireSession(),
     ) { friends, incoming, outgoing ->

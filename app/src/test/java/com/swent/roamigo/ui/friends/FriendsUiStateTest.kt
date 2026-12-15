@@ -7,6 +7,8 @@ import com.swent.roamigo.model.friends.Friendship
 import com.swent.roamigo.model.users.User
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FriendsUiStateTest {
@@ -109,5 +111,19 @@ class FriendsUiStateTest {
     assertEquals(true, ui.isLoading)
     assertEquals(FriendsLoadError.PROFILES, ui.loadError)
     assertEquals(failure, ui.actionFailure)
+  }
+
+  @Test
+  fun theFriendCountIsTheTotalWhenItIsKnownAndTheFriendsShownOtherwise() {
+    val friendship = Friendship("r1", "me", "ann", java.time.Instant.EPOCH)
+    val known =
+        FriendsState(friends = listOf(friendship), friendCount = 120, hasMoreFriends = true)
+            .toUiState("me", "Unknown")
+    val unknown = FriendsState(friends = listOf(friendship)).toUiState("me", "Unknown")
+
+    assertEquals(120, known.totalFriends)
+    assertTrue(known.hasMoreFriends)
+    assertEquals(1, unknown.totalFriends)
+    assertFalse(unknown.hasMoreFriends)
   }
 }

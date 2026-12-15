@@ -121,6 +121,7 @@ private val friendAvatarColors = listOf(FriendAvatarBlue, FriendAvatarRose, Frie
  * @param onAcceptRequest invoked with the incoming request ID to accept.
  * @param onDeclineRequest invoked with the incoming request ID to decline.
  * @param onRemoveFriend invoked with the friendship ID to remove.
+ * @param onShowMoreFriends invoked to load more friends, offered while [FriendsUiState] has more.
  * @param onDismissActionFailure reports the displayed failure when dismissed or the screen leaves.
  */
 @Composable
@@ -135,6 +136,7 @@ fun FriendsScreen(
     onAcceptRequest: ((String) -> Unit)? = null,
     onDeclineRequest: ((String) -> Unit)? = null,
     onRemoveFriend: ((String) -> Unit)? = null,
+    onShowMoreFriends: () -> Unit = {},
     onDismissActionFailure: (FriendsActionFailure) -> Unit = {},
     onCancelRequest: ((String) -> Unit)? = null,
 ) {
@@ -286,6 +288,7 @@ fun FriendsScreen(
                     Unit
                   }
                 },
+            onShowMoreFriends = onShowMoreFriends,
             modifier = Modifier.fillMaxSize(),
             showEmptyInline = !centerEmptyState,
         )
@@ -366,6 +369,7 @@ private fun FriendsList(
     onDeclineRequest: ((String) -> Unit)?,
     onCancelRequest: ((String) -> Unit)?,
     onRemoveFriend: ((String) -> Unit)?,
+    onShowMoreFriends: () -> Unit,
     modifier: Modifier = Modifier,
     showEmptyInline: Boolean = true,
 ) {
@@ -379,7 +383,7 @@ private fun FriendsList(
           ),
       verticalArrangement = Arrangement.spacedBy(Spacing.large),
   ) {
-    item(key = "header") { FriendsHeader(friendCount = uiState.friends.size) }
+    item(key = "header") { FriendsHeader(friendCount = uiState.totalFriends) }
     statusItems(uiState, onRetry, showEmptyInline)
     if (uiState.hasRelationships || query.isNotEmpty()) {
       searchItem(query, onQueryChange)
@@ -391,6 +395,16 @@ private fun FriendsList(
         onRemoveFriend,
         showTitle = uiState.incomingRequests.isNotEmpty() || uiState.outgoingRequests.isNotEmpty(),
     )
+    if (uiState.hasMoreFriends) {
+      item(key = "show_more_friends") {
+        OutlinedButton(
+            onClick = onShowMoreFriends,
+            modifier = Modifier.fillMaxWidth().testTag(C.Tag.friends_show_more),
+        ) {
+          Text(stringResource(R.string.friends_show_more))
+        }
+      }
+    }
     outgoingSection(filtered.outgoingRequests, onCancelRequest)
     if (uiState.hasRelationships && query.isNotBlank() && !filtered.hasRelationships) {
       item(key = "no_matches") { Text(stringResource(R.string.friends_no_matches)) }

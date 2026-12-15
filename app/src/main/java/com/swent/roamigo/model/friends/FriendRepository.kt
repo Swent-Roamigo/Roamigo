@@ -2,6 +2,7 @@
 package com.swent.roamigo.model.friends
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Friendship data for the authenticated user, independent of the backend implementation.
@@ -29,6 +30,16 @@ interface FriendRepository {
    * callers must collect again for a new session. A flow must never switch users silently.
    */
   fun observeFriends(): Flow<List<Friendship>>
+
+  /**
+   * Like [observeFriends], but only the [limit] most recently accepted friendships, newest first,
+   * so a user with many friends does not download all of them to open the screen.
+   */
+  fun observeFriends(limit: Int): Flow<List<Friendship>> =
+      observeFriends().map { friends -> friends.sortedByDescending { it.acceptedAt }.take(limit) }
+
+  /** Returns how many friends the current user has, without loading them. */
+  suspend fun countFriends(): Int = getFriends().size
 
   /** Returns pending requests whose recipient is the current user. */
   suspend fun getIncomingRequests(): List<FriendRequest>

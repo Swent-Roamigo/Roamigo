@@ -149,6 +149,8 @@ class FriendsRouteTest {
             gate.await()
             emitAll(alice.observeFriends())
           }
+
+          override fun observeFriends(limit: Int): Flow<List<Friendship>> = observeFriends()
         }
     show(delayed)
 
@@ -789,6 +791,8 @@ class FriendsRouteTest {
     val outgoing = MutableStateFlow<List<FriendRequest>>(emptyList())
 
     override fun observeFriends(): Flow<List<Friendship>> = friends
+
+    override fun observeFriends(limit: Int): Flow<List<Friendship>> = friends
 
     override fun observeIncomingRequests(): Flow<List<FriendRequest>> = incoming
 

@@ -815,4 +815,28 @@ class FakeFriendRepositoryTest {
     assertTrue("Expected ${T::class.java.simpleName}, got $failure", failure is T)
     return failure as T
   }
+
+  @Test
+  fun aLimitedStreamHoldsTheNewestFriendsAndCountFriendsCountsAll() = runTest {
+    var tick = now
+    val stepping =
+        object : Clock() {
+          override fun getZone() = ZoneOffset.UTC
+
+          override fun withZone(zone: java.time.ZoneId?) = this
+
+          override fun instant(): Instant = tick.also { tick = tick.plusSeconds(1) }
+        }
+    val shared = FakeFriendRepository.Store()
+    val me = FakeFriendRepository("me", shared, stepping)
+    for (other in listOf("a", "b", "c")) {
+      val request = me.sendFriendRequest(other)
+      FakeFriendRepository(other, shared, stepping).acceptFriendRequest("me", request.uid)
+    }
+
+    val newest = me.observeFriends(2).first()
+
+    assertEquals(setOf("b", "c"), newest.map { it.otherUserId("me") }.toSet())
+    assertEquals(3, me.countFriends())
+  }
 }

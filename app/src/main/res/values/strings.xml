@@ -271,6 +271,7 @@
 
     <!-- Friends -->
     <string name="friends_title">Friends</string>
+    <string name="friends_show_more">Show more friends</string>
     <string name="friends_loading">Loading friends…</string>
     <string name="friends_load_failed">Could not load friends and requests.</string>
     <string name="friends_profiles_failed">Some names and photos could not be loaded.</string>

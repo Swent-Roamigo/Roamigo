@@ -35,6 +35,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepositoryFirestore
 import com.swent.roamigo.model.trip.activity.OfflineActivityRepository
 import com.swent.roamigo.model.trip.inviting.TripInvitationServiceFunctions
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
+import com.swent.roamigo.model.users.CachingUserRepository
 import com.swent.roamigo.model.users.UserRepositoryFirestore
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.RoamigoApp
@@ -135,9 +136,11 @@ private fun RoamigoSession(app: RoamigoApplication, database: FirebaseFirestore)
   val friendRepository = remember { FriendRepositoryFirestore(database, auth) }
 
   val userRepository = remember {
-    UserRepositoryFirestore(
-        database,
-        auth,
+    CachingUserRepository(
+        UserRepositoryFirestore(
+            database,
+            auth,
+        )
     )
   }
 

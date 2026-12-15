@@ -88,11 +88,13 @@ class FriendsScreenTest {
       onViewMapClick: (String) -> Unit = {},
       onTripsClick: () -> Unit = {},
       onMapClick: () -> Unit = {},
+      onShowMoreFriends: () -> Unit = {},
   ) {
     composeRule.setContent {
       RoamigoTheme {
         FriendsScreen(
             uiState = uiState,
+            onShowMoreFriends = onShowMoreFriends,
             onAddFriendClick = onAddFriendClick,
             onViewMapClick = onViewMapClick,
             onTripsClick = onTripsClick,
@@ -927,5 +929,25 @@ class FriendsScreenTest {
     composeRule
         .onNodeWithText(resources.string(R.string.friends_cancel_request))
         .assertDoesNotExist()
+  }
+
+  @Test
+  fun moreFriendsAreOfferedOnlyWhileThereAreMoreAndTheHeaderCountsAllOfThem() {
+    var shown = 0
+    show(
+        populatedState.copy(totalFriends = 120, hasMoreFriends = true),
+        onShowMoreFriends = { shown++ },
+    )
+
+    composeRule.onNodeWithText("120 friends").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.friends_show_more).performScrollTo().performClick()
+    assertEquals(1, shown)
+  }
+
+  @Test
+  fun noShowMoreButtonWhenEveryFriendIsShown() {
+    show(populatedState.copy(hasMoreFriends = false))
+
+    composeRule.onNodeWithTag(C.Tag.friends_show_more).assertDoesNotExist()
   }
 }

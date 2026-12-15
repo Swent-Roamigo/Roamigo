@@ -51,6 +51,7 @@ fun FriendsRoute(
       onAcceptRequest = model::acceptRequest,
       onDeclineRequest = model::declineRequest,
       onRemoveFriend = model::removeFriend,
+      onShowMoreFriends = model::showMoreFriends,
       onDismissActionFailure = model::dismissActionFailure,
       onCancelRequest = model::cancelRequest,
   )

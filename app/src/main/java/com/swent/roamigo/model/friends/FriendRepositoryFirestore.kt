@@ -3,6 +3,7 @@ package com.swent.roamigo.model.friends
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -49,6 +50,24 @@ class FriendRepositoryFirestore(
   }
 
   override fun observeFriends(): Flow<List<Friendship>> = observe(::friendQuery, ::friendships)
+
+  override fun observeFriends(limit: Int): Flow<List<Friendship>> {
+    require(limit > 0) { "A page needs at least one friend" }
+    return observe(
+        { userId ->
+          // Needs the index on participantIds, status and respondedAt in firestore.indexes.json.
+          friendQuery(userId)
+              .orderBy("respondedAt", Query.Direction.DESCENDING)
+              .limit(limit.toLong())
+        },
+        ::friendships,
+    )
+  }
+
+  // An aggregate count is billed as one read for every 1,000 index entries, not one per friend.
+  override suspend fun countFriends(): Int = operation { user ->
+    friendQuery(user.uid).count().get(AggregateSource.SERVER).await().count.toInt()
+  }
 
   override fun observeIncomingRequests(): Flow<List<FriendRequest>> =
       observe({ pendingQuery(it, "recipientUserId") }, ::requests)
