@@ -11,6 +11,7 @@ Actions artifact handoff alone does not publish a release.
 - [ ] Agree with the team on the publisher, backend operator, unused version (for example
   `v1.0.0`), approved full commit SHA on `main` and previous known-good release. Confirm GitHub
   access to Actions, tags and Releases. Run commands from a clean repository root in Bash.
+  Never use `latest` as the version. It is reserved for the automatic pre-release workflow.
   Replace placeholders with confirmed values. Stop on errors or unexpected output.
 
   ```sh
@@ -26,8 +27,9 @@ Actions artifact handoff alone does not publish a release.
 - [ ] On that SHA, check [CI - Test Runner](../.github/workflows/ci.yml) on `main` including
   Checks, all connected test shards and Coverage report. Verify the SonarCloud analysis
   matches the SHA, passes the quality gate and has no outstanding quality issues. Check M3's
-  ≥95% overall line coverage and at least four meaningful end-to-end tests across the two
-  epics. The [PR new-code coverage rule](testing.md#coverage-and-the-quality-gate) is a separate check.
+  ≥95% overall line coverage and at least four meaningful end-to-end tests. Covering both epics is
+  a Blue belt criterion.
+  The [PR new-code coverage rule](testing.md#coverage-and-the-quality-gate) is a separate check.
 - [ ] Find the successful [Build Sprint APK](https://github.com/Swent-Roamigo/Roamigo/actions/workflows/sprint-apk.yml)
   run for that exact SHA. Save both run URLs. The [workflow](../.github/workflows/sprint-apk.yml)
   builds `assembleDebug` with the Firebase-registered team debug keystore
@@ -47,7 +49,7 @@ Actions artifact handoff alone does not publish a release.
 
 ## 2. Verify the backend before distributing the APK
 
-Every release needs a readiness check. **Deploy only missing or changed components.**
+Every release needs a readiness check. **Deploy only required updates.**
 Push builds automatically move the `latest` tag and replace its pre-release APK independently
 of CI and Firebase deployment. Plan prerequisites before merging dependent changes. If an
 incompatible build is already available, warn the team immediately and pause promotion.
@@ -61,6 +63,10 @@ incompatible build is already available, warn the team immediately and pause pro
   BASE='<last deployed SHA for this component>'
   git diff "$BASE" "$SHA" -- firebase.json firestore.rules firestore.indexes.json database.rules.json functions
   ```
+  A diff alone does not justify deployment. If a deployed component is newer than the APK
+  revision, keep it and verify compatibility. Stop if deploying from this checkout would
+  downgrade any component.
+
 - [ ] Confirm the target with the team and the APK configuration. [The default](../.firebaserc)
   is `roamigo-c6cb2`. Set `PROJECT='<confirmed project ID>'`, run `firebase projects:list`
   and verify the account, database instance, billing and permissions for each planned change.
@@ -71,7 +77,8 @@ incompatible build is already available, warn the team immediately and pause pro
   If a step would break access, weaken authorization or require destructive migration, stop
   and agree on a staged rollout, data protection and recovery plan first. Check for pending
   migrations and backups before any writes or TTL activation.
-- [ ] For compatible changes, follow this order from [firebase.json](../firebase.json).
+- [ ] For compatible changes, use the recommended sequence below.
+  [firebase.json](../firebase.json) defines the targets without imposing this order.
   Verify each step before continuing. Stop on unexpected deletion prompts.
 
   1. **Firestore.** For [#608](https://github.com/Swent-Roamigo/Roamigo/pull/608), both
@@ -97,7 +104,10 @@ incompatible build is already available, warn the team immediately and pause pro
      against the [exports](../functions/src/index.ts) in `europe-west1`. Verify triggers,
      schedules and callable access. [Tie resolution](../functions/README.md) requires both
      restrictive rules and working `createRevote` and `resolveVoteByOwner` callables.
+     If earlier permissive vote-resolution rules were deployed, audit historical resolution
+     and round linkage metadata before trusting it.
 - [ ] **If legacy memberships need syncing**, verify `syncTripMember` is running first.
+  Use Node 24 and run `npm ci --prefix functions` even if no Functions deployment is needed.
   Follow the [backfill procedure](location-sharing-backend.md#backfill) with Application Default
   Credentials and the confirmed database URL. Review the dry run, including location removals.
   Stop on membership discrepancies. Only apply an approved plan and repeat until zero changes.
