@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.destination.DestinationPhoto
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
@@ -115,5 +116,75 @@ class TripRowsTest {
     composeRule.setContent { RoamigoTheme { TripRows(markers = emptyList(), onTripClick = {}) } }
 
     composeRule.onNodeWithTag(C.Tag.trip_overview_row_prefix + "trip-a").assertDoesNotExist()
+  }
+
+  private val photo =
+      DestinationPhoto(
+          imageUrl = "https://img/lisbon.jpg",
+          creator = "Ann Photographer",
+          sourceUrl = "https://commons/lisbon",
+          license = "CC BY 4.0",
+          licenseUrl = "https://license/by",
+      )
+
+  @Test
+  fun aRowShowsThePhotoOfItsTripOrAPlaceholderAndOnlyAPhotoHasACredit() {
+    composeRule.setContent {
+      RoamigoTheme {
+        TripRows(
+            markers =
+                listOf(
+                    marker("a1", "trip-a", "Portugal", "Lisbon"),
+                    marker("b1", "trip-b", "Japan", "Kyoto"),
+                ),
+            onTripClick = {},
+            photos = mapOf("trip-a" to photo),
+        )
+      }
+    }
+
+    composeRule
+        .onNodeWithTag(TripRowTestTags.photo("trip-a"), useUnmergedTree = true)
+        .assertExists()
+    composeRule
+        .onNodeWithTag(TripRowTestTags.placeholder("trip-a"), useUnmergedTree = true)
+        .assertDoesNotExist()
+    composeRule
+        .onNodeWithTag(TripRowTestTags.placeholder("trip-b"), useUnmergedTree = true)
+        .assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(TripRowTestTags.photo("trip-b"), useUnmergedTree = true)
+        .assertDoesNotExist()
+    composeRule
+        .onNodeWithTag(TripRowTestTags.credit("trip-a"), useUnmergedTree = true)
+        .assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(TripRowTestTags.credit("trip-b"), useUnmergedTree = true)
+        .assertDoesNotExist()
+  }
+
+  @Test
+  fun thePhotoCreditOpensWithoutOpeningTheTripAndCanBeClosed() {
+    val opened = mutableListOf<String>()
+    composeRule.setContent {
+      RoamigoTheme {
+        TripRows(
+            markers = listOf(marker("a1", "trip-a", "Portugal", "Lisbon")),
+            onTripClick = { opened += it },
+            photos = mapOf("trip-a" to photo),
+        )
+      }
+    }
+
+    composeRule
+        .onNodeWithTag(TripRowTestTags.credit("trip-a"), useUnmergedTree = true)
+        .performClick()
+
+    composeRule.onNodeWithText("Photo: Ann Photographer").assertIsDisplayed()
+    composeRule.onNodeWithText("CC BY 4.0 · Cropped for display").assertIsDisplayed()
+    assertEquals(emptyList<String>(), opened)
+
+    composeRule.onNodeWithText("OK").performClick()
+    composeRule.onNodeWithText("Photo: Ann Photographer").assertDoesNotExist()
   }
 }

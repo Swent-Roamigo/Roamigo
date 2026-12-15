@@ -6,8 +6,10 @@ package com.swent.roamigo.model.destination
 class FakeDestinationRepository(
     private val search: suspend (String) -> List<Destination> = { emptyList() },
     private val photo: suspend (Destination) -> DestinationPhoto? = { null },
+    private val cachedPhoto: suspend (String) -> DestinationPhoto? = { null },
 ) : DestinationRepository {
   val searchQueries = mutableListOf<String>()
+  val cachedPhotoRequests = mutableListOf<String>()
   val photoRequests = mutableListOf<Destination>()
 
   override suspend fun searchDestinations(query: String): List<Destination> {
@@ -18,6 +20,11 @@ class FakeDestinationRepository(
   override suspend fun findPhoto(destination: Destination): DestinationPhoto? {
     photoRequests += destination
     return photo(destination)
+  }
+
+  override suspend fun findCachedPhoto(destinationId: String): DestinationPhoto? {
+    cachedPhotoRequests += destinationId
+    return cachedPhoto(destinationId)
   }
 }
 

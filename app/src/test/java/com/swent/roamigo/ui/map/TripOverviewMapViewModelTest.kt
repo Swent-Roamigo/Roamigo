@@ -4,6 +4,8 @@ package com.swent.roamigo.ui.map
 import androidx.lifecycle.ViewModelStore
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.destination.DestinationPhoto
+import com.swent.roamigo.model.destination.FakeDestinationRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
@@ -274,8 +276,108 @@ class TripOverviewMapViewModelTest {
     assertEquals(TripOverviewMapUiState(isLoading = true), viewModel.uiState.value)
   }
 
-  private fun createViewModel(repository: TripRepository): TripOverviewMapViewModel =
-      TripOverviewMapViewModel(repository).also { store.put("map", it) }
+  private fun createViewModel(
+      repository: TripRepository,
+      destinations: FakeDestinationRepository? = null,
+  ): TripOverviewMapViewModel =
+      TripOverviewMapViewModel(repository, destinations).also { store.put("map", it) }
+
+  private val lisbon = TripLocation(38.7, -9.1, "Lisbon", "PT", destinationId = "geonames:1")
+  private val porto = TripLocation(41.1, -8.6, "Porto", "PT", destinationId = "geonames:2")
+
+  private fun photoOf(name: String) =
+      DestinationPhoto("https://img/$name.jpg", "Ann", "https://src/$name", "CC BY", null)
+
+  @Test
+  fun eachTripGetsThePhotoKeptForItsFirstDestinationAndTheListDoesNotWaitForIt() = runTest {
+    val pending = CompletableDeferred<DestinationPhoto?>()
+    val destinations =
+        FakeDestinationRepository(
+            cachedPhoto = { id -> if (id == "geonames:1") pending.await() else photoOf("none") }
+        )
+    val viewModel =
+        createViewModel(
+            repository { listOf(trip("a", listOf(lisbon, porto)), trip("b", listOf(paris))) },
+            destinations,
+        )
+
+    runCurrent()
+    // The rows are listed while the photo is still being looked up.
+    assertEquals(listOf("a", "b"), viewModel.uiState.value.markers.map { it.tripId })
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+
+    pending.complete(photoOf("lisbon"))
+    advanceUntilIdle()
+
+    assertEquals(mapOf("a" to photoOf("lisbon")), viewModel.uiState.value.photos)
+    // Only the first destination is asked for, and a trip without a city id is not.
+    assertEquals(listOf("geonames:1"), destinations.cachedPhotoRequests)
+    assertTrue(destinations.searchQueries.isEmpty())
+  }
+
+  @Test
+  fun aCityWithoutAKeptPhotoLeavesTheRowWithoutOne() = runTest {
+    val destinations = FakeDestinationRepository(cachedPhoto = { null })
+    val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) }, destinations)
+
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+    assertNull(viewModel.uiState.value.errorMessage)
+  }
+
+  @Test
+  fun reloadingDoesNotAskAgainForACityAlreadyLookedUp() = runTest {
+    val destinations =
+        FakeDestinationRepository(
+            cachedPhoto = { id -> if (id == "geonames:1") photoOf("l") else null }
+        )
+    val viewModel =
+        createViewModel(
+            repository { listOf(trip("a", listOf(lisbon)), trip("b", listOf(porto))) },
+            destinations,
+        )
+    advanceUntilIdle()
+
+    viewModel.loadTrips()
+    advanceUntilIdle()
+
+    assertEquals(listOf("geonames:1", "geonames:2"), destinations.cachedPhotoRequests)
+    assertEquals(mapOf("a" to photoOf("l")), viewModel.uiState.value.photos)
+  }
+
+  @Test
+  fun aFailedPhotoLookupDoesNotHideTheTrips() = runTest {
+    val destinations = FakeDestinationRepository(cachedPhoto = { error("disk unavailable") })
+    val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) }, destinations)
+
+    advanceUntilIdle()
+
+    assertEquals(listOf("a"), viewModel.uiState.value.markers.map { it.tripId })
+    assertNull(viewModel.uiState.value.errorMessage)
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+  }
+
+  @Test
+  fun leavingTheScreenStopsAPhotoLookupThatIsStillRunning() = runTest {
+    val destinations = FakeDestinationRepository(cachedPhoto = { awaitCancellation() })
+    val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) }, destinations)
+    runCurrent()
+
+    store.clear()
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+  }
+
+  @Test
+  fun withoutADestinationRepositoryNoPhotosAreLookedUp() = runTest {
+    val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) })
+
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+  }
 
   private fun repository(load: suspend () -> List<Trip>): TripRepository =
       object : TripRepository by FakeTripRepository() {
