@@ -53,10 +53,6 @@ class VoteViewModel(
     loadVote()
   }
 
-  override fun onCleared() {
-    if (observeParticipation) updateReady { it.copy(missingVoters = null) }
-  }
-
   /** Loads the vote again after a failure. */
   fun retryLoad() {
     when (val state = _uiState.value) {

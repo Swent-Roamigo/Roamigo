@@ -137,7 +137,8 @@ interface VoteRepository {
   /**
    * Observes distinct trip member IDs for the lifetime of the collector. Emits null for cached,
    * pending or malformed membership, including metadata-only confirmation loss. Listener failure
-   * terminates observation and invalidates the previous set.
+   * terminates observation and invalidates the previous set. Implementations that can confirm
+   * membership must override this default.
    */
   fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = flowOf(null)
 

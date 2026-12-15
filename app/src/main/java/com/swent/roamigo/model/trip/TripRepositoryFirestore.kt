@@ -348,13 +348,15 @@ internal fun tripFromFirestore(id: String, data: Map<String, Any?>): Trip =
         travelMode = data.requiredEnum<TravelMode>("travelMode"),
         travelerCount = data.requiredInt("travelerCount"),
         ownerId = data.requiredString("ownerId"),
-        memberIds =
-            data.requiredList("memberIds").map {
-              requireNotNull(it as? String) { "Invalid memberIds entry" }
-            },
+        memberIds = memberIdsFromFirestore(data),
         status = data.requiredEnum<TripStatus>("status"),
         createdAt = data.requiredTimestamp("createdAt"),
     )
+
+internal fun memberIdsFromFirestore(data: Map<String, Any?>): List<String> =
+    data.requiredList("memberIds").map {
+      requireNotNull(it as? String) { "Invalid memberIds entry" }
+    }
 
 /** The destinations, each with the id of its city when the trip has one stored for it. */
 private fun destinationsFromFirestore(data: Map<String, Any?>): List<TripLocation> {

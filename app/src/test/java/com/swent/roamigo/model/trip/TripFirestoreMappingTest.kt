@@ -44,6 +44,13 @@ class TripFirestoreMappingTest {
   }
 
   @Test
+  fun tripMappingPreservesMemberStringsInOrderIncludingDuplicates() {
+    val ids = listOf("friend", "owner", "friend", "a/b")
+    val data = trip.toFirestoreData() + ("memberIds" to ids)
+    assertEquals(ids, tripFromFirestore(trip.uid, data).memberIds)
+  }
+
+  @Test
   fun destinationIdsSurviveARoundTripBesideTheDestinations() {
     val withIds =
         trip.copy(

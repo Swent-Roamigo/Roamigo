@@ -81,7 +81,9 @@ include the creator support a participation count. Former members' ballots still
 the result. Only a result calculated from valid ballots exposes voter choices. Aggregate
 counts alone cannot establish participation or verify a suggestion outcome.
 These reads are independent and advisory. Losing membership confirmation hides
-the count without changing write authorization. Dismissal releases both listeners.
+the count without changing write authorization. If the membership listener fails, the count
+stays hidden until observation restarts, normally by reopening the dialog. There is no automatic
+retry for membership alone. Dismissal releases both listeners.
 
 The offline read results, the activity write queue, the removal Undo window and the trip header's
 sync state (`TripSyncRepository`) are explained in [offline.md](offline.md).

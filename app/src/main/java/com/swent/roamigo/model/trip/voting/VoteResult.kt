@@ -19,7 +19,10 @@ private constructor(
     val currentUserOptionId: String? = null,
     val optionByVoter: Map<String, String>?,
 ) {
-  /** Aggregate-only presentation for previews and tests cannot establish ballot validity. */
+  /**
+   * Aggregate-only results for previews and tests cannot establish ballot validity or voter
+   * attribution. Production derives both from actual ballots via [calculateVoteResult].
+   */
   internal constructor(
       counts: Map<String, Int>,
       winningOptionIds: Set<String>,

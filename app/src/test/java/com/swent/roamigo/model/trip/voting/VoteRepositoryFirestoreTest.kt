@@ -19,6 +19,7 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import java.util.concurrent.Executor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -1255,7 +1256,9 @@ class VoteRepositoryFirestoreTest {
     `when`(snapshot.metadata).thenReturn(metadata)
     `when`(metadata.isFromCache).thenReturn(cached)
     `when`(metadata.hasPendingWrites()).thenReturn(pending)
-    `when`(snapshot.get("memberIds")).thenReturn(ids)
+    doReturn(if (ids == null) emptyMap<String, Any>() else mapOf("memberIds" to ids))
+        .`when`(snapshot)
+        .data
     return snapshot
   }
 
@@ -1273,6 +1276,10 @@ class VoteRepositoryFirestoreTest {
           listener = it.getArgument(1)
           registration
         }
+    val decoding = ArrayDeque<Runnable>()
+    val dispatcher = Executor { decoding.addLast(it) }.asCoroutineDispatcher()
+    val repository =
+        VoteRepositoryFirestore(db, resolutionService, collectionDispatcher = dispatcher)
     val changes = mutableListOf<Set<String>?>()
     val job = async {
       runCatching { repository.observeConfirmedMemberIds("trip-1").toList(changes) }
@@ -1280,7 +1287,6 @@ class VoteRepositoryFirestoreTest {
     }
     runCurrent()
     val ids = listOf("one", "one", "two")
-    val confirmed = membership(ids)
     for (unavailable in
         listOf(
             membership(ids, cached = true),
@@ -1289,12 +1295,24 @@ class VoteRepositoryFirestoreTest {
             membership(listOf("one", 1)),
             membership(listOf("one", ".")),
             membership(listOf("one", "..")),
+            membership(listOf("one", "a/b")),
+            membership("one"),
             membership(null),
+            mock(DocumentSnapshot::class.java).also {
+              `when`(it.metadata).thenReturn(mock(SnapshotMetadata::class.java))
+            },
             null,
         )) {
+      val confirmed = membership(ids)
       listener.onEvent(confirmed, null)
       listener.onEvent(unavailable, null)
       runCurrent()
+      assertTrue(changes.isEmpty())
+      verify(confirmed, never()).data
+      while (decoding.isNotEmpty()) {
+        decoding.removeFirst().run()
+        runCurrent()
+      }
       assertEquals(listOf(setOf("one", "two"), null), changes)
       changes.clear()
     }

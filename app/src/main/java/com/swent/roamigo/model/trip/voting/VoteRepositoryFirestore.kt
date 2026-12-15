@@ -13,6 +13,8 @@ import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.trip.activity.SUGGESTION_VOTE_PREFIX
 import com.swent.roamigo.model.trip.isBeforeLocalDate
+import com.swent.roamigo.model.trip.memberIdsFromFirestore
+import com.swent.roamigo.model.trip.tripDocument
 import java.time.Clock
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineDispatcher
@@ -207,26 +209,27 @@ class VoteRepositoryFirestore(
       observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
           .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
+  // Only the closing confirmation needs live membership to count missing voters for this round.
   override fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = callbackFlow {
-    requireDocumentId(tripId)
     val registration =
-        db.collection("trips").document(tripId).addSnapshotListener(MetadataChanges.INCLUDE) {
-            snapshot,
-            error ->
-          if (error != null) close(error) else trySend(snapshot?.confirmedMembers())
+        db.tripDocument(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+          if (error != null) close(error) else trySend(snapshot)
         }
     awaitClose { registration.remove() }
   }
       .buffer(Channel.UNLIMITED)
+      .map { snapshot -> withContext(collectionDispatcher) { snapshot?.confirmedMembers() } }
       .distinctUntilChanged()
 
   private fun DocumentSnapshot.confirmedMembers(): Set<String>? {
     if (metadata.isFromCache || metadata.hasPendingWrites()) return null
-    val ids = get("memberIds") as? List<*> ?: return null
-    return ids.mapTo(mutableSetOf()) {
-      if (it !is String || !isDocumentId(it)) return null
-      it
-    }
+    val ids =
+        try {
+          memberIdsFromFirestore(data ?: return null)
+        } catch (_: IllegalArgumentException) {
+          return null
+        }
+    return ids.takeIf { it.all(::isDocumentId) }?.toSet()
   }
 
   override fun observeBallotSnapshots(tripId: String, voteId: String) =

@@ -165,13 +165,16 @@ class VoteViewModelTest {
     assertEquals(1, ready().missingVoters)
     assertEquals(1, repository.activeObservers)
     assertEquals(1, repository.members.subscriptionCount.value)
+    val atDisposal = ready()
     store.clear()
     runCurrent()
     assertEquals(0, repository.activeObservers)
     assertEquals(0, repository.members.subscriptionCount.value)
-    assertNull(ready().missingVoters)
     confirmMembers("member", "other")
-    assertNull(ready().missingVoters)
+    assertEquals(atDisposal, ready())
+    repository.ballots.value = listOf(ballot("a"))
+    runCurrent()
+    assertEquals(atDisposal, ready())
   }
 
   @Test
