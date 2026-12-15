@@ -18,6 +18,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.Timestamp
 import com.swent.roamigo.R
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.destination.DestinationPhoto
+import com.swent.roamigo.model.destination.FakeDestinationRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
@@ -155,5 +157,46 @@ class TripOverviewMapRouteTest {
       composeRule.onAllNodesWithTag(markerTag).fetchSemanticsNodes().isNotEmpty()
     }
     composeRule.onNodeWithTag(markerTag).assertExists()
+  }
+
+  @Test
+  fun showsThePhotoKeptForTheTripsCityOnItsRowAndItsCredit() {
+    val photo =
+        DestinationPhoto(
+            imageUrl = "https://img/paris.jpg",
+            creator = "Ann Photographer",
+            sourceUrl = "https://commons/paris",
+            license = "CC BY 4.0",
+            licenseUrl = null,
+        )
+    val paris =
+        sampleTrip.copy(
+            destinations =
+                listOf(TripLocation(48.8566, 2.3522, "Paris", destinationId = "geonames:2988507"))
+        )
+    composeRule.setContent {
+      RoamigoTheme {
+        TripOverviewMapRoute(
+            tripRepository = FakeTripRepository(trips = listOf(paris)),
+            destinationRepository =
+                FakeDestinationRepository(
+                    cachedPhoto = { id -> photo.takeIf { id == "geonames:2988507" } }
+                ),
+            onMarkerClick = {},
+            onFriendsClick = {},
+        )
+      }
+    }
+
+    composeRule.waitUntil(5_000) {
+      composeRule
+          .onAllNodesWithTag(TripRowTestTags.photo("trip_1"), useUnmergedTree = true)
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+    composeRule
+        .onNodeWithTag(TripRowTestTags.credit("trip_1"), useUnmergedTree = true)
+        .performClick()
+    composeRule.onNodeWithText("Photo: Ann Photographer").assertIsDisplayed()
   }
 }
