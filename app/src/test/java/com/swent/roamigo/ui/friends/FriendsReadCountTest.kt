@@ -54,6 +54,7 @@ class FriendsReadCountTest {
     val all = MutableStateFlow(List(count) { friendship(it) })
     var documentsRead = 0
     var countFailure: Exception? = null
+    var countGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     override fun observeFriends(): Flow<List<Friendship>> = billed(Int.MAX_VALUE)
 
@@ -62,6 +63,7 @@ class FriendsReadCountTest {
     // An aggregate count is billed one read for every 1,000 entries it counts, at least one.
     override suspend fun countFriends(): Int {
       countFailure?.let { throw it }
+      countGate?.await()
       documentsRead += maxOf(1, (all.value.size + 999) / 1000)
       return all.value.size
     }
@@ -234,6 +236,35 @@ class FriendsReadCountTest {
         assertNull(model.uiState.value.friendCount)
         assertFalse(model.uiState.value.hasMoreFriends)
         assertEquals(10, friends.documentsRead)
+      }
+
+  @Test
+  fun aPageThatIsExactlyFullHasNothingMoreToShow() =
+      runTest(dispatcher) {
+        val model = model(CountingFriends(30))
+        advanceUntilIdle()
+
+        assertEquals(30, model.uiState.value.friendCount)
+        assertFalse(model.uiState.value.hasMoreFriends)
+      }
+
+  @Test
+  fun aCountStillRunningWhenFriendsChangeIsCancelledNotReported() =
+      runTest(dispatcher) {
+        val friends =
+            CountingFriends(45).apply { countGate = kotlinx.coroutines.CompletableDeferred() }
+        val model = model(friends)
+        advanceUntilIdle()
+        assertNull(model.uiState.value.friendCount)
+
+        // A new friend arrives while the first count waits, so that count is dropped and a new one
+        // runs.
+        friends.countGate = null
+        friends.all.value = friends.all.value + friendship(45)
+        advanceUntilIdle()
+
+        assertEquals(46, model.uiState.value.friendCount)
+        assertNull(model.uiState.value.loadError)
       }
 
   @Test

@@ -29,12 +29,14 @@ class CachingUserRepositoryTest {
       UserRepository by FakeUserRepository(current, profiles) {
     val requests = mutableListOf<Set<String>>()
     var failure: Exception? = null
+    var whileFetching: suspend () -> Unit = {}
 
     override suspend fun getCurrentUser(): User = current
 
     override suspend fun getUsers(userIds: Set<String>): List<User> {
       requests += userIds
       failure?.let { throw it }
+      whileFetching()
       return profiles.filter { it.uid in userIds } +
           listOfNotNull(current.takeIf { it.uid in userIds })
     }
@@ -124,6 +126,34 @@ class CachingUserRepositoryTest {
         listOf(setOf("ann"), setOf("ann"), setOf("ghost"), setOf("ghost")),
         backend.requests,
     )
+  }
+
+  @Test
+  fun aProfileFetchedWhileTheAccountChangesIsNotKeptForTheNewAccount() = runTest {
+    val backend = Backend(me, listOf(ann, bob))
+    val users = cache(backend)
+    // Another account signs in and reads a profile while the first account's read is under way.
+    backend.whileFetching = {
+      backend.whileFetching = {}
+      backend.current = User("you", "You", null)
+      users.getUsers(setOf("bob"))
+    }
+    users.getUsers(setOf("ann"))
+
+    users.getUsers(setOf("ann"))
+
+    assertEquals(listOf(setOf("ann"), setOf("bob"), setOf("ann")), backend.requests)
+  }
+
+  @Test
+  fun withTheDefaultsAProfileIsKeptForTheNextRead() = runTest {
+    val backend = Backend(me, listOf(ann))
+    val users = CachingUserRepository(backend)
+
+    users.getUsers(setOf("ann"))
+    users.getUsers(setOf("ann"))
+
+    assertEquals(1, backend.requests.size)
   }
 
   private fun runBlockingGet(users: UserRepository, ids: Set<String>) =

@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +61,10 @@ class FriendPagingEmulatorTest {
       assertEquals(4, owner.friends.countFriends())
       assertEquals(4, owner.friends.observeFriends().first().size)
     }
+  }
+
+  @Test
+  fun aPageNeedsAtLeastOneFriend() {
+    assertThrows(IllegalArgumentException::class.java) { owner.friends.observeFriends(0) }
   }
 }
