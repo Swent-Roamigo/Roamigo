@@ -112,7 +112,7 @@ class SuggestionEndToEndTest {
   private val candidate = PlaceCandidate("market", place.name, place.address)
   private val zone = ZoneId.systemDefault()
   private val tripDay = LocalDate.now(zone)
-  private val scheduledStart = tripDay.atTime(12, 0).atZone(zone)
+  private val scheduledStart = tripDay.atTime(9, 0).atZone(zone)
 
   private fun setUpTrip() {
     setContent()
@@ -214,7 +214,7 @@ class SuggestionEndToEndTest {
     val activityName = "Market lunch"
     openAddForm(R.string.trip_add_activity, Route.NEW_ACTIVITY)
     fillPlaceDetails(activityName)
-    // The default trip-start date and picker time (DEFAULT_PICKER_HOUR, 12:00) give scheduledStart.
+    // The default trip-start date and picker time (DEFAULT_PICKER_HOUR, 9:00) give scheduledStart.
     clickTag(ActivityFormTestTags.TIME, scroll = true)
     compose.waitFor(hasTestTag(ActivityFormTestTags.TIME_DIALOG))
     compose.onNodeWithText(text(R.string.activity_form_dialog_confirm)).performClick()
