@@ -122,6 +122,15 @@ class DottedWorldMapTest {
   }
 
   @Test
+  fun countryColorUsesItsVisitCountOrUnvisited() {
+    val counts = mapOf("PT" to 3, "ES" to 1)
+
+    assertEquals(HeatmapDark, colorForCountry("PT", counts, maxCount = 3))
+    assertEquals(HeatmapLight, colorForCountry("ES", counts, maxCount = 3))
+    assertEquals(HeatmapUnvisited, colorForCountry("CH", counts, maxCount = 3))
+  }
+
+  @Test
   fun lessVisitedCountryIsNeverShownAsUnvisited() {
     assertEquals(HeatmapMedium, colorForVisits(1, maxCount = 2))
     assertEquals(HeatmapLight, colorForVisits(1, maxCount = 100))

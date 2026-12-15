@@ -84,6 +84,13 @@ internal fun colorForVisits(count: Int, maxCount: Int): Color =
       else -> HeatmapDark
     }
 
+/** The colour of [countryCode]'s dots, given the user's visits and their highest visit count. */
+internal fun colorForCountry(
+    countryCode: String,
+    visitCounts: Map<String, Int>,
+    maxCount: Int,
+): Color = colorForVisits(visitCounts[countryCode] ?: 0, maxCount)
+
 /**
  * Draw countries with fewer visits first, so countries with more visits remain visible when
  * neighboring dots overlap.
@@ -168,7 +175,7 @@ internal fun DottedWorldMap(
 
         drawingDots.forEach { dot ->
           drawCircle(
-              color = colorForVisits(visitCounts[dot.countryCode] ?: 0, maxCount),
+              color = colorForCountry(dot.countryCode, visitCounts, maxCount),
               radius = radius,
               center =
                   Offset(
