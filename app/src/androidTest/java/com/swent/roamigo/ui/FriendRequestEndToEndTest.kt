@@ -20,6 +20,7 @@ import com.swent.roamigo.model.friends.friendshipDocumentId
 import com.swent.roamigo.model.friends.otherUserId
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.serverIncomingRequests
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.waitFor
 import com.swent.roamigo.waitUntilGone
@@ -76,7 +77,7 @@ class FriendRequestEndToEndTest {
 
     assertEquals("ACCEPTED", friendshipStatus())
     assertEquals(listOf(recipient.uid), friendIdsAsSender())
-    assertTrue(pendingRequestIdsForRecipient().isEmpty())
+    assertTrue(emulatorCall { recipient.db.serverIncomingRequests(recipient.uid) }.isEmpty())
   }
 
   @Test
@@ -90,7 +91,7 @@ class FriendRequestEndToEndTest {
     assertEquals("DECLINED", friendshipStatus())
     assertTrue(friendIdsAsSender().isEmpty())
     assertTrue(emulatorCall { recipient.friends.getFriends() }.isEmpty())
-    assertTrue(pendingRequestIdsForRecipient().isEmpty())
+    assertTrue(emulatorCall { recipient.db.serverIncomingRequests(recipient.uid) }.isEmpty())
   }
 
   private fun openFriendsAsRecipient() {
@@ -125,19 +126,6 @@ class FriendRequestEndToEndTest {
         .get(Source.SERVER)
         .await()
         .getString("status")
-  }
-
-  // Reads the server, not the Friends screen's listener that shares this client's cache.
-  private fun pendingRequestIdsForRecipient(): List<String> = emulatorCall {
-    recipient.db
-        .collection("friendships")
-        .whereArrayContains("participantIds", recipient.uid)
-        .whereEqualTo("status", "PENDING")
-        .whereEqualTo("recipientUserId", recipient.uid)
-        .get(Source.SERVER)
-        .await()
-        .documents
-        .map { it.id }
   }
 
   private fun friendIdsAsSender(): List<String> = emulatorCall {
