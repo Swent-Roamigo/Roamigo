@@ -134,6 +134,18 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun closeConfirmationCountsConfirmedBallotsWithoutExposingVoterChoices() = runTest {
+    openConfirmation()
+    confirmMembers("member", "other", "third")
+    repository.ballots.value = listOf(ballot("a"), ballot("b").copy(userId = "other"))
+    runCurrent()
+
+    assertEquals(mapOf("a" to 1, "b" to 1), ready().voteCounts)
+    assertEquals(1, ready().missingVoters)
+    assertNull(ready().optionByVoter)
+  }
+
+  @Test
   fun confirmationTracksCurrentMembersWithoutDroppingFormerBallots() = runTest {
     openConfirmation()
     assertNull(ready().missingVoters)

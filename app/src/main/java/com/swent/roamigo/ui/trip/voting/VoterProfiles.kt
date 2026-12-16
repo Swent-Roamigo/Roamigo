@@ -51,6 +51,8 @@ internal class VoterProfilesViewModel(
                   } catch (cancelled: CancellationException) {
                     throw cancelled
                   } catch (_: Exception) {
+                    // Keep authorized access with empty profiles for anonymous placeholders.
+                    // Wait for the next membership emission instead of retrying the lookup.
                     return@transformLatest
                   }
               val profiles =

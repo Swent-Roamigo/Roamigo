@@ -143,25 +143,7 @@ class VotesViewModel(
             try {
               observeTripVotes()
             } catch (cancelled: CancellationException) {
-              val latest = (_uiState.value as? VotesUiState.Ready)?.withoutVoters()
-              if (latest != null) {
-                _uiState.value =
-                    if (activityObservation == null) latest
-                    else
-                        latest.copy(
-                            finalSummaries = emptyMap(),
-                            finalBallotSources = emptyMap(),
-                            suggestionVoting =
-                                SuggestionVotingState(
-                                    suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
-                                    historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
-                                ),
-                            activityState =
-                                (activityObservation.activityState.value
-                                    as? TripActivityState.Invalidated) ?: TripActivityState.Loading,
-                            voteSource = VoteSnapshotSource.UNKNOWN,
-                        )
-              }
+              invalidateCancelledObservation()
               throw cancelled
             } catch (_: Exception) {
               markObservationFailed()
@@ -171,6 +153,26 @@ class VotesViewModel(
             markObservationFailed()
           }
     }
+  }
+
+  private fun invalidateCancelledObservation() {
+    val latest = (_uiState.value as? VotesUiState.Ready)?.withoutVoters() ?: return
+    _uiState.value =
+        if (activityObservation == null) latest
+        else
+            latest.copy(
+                finalSummaries = emptyMap(),
+                finalBallotSources = emptyMap(),
+                suggestionVoting =
+                    SuggestionVotingState(
+                        suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
+                        historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
+                    ),
+                activityState =
+                    (activityObservation.activityState.value as? TripActivityState.Invalidated)
+                        ?: TripActivityState.Loading,
+                voteSource = VoteSnapshotSource.UNKNOWN,
+            )
   }
 
   private fun VotesUiState.Ready.withoutVoters() =
@@ -379,7 +381,7 @@ class VotesViewModel(
     } else {
       voteRepository
           .observeBallotSnapshots(tripId, vote.uid)
-          .onCompletion { if (it == null) error("Ballot listener ended") }
+          .failOnBallotListenerCompletion()
           .collect { snapshot ->
             publish(calculateVoteResult(vote.options, snapshot.ballots, userId), snapshot.source)
           }
