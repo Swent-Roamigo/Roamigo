@@ -12,10 +12,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.trip.voting.VoteBallot
+import com.swent.roamigo.model.trip.voting.VoteRepository
+import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.map.memberDisplayInfo
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import com.swent.roamigo.ui.trip.TripActivityObservation
+import com.swent.roamigo.ui.trip.TripActivityState
 import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,11 +57,15 @@ class VotesRouteTest {
   private val openedDialogs = mutableListOf<String>()
   private val closeRequests = mutableListOf<String>()
 
-  private fun show(readOnly: Boolean = false, hintStore: VotesHintStore = NoVotesHint) {
+  private fun show(
+      readOnly: Boolean = false,
+      hintStore: VotesHintStore = NoVotesHint,
+      source: VoteRepository = repository,
+  ) {
     composeRule.setContent {
       RoamigoTheme {
         VotesRoute(
-            voteRepository = repository,
+            voteRepository = source,
             tripRepository = trips,
             tripId = live.tripId,
             currentUserId = live.createdByUserId,
@@ -66,6 +78,84 @@ class VotesRouteTest {
         )
       }
     }
+  }
+
+  private fun confirmedBallotSource(
+      ids: MutableStateFlow<Set<String>>,
+      voter: String,
+  ): VoteRepository {
+    repository.emitBallots(live.tripId, live.uid, listOf(VoteBallot(voter, "a", Timestamp(1, 0))))
+    repository.finalBallotSource(live.tripId, live.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    return object : VoteRepository by repository {
+      override fun observeConfirmedMemberIds(tripId: String) = ids
+
+      override fun observeBallotSnapshots(tripId: String, voteId: String) =
+          repository.observeFinalBallotSnapshots(tripId, voteId)
+    }
+  }
+
+  @Test
+  fun openVoterListFiltersStaleProfilesAndClosesOnPermissionLoss() {
+    val viewer = live.createdByUserId
+    val member = User("member", "Mia", null)
+    val ids = MutableStateFlow(setOf(viewer, member.uid))
+    val source = confirmedBallotSource(ids, member.uid)
+    val activities =
+        object : TripActivityObservation {
+          override val activityState =
+              MutableStateFlow<TripActivityState>(TripActivityState.Loading)
+
+          override fun retryActivities() = Unit
+        }
+    repository.snapshots.value = Result.success(listOf(live))
+    composeRule.setContent {
+      RoamigoTheme {
+        VotesRoute(
+            voteRepository = source,
+            tripRepository = trips,
+            tripId = live.tripId,
+            currentUserId = viewer,
+            onOpenVote = {},
+            onOpenLiveVote = {},
+            onCreateVote = {},
+            activityObservation = activities,
+            members = mapOf(member.uid to memberDisplayInfo(member.uid, member)),
+        )
+      }
+    }
+
+    val group = composeRule.onNodeWithTag(C.Tag.voters(live.uid, "a"))
+    group.performScrollTo().performClick()
+    composeRule.onNodeWithText("Mia").assertIsDisplayed()
+    composeRule.runOnIdle { ids.value = setOf(viewer) }
+    composeRule.onNodeWithText("Mia").assertDoesNotExist()
+    composeRule.onNodeWithText("Unknown traveler").assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      activities.activityState.value = TripActivityState.Invalidated.PERMISSION_DENIED
+    }
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertDoesNotExist()
+    group.assertDoesNotExist()
+  }
+
+  @Test
+  fun confirmedMembershipAloneCannotExposeVotersDuringVoteStreamFailures() {
+    val viewer = live.createdByUserId
+    val source = confirmedBallotSource(MutableStateFlow(setOf(viewer)), viewer)
+    repository.snapshots.value = Result.failure(IOException("Offline"))
+    show(source = source)
+    val group = composeRule.onNodeWithTag(C.Tag.voters(live.uid, "a"))
+    group.assertDoesNotExist()
+    composeRule.runOnIdle { repository.snapshots.value = Result.success(listOf(live)) }
+    composeRule.onNodeWithText("Retry").performClick()
+    group.performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertIsDisplayed()
+
+    composeRule.runOnIdle { repository.snapshots.value = Result.failure(IOException("Offline")) }
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertDoesNotExist()
+    group.assertDoesNotExist()
+    composeRule.onNodeWithText(live.question).assertExists()
   }
 
   @Test

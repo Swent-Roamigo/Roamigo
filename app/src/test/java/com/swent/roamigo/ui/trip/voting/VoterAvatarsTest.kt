@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
@@ -136,6 +137,38 @@ class VoterAvatarsTest {
     list().assertDoesNotExist()
     group().assertDoesNotExist()
     rule.onNodeWithText("Restaurant").performClick().assertIsSelected()
+  }
+
+  @Test
+  fun readOnlyLiveDetailShowsOnlyConfirmedVotersWithoutBallotActions() {
+    var readOnly by mutableStateOf(false)
+    rule.setContent {
+      RoamigoTheme {
+        VoteRoute(
+            repository,
+            "trip",
+            vote.uid,
+            member.uid,
+            {},
+            modifier = Modifier.width(320.dp),
+            readOnly = readOnly,
+        )
+      }
+    }
+    val notice = rule.onNodeWithText("Your vote is visible to other trip members.")
+    notice.assertExists()
+    rule.onNodeWithText("Update vote").assertExists()
+    rule.runOnIdle { readOnly = true }
+    notice.assertDoesNotExist()
+    rule.onNodeWithText("Market").assertIsSelected().assertIsNotEnabled()
+    rule.onNodeWithText("Update vote").assertDoesNotExist()
+    group().performScrollTo().performClick()
+    rule.onNodeWithText("Unknown traveler").assertIsDisplayed()
+
+    rule.runOnIdle { repository.liveSource.value = VoteSnapshotSource.CACHED }
+    list().assertDoesNotExist()
+    group().assertDoesNotExist()
+    rule.onNodeWithText("Market").assertIsSelected().assertIsNotEnabled()
   }
 
   @Test
