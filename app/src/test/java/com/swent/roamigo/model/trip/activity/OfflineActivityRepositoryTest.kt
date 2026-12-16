@@ -16,6 +16,7 @@ import androidx.work.workDataOf
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
+import com.swent.roamigo.model.sync.SentWorkLog
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -555,7 +556,8 @@ class OfflineActivityRepositoryTest {
     )
   }
 
-  private fun sync(queue: ActivityCreationQueue) = ActivityCreationSync(queue, { remote }, { user })
+  private fun sync(queue: ActivityCreationQueue) =
+      ActivityCreationSync(queue, { remote }, { user }, SentWorkLog())
 
   private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) {
     val job = SupervisorJob()

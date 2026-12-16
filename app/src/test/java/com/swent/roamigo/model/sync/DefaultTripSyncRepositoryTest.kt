@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -57,6 +58,7 @@ class DefaultTripSyncRepositoryTest {
   private val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
   private val work = MutableStateFlow(idle)
   private var user: String? = "owner"
+  private val sent = SentWorkLog()
   private val repository by lazy {
     DefaultTripSyncRepository(
         activities,
@@ -64,6 +66,7 @@ class DefaultTripSyncRepositoryTest {
         connectivity,
         { userId -> work.also { assertEquals(user, userId) } },
         { user },
+        sent,
         dispatcher,
     )
   }
@@ -115,6 +118,122 @@ class DefaultTripSyncRepositoryTest {
         listOf(TripSyncState.Offline(2), TripSyncState.Syncing, TripSyncState.Synced),
         states,
     )
+  }
+
+  @Test
+  fun reconnectConfirmsWhatWasSentOnceTheTripIsSyncedAndOnlyOnce() = testScope.runTest {
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
+    val confirmations = followConfirmations()
+    connectivity.online.value = true
+    runCurrent()
+
+    // The syncs record each item before they mark it sent.
+    sent.recordActivityChange("owner", "t1", "a1")
+    activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
+    runCurrent()
+    sent.recordPhoto("owner", "t1", "p1")
+    sent.recordPhoto("owner", "t2", "p9")
+    // The photo still waits, so nothing is confirmed yet.
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+    photos.remove("p1")
+    runCurrent()
+    assertEquals(listOf(TripSentWork(activityChanges = 1, photos = 1)), confirmations)
+
+    // Returning to the screen does not confirm the same pass again; another trip keeps its own.
+    assertEquals(emptyList<TripSentWork>(), followConfirmations())
+    assertEquals(TripSentWork(photos = 1), sent.take("owner", "t2"))
+  }
+
+  @Test
+  fun aPhotoUploadedWhileOnlineIsNotConfirmedNorAddedToTheNextReconnect() = testScope.runTest {
+    connectivity.online.value = true
+    val confirmations = followConfirmations()
+
+    // Every photo goes through the queue, online too.
+    photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
+    runCurrent()
+    sent.recordPhoto("owner", "t1", "p1")
+    photos.remove("p1")
+    runCurrent()
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+
+    connectivity.online.value = false
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    runCurrent()
+    connectivity.online.value = true
+    runCurrent()
+    sent.recordActivityChange("owner", "t1", "a1")
+    activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
+    runCurrent()
+
+    assertEquals(listOf(TripSentWork(activityChanges = 1)), confirmations)
+  }
+
+  @Test
+  fun aSyncThatSentNothingConfirmsNothing() = testScope.runTest {
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    val confirmations = followConfirmations()
+    connectivity.online.value = true
+    runCurrent()
+
+    // The server refused the only change, so the trip is synced without anything sent.
+    activities.setStatus(key("a1"), ActivityCreationStatus.AccessRejected)
+    runCurrent()
+
+    assertState(TripSyncState.Synced)
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+  }
+
+  @Test
+  fun aPartlyFailedPassShowsTheFailureAndConfirmsOnlyOnceEverythingIsSent() = testScope.runTest {
+    activities.enqueue(QueuedActivityCreation(key("a1"), draft, Instant.EPOCH))
+    photos.add(pendingPhoto("p1", tripId = "t1", userId = "owner"))
+    photos.add(pendingPhoto("p2", tripId = "t1", userId = "owner"))
+    work.value = bothActive
+    val confirmations = followConfirmations()
+    connectivity.online.value = true
+    runCurrent()
+
+    sent.recordActivityChange("owner", "t1", "a1")
+    activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
+    sent.recordPhoto("owner", "t1", "p1")
+    photos.remove("p1")
+    photos.setStatus("p2", PhotoUploadStatus.FAILED)
+    work.value = idle
+    runCurrent()
+    // The failed photo stays visible and no confirmation hides it.
+    assertState(TripSyncState.NotSent(1))
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+
+    sent.recordPhoto("owner", "t1", "p2")
+    photos.remove("p2")
+    runCurrent()
+    assertEquals(listOf(TripSentWork(activityChanges = 1, photos = 2)), confirmations)
+  }
+
+  @Test
+  fun signedOutConfirmsNothingAndKeepsTheCountForItsAccount() = testScope.runTest {
+    user = null
+    connectivity.online.value = true
+    sent.recordPhoto("owner", "t1", "p1")
+
+    val confirmations = repository.confirmations("t1", repository.observe("t1")).toList()
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+    assertEquals(TripSentWork(photos = 1), sent.take("owner", "t1"))
+  }
+
+  @Test
+  fun anotherAccountIsNotConfirmedTheOwnersWork() = testScope.runTest {
+    user = "guest"
+    sent.recordActivityChange("owner", "t1", "a1")
+    val confirmations = followConfirmations()
+    connectivity.online.value = true
+    runCurrent()
+
+    assertState(TripSyncState.Synced)
+    assertEquals(emptyList<TripSentWork>(), confirmations)
+    assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "t1"))
   }
 
   @Test
@@ -368,6 +487,16 @@ class DefaultTripSyncRepositoryTest {
     runCurrent()
     check(states.isNotEmpty()) { "No sync state was emitted" }
     return states
+  }
+
+  /** Collects the trip's confirmations until the test ends, from the current state on. */
+  private fun TestScope.followConfirmations(): List<TripSentWork> {
+    val confirmations = mutableListOf<TripSentWork>()
+    backgroundScope.launch {
+      repository.confirmations("t1", repository.observe("t1")).collect { confirmations += it }
+    }
+    runCurrent()
+    return confirmations
   }
 
   private suspend fun assertState(expected: TripSyncState, tripId: String = "t1") {

@@ -3,6 +3,7 @@ package com.swent.roamigo.model.sync
 
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 
 /**
@@ -31,6 +32,16 @@ sealed interface TripSyncState {
 fun interface TripSyncRepository {
   /** Emits the sync state of [tripId] for the signed-in user, then again on every change. */
   fun observe(tripId: String): Flow<TripSyncState>
+
+  /**
+   * Emits what a sync sent of [tripId] each time the trip becomes [TripSyncState.Synced] after
+   * being [TripSyncState.Offline] while collected, when the server confirmed some of its work. Each
+   * confirmation is emitted once, to one collector, and never when nothing was sent.
+   *
+   * @param states the states from [observe] for the same trip, passed in so that a caller that also
+   *   shows them observes the trip only once.
+   */
+  fun confirmations(tripId: String, states: Flow<TripSyncState>): Flow<TripSentWork> = emptyFlow()
 }
 
 /**

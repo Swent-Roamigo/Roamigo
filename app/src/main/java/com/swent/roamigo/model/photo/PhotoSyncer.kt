@@ -2,6 +2,7 @@
 package com.swent.roamigo.model.photo
 
 import android.util.Log
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -17,12 +18,14 @@ import kotlinx.coroutines.withContext
  *
  * @param currentUserId the signed-in user, or null. Only that user's photos are uploaded: the
  *   others stay until their owner signs in again, because the server would refuse them.
+ * @param sent counts each photo the server confirmed, for the trip screen.
  */
 class PhotoSyncer(
     private val queue: PhotoQueue,
     private val files: PhotoFileStore,
     private val uploader: PhotoUploader,
     private val currentUserId: () -> String?,
+    private val sent: SentWorkLog,
 ) {
   // The app can ask for a round while another is running, e.g. a photo saved during an upload.
   private val mutex = Mutex()
@@ -50,6 +53,8 @@ class PhotoSyncer(
     queue.setStatus(photo.id, PhotoUploadStatus.UPLOADING)
     return try {
       uploader.upload(photo, file)
+      // Recorded before the photo leaves the queue, so the trip never shows as synced without it.
+      sent.recordPhoto(photo.userId, photo.tripId, photo.id)
       queue.remove(photo.id)
       files.delete(file)
       false

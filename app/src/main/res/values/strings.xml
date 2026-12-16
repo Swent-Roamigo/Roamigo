@@ -575,6 +575,16 @@
         <item quantity="one">%d change or photo could not be sent, it will be tried again later</item>
         <item quantity="other">%d changes or photos could not be sent, they will be tried again later</item>
     </plurals>
+    <plurals name="trip_sync_sent_changes">
+        <item quantity="one">%d plan change</item>
+        <item quantity="other">%d plan changes</item>
+    </plurals>
+    <plurals name="trip_sync_sent_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <string name="trip_sync_sent">Back online · sent %1$s</string>
+    <string name="trip_sync_sent_both">Back online · sent %1$s and %2$s</string>
     <string name="trip_sync_last">Last: %1$s</string>
     <string name="trip_sync_date_and_time">%1$s, %2$s</string>
     <string name="trip_sync_last_accessibility">Trip plan last updated at %1$s</string>
@@ -591,6 +601,20 @@
     <string name="itinerary_loading">Loading the plan…</string>
     <string name="itinerary_load_failed">We couldn\'t load the plan. Check your connection and try again.</string>
     <string name="itinerary_trip_not_found">We couldn\'t open this trip. It may be private or no longer available.</string>
+    <string name="itinerary_offline_banner">You’re offline. The plan is saved on this device, and your edits sync when you’re back online.</string>
+    <string name="itinerary_sync_failure_permission">Not saved: you can no longer change this trip.</string>
+    <string name="itinerary_sync_failure_invalid">Not saved: these details were refused.</string>
+    <string name="itinerary_sync_failure_not_found">Not saved: someone else removed this activity.</string>
+    <string name="itinerary_sync_failure_conflict">Not saved: this activity can no longer be changed this way.</string>
+    <string name="itinerary_sync_failure_unknown">Not saved: something went wrong.</string>
+    <plurals name="itinerary_sync_failures_unplaced">
+        <item quantity="one">%d change made offline could not be saved.</item>
+        <item quantity="other">%d changes made offline could not be saved.</item>
+    </plurals>
+    <string name="itinerary_sync_failure_dismiss_label">Dismiss</string>
+    <string name="itinerary_sync_failure_dismiss">Dismiss the unsaved change to %1$s</string>
+    <string name="itinerary_sync_failure_dismiss_unplaced">Dismiss the unsaved changes</string>
+    <string name="itinerary_sync_failure_dismiss_failed">Couldn\'t dismiss this. Try again.</string>
     <string name="itinerary_refresh_failed">The plan may be out of date.</string>
     <string name="itinerary_unavailable_offline">The itinerary is unavailable offline.</string>
     <string name="itinerary_retry">Retry</string>

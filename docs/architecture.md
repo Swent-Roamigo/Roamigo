@@ -86,7 +86,8 @@ stays hidden until observation restarts, normally by reopening the dialog. There
 retry for membership alone. Dismissal releases both listeners.
 
 The offline read results, the activity write queue, the removal Undo window and the trip header's
-sync state (`TripSyncRepository`) are explained in [offline.md](offline.md).
+sync state (`TripSyncRepository`, observed once by the entry-owned `TripSyncViewModel`) are
+explained in [offline.md](offline.md).
 
 ### Firestore session ownership and sign-out
 
@@ -126,8 +127,8 @@ removal some time after its deadline.
 
 `OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
 the itinerary and map. A matching remote activity takes precedence, and a cache miss still
-reports that the itinerary is unavailable offline. The queue currently retains completed and
-failed records for follow-up sync feedback (#275).
+reports that the itinerary is unavailable offline. The queue retains completed records,
+and refused ones until the user dismisses them on the Plan tab (see [offline.md](offline.md)).
 
 ## Where data lives
 

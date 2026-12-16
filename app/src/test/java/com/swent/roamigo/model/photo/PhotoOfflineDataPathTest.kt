@@ -2,6 +2,7 @@
 package com.swent.roamigo.model.photo
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +50,7 @@ class PhotoOfflineDataPathTest {
             gallery = { throw UnsupportedOperationException() },
             currentUserId = { "u1" },
         )
-    syncer = PhotoSyncer(queue, files, uploader) { "u1" }
+    syncer = PhotoSyncer(queue, files, uploader, { "u1" }, SentWorkLog())
   }
 
   @After

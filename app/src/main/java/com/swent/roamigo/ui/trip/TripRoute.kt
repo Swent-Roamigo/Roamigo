@@ -44,6 +44,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.sync.ConnectivityTripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -170,16 +171,27 @@ internal fun TripRoute(
       remember(context, connectivityRepository) {
         connectivityRepository ?: DefaultConnectivityRepository(context)
       }
-  // The key restarts the collection for each trip, account and session, so the header never keeps
-  // the previous one's state while the new observation has not emitted yet.
+  val syncModel: TripSyncViewModel =
+      viewModel(
+          tripDataOwner,
+          key = "trip_sync_$tripId",
+          factory =
+              TripSyncViewModel.factory(
+                  tripId,
+                  tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity),
+              ),
+      )
+  // A collected state keeps its last value until the new flow emits. The key drops it with its
+  // trip, account and session, so the previous one's state and confirmation are never shown.
   val syncState =
-      key(tripDataOwner.saveKey) {
-        val syncStates =
-            remember(tripSyncRepository, connectivity) {
-              (tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity)).observe(tripId)
-            }
-        syncStates.collectAsStateWithLifecycle(initialValue = null).value
-      }
+      key(tripDataOwner.saveKey) { syncModel.syncState.collectAsStateWithLifecycle().value }
+  val sentConfirmation =
+      key(tripDataOwner.saveKey) { syncModel.confirmation.collectAsStateWithLifecycle().value }
+  // The confirmation is drawn over the Plan's own messages, and Undo only lasts a few seconds. It
+  // waits until the Plan has told its removal message.
+  val removalMessage =
+      scopedRemovals?.uiState?.collectAsStateWithLifecycle()?.value?.messageFor(tripId)
+  val planTellsRemoval = tab == TripSection.Detail && removalMessage != null
   LaunchedEffect(connectivity, tripModel) {
     connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
   }
@@ -283,6 +295,8 @@ internal fun TripRoute(
                         header?.endDate,
                         weatherRepository,
                     ),
+                isOffline = syncState is TripSyncState.Offline,
+                activityRepository = activityRepository,
             )
         // Keep the map and its camera state when trip loading changes action availability.
         TripSection.Map ->
@@ -355,6 +369,8 @@ internal fun TripRoute(
       onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,
       onRetryStopSharing = if (sharingStopFailed) endedSharing::stopSharing else null,
+      sentConfirmation = sentConfirmation.takeUnless { planTellsRemoval },
+      onConfirmationShown = { sentConfirmation?.let(syncModel::onConfirmationShown) },
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
       onFriendsClick = onFriendsClick,

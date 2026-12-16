@@ -92,6 +92,17 @@ An edit stores both the draft and the **original** the user started from. It sen
 that differ from the original, so two people who edit different fields of one activity do not
 overwrite each other. Two edits of the *same* field resolve to the one the server applies last.
 
+The Plan tab shows each refusal where it happened: under the activity's row when the latest
+saved change of that activity was refused, or in one line above the plan when the activity is not in
+it (a refused creation, or an edit of an activity removed meanwhile). The message comes from
+`ActivityRepository.observeSyncState`. A later change of the activity that the server confirms
+clears it. **Dismiss** calls `dismissSyncFailures`, which deletes those refused entries from the
+queue; waiting and confirmed entries are never deleted this way, since the sync and the plan still
+need them. Without it, refused entries would stay in the queue, and on screen, for good. When the
+queue cannot be written, the notice stays and a snackbar asks the user to try again. A refusal
+hidden by a later confirmed change cannot be dismissed and stays in the queue; it is small and
+shown nowhere.
+
 `ConfirmedEditTracker` keeps a confirmed edit visible until the read shows the server's copy. Without
 it the activity would flash back to its old values between the confirmation and the next snapshot.
 
@@ -128,10 +139,18 @@ left the trip) is not retried. See the wiki's *Hard part 3* for why photos live 
 
 The trip header shows a sync chip (a live region, so a screen reader announces the change) next to
 the time of the last confirmed refresh. The map shows an offline banner, driven by
-`ConnectivityRepository.isOnline`.
+`ConnectivityRepository.isOnline`. Offline, the Plan tab shows one banner above the plan (below the
+forecast), saying that the plan is saved on this device and that edits sync later. It replaces the "may be
+out of date" warning, whose Retry cannot help offline. When the whole plan is unavailable offline,
+the full-screen message says so instead, without the banner.
 
-The chip comes from `TripSyncRepository.observe(tripId)`. `DefaultTripSyncRepository` combines, for
-the signed-in user only:
+The *Last* time changes only when `TripRepositoryFirestore.readTripPlan` gets a server-confirmed
+answer for both the trip and its activities. A cached read, offline or during a sync, returns the
+time stored in `TripQueryCache`, so the pill keeps the previous confirmed time.
+
+The chip comes from `TripSyncRepository.observe(tripId)`, which `TripSyncViewModel` observes once for
+the chip, the Plan banner and the confirmation below. `DefaultTripSyncRepository` combines, for the
+signed-in user only:
 
 - the trip's creations and changes still `Waiting` in `ActivityCreationQueue`,
 - the trip's photos still in `PhotoQueue`, whatever their status (a failed photo is retried),
@@ -162,10 +181,41 @@ start, when uploads are resumed, or when a new photo is taken. Without a failed 
 with no job counts as *Syncing…*: the change is saved before its job is scheduled, and *Synced*
 would flash in between.
 
-An activity change the server refused is no longer waiting and does not hold the chip back. A removal
-held for its Undo window is waiting, so the chip shows *Syncing…* online, and counts it offline, until
-the window ends. Showing failed changes next to the activity, the Plan tab banner and a confirmation
-after reconnect are the second part of #275.
+An activity change the server refused is no longer waiting and does not hold the chip back; it is
+shown next to its activity instead (see [Conflict resolution](#conflict-resolution)). A removal held
+for its Undo window is waiting, so the chip shows *Syncing…* online, and counts it offline, until
+the window ends.
+
+### Confirmation after a sync
+
+When a sync after a reconnect has sent something of the trip, the trip screen shows a snackbar once
+the trip is *Synced*, for example "Back online · sent 2 plan changes and 1 photo".
+
+- `ActivityCreationSync.replay` records each creation and change the server confirmed, and
+  `PhotoSyncer` each photo it uploaded, in `SentWorkLog`, keyed by account and trip. They record an
+  item just before they mark it sent, so the count exists when the trip becomes *Synced*. Refused
+  and failed items are never recorded. Items are kept by operation or photo ID, so one sent again
+  after a pass stopped between the server's answer and the queue update is counted once. The replay order, the retries and the sign-out stop
+  are unchanged.
+- `TripSyncRepository.confirmations(tripId, states)` follows the states already observed for the
+  chip. It takes the trip's counts each time the trip is *Synced*, and emits them only when the trip
+  was *Offline* since the previous *Synced*. Every photo
+  goes through the queue, online too, so without this a photo taken online would read "Back
+  online". Taking clears the counts atomically, so each pass is confirmed once. Nothing is
+  shown when nothing was sent.
+- `TripSyncViewModel` keeps the confirmation until its snackbar has ended, then never repeats it. One
+  interrupted by a rotation or another page is shown again. One that arrives while the previous one
+  is still shown is added to it. On the Plan tab it waits while a removal message is shown, so it
+  never covers **Undo**.
+- The ViewModel belongs to one trip, account and session, like the sync state behind the chip and
+  the Plan tab banner: changing any of them drops both. It keeps following the trip while the app is
+  in the background or a page opened from the trip covers it.
+- Activity changes and photos sent by the same reconnect are summed in one message, since the trip
+  is *Synced* only once both are done.
+
+Accepted limitations: `SentWorkLog` lives in memory, so a confirmation is lost if the process dies.
+A reconnect is only seen while the trip is open, in front or behind another page, so a pass that ends
+after the user left the trip is not confirmed.
 
 ## Testing it
 

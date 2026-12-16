@@ -19,9 +19,14 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.FakePlacePhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.activity.ActivityChangeException
+import com.swent.roamigo.model.trip.activity.ActivityChangeKind
 import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
+import com.swent.roamigo.model.trip.activity.ActivitySyncFailure
+import com.swent.roamigo.model.trip.activity.ActivitySyncOutcome
+import com.swent.roamigo.model.trip.activity.ActivitySyncState
 import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.sampleActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
@@ -29,10 +34,12 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
+import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -208,12 +215,49 @@ class ItineraryRouteTest {
     composeRule.runOnIdle { assertNull(removals.uiState.value.failedRemoval) }
   }
 
+  @Test
+  fun aDismissalThatFailsIsToldOnceAndKeepsTheNotice() {
+    val refusals =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeSyncState(tripId: String) =
+              flowOf(
+                  ActivitySyncState(
+                      outcomes =
+                          listOf(
+                              ActivitySyncOutcome(
+                                  "cafe",
+                                  "cafe",
+                                  ActivityChangeKind.Create,
+                                  ActivitySyncFailure.InvalidDetails,
+                              )
+                          )
+                  )
+              )
+
+          override suspend fun dismissSyncFailures(tripId: String, operationIds: Set<String>) =
+              throw IOException("disk full")
+        }
+    showRoute(syncRepository = refusals)
+
+    composeRule.onNodeWithContentDescription("Dismiss the unsaved changes").performClick()
+
+    composeRule.onNodeWithText("Couldn't dismiss this. Try again.").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.onNodeWithText("Couldn't dismiss this. Try again.").assertDoesNotExist()
+    composeRule.onNodeWithText("1 change made offline could not be saved.").assertIsDisplayed()
+
+    // The message was consumed, so a second failure is told again.
+    composeRule.onNodeWithContentDescription("Dismiss the unsaved changes").performClick()
+    composeRule.onNodeWithText("Couldn't dismiss this. Try again.").assertIsDisplayed()
+  }
+
   private fun showRoute(
       activityRepository: FakeActivityRepository = FakeActivityRepository(),
       tripError: TripLoadError? = null,
       onRetryTrip: () -> Unit = {},
       placePhotos: PlacePhotoRepository? = null,
       activityRemovals: ActivityRemovalViewModel? = null,
+      syncRepository: ActivityRepository? = null,
   ) {
     val start = LocalDate.of(2030, 7, 10)
     composeRule.setContent {
@@ -230,6 +274,7 @@ class ItineraryRouteTest {
             onRetryTrip = onRetryTrip,
             placePhotos = placePhotos,
             activityRemovals = activityRemovals,
+            activityRepository = syncRepository,
         )
       }
     }

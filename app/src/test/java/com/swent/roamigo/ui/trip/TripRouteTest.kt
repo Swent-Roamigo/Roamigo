@@ -16,20 +16,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -59,6 +65,7 @@ import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.photo.tripPhoto
 import com.swent.roamigo.model.sync.FakeTripSyncRepository
+import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.model.trip.Activity
@@ -95,6 +102,8 @@ import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.map.toTripMarkerUiState
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
+import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
+import com.swent.roamigo.ui.trip.itinerary.PendingActivityRemoval
 import com.swent.roamigo.ui.trip.voting.interactionVote
 import java.io.File
 import java.io.IOException
@@ -1104,6 +1113,7 @@ class TripRouteTest {
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
       connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
       tripSync: TripSyncRepository? = null,
+      activityRemovals: ActivityRemovalViewModel? = null,
       tripRepositoryFor: (Trip) -> TripRepository = {
         FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
       },
@@ -1111,6 +1121,7 @@ class TripRouteTest {
       photoRepository: PhotoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
       ownerId: String = "member",
       onInviteClick: (() -> Unit)? = null,
+      restoration: StateRestorationTester? = null,
   ) {
     val trip =
         trip(
@@ -1154,7 +1165,9 @@ class TripRouteTest {
             return listOfNotNull(trip.takeIf { tripStored }, trip.copy(uid = "another-trip"))
           }
         }
-    composeRule.setContent {
+    val setContent: (@Composable () -> Unit) -> Unit =
+        restoration?.let { it::setContent } ?: composeRule::setContent
+    setContent {
       RoamigoTheme {
         val route: @Composable () -> Unit = {
           CompositionLocalProvider(LocalInspectionMode provides inspectMap) {
@@ -1171,6 +1184,7 @@ class TripRouteTest {
                 connectivityRepository = connectivity,
                 locationRepository = locationRepository,
                 tripSyncRepository = tripSync,
+                activityRemovals = activityRemovals,
                 weatherRepository = weatherRepository,
                 onBack = {},
                 onAuthenticationRequired = onAuthenticationRequired,
@@ -1244,6 +1258,46 @@ class TripRouteTest {
   }
 
   @Test
+  fun anAccountChangeDropsTheOldAccountsConfirmationAndOfflineBanner() {
+    val auth = signedInAuth()
+    val first = FakeTripSyncRepository(TripSyncState.Offline(1))
+    val second = FakeTripSyncRepository(TripSyncState.Synced)
+    val sync =
+        object : TripSyncRepository {
+          private fun current() = if (auth.getCurrentUser()?.uid == "member") first else second
+
+          override fun observe(tripId: String) = current().observe(tripId)
+
+          override fun confirmations(tripId: String, states: Flow<TripSyncState>) =
+              current().confirmations(tripId, states)
+        }
+    showRoute(fromHistory = false, authRepository = auth, tripSync = sync)
+    composeRule.waitUntil(timeoutMillis = 5_000) { offlineBanners() == 1 }
+    composeRule.runOnIdle { first.sent.tryEmit(TripSentWork(photos = 1)) }
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
+    assertEquals(0, offlineBanners())
+
+    // The first account's sync is no longer followed.
+    composeRule.runOnIdle { first.sent.tryEmit(TripSentWork(photos = 5)) }
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
+
+    // The new account is told its own work only, without the first account's photo.
+    composeRule.runOnIdle { second.sent.tryEmit(TripSentWork(photos = 2)) }
+    composeRule.onNodeWithText("Back online · sent 2 photos").assertIsDisplayed()
+    composeRule.runOnIdle { second.state.value = TripSyncState.Offline(0) }
+    composeRule.waitUntil(timeoutMillis = 5_000) { offlineBanners() == 1 }
+  }
+
+  private fun offlineBanners(): Int =
+      composeRule.onAllNodesWithTag(C.Tag.itinerary_offline_banner).fetchSemanticsNodes().size
+
+  @Test
   fun aTripChangeDropsTheOldTripsSyncStateBeforeTheNewOneArrives() {
     val currentTrip = mutableStateOf("trip-id")
     val first = MutableStateFlow<TripSyncState>(TripSyncState.Offline(2))
@@ -1264,6 +1318,247 @@ class TripRouteTest {
     composeRule.runOnIdle { second.value = TripSyncState.Synced }
     composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
+
+  @Test
+  fun aTripChangeDropsTheOldTripsConfirmation() {
+    val currentTrip = mutableStateOf("trip-id")
+    val first = FakeTripSyncRepository()
+    val second = FakeTripSyncRepository()
+    val sync =
+        object : TripSyncRepository {
+          private fun of(tripId: String) = if (tripId == "trip-id") first else second
+
+          override fun observe(tripId: String) = of(tripId).observe(tripId)
+
+          override fun confirmations(tripId: String, states: Flow<TripSyncState>) =
+              of(tripId).confirmations(tripId, states)
+        }
+    showRoute(fromHistory = false, displayedTripId = { currentTrip.value }, tripSync = sync)
+    composeRule.runOnIdle { first.sent.tryEmit(TripSentWork(photos = 1)) }
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertIsDisplayed()
+
+    composeRule.runOnIdle { currentTrip.value = "another-trip" }
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
+    composeRule.runOnIdle { first.sent.tryEmit(TripSentWork(photos = 5)) }
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
+
+    composeRule.runOnIdle { second.sent.tryEmit(TripSentWork(photos = 2)) }
+    composeRule.onNodeWithText("Back online · sent 2 photos").assertIsDisplayed()
+  }
+
+  @Test
+  fun theFirstFrameOfAnotherTripNeverShowsTheOldTripsSyncState() {
+    val currentTrip = mutableStateOf("trip-id")
+    var newTripComposed = false
+    val sync = TripSyncRepository { tripId ->
+      newTripComposed = tripId == "another-trip"
+      flowOf(if (newTripComposed) TripSyncState.Synced else TripSyncState.Offline(2))
+    }
+    showRoute(fromHistory = false, displayedTripId = { currentTrip.value }, tripSync = sync)
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+
+    composeRule.mainClock.autoAdvance = false
+    composeRule.runOnUiThread {
+      currentTrip.value = "another-trip"
+      // With the clock paused, the change must be sent to the composition by hand.
+      Snapshot.sendApplyNotifications()
+    }
+    // The new trip is first observed in the frame that first shows it.
+    var frames = 0
+    while (!newTripComposed && frames++ < 10) composeRule.mainClock.advanceTimeByFrame()
+    assertTrue(newTripComposed)
+
+    composeRule.onNodeWithText("Offline · 2 waiting").assertDoesNotExist()
+  }
+
+  @Test
+  fun aSyncConfirmationWaitsUntilUndoIsNoLongerOffered() {
+    val sync = FakeTripSyncRepository()
+    val auth = signedInAuth()
+    val removals = ActivityRemovalViewModel(FakeActivityRepository(), auth)
+    val lunch = PendingActivityRemoval("trip-id", "lunch", "Lunch")
+    showRoute(
+        fromHistory = false,
+        authRepository = auth,
+        tripSync = sync,
+        activityRemovals = removals,
+    )
+    composeRule.runOnIdle {
+      removals.remove(lunch, undoWindowMillis = 600_000)
+      sync.sent.tryEmit(TripSentWork(photos = 1))
+    }
+    composeRule.onNodeWithText("Undo").assertIsDisplayed()
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
+
+    composeRule.onNodeWithText("Undo").performClick()
+
+    composeRule.onNodeWithText("Undo").assertDoesNotExist()
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertIsDisplayed()
+  }
+
+  @Test
+  fun aSyncThatEndsBehindAnotherPageIsConfirmedOnReturn() {
+    val sync = FakeTripSyncRepository()
+    lateinit var nav: NavHostController
+    showRoute(fromHistory = false, tripSync = sync, onNavReady = { nav = it })
+    composeRule.onNodeWithText("Open trip").performClick()
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.runOnIdle { nav.navigate("edit") }
+    composeRule.onNodeWithText("Editing activity").assertIsDisplayed()
+
+    composeRule.runOnIdle { sync.sent.tryEmit(TripSentWork(activityChanges = 1)) }
+    composeRule.runOnIdle { nav.popBackStack() }
+
+    composeRule.onNodeWithText("Back online · sent 1 plan change").assertIsDisplayed()
+  }
+
+  @Test
+  fun aSyncConfirmationSaysWhatWasSent() {
+    val sync = FakeTripSyncRepository(TripSyncState.Syncing)
+    showRoute(fromHistory = false, tripSync = sync)
+
+    composeRule.runOnIdle {
+      sync.state.value = TripSyncState.Synced
+      sync.sent.tryEmit(TripSentWork(activityChanges = 2, photos = 1))
+    }
+
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_confirmation)
+        .assert(hasAnyDescendant(hasText("Back online · sent 2 plan changes and 1 photo")))
+  }
+
+  @Test
+  fun aSyncConfirmationSurvivesRotationAndIsNotShownAgainOnceDismissed() {
+    val sync = FakeTripSyncRepository(TripSyncState.Syncing)
+    val restoration = StateRestorationTester(composeRule)
+    showRoute(fromHistory = false, tripSync = sync, restoration = restoration)
+    val message = "Back online · sent 3 photos"
+
+    composeRule.runOnIdle {
+      sync.state.value = TripSyncState.Synced
+      sync.sent.tryEmit(TripSentWork(photos = 3))
+    }
+    composeRule.onAllNodesWithText(message).assertCountEquals(1)
+
+    // The header recomposes with each state; the confirmation is not repeated.
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing }
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
+    composeRule.onAllNodesWithText(message).assertCountEquals(1)
+
+    // The user was not told everything yet, so the rotated screen still says it.
+    restoration.emulateSavedInstanceStateRestore()
+    composeRule.onAllNodesWithText(message).assertCountEquals(1)
+
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.onNodeWithText(message).assertDoesNotExist()
+    restoration.emulateSavedInstanceStateRestore()
+    composeRule.onNodeWithText(message).assertDoesNotExist()
+  }
+
+  @Test
+  fun aSecondConfirmationWhileTheFirstIsShownIsAddedToIt() {
+    val sync = FakeTripSyncRepository(TripSyncState.Syncing)
+    showRoute(fromHistory = false, tripSync = sync)
+
+    composeRule.runOnIdle {
+      sync.state.value = TripSyncState.Synced
+      sync.sent.tryEmit(TripSentWork(photos = 1))
+    }
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertIsDisplayed()
+    composeRule.runOnIdle { sync.sent.tryEmit(TripSentWork(photos = 1)) }
+
+    composeRule.onNodeWithText("Back online · sent 2 photos").assertIsDisplayed()
+  }
+
+  @Test
+  fun aDismissedConfirmationDoesNotComeBackWhenTheStateChanges() {
+    val sync = FakeTripSyncRepository(TripSyncState.Syncing)
+    showRoute(fromHistory = false, tripSync = sync)
+    val message = "Back online · sent 1 plan change"
+
+    composeRule.runOnIdle {
+      sync.state.value = TripSyncState.Synced
+      sync.sent.tryEmit(TripSentWork(activityChanges = 1))
+    }
+    composeRule.onNodeWithText(message).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.onNodeWithText(message).assertDoesNotExist()
+
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Offline(0) }
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
+    composeRule.onNodeWithText(message).assertDoesNotExist()
+  }
+
+  @Test
+  fun thePlanTabShowsOneOfflineBannerOnlyWhileOffline() {
+    val sync = FakeTripSyncRepository(TripSyncState.Offline(1))
+    showRoute(fromHistory = false, tripSync = sync)
+
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule
+          .onAllNodesWithTag(C.Tag.itinerary_offline_banner)
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+    }
+    composeRule.onAllNodesWithTag(C.Tag.itinerary_offline_banner).assertCountEquals(1)
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertIsDisplayed()
+
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing }
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertDoesNotExist()
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertDoesNotExist()
+
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Offline(0) }
+    composeRule.onAllNodesWithTag(C.Tag.itinerary_offline_banner).assertCountEquals(1)
+  }
+
+  @Test
+  fun lastTimeIsKeptWhileOfflineAndSyncingUntilAServerConfirmedRefresh() {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = false)
+    val sync = FakeTripSyncRepository(TripSyncState.Offline(1))
+    val zone = ZoneId.systemDefault()
+    val previous = today().atTime(9, 15).atZone(zone).toInstant()
+    val refreshed = today().atTime(17, 40).atZone(zone).toInstant()
+    var confirmed = false
+    showRoute(
+        fromHistory = false,
+        connectivity = connectivity,
+        tripSync = sync,
+        tripRepositoryFor = { trip ->
+          object : TripRepository by FakeTripRepository(trips = listOf(trip)) {
+            // Until the server confirms the plan, reads come from the cache with the stored time.
+            override suspend fun readTripPlan(tripId: String): TripPlanRead =
+                if (confirmed) {
+                  TripPlanRead(TripReadResult.ServerConfirmed(trip), lastConfirmedAt = refreshed)
+                } else {
+                  TripPlanRead(TripReadResult.Cached(trip), lastConfirmedAt = previous)
+                }
+          }
+        },
+    )
+    val shownBefore = lastText()
+
+    composeRule.runOnIdle {
+      sync.state.value = TripSyncState.Syncing
+      connectivity.online.value = true
+    }
+    composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(shownBefore, lastText()) }
+
+    composeRule.runOnIdle {
+      confirmed = true
+      connectivity.online.value = false
+    }
+    composeRule.runOnIdle { connectivity.online.value = true }
+    composeRule.waitUntil(timeoutMillis = 5_000) { lastText() != shownBefore }
+  }
+
+  private fun lastText(): String =
+      composeRule
+          .onNodeWithTag(C.Tag.trip_sync_last, useUnmergedTree = true)
+          .fetchSemanticsNode()
+          .config[SemanticsProperties.Text]
+          .joinToString()
 
   @Test
   fun reconnectRefreshesTheCachedPlanAndPublishesItsFirstConfirmedTime() {

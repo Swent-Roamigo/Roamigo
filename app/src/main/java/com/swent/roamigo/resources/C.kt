@@ -15,6 +15,7 @@ object C {
     const val trip_sharing_stop_error = "trip_sharing_stop_error"
     const val trip_sharing_stop_retry = "trip_sharing_stop_retry"
     const val trip_sync_status = "trip_sync_status"
+    const val trip_sync_confirmation = "trip_sync_confirmation"
     const val trip_sync_last = "trip_sync_last"
     const val vote_close_dialog = "vote_close_dialog"
     const val vote_close_confirm = "vote_close_confirm"
@@ -157,6 +158,8 @@ object C {
     const val weather_stale_notice = "weather_stale_notice"
     const val itinerary_screen = "itinerary_screen"
     const val itinerary_list = "itinerary_list"
+    const val itinerary_offline_banner = "itinerary_offline_banner"
+    const val itinerary_unplaced_failures = "itinerary_unplaced_failures"
     const val itinerary_place_icon = "itinerary_place_icon"
     const val itinerary_retry = "itinerary_retry"
     const val itinerary_add_activity = "itinerary_add_activity"
@@ -166,6 +169,8 @@ object C {
     fun itineraryDay(day: LocalDate) = "itinerary_day_" + day
 
     fun itineraryActivity(activityId: String) = "itinerary_activity_" + activityId
+
+    fun itinerarySyncFailure(activityId: String) = "itinerary_sync_failure_" + activityId
 
     const val invite_description = "invite_description"
     const val invite_share = "invite_share"

@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
+import com.swent.roamigo.model.sync.SentWorkLog
+import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -543,6 +545,198 @@ class OfflineActivityChangeTest {
       assertFalse(repository.undoRemoval("trip", "museum"))
       assertTrue(storedActivities().isEmpty())
       assertTrue(repository.observeActivities("trip").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun replayCountsOnlyTheChangesTheServerConfirmed() = runBlocking {
+    seed("museum", "park")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val sent = SentWorkLog()
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.holdRemoval("trip", "park", "Park", clock.instant())
+      failure = {
+        when (it) {
+          "edit:museum" -> ActivityChangeException.Network()
+          "delete:park" -> ActivityChangeException.PermissionDenied()
+          else -> null
+        }
+      }
+
+      online.value = true
+      assertTrue(sync(queue, sent).replay("owner"))
+
+      // The creation was sent; the edit waits for a retry and the removal was refused.
+      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "trip"))
+      failure = { null }
+      assertFalse(sync(queue, sent).replay("owner"))
+      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "trip"))
+      assertNull(sent.take("owner", "trip"))
+    }
+  }
+
+  @Test
+  fun dismissingForgetsOnlyTheRefusedChanges() = runBlocking {
+    seed("museum", "park")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      repository.holdRemoval("trip", "park", "Park", clock.instant())
+      failure = {
+        when (it) {
+          "create:cafe" -> ActivityCreationException.Validation(emptyList())
+          "delete:park" -> ActivityChangeException.NotAccepted(ActivityType.SUGGESTION)
+          else -> null
+        }
+      }
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      val outcomes = repository.observeSyncState("trip").first().outcomes
+
+      repository.dismissSyncFailures("trip", outcomes.map { it.operationId }.toSet())
+
+      // Even when asked, a confirmed change is kept; only the refusals are forgotten.
+      val left = repository.observeSyncState("trip").first().outcomes
+      assertEquals(listOf("museum" to null), left.map { it.activityId to it.failure })
+    }
+  }
+
+  @Test
+  fun replayStoppedBySignOutCountsNothing() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val sent = SentWorkLog()
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      // The server applies the edit, but the user signs out before the answer is recorded.
+      failure = {
+        user = null
+        null
+      }
+
+      online.value = true
+      assertFalse(sync(queue, sent).replay("owner"))
+
+      assertNull(sent.take("owner", "trip"))
+    }
+  }
+
+  @Test
+  fun replayCountsEachConfirmedChangeOfItsTripInOrderAndNotTheRefusedOnes() = runBlocking {
+    seed("museum", "park", "zoo")
+    upstream.createActivity("other-trip", "tower", draft)
+    withQueue { queue ->
+      val repository = repository(queue)
+      val sent = SentWorkLog()
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.updateActivity("trip", "zoo", renamed(), draft)
+      repository.holdRemoval("trip", "park", "Park", clock.instant())
+      queue.enqueueChange(
+          QueuedActivityKey("owner", "other-trip", "tower"),
+          "tower-edit",
+          ActivityChange.Edit(renamed(), draft),
+      )
+      queue.enqueueChange(
+          QueuedActivityKey("second", "trip", "museum"),
+          "their-edit",
+          ActivityChange.Edit(renamed(), draft),
+      )
+      failure = { if (it == "edit:zoo") ActivityChangeException.PermissionDenied() else null }
+
+      online.value = true
+      assertFalse(sync(queue, sent).replay("owner"))
+
+      assertEquals(
+          listOf("create:cafe", "edit:museum", "edit:zoo", "delete:park", "edit:tower"),
+          attempts,
+      )
+      assertEquals(TripSentWork(activityChanges = 3), sent.take("owner", "trip"))
+      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "other-trip"))
+      assertNull(sent.take("second", "trip"))
+      // The refused edit is not counted and still reported for the user to see.
+      assertEquals(
+          listOf("zoo" to ActivitySyncFailure.PermissionDenied),
+          repository
+              .observeSyncState("trip")
+              .first()
+              .outcomes
+              .filter { it.failure != null }
+              .map { it.activityId to it.failure },
+      )
+    }
+  }
+
+  @Test
+  fun aCreationAppliedAfterASignOutStopsThePassAndCountsNothing() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      val sent = SentWorkLog()
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      // The server creates the activity, but the user signs out before the answer is recorded.
+      failure = {
+        if (it == "create:cafe") user = null
+        null
+      }
+
+      online.value = true
+      assertFalse(sync(queue, sent).replay("owner"))
+
+      assertEquals(listOf("create:cafe"), attempts)
+      assertNull(sent.take("owner", "trip"))
+    }
+  }
+
+  @Test
+  fun dismissingKeepsACreationThatStillWaits() = runBlocking {
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+
+      repository.dismissSyncFailures("trip", setOf("cafe"))
+
+      assertEquals(1, repository.observeSyncState("trip").first().pendingCount)
+      online.value = true
+      assertFalse(sync(queue).replay("owner"))
+      assertEquals(listOf("create:cafe"), attempts)
+    }
+  }
+
+  @Test
+  fun dismissingKeepsWaitingChangesAndDoesNothingSignedOut() = runBlocking {
+    seed("museum")
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
+      repository.updateActivity("trip", "museum", renamed(), draft)
+      failure = {
+        when (it) {
+          "create:cafe" -> ActivityCreationException.Validation(emptyList())
+          "edit:museum" -> ActivityChangeException.Network()
+          else -> null
+        }
+      }
+      online.value = true
+      assertTrue(sync(queue).replay("owner"))
+      val waiting = queue.observeChanges("owner").first().single().operationId
+
+      user = null
+      repository.dismissSyncFailures("trip", setOf("cafe", waiting))
+      user = "owner"
+      assertEquals(
+          listOf("cafe"),
+          repository.observeSyncState("trip").first().outcomes.map { it.activityId },
+      )
+
+      repository.dismissSyncFailures("trip", setOf("cafe", waiting))
+      val state = repository.observeSyncState("trip").first()
+      assertEquals(emptyList<ActivitySyncOutcome>(), state.outcomes)
+      assertEquals(1, state.pendingCount)
     }
   }
 
@@ -1364,8 +1558,8 @@ class OfflineActivityChangeTest {
     )
   }
 
-  private fun sync(queue: ActivityCreationQueue) =
-      ActivityCreationSync(queue, { remote }, { user }, clock)
+  private fun sync(queue: ActivityCreationQueue, sent: SentWorkLog = SentWorkLog()) =
+      ActivityCreationSync(queue, { remote }, { user }, sent, clock)
 
   private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) {
     val job = SupervisorJob()

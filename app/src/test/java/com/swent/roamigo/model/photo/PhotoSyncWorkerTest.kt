@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -35,7 +36,7 @@ class PhotoSyncWorkerTest {
   @Before
   fun setUp() {
     files = PhotoFileStore(folder.newFolder())
-    syncer = PhotoSyncer(queue, files, uploader) { "u1" }
+    syncer = PhotoSyncer(queue, files, uploader, { "u1" }, SentWorkLog())
   }
 
   private fun saveOnePhoto(): File {

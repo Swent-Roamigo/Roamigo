@@ -13,6 +13,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.time.Clock
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -20,11 +21,14 @@ import kotlinx.coroutines.flow.first
 /**
  * Sends the activity creations and changes that were saved offline, in order, once the server can
  * be reached.
+ *
+ * @param sent counts each creation and change the server confirmed, for the trip screen.
  */
 internal class ActivityCreationSync(
     private val queue: ActivityCreationQueue,
     private val remote: (String) -> ActivityRepository,
     private val currentUserId: () -> String?,
+    private val sent: SentWorkLog,
     private val clock: Clock = Clock.systemUTC(),
 ) {
   /** Returns whether another attempt is needed. Durable rows keep their original identity. */
@@ -60,6 +64,8 @@ internal class ActivityCreationSync(
             continue
           }
       if (!stillOwnedBy(userId)) return null
+      // A creation's operation ID is its activity ID.
+      recordIfConfirmed(entry.key, entry.key.activityId, status)
       queue.setStatus(entry.key, status)
     }
     return needsRetry
@@ -106,11 +112,22 @@ internal class ActivityCreationSync(
           failure.rejection() ?: return true
         }
     if (!stillOwnedBy(userId)) return null
+    recordIfConfirmed(entry.key, entry.operationId, status)
     queue.setChangeStatus(entry, status)
     return false
   }
 
   private fun stillOwnedBy(userId: String): Boolean = currentUserId() == userId
+
+  // Recorded before the status is saved, so the trip never shows as synced without its count.
+  private fun recordIfConfirmed(
+      key: QueuedActivityKey,
+      operationId: String,
+      status: ActivityCreationStatus,
+  ) {
+    if (status == ActivityCreationStatus.Confirmed)
+        sent.recordActivityChange(key.userId, key.tripId, operationId)
+  }
 
   private suspend fun replayCreation(entry: QueuedActivityCreation): ActivityCreationStatus =
       try {

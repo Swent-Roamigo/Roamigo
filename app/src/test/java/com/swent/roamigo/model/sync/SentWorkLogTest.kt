@@ -1,0 +1,67 @@
+// AI assistance was used for implementation support.
+package com.swent.roamigo.model.sync
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SentWorkLogTest {
+  private val log = SentWorkLog()
+
+  @Test
+  fun takeReportsExactlyTheChangesAndPhotosRecordedForTheTrip() {
+    repeat(3) { log.recordActivityChange("owner", "t1", "change$it") }
+    repeat(2) { log.recordPhoto("owner", "t1", "photo$it") }
+
+    assertEquals(TripSentWork(activityChanges = 3, photos = 2), log.take("owner", "t1"))
+  }
+
+  @Test
+  fun eachAccountAndTripKeepsItsOwnCount() {
+    log.recordActivityChange("owner", "t1", "a")
+    log.recordPhoto("owner", "t2", "p")
+    log.recordActivityChange("guest", "t1", "a")
+    log.recordPhoto("guest", "t1", "p")
+
+    assertEquals(TripSentWork(activityChanges = 1), log.take("owner", "t1"))
+    assertEquals(TripSentWork(photos = 1), log.take("owner", "t2"))
+    assertEquals(TripSentWork(activityChanges = 1, photos = 1), log.take("guest", "t1"))
+    assertNull(log.take("guest", "t2"))
+  }
+
+  @Test
+  fun takingForgetsTheCountSoItIsReportedOnceAndANewPassStartsFromZero() {
+    log.recordPhoto("owner", "t1", "p1")
+    log.recordPhoto("owner", "t1", "p2")
+
+    assertEquals(TripSentWork(photos = 2), log.take("owner", "t1"))
+    assertNull(log.take("owner", "t1"))
+
+    log.recordActivityChange("owner", "t1", "a")
+    assertEquals(TripSentWork(activityChanges = 1), log.take("owner", "t1"))
+  }
+
+  @Test
+  fun anItemSentAgainAfterAnInterruptedPassIsCountedOnce() {
+    // The pass stopped after the server confirmed them but before the queue was updated.
+    log.recordActivityChange("owner", "t1", "edit")
+    log.recordPhoto("owner", "t1", "p1")
+    log.recordActivityChange("owner", "t1", "edit")
+    log.recordPhoto("owner", "t1", "p1")
+
+    assertEquals(TripSentWork(activityChanges = 1, photos = 1), log.take("owner", "t1"))
+  }
+
+  @Test
+  fun confirmationsNotShownYetAddUp() {
+    assertEquals(
+        TripSentWork(activityChanges = 3, photos = 1),
+        TripSentWork(activityChanges = 1) + TripSentWork(activityChanges = 2, photos = 1),
+    )
+  }
+
+  @Test
+  fun nothingRecordedTakesNothing() {
+    assertNull(log.take("owner", "t1"))
+  }
+}

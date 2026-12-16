@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.swent.roamigo.model.TripLocation
+import com.swent.roamigo.model.sync.SentWorkLog
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import java.time.Instant
@@ -462,7 +463,8 @@ class ActivityChangeQueueTest {
   private fun key(activityId: String, userId: String = "owner") =
       QueuedActivityKey(userId, "trip", activityId)
 
-  private fun sync(queue: ActivityCreationQueue) = ActivityCreationSync(queue, { remote }, { user })
+  private fun sync(queue: ActivityCreationQueue) =
+      ActivityCreationSync(queue, { remote }, { user }, SentWorkLog())
 
   private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) = withStore {
     test(ActivityCreationQueue(it))

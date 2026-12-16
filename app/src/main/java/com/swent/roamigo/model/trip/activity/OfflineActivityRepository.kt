@@ -195,6 +195,11 @@ internal class OfflineActivityRepository(
         }
       }
 
+  override suspend fun dismissSyncFailures(tripId: String, operationIds: Set<String>) {
+    val userId = currentUserId() ?: return
+    queue.forgetRejected(userId, tripId, operationIds)
+  }
+
   override fun observeSyncState(tripId: String): Flow<ActivitySyncState> =
       ownedFlow(ActivitySyncState()) { userId ->
         queue.observe(userId).combine(queue.observeChanges(userId)) { creations, changes ->
@@ -428,16 +433,4 @@ private fun TripReadResult<ActivitySnapshot>.activitiesOrNull(): List<Activity>?
       is TripReadResult.ServerConfirmed -> value.activities
       is TripReadResult.Cached -> value.activities
       else -> null
-    }
-
-/** Why the server rejected an operation in this status, or `null` if it did not. */
-private fun ActivityCreationStatus.failure(): ActivitySyncFailure? =
-    when (this) {
-      ActivityCreationStatus.Waiting,
-      ActivityCreationStatus.Confirmed -> null
-      ActivityCreationStatus.AccessRejected -> ActivitySyncFailure.PermissionDenied
-      ActivityCreationStatus.DraftRejected -> ActivitySyncFailure.InvalidDetails
-      ActivityCreationStatus.NotFound -> ActivitySyncFailure.NotFound
-      ActivityCreationStatus.Conflict -> ActivitySyncFailure.Conflict
-      ActivityCreationStatus.ReplayFailed -> ActivitySyncFailure.Unknown
     }

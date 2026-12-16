@@ -31,6 +31,7 @@ import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
 import com.swent.roamigo.model.place.WikipediaPopularPlaceRepository
 import com.swent.roamigo.model.sync.DefaultTripSyncRepository
+import com.swent.roamigo.model.sync.SentWorkLog
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.WorkManagerSyncWorkMonitor
 import com.swent.roamigo.model.trip.TripQueryCache
@@ -74,9 +75,12 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
     CachingWeatherRepository(OpenMeteoWeatherRepository(), DataStoreWeatherCache(this))
   }
 
+  // What the background syncs sent, until the trip screen confirms it to the user.
+  private val sentWorkLog = SentWorkLog()
+
   // Outside any screen, because the uploads run in the background.
   val photos: PhotoModule by lazy {
-    PhotoModule(this, firestore = firestoreSession::requireDatabase)
+    PhotoModule(this, sentWorkLog, firestore = firestoreSession::requireDatabase)
   }
 
   internal val firestoreSession by lazy { FirestoreSession() }
@@ -105,6 +109,7 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
         connectivity = connectivityRepository,
         work = WorkManagerSyncWorkMonitor { WorkManager.getInstance(this) },
         currentUserId = ::activeUserId,
+        sent = sentWorkLog,
     )
   }
 
@@ -127,6 +132,7 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
           }
         },
         currentUserId = ::activeUserId,
+        sent = sentWorkLog,
     )
   }
 

@@ -167,6 +167,13 @@ interface ActivityRepository {
    * user is signed in, or when this repository saves no changes.
    */
   fun observeSyncState(tripId: String): Flow<ActivitySyncState> = flowOf(ActivitySyncState())
+
+  /**
+   * Forgets the current user's changes of [tripId] with these [operationIds] that the server
+   * rejected, once the user has seen them, so [observeSyncState] no longer reports them. Changes
+   * still waiting or confirmed are kept.
+   */
+  suspend fun dismissSyncFailures(tripId: String, operationIds: Set<String>) = Unit
 }
 
 /** The activities of a trip together with where they come from. */

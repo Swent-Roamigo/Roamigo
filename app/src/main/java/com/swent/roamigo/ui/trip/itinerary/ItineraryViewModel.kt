@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip.itinerary
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,11 +12,15 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySyncFailure
+import com.swent.roamigo.model.trip.activity.ActivitySyncState
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.resolveSuggestionVoteLineages
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
+import java.io.IOException
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -47,6 +52,9 @@ import kotlinx.coroutines.launch
  * With [placePhotos], each row of the plan gets the photo of its place as it is found. A lookup is
  * asked once per place and activity name, so scrolling a row back into view does not repeat it, and
  * an activity whose place is changed is looked up again.
+ *
+ * With [activityRepository], each row also tells when the server refused the latest change of the
+ * activity saved offline, until the user dismisses it.
  */
 class ItineraryViewModel(
     private val tripId: String,
@@ -55,6 +63,7 @@ class ItineraryViewModel(
     private val clock: Clock = Clock.systemDefaultZone(),
     private val hiddenActivityIds: Flow<Set<String>> = flowOf(emptySet()),
     private val placePhotos: PlacePhotoRepository? = null,
+    private val activityRepository: ActivityRepository? = null,
 ) : ViewModel() {
   private val tripDays = MutableStateFlow<List<LocalDate>>(emptyList())
   private val chosenDay = MutableStateFlow<LocalDate?>(null)
@@ -63,6 +72,8 @@ class ItineraryViewModel(
   // The answers found so far, a missing photo included, and the lookups already started.
   private val photos = MutableStateFlow<Map<PhotoQuery, PlacePhoto?>>(emptyMap())
   private val requestedPhotos = mutableSetOf<PhotoQuery>()
+
+  private val dismissFailed = MutableStateFlow(false)
 
   // The opening rule picks the day once; live updates then keep it on screen while it still exists,
   // so that adding or removing an activity elsewhere does not move the selection.
@@ -96,8 +107,18 @@ class ItineraryViewModel(
         PlanInputs(latestActivities, openSuggestionIds)
       }
 
+  private val rejections: StateFlow<Map<String, Rejection>> =
+      (activityRepository?.observeSyncState(tripId) ?: flowOf(ActivitySyncState()))
+          .map { it.rejectionsByActivity() }
+          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
   val uiState: StateFlow<ItineraryUiState> =
-      combine(plan, tripDays, chosenDay, hiddenActivityIds) { inputs, days, chosen, hidden ->
+      combine(plan, tripDays, chosenDay, hiddenActivityIds, rejections) {
+              inputs,
+              days,
+              chosen,
+              hidden,
+              rejected ->
             val activityState = inputs.activities
             val loaded = activityState.snapshot?.activities?.filterNot { it.uid in hidden }
             val unavailable = activityState is TripActivityState.Unavailable
@@ -109,7 +130,7 @@ class ItineraryViewModel(
                 val waiting = loaded.count {
                   it.activityType == ActivityType.SUGGESTION && it.uid in inputs.openSuggestionIds
                 }
-                readyState(loaded, waiting, days, chosen, failed || unavailable)
+                readyState(loaded, waiting, days, chosen, failed || unavailable, rejected)
               }
               failed -> ItineraryUiState.Error
               else -> ItineraryUiState.Loading
@@ -125,6 +146,9 @@ class ItineraryViewModel(
               state
             }
           }
+          .combine(dismissFailed) { state, failed ->
+            if (state is ItineraryUiState.Ready) state.copy(dismissFailed = failed) else state
+          }
           .stateIn(
               viewModelScope,
               SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
@@ -137,6 +161,37 @@ class ItineraryViewModel(
     val last = if (end.isBefore(start)) start else end
     tripDays.value =
         generateSequence(start) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.toList()
+  }
+
+  /** Forgets the refused changes of the activity [activityId] once the user has read them. */
+  fun dismissSyncFailure(activityId: String) =
+      dismiss(rejections.value[activityId]?.operationIds.orEmpty())
+
+  /** Forgets the refused changes whose activity is not in the plan. */
+  fun dismissUnplacedSyncFailures() {
+    val plan = uiState.value as? ItineraryUiState.Ready ?: return
+    dismiss(plan.unplacedFailures)
+  }
+
+  /** Forgets that a dismissal failed once the user was told, so it is not told again. */
+  fun onDismissFailureShown() {
+    dismissFailed.value = false
+  }
+
+  private fun dismiss(operationIds: Set<String>) {
+    val repository = activityRepository ?: return
+    if (operationIds.isEmpty()) return
+    // An earlier failure no longer holds while this attempt runs.
+    dismissFailed.value = false
+    viewModelScope.launch {
+      try {
+        repository.dismissSyncFailures(tripId, operationIds)
+      } catch (e: IOException) {
+        // The failure stays on screen, so the user can dismiss it again.
+        Log.w(TAG, "Could not dismiss refused changes", e)
+        dismissFailed.value = true
+      }
+    }
   }
 
   /** Shows the activities of [day]. */
@@ -181,6 +236,7 @@ class ItineraryViewModel(
       tripDays: List<LocalDate>,
       chosen: LocalDate?,
       failed: Boolean,
+      rejected: Map<String, Rejection>,
   ): ItineraryUiState.Ready {
     val entries = activities.toPlanEntries()
     val byDay = entries.groupBy { it.start.toLocalDate() }
@@ -208,8 +264,10 @@ class ItineraryViewModel(
                   name = it.activity.name,
                   location = it.activity.location,
                   startTime = it.start.toLocalTime(),
+                  syncFailure = rejected[it.activity.uid]?.failure,
               )
             }
+    val planIds = entries.map { it.activity.uid }.toSet()
     return ItineraryUiState.Ready(
         days,
         selected,
@@ -217,6 +275,7 @@ class ItineraryViewModel(
         entries.isNotEmpty(),
         failed,
         waitingSuggestions,
+        rejected.filterKeys { it !in planIds }.values.flatMap { it.operationIds }.toSet(),
     )
   }
 
@@ -238,6 +297,20 @@ class ItineraryViewModel(
 
   private data class PlanEntry(val activity: Activity, val start: ZonedDateTime)
 
+  /** Why the latest change of an activity was refused, and every refused change of it. */
+  private data class Rejection(val failure: ActivitySyncFailure, val operationIds: Set<String>)
+
+  // A later change the server confirmed supersedes an earlier refusal, so only the latest counts.
+  private fun ActivitySyncState.rejectionsByActivity(): Map<String, Rejection> =
+      outcomes
+          .groupBy { it.activityId }
+          .mapNotNull { (activityId, changes) ->
+            val failure = changes.last().failure ?: return@mapNotNull null
+            val refused = changes.filter { it.failure != null }.map { it.operationId }.toSet()
+            activityId to Rejection(failure, refused)
+          }
+          .toMap()
+
   companion object {
     /**
      * How long the plan keeps listening after leaving the screen, so a quick tab switch doesn't
@@ -255,6 +328,7 @@ class ItineraryViewModel(
         voteRepository: VoteRepository,
         hiddenActivityIds: Flow<Set<String>>,
         placePhotos: PlacePhotoRepository? = null,
+        activityRepository: ActivityRepository?,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         ItineraryViewModel(
@@ -263,6 +337,7 @@ class ItineraryViewModel(
             voteRepository,
             hiddenActivityIds = hiddenActivityIds,
             placePhotos = placePhotos,
+            activityRepository = activityRepository,
         )
       }
     }
@@ -290,3 +365,5 @@ private fun <T> Flow<Int>.observeKeepingLast(source: () -> Flow<T>): Flow<LiveVa
     }
     // Each event is a change to the previous state, so a failure cannot erase the last value.
     .runningFold(LiveValue<T>(value = null, failed = false)) { last, change -> change(last) }
+
+private const val TAG = "ItineraryViewModel"

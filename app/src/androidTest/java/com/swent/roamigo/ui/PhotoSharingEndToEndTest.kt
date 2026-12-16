@@ -46,6 +46,7 @@ import com.swent.roamigo.model.photo.PhotoScheduler
 import com.swent.roamigo.model.photo.PhotoSyncer
 import com.swent.roamigo.model.photo.PhotoUploadStatus
 import com.swent.roamigo.model.photo.PhotoUploaderFirestore
+import com.swent.roamigo.model.sync.SentWorkLog
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.TripDraft
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
@@ -328,9 +329,13 @@ class PhotoSharingEndToEndTest {
             }
         )
     val syncer =
-        PhotoSyncer(queue, files, PhotoUploaderFirestore({ traveller.db })) {
-          traveller.auth.currentUser?.uid
-        }
+        PhotoSyncer(
+            queue,
+            files,
+            PhotoUploaderFirestore({ traveller.db }),
+            { traveller.auth.currentUser?.uid },
+            SentWorkLog(),
+        )
     // WorkManager would run this once the device is online; here the round starts at once.
     val scheduler =
         object : PhotoScheduler {

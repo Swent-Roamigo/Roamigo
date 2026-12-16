@@ -3,6 +3,7 @@ package com.swent.roamigo.model.sync
 
 import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -49,5 +50,16 @@ class TripSyncStateTest {
     assertEquals(TripSyncState.Offline(0), repository.observe("trip").first())
     connectivity.online.value = true
     assertEquals(TripSyncState.Synced, repository.observe("trip").first())
+  }
+
+  @Test
+  fun aRepositoryWithoutTheQueuesNeverConfirmsAnything() = runBlocking {
+    val connectivity = FakeConnectivityRepository(isOnlineInitially = true)
+    val repository = ConnectivityTripSyncRepository(connectivity)
+
+    assertEquals(
+        emptyList<TripSentWork>(),
+        repository.confirmations("trip", repository.observe("trip")).toList(),
+    )
   }
 }

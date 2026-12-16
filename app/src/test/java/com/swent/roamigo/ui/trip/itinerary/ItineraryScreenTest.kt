@@ -21,8 +21,10 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -37,6 +39,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.place.PlacePhoto
+import com.swent.roamigo.model.trip.activity.ActivitySyncFailure
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.LocalDate
@@ -83,6 +86,9 @@ class ItineraryScreenTest {
       removalMessage: RemovalMessage? = null,
       onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
       onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
+      isOffline: Boolean = false,
+      onDismissSyncFailure: (String) -> Unit = {},
+      onDismissUnplacedFailures: () -> Unit = {},
   ) {
     composeRule.setContent {
       RoamigoTheme {
@@ -96,6 +102,9 @@ class ItineraryScreenTest {
             removalMessage = removalMessage,
             onUndoRemoval = onUndoRemoval,
             onRemovalMessageShown = onRemovalMessageShown,
+            isOffline = isOffline,
+            onDismissSyncFailure = onDismissSyncFailure,
+            onDismissUnplacedFailures = onDismissUnplacedFailures,
         )
       }
     }
@@ -439,17 +448,159 @@ class ItineraryScreenTest {
   }
 
   @Test
+  fun offlineShowsOneBannerInsteadOfTheRefreshWarning() {
+    show(ready(refreshFailed = true), isOffline = true)
+
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertIsDisplayed()
+    composeRule.onNodeWithText("saved on this device", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithText("The plan may be out of date.").assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.itinerary_retry).assertDoesNotExist()
+    composeRule.onNodeWithText("Belém Tower").assertIsDisplayed()
+  }
+
+  @Test
+  fun aRefusedChangeIsToldUnderItsActivityAndCanBeDismissed() {
+    val dismissed = mutableListOf<String>()
+    val refused = lx.copy(syncFailure = ActivitySyncFailure.NotFound)
+    show(ready(listOf(belem, refused)), onDismissSyncFailure = { dismissed += it })
+
+    composeRule
+        .onNodeWithTag(C.Tag.itinerarySyncFailure("lx"))
+        .assert(hasAnyDescendant(hasText("Not saved: someone else removed this activity.")))
+    composeRule.onNodeWithTag(C.Tag.itinerarySyncFailure("belem")).assertDoesNotExist()
+    composeRule
+        .onNodeWithContentDescription("Dismiss the unsaved change to LX Factory")
+        .performClick()
+    composeRule.runOnIdle { assertEquals(listOf("lx"), dismissed) }
+  }
+
+  @Test
+  fun aDismissalThatFailedIsToldOnceAndKeepsTheNotice() {
+    val refused = lx.copy(syncFailure = ActivitySyncFailure.NotFound)
+    var state by mutableStateOf(ready(listOf(refused)).copy(dismissFailed = true))
+    var shown = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryScreen(
+            state,
+            onSelectDay = {},
+            onRetry = {},
+            onAddActivity = {},
+            onOpenVotes = {},
+            onDismissFailureShown = {
+              shown++
+              state = state.copy(dismissFailed = false)
+            },
+        )
+      }
+    }
+
+    composeRule.onNodeWithText(DISMISS_FAILED).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerarySyncFailure("lx")).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+
+    composeRule.onNodeWithText(DISMISS_FAILED).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.itinerarySyncFailure("lx")).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(1, shown) }
+  }
+
+  @Test
+  fun undoReplacesTheFailedDismissalMessageWhichComesBackAfterwards() {
+    val removal = PendingActivityRemoval("trip-1", "lunch", "Lunch")
+    var message by mutableStateOf<RemovalMessage?>(null)
+    var shown = 0
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryScreen(
+            ready().copy(dismissFailed = true),
+            onSelectDay = {},
+            onRetry = {},
+            onAddActivity = {},
+            onOpenVotes = {},
+            removalMessage = message,
+            onDismissFailureShown = { shown++ },
+        )
+      }
+    }
+    composeRule.onNodeWithText(DISMISS_FAILED).assertIsDisplayed()
+
+    message = RemovalMessage.Undoable(removal)
+
+    composeRule.onNodeWithText("Undo").assertIsDisplayed()
+    composeRule.onNodeWithText(DISMISS_FAILED).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(0, shown) }
+
+    message = null
+
+    composeRule.onNodeWithText("Undo").assertDoesNotExist()
+    composeRule.onNodeWithText(DISMISS_FAILED).assertIsDisplayed()
+  }
+
+  @Test
+  fun eachRefusalReasonHasItsOwnMessage() {
+    val messages =
+        mapOf(
+            ActivitySyncFailure.PermissionDenied to
+                "Not saved: you can no longer change this trip.",
+            ActivitySyncFailure.InvalidDetails to "Not saved: these details were refused.",
+            ActivitySyncFailure.NotFound to "Not saved: someone else removed this activity.",
+            ActivitySyncFailure.Conflict to
+                "Not saved: this activity can no longer be changed this way.",
+            ActivitySyncFailure.Unknown to "Not saved: something went wrong.",
+        )
+    var failure by mutableStateOf(ActivitySyncFailure.PermissionDenied)
+    composeRule.setContent {
+      RoamigoTheme {
+        ItineraryScreen(ready(listOf(lx.copy(syncFailure = failure))), {}, {}, null, {})
+      }
+    }
+
+    for ((reason, message) in messages) {
+      composeRule.runOnIdle { failure = reason }
+      composeRule
+          .onNodeWithTag(C.Tag.itinerarySyncFailure("lx"))
+          .assert(hasAnyDescendant(hasText(message)))
+    }
+  }
+
+  @Test
+  fun refusedChangesWithoutARowAreToldInOneLine() {
+    var dismissals = 0
+    show(
+        ready().copy(unplacedFailures = setOf("cafe", "r1")),
+        onDismissUnplacedFailures = { dismissals++ },
+    )
+
+    composeRule.onNodeWithText("2 changes made offline could not be saved.").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss the unsaved changes").performClick()
+    composeRule.runOnIdle { assertEquals(1, dismissals) }
+  }
+
+  @Test
+  fun aPlanUnavailableOfflineShowsItsMessageWithoutTheBanner() {
+    show(ItineraryUiState.Unavailable, isOffline = true)
+
+    composeRule.onNodeWithText("The itinerary is unavailable offline.").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertDoesNotExist()
+  }
+
+  @Test
   @Config(qualifiers = "en-rUS-w640dp-h320dp")
-  fun everyRowIsReachableInLandscape() {
+  fun theOfflineBannerAndEveryRowAreReachableInLandscape() {
     val many =
         (0 until 8).map {
           ItineraryActivity("a$it", "Stop $it", place("Lisbon"), LocalTime.of(8 + it, 0))
         }
-    show(ready(many))
+    show(ready(many), isOffline = true)
 
+    composeRule.onNodeWithTag(C.Tag.itinerary_offline_banner).assertIsDisplayed()
     composeRule
         .onNodeWithTag(C.Tag.itinerary_list)
         .performScrollToNode(hasTestTag(C.Tag.itineraryActivity("a7")))
     composeRule.onNodeWithText("Stop 7").assertIsDisplayed()
+  }
+
+  private companion object {
+    const val DISMISS_FAILED = "Couldn't dismiss this. Try again."
   }
 }

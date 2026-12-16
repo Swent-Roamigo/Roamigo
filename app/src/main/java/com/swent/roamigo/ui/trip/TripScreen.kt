@@ -20,11 +20,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -37,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
+import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
@@ -72,6 +79,8 @@ internal enum class TripSection(val label: Int) {
  *
  * @param onRetryStopSharing tries again to stop sharing the location with an ended trip. When not
  *   null, the last attempt failed and the screen says so.
+ * @param sentConfirmation what a sync just sent of the trip, shown once as a snackbar, after which
+ *   [onConfirmationShown] is called; `null` when there is nothing to confirm.
  */
 @Composable
 internal fun TripScreen(
@@ -93,8 +102,18 @@ internal fun TripScreen(
     onAddClick: (() -> Unit)? = null,
     showEndedBanner: Boolean = false,
     onRetryStopSharing: (() -> Unit)? = null,
+    sentConfirmation: TripSentWork?,
+    onConfirmationShown: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+  val snackbars = remember { SnackbarHostState() }
+  val confirmation = sentConfirmation?.let { sentWorkMessage(it) }
+  val currentOnShown by rememberUpdatedState(onConfirmationShown)
+  LaunchedEffect(confirmation) {
+    if (confirmation == null) return@LaunchedEffect
+    snackbars.showSnackbar(confirmation, withDismissAction = true)
+    currentOnShown()
+  }
   val configuration = LocalConfiguration.current
   val inlineSyncStatus =
       configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && trip != null
@@ -177,7 +196,13 @@ internal fun TripScreen(
         )
       }
     }
-    Box(Modifier.weight(1f)) { content() }
+    Box(Modifier.weight(1f)) {
+      content()
+      SnackbarHost(
+          snackbars,
+          Modifier.align(Alignment.BottomCenter).testTag(C.Tag.trip_sync_confirmation),
+      )
+    }
     // Global destinations leave the current trip. A trip belongs to the Trips destination, so that
     // tab stays highlighted inside it.
     AppBottomBar(
@@ -186,6 +211,22 @@ internal fun TripScreen(
         onFriendsClick = onFriendsClick,
         tripsSelected = true,
     )
+  }
+}
+
+/** Says what a sync sent of the trip, for example "Sent 2 plan changes and 1 photo". */
+@Composable
+private fun sentWorkMessage(sent: TripSentWork): String? {
+  val changes = sent.activityChanges
+  val photos = sent.photos
+  val changesText = pluralStringResource(R.plurals.trip_sync_sent_changes, changes, changes)
+  val photosText = pluralStringResource(R.plurals.trip_sync_sent_photos, photos, photos)
+  return when {
+    changes > 0 && photos > 0 ->
+        stringResource(R.string.trip_sync_sent_both, changesText, photosText)
+    changes > 0 -> stringResource(R.string.trip_sync_sent, changesText)
+    photos > 0 -> stringResource(R.string.trip_sync_sent, photosText)
+    else -> null
   }
 }
 

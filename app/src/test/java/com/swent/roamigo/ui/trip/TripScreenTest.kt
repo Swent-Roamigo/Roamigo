@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
@@ -44,6 +45,8 @@ class TripScreenTest {
   private var today by mutableStateOf(LocalDate.of(2026, 11, 5))
   private val zone = ZoneId.systemDefault()
   private var lastConfirmedAt by mutableStateOf<Instant?>(null)
+  private var sentConfirmation by mutableStateOf<TripSentWork?>(null)
+  private var confirmationsShown = 0
   private var primaryClicks = 0
   private var tripsClicks = 0
   private var pauseClicks = 0
@@ -78,6 +81,11 @@ class TripScreenTest {
             onMapClick = {},
             onFriendsClick = {},
             onAddClick = if (withAddButton) ({ addClicks++ }) else null,
+            sentConfirmation = sentConfirmation,
+            onConfirmationShown = {
+              confirmationsShown++
+              sentConfirmation = null
+            },
         ) {
           Button(onClick = { primaryClicks++ }) { Text("Primary action") }
         }
@@ -148,6 +156,28 @@ class TripScreenTest {
     composeRule
         .onNodeWithTag(C.Tag.trip_sync_status)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+  }
+
+  @Test
+  fun confirmationSaysWhatWasSentOnceThenReportsItShown() {
+    show()
+
+    composeRule.runOnIdle { sentConfirmation = TripSentWork(photos = 1) }
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+
+    composeRule.onNodeWithText("Back online · sent 1 photo").assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(1, confirmationsShown) }
+    composeRule.runOnIdle { sentConfirmation = TripSentWork(activityChanges = 1) }
+    composeRule.onNodeWithText("Back online · sent 1 plan change").assertIsDisplayed()
+  }
+
+  @Test
+  fun nothingSentShowsNoConfirmation() {
+    sentConfirmation = TripSentWork()
+    show()
+
+    composeRule.onNodeWithText("Back online", substring = true).assertDoesNotExist()
   }
 
   @Test

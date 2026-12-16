@@ -61,6 +61,8 @@ import coil.compose.AsyncImage
 import com.swent.roamigo.R
 import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.ActivitySyncFailure
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.rememberTimeFormatter
@@ -91,6 +93,10 @@ import kotlinx.coroutines.flow.flowOf
  * @param activityObservation the trip’s shared activity source.
  * @param forecast the weather of the trip's days, shown above the plan, or `null` when there is
  *   none to show.
+ * @param isOffline whether the device is offline; the plan then says its edits are kept on the
+ *   device.
+ * @param activityRepository tells which changes saved offline the server refused, shown in the plan
+ *   until dismissed, or `null` when the plan does not show them.
  */
 @Composable
 fun ItineraryRoute(
@@ -108,6 +114,8 @@ fun ItineraryRoute(
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
     placePhotos: PlacePhotoRepository? = null,
+    isOffline: Boolean = false,
+    activityRepository: ActivityRepository? = null,
     onSelectedDayChange: (LocalDate?) -> Unit = {},
 ) {
   val model: ItineraryViewModel =
@@ -122,6 +130,7 @@ fun ItineraryRoute(
                   voteRepository,
                   activityRemovals?.hiddenActivityIds(tripId) ?: flowOf(emptySet()),
                   placePhotos,
+                  activityRepository,
               ),
       )
   LaunchedEffect(model, tripStartDate, tripEndDate) {
@@ -157,6 +166,10 @@ fun ItineraryRoute(
       removalMessage = removalMessage,
       onUndoRemoval = activityRemovals?.let { it::undo } ?: {},
       onRemovalMessageShown = activityRemovals?.let { it::consumeFailure } ?: {},
+      isOffline = isOffline,
+      onDismissSyncFailure = model::dismissSyncFailure,
+      onDismissUnplacedFailures = model::dismissUnplacedSyncFailures,
+      onDismissFailureShown = model::onDismissFailureShown,
   )
 }
 
@@ -180,6 +193,11 @@ enum class TripLoadError {
  * @param onUndoRemoval restores the removal the user undid from the snackbar.
  * @param onRemovalMessageShown called with a failed removal once it was told, so it is not told
  *   again.
+ * @param isOffline whether the device is offline, which the plan says in one banner.
+ * @param onDismissSyncFailure forgets the refused change shown under the activity with this ID.
+ * @param onDismissUnplacedFailures forgets the refused changes of activities not in the plan.
+ * @param onDismissFailureShown called once the user was told that a dismissal failed, so it is not
+ *   told again.
  */
 @Composable
 fun ItineraryScreen(
@@ -194,6 +212,10 @@ fun ItineraryScreen(
     removalMessage: RemovalMessage? = null,
     onUndoRemoval: (PendingActivityRemoval) -> Unit = {},
     onRemovalMessageShown: (PendingActivityRemoval) -> Unit = {},
+    isOffline: Boolean = false,
+    onDismissSyncFailure: (String) -> Unit = {},
+    onDismissUnplacedFailures: () -> Unit = {},
+    onDismissFailureShown: () -> Unit = {},
 ) {
   val snackbars = remember { SnackbarHostState() }
   val removalText = removalMessage?.let { message ->
@@ -222,6 +244,17 @@ fun ItineraryScreen(
       snackbars.showSnackbar(text, withDismissAction = true)
       currentOnShown(removalMessage.removal)
     }
+  }
+  // Undo only lasts a few seconds, so a removal message replaces this one instead of queueing
+  // behind it. An interrupted message is not consumed: it is shown again afterwards.
+  val tellDismissFailed =
+      state is ItineraryUiState.Ready && state.dismissFailed && removalMessage == null
+  val dismissFailedText = stringResource(R.string.itinerary_sync_failure_dismiss_failed)
+  val currentOnDismissFailureShown by rememberUpdatedState(onDismissFailureShown)
+  LaunchedEffect(tellDismissFailed) {
+    if (!tellDismissFailed) return@LaunchedEffect
+    snackbars.showSnackbar(dismissFailedText, withDismissAction = true)
+    currentOnDismissFailureShown()
   }
   Box(modifier.fillMaxSize().testTag(C.Tag.itinerary_screen)) {
     when (state) {
@@ -266,6 +299,9 @@ fun ItineraryScreen(
               onOpenVotes,
               onOpenActivity,
               forecast,
+              isOffline,
+              onDismissSyncFailure,
+              onDismissUnplacedFailures,
           )
     }
     SnackbarHost(
@@ -284,6 +320,9 @@ private fun ItineraryContent(
     onOpenVotes: () -> Unit,
     onOpenActivity: ((String) -> Unit)?,
     forecast: TripForecastUi?,
+    isOffline: Boolean,
+    onDismissSyncFailure: (String) -> Unit,
+    onDismissUnplacedFailures: () -> Unit,
 ) {
   val timeFormatter = rememberTimeFormatter()
   val startTimes =
@@ -308,8 +347,22 @@ private fun ItineraryContent(
         )
       }
     }
-    if (state.refreshFailed) {
+    // Offline, the plan cannot refresh anyway, so one banner says why and that edits are kept.
+    if (isOffline) {
+      item { OfflinePlanBanner() }
+    } else if (state.refreshFailed) {
       item { RefreshFailedBanner(onRetry) }
+    }
+    if (state.unplacedFailures.isNotEmpty()) {
+      item {
+        val count = state.unplacedFailures.size
+        SyncFailureNotice(
+            pluralStringResource(R.plurals.itinerary_sync_failures_unplaced, count, count),
+            stringResource(R.string.itinerary_sync_failure_dismiss_unplaced),
+            onDismissUnplacedFailures,
+            Modifier.testTag(C.Tag.itinerary_unplaced_failures),
+        )
+      }
     }
     if (state.days.isNotEmpty()) {
       item { DayChips(state.days, state.selectedDay, onSelectDay) }
@@ -323,12 +376,22 @@ private fun ItineraryContent(
           item { EmptyPlan(stringResource(R.string.itinerary_empty_day), addOnSelectedDay) }
       else ->
           itemsIndexed(state.activities, key = { _, activity -> activity.id }) { index, activity ->
-            ActivityRow(
-                activity,
-                startTimes[index],
-                timeColumnWidth,
-                onClick = onOpenActivity?.let { open -> { open(activity.id) } },
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+              ActivityRow(
+                  activity,
+                  startTimes[index],
+                  timeColumnWidth,
+                  onClick = onOpenActivity?.let { open -> { open(activity.id) } },
+              )
+              activity.syncFailure?.let { failure ->
+                SyncFailureNotice(
+                    stringResource(failure.message()),
+                    stringResource(R.string.itinerary_sync_failure_dismiss, activity.name),
+                    { onDismissSyncFailure(activity.id) },
+                    Modifier.testTag(C.Tag.itinerarySyncFailure(activity.id)),
+                )
+              }
+            }
           }
     }
     if (state.waitingSuggestions > 0) {
@@ -380,6 +443,59 @@ private fun WaitingSuggestionsRow(count: Int, onOpenVotes: () -> Unit) {
     }
   }
 }
+
+@Composable
+private fun OfflinePlanBanner() {
+  Surface(
+      Modifier.fillMaxWidth()
+          .padding(horizontal = Spacing.screenPadding)
+          .testTag(C.Tag.itinerary_offline_banner),
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.surfaceVariant,
+  ) {
+    Text(
+        stringResource(R.string.itinerary_offline_banner),
+        Modifier.padding(Spacing.medium),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+  }
+}
+
+/** Tells that the server refused a change saved offline, until the user dismisses it. */
+@Composable
+private fun SyncFailureNotice(
+    message: String,
+    dismissDescription: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+) {
+  Row(
+      modifier.fillMaxWidth().padding(horizontal = Spacing.screenPadding),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        message,
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+    TextButton(
+        onClick = onDismiss,
+        Modifier.semantics { contentDescription = dismissDescription },
+    ) {
+      Text(stringResource(R.string.itinerary_sync_failure_dismiss_label))
+    }
+  }
+}
+
+private fun ActivitySyncFailure.message(): Int =
+    when (this) {
+      ActivitySyncFailure.PermissionDenied -> R.string.itinerary_sync_failure_permission
+      ActivitySyncFailure.InvalidDetails -> R.string.itinerary_sync_failure_invalid
+      ActivitySyncFailure.NotFound -> R.string.itinerary_sync_failure_not_found
+      ActivitySyncFailure.Conflict -> R.string.itinerary_sync_failure_conflict
+      ActivitySyncFailure.Unknown -> R.string.itinerary_sync_failure_unknown
+    }
 
 @Composable
 private fun RefreshFailedBanner(onRetry: () -> Unit) {

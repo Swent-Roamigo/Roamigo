@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.map
  * user.
  *
  * @param currentUserId the signed-in user, read when [observe] is called.
+ * @param sent what the syncs sent, which [confirmations] takes once the trip is synced.
  * @param dispatcher decodes the queues off the main thread, since the header collects on it.
  */
 internal class DefaultTripSyncRepository(
@@ -36,6 +39,7 @@ internal class DefaultTripSyncRepository(
     private val connectivity: ConnectivityRepository,
     private val work: SyncWorkMonitor,
     private val currentUserId: () -> String?,
+    private val sent: SentWorkLog,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : TripSyncRepository {
 
@@ -68,5 +72,26 @@ internal class DefaultTripSyncRepository(
         }
         .distinctUntilChanged()
         .flowOn(dispatcher)
+  }
+
+  // The syncs record an item before they mark it sent, so its count exists once the trip is synced.
+  // Every Synced takes the counts, but only a pass that followed Offline is told: a photo uploaded
+  // while online also goes through the queue, and "Back online" would be wrong for it.
+  override fun confirmations(
+      tripId: String,
+      states: Flow<TripSyncState>,
+  ): Flow<TripSentWork> {
+    val userId = currentUserId() ?: return emptyFlow()
+    return flow {
+      var wasOffline = false
+      states.collect { state ->
+        if (state is TripSyncState.Offline) wasOffline = true
+        if (state == TripSyncState.Synced) {
+          val work = sent.take(userId, tripId)
+          if (wasOffline && work != null) emit(work)
+          wasOffline = false
+        }
+      }
+    }
   }
 }

@@ -1,6 +1,8 @@
 // Implemented with assistance from Claude (Anthropic).
 package com.swent.roamigo.model.photo
 
+import com.swent.roamigo.model.sync.SentWorkLog
+import com.swent.roamigo.model.sync.TripSentWork
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -27,10 +29,11 @@ class PhotoSyncerTest {
   private var userId: String? = "u1"
   private lateinit var files: PhotoFileStore
   private lateinit var syncer: PhotoSyncer
+  private val sent = SentWorkLog()
 
   private fun create() {
     files = PhotoFileStore(folder.newFolder())
-    syncer = PhotoSyncer(queue, files, uploader) { userId }
+    syncer = PhotoSyncer(queue, files, uploader, { userId }, sent)
   }
 
   /** Saves a photo as the camera and the repository would: its file exists and it is queued. */
@@ -38,8 +41,9 @@ class PhotoSyncerTest {
       id: String,
       owner: String = "u1",
       status: PhotoUploadStatus = PhotoUploadStatus.WAITING,
+      tripId: String = "t1",
   ): File {
-    val photo = pendingPhoto(id, userId = owner, status = status)
+    val photo = pendingPhoto(id, tripId = tripId, userId = owner, status = status)
     val file = files.fileOf(photo)
     file.writeText("jpeg")
     queue.add(photo)
@@ -57,6 +61,55 @@ class PhotoSyncerTest {
     assertFalse(retryLater)
     assertEquals(emptyList<PendingPhoto>(), queue.current)
     assertFalse(file.exists())
+  }
+
+  @Test
+  fun countsOnlyTheUploadedPhotosOfEachTrip() = runTest {
+    create()
+    save("a")
+    save("b")
+    save("c", tripId = "t2")
+    save("other", owner = "u2")
+    uploader.failure = { if (it.id == "b") IOException("offline") else null }
+
+    syncer.sync()
+
+    assertEquals(TripSentWork(photos = 1), sent.take("u1", "t1"))
+    assertEquals(TripSentWork(photos = 1), sent.take("u1", "t2"))
+    assertEquals(null, sent.take("u2", "t1"))
+  }
+
+  @Test
+  fun countsEveryConfirmedPhotoAndKeepsTheFailedOneForTheNextRound() = runTest {
+    create()
+    save("a")
+    save("b")
+    save("c")
+    save("refused")
+    uploader.failure = {
+      if (it.id == "refused") PhotoUploadException("not a member", retryable = false) else null
+    }
+
+    syncer.sync()
+
+    assertEquals(TripSentWork(photos = 3), sent.take("u1", "t1"))
+    assertEquals(
+        listOf("refused" to PhotoUploadStatus.FAILED),
+        queue.current.map { it.id to it.status },
+    )
+  }
+
+  @Test
+  fun aStoppedUploadCountsNothing() = runTest {
+    create()
+    save("a")
+    uploader.onUpload = { awaitCancellation() }
+
+    val job = launch { syncer.sync() }
+    runCurrent()
+    job.cancelAndJoin()
+
+    assertEquals(null, sent.take("u1", "t1"))
   }
 
   @Test

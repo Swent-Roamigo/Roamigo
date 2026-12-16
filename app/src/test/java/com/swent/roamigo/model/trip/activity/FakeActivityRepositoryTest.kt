@@ -40,6 +40,17 @@ class FakeActivityRepositoryTest {
     assertEquals(ActivitySyncState(), repository.observeSyncState("trip").first())
   }
 
+  // A creation's operation ID is its activity ID, so a dismissal must not be taken for a removal.
+  @Test
+  fun aRepositoryWithoutSavedChangesKeepsTheActivityWhoseIdIsDismissed() = runBlocking {
+    val repository = FakeActivityRepository(currentUserId = "member")
+    repository.createActivity("trip", "lunch", draft)
+
+    repository.dismissSyncFailures("trip", setOf("lunch"))
+
+    assertEquals(listOf("lunch"), repository.observeActivities("trip").first().map { it.uid })
+  }
+
   @Test
   fun boundSuggestionRejectsWrongAuthorBeforeStoringEitherDocument() = runBlocking {
     val repository = FakeActivityRepository(currentUserId = "member")

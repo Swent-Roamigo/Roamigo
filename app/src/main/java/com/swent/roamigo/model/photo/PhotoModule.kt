@@ -8,16 +8,19 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestore
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.io.File
 
 /**
  * The photo pipeline, built once per app process. It lives outside any screen because WorkManager
  * needs the [syncer] to upload photos while no screen is open.
  *
+ * @param sent counts the photos the server confirmed, for the trip screen.
  * @param currentUserId the signed-in user, or null.
  */
 class PhotoModule(
     context: Context,
+    sent: SentWorkLog,
     firestore: () -> FirebaseFirestore = { Firebase.firestore },
     currentUserId: () -> String? = { Firebase.auth.currentUser?.uid },
 ) {
@@ -27,7 +30,7 @@ class PhotoModule(
   internal val queue: PhotoQueue = DataStorePhotoQueue(appContext)
 
   val syncer =
-      PhotoSyncer(queue, files, PhotoUploaderFirestore(firestore = firestore), currentUserId)
+      PhotoSyncer(queue, files, PhotoUploaderFirestore(firestore = firestore), currentUserId, sent)
   // WorkManager starts only when a photo is saved or a sync is scheduled, not with the app.
   val scheduler: PhotoScheduler = PhotoSchedulerWorkManager { WorkManager.getInstance(appContext) }
   val repository: PhotoRepository =

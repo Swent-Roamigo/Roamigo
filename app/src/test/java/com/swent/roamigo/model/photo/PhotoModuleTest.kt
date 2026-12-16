@@ -7,6 +7,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.swent.roamigo.RoamigoApplication
+import com.swent.roamigo.model.sync.SentWorkLog
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -43,7 +44,7 @@ class PhotoModuleTest {
 
   @Test
   fun savesPhotosInsideTheAppsPrivatePhotoFolder() {
-    val module = PhotoModule(application) { "me" }
+    val module = PhotoModule(application, SentWorkLog()) { "me" }
 
     val file = module.repository.newPhotoFile()
 
@@ -56,7 +57,7 @@ class PhotoModuleTest {
         application,
         Configuration.Builder().build(),
     )
-    val module = PhotoModule(application) { "me" }
+    val module = PhotoModule(application, SentWorkLog()) { "me" }
     val file = module.repository.newPhotoFile().also { it.writeText("jpeg") }
 
     runBlocking { module.repository.savePhoto("trip", file, 1L, null) }

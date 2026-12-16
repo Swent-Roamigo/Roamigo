@@ -31,6 +31,22 @@ internal enum class ActivityCreationStatus {
   NotFound,
 }
 
+/**
+ * Why the server rejected an operation in this status, or `null` if it did not. The refusals shown
+ * and the ones [ActivityCreationQueue.forgetRejected] deletes both come from here, without an
+ * `else`, so a new status must be classified to compile.
+ */
+internal fun ActivityCreationStatus.failure(): ActivitySyncFailure? =
+    when (this) {
+      ActivityCreationStatus.Waiting,
+      ActivityCreationStatus.Confirmed -> null
+      ActivityCreationStatus.AccessRejected -> ActivitySyncFailure.PermissionDenied
+      ActivityCreationStatus.DraftRejected -> ActivitySyncFailure.InvalidDetails
+      ActivityCreationStatus.NotFound -> ActivitySyncFailure.NotFound
+      ActivityCreationStatus.Conflict -> ActivitySyncFailure.Conflict
+      ActivityCreationStatus.ReplayFailed -> ActivitySyncFailure.Unknown
+    }
+
 /** Identifies a queued activity: the account that made it, its trip and the activity's own ID. */
 internal data class QueuedActivityKey(
     val userId: String,
@@ -192,6 +208,24 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
           }
     }
     return undone
+  }
+
+  /**
+   * Forgets the creations and changes of [tripId] whose operation IDs are in [operationIds], when
+   * the server refused them. A creation's operation ID is its activity ID. Waiting and confirmed
+   * entries are kept, since the sync still needs them.
+   */
+  suspend fun forgetRejected(userId: String, tripId: String, operationIds: Set<String>) {
+    store.edit { preferences ->
+      for (id in operationIds) {
+        val creationKey = entryKey(QueuedActivityKey(userId, tripId, id))
+        val creation = decode(preferences[creationKey], userId)
+        if (creation?.status?.failure() != null) preferences.remove(creationKey)
+        val changeKey = changeKey(userId, tripId, id)
+        val change = decodeChange(preferences[changeKey], userId)
+        if (change?.status?.failure() != null) preferences.remove(changeKey)
+      }
+    }
   }
 
   /** Whether [change] is still waiting, read after every edit already started has finished. */

@@ -8,9 +8,15 @@ import com.swent.roamigo.model.place.PlacePhoto
 import com.swent.roamigo.model.place.PlacePhotoRepository
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import com.swent.roamigo.model.trip.activity.ActivityChangeKind
 import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
+import com.swent.roamigo.model.trip.activity.ActivitySyncFailure
+import com.swent.roamigo.model.trip.activity.ActivitySyncOutcome
+import com.swent.roamigo.model.trip.activity.ActivitySyncState
+import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.activity.sampleActivity
@@ -18,6 +24,7 @@ import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
+import java.io.IOException
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -36,6 +43,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -98,14 +106,258 @@ class ItineraryViewModelTest {
       today: LocalDate = DAY_1,
       hidden: Flow<Set<String>> = flowOf(emptySet()),
       photos: PlacePhotoRepository? = null,
+      activities: ActivityRepository? = null,
   ) {
     val clock = Clock.fixed(today.atTime(12, 0).atZone(ZONE).toInstant(), ZONE)
-    viewModel = ItineraryViewModel(TRIP_ID, observation, votes, clock, hidden, photos)
+    viewModel = ItineraryViewModel(TRIP_ID, observation, votes, clock, hidden, photos, activities)
     subscribers.launch { viewModel.uiState.collect() }
     store.put("itinerary", viewModel)
   }
 
   private fun ready() = viewModel.uiState.value as ItineraryUiState.Ready
+
+  /**
+   * Reports [syncState] for the trip and records the changes the user dismissed, or fails to
+   * dismiss them with [dismissalError].
+   */
+  private class SyncStates : ActivityRepository by FakeActivityRepository() {
+    val syncState = MutableStateFlow(ActivitySyncState())
+    val dismissed = mutableListOf<Set<String>>()
+    var dismissalError: IOException? = null
+
+    override fun observeSyncState(tripId: String): Flow<ActivitySyncState> = syncState
+
+    override suspend fun dismissSyncFailures(tripId: String, operationIds: Set<String>) {
+      dismissalError?.let { throw it }
+      dismissed += operationIds
+      syncState.value =
+          syncState.value.copy(
+              outcomes = syncState.value.outcomes.filterNot { it.operationId in operationIds }
+          )
+    }
+  }
+
+  private fun outcome(
+      operationId: String,
+      activityId: String,
+      failure: ActivitySyncFailure?,
+      kind: ActivityChangeKind = ActivityChangeKind.Edit,
+  ) = ActivitySyncOutcome(operationId, activityId, kind, failure)
+
+  @Test
+  fun aRefusedChangeIsShownOnItsActivityUntilALaterChangeIsConfirmed() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        sync.syncState.value =
+            ActivitySyncState(
+                outcomes = listOf(outcome("e1", "museum", ActivitySyncFailure.Conflict))
+            )
+        createViewModel(activities = sync)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        assertEquals(ActivitySyncFailure.Conflict, ready().activities.single().syncFailure)
+        assertEquals(emptySet<String>(), ready().unplacedFailures)
+
+        sync.syncState.value =
+            sync.syncState.value.copy(
+                outcomes = sync.syncState.value.outcomes + outcome("e2", "museum", null)
+            )
+        runCurrent()
+
+        assertEquals(null, ready().activities.single().syncFailure)
+      }
+
+  @Test
+  fun refusedChangesOfActivitiesNotInThePlanAreToldTogetherAndDismissedTogether() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        sync.syncState.value =
+            ActivitySyncState(
+                outcomes =
+                    listOf(
+                        outcome(
+                            "cafe",
+                            "cafe",
+                            ActivitySyncFailure.PermissionDenied,
+                            ActivityChangeKind.Create,
+                        ),
+                        outcome("e1", "museum", ActivitySyncFailure.InvalidDetails),
+                        outcome(
+                            "r1",
+                            "gone",
+                            ActivitySyncFailure.NotFound,
+                            ActivityChangeKind.Remove,
+                        ),
+                    )
+            )
+        createViewModel(activities = sync)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        assertEquals(setOf("cafe", "r1"), ready().unplacedFailures)
+
+        viewModel.dismissUnplacedSyncFailures()
+        runCurrent()
+        assertEquals(listOf(setOf("cafe", "r1")), sync.dismissed)
+        assertEquals(emptySet<String>(), ready().unplacedFailures)
+
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+        assertEquals(setOf("e1"), sync.dismissed.last())
+        assertEquals(null, ready().activities.single().syncFailure)
+      }
+
+  @Test
+  fun everyRefusedChangeOfAnActivityIsDismissedTogetherWithTheLatestReasonShown() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        sync.syncState.value =
+            ActivitySyncState(
+                outcomes =
+                    listOf(
+                        outcome("e1", "museum", ActivitySyncFailure.InvalidDetails),
+                        outcome("e2", "museum", ActivitySyncFailure.Conflict),
+                    )
+            )
+        createViewModel(activities = sync)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        assertEquals(ActivitySyncFailure.Conflict, ready().activities.single().syncFailure)
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+
+        assertEquals(listOf(setOf("e1", "e2")), sync.dismissed)
+        assertEquals(null, ready().activities.single().syncFailure)
+      }
+
+  @Test
+  fun dismissingARefusalLeavesAnEarlierConfirmedChangeOfTheActivityAlone() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        sync.syncState.value =
+            ActivitySyncState(
+                outcomes =
+                    listOf(
+                        outcome("e1", "museum", failure = null),
+                        outcome("e2", "museum", ActivitySyncFailure.Conflict),
+                    )
+            )
+        createViewModel(activities = sync)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+
+        assertEquals(listOf(setOf("e2")), sync.dismissed)
+      }
+
+  @Test
+  fun dismissingUnplacedRefusalsBeforeThePlanIsShownForgetsNothing() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activityState.value = TripActivityState.Retrying(null)
+        sync.syncState.value =
+            ActivitySyncState(
+                outcomes = listOf(outcome("cafe", "cafe", ActivitySyncFailure.PermissionDenied))
+            )
+        createViewModel(activities = sync)
+        runCurrent()
+        assertEquals(ItineraryUiState.Loading, viewModel.uiState.value)
+
+        viewModel.dismissUnplacedSyncFailures()
+        runCurrent()
+
+        assertEquals(emptyList<Set<String>>(), sync.dismissed)
+      }
+
+  @Test
+  fun aDismissalThatFailsIsToldOnceAndKeepsTheRefusedChangeVisible() =
+      runTest(dispatcher) {
+        showRefusedMuseumWhoseDismissalFails()
+        assertFalse(ready().dismissFailed)
+
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+
+        assertTrue(ready().dismissFailed)
+        assertEquals(ActivitySyncFailure.NotFound, ready().activities.single().syncFailure)
+
+        viewModel.onDismissFailureShown()
+        runCurrent()
+
+        assertFalse(ready().dismissFailed)
+        assertEquals(ActivitySyncFailure.NotFound, ready().activities.single().syncFailure)
+      }
+
+  @Test
+  fun dismissingAgainAfterAFailureClearsTheMessageWithTheNotice() =
+      runTest(dispatcher) {
+        val sync = showRefusedMuseumWhoseDismissalFails()
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+        assertTrue(ready().dismissFailed)
+
+        sync.dismissalError = null
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+
+        assertFalse(ready().dismissFailed)
+        assertEquals(null, ready().activities.single().syncFailure)
+      }
+
+  private fun TestScope.showRefusedMuseumWhoseDismissalFails(): SyncStates {
+    val sync = SyncStates()
+    sync.dismissalError = IOException("disk full")
+    sync.syncState.value =
+        ActivitySyncState(outcomes = listOf(outcome("e1", "museum", ActivitySyncFailure.NotFound)))
+    observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+    createViewModel(activities = sync)
+    viewModel.setTripDates(DAY_1, DAY_2)
+    runCurrent()
+    return sync
+  }
+
+  @Test
+  fun dismissingWithoutARefusedChangeAsksNothing() =
+      runTest(dispatcher) {
+        val sync = SyncStates()
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        sync.syncState.value =
+            ActivitySyncState(outcomes = listOf(outcome("e1", "museum", failure = null)))
+        createViewModel(activities = sync)
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        viewModel.dismissSyncFailure("museum")
+        viewModel.dismissSyncFailure("unknown")
+        viewModel.dismissUnplacedSyncFailures()
+        runCurrent()
+
+        assertEquals(emptyList<Set<String>>(), sync.dismissed)
+        assertEquals(null, ready().activities.single().syncFailure)
+      }
+
+  @Test
+  fun withoutAnActivityRepositoryNothingIsRefusedOrDismissed() =
+      runTest(dispatcher) {
+        observation.activities = listOf(activity("museum", DAY_1.atTime(9, 0)))
+        createViewModel()
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        viewModel.dismissSyncFailure("museum")
+        runCurrent()
+
+        assertEquals(null, ready().activities.single().syncFailure)
+        assertEquals(emptySet<String>(), ready().unplacedFailures)
+      }
 
   @Test
   fun listsOnlyAcceptedActivitiesOfTheSelectedDayInStartOrder() =
