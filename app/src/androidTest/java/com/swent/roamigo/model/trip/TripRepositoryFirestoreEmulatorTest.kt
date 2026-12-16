@@ -581,7 +581,7 @@ class TripRepositoryFirestoreEmulatorTest {
     alice.voteRepository.createVote(vote)
 
     assertPermissionDenied { bob.voteRepository.getVote(tripId, vote.uid) }
-    assertPermissionDenied { bob.voteRepository.serverVotes(tripId) }
+    assertPermissionDenied { withTimeout(10_000) { bob.voteRepository.serverVotes(tripId) } }
     assertPermissionDenied {
       withTimeout(10_000) { bob.voteRepository.observeVotes(tripId).first() }
     }
@@ -777,7 +777,7 @@ class TripRepositoryFirestoreEmulatorTest {
     assertPermissionDenied { bob.voteRepository.submitBallot(tripId, "vote", ballot) }
 
     alice.auth.signOut()
-    assertPermissionDenied { alice.voteRepository.serverVotes(tripId) }
+    assertPermissionDenied { withTimeout(10_000) { alice.voteRepository.serverVotes(tripId) } }
     assertPermissionDenied {
       alice.voteRepository.createVote(voteCreatedBy(alice).copy(uid = "new"))
     }

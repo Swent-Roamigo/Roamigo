@@ -1029,11 +1029,18 @@ class VoteRepositoryFirestoreTest {
 
   @Test
   fun observeVotesRejectsMalformedSnapshotsWithoutEmittingPartialLists() = runTest {
-    for (snapshot in
+    val invalidDocuments =
         listOf(
-            voteQuery(document(vote.uid, voteData), document("bad", voteData - "question")),
-            null,
-        )) {
+            voteData - "question",
+            voteData + ("status" to "UNKNOWN"),
+            voteData + ("options" to listOf(mapOf("uid" to "option-1"))),
+            voteData + ("creationTime" to "yesterday"),
+            voteData + ("closingTime" to "tomorrow"),
+            voteData + ("winningOptionId" to 42),
+        )
+    val snapshots =
+        invalidDocuments.map { voteQuery(document(vote.uid, voteData), document("bad", it)) } + null
+    for (snapshot in snapshots) {
       reset(votes)
       val registration = mock(ListenerRegistration::class.java)
       `when`(

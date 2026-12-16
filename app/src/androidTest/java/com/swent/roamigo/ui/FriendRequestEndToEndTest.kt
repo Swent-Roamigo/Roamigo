@@ -24,7 +24,6 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.waitFor
 import com.swent.roamigo.waitUntilGone
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
@@ -77,7 +76,7 @@ class FriendRequestEndToEndTest {
 
     assertEquals("ACCEPTED", friendshipStatus())
     assertEquals(listOf(recipient.uid), friendIdsAsSender())
-    assertTrue(emulatorCall { recipient.friends.observeIncomingRequests().first() }.isEmpty())
+    assertTrue(pendingRequestIdsForRecipient().isEmpty())
   }
 
   @Test
@@ -91,7 +90,7 @@ class FriendRequestEndToEndTest {
     assertEquals("DECLINED", friendshipStatus())
     assertTrue(friendIdsAsSender().isEmpty())
     assertTrue(emulatorCall { recipient.friends.getFriends() }.isEmpty())
-    assertTrue(emulatorCall { recipient.friends.observeIncomingRequests().first() }.isEmpty())
+    assertTrue(pendingRequestIdsForRecipient().isEmpty())
   }
 
   private fun openFriendsAsRecipient() {
@@ -126,6 +125,19 @@ class FriendRequestEndToEndTest {
         .get(Source.SERVER)
         .await()
         .getString("status")
+  }
+
+  // Reads the server, not the Friends screen's listener that shares this client's cache.
+  private fun pendingRequestIdsForRecipient(): List<String> = emulatorCall {
+    recipient.db
+        .collection("friendships")
+        .whereArrayContains("participantIds", recipient.uid)
+        .whereEqualTo("status", "PENDING")
+        .whereEqualTo("recipientUserId", recipient.uid)
+        .get(Source.SERVER)
+        .await()
+        .documents
+        .map { it.id }
   }
 
   private fun friendIdsAsSender(): List<String> = emulatorCall {
