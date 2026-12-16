@@ -118,55 +118,20 @@ internal fun TripScreen(
   val inlineSyncStatus =
       configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && trip != null
   Column(modifier.fillMaxSize().safeDrawingPadding()) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      IconButton(onClick = onBack) {
-        Icon(
-            Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = stringResource(R.string.trip_details_back),
-        )
-      }
-      Column(Modifier.weight(1f)) {
-        if (trip != null) {
-          Text(trip.name, style = MaterialTheme.typography.headlineMedium)
-          val locale = configuration.locales[0]
-          val formatter = DateTimeFormatter.ofPattern("EEE d MMM", locale)
-          // The header is identical on every tab so switching tabs never changes it.
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-            Text(
-                "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
-                modifier = Modifier.align(Alignment.CenterVertically),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+    TripHeaderRow(
+        trip = trip,
+        showPauseSharing = selectedTab != TripSection.Map && isSharing,
+        onBack = onBack,
+        onMembersClick = onMembersClick,
+        onAddClick = onAddClick,
+        onPauseSharing = onPauseSharing,
+        inlineSyncStatus =
             if (inlineSyncStatus) {
-              TripSyncStatus(
-                  syncState,
-                  lastConfirmedAt,
-                  today,
-                  zone,
-                  Modifier.align(Alignment.CenterVertically),
-              )
-            }
-          }
-        }
-      }
-      if (trip != null) {
-        TripMemberAvatars(
-            members = trip.members,
-            memberCount = trip.memberCount,
-            onClick = onMembersClick,
-        )
-      }
-      if (onAddClick != null) {
-        IconButton(onClick = onAddClick, modifier = Modifier.testTag(C.Tag.trip_add_button)) {
-          Icon(Icons.Default.Add, contentDescription = stringResource(R.string.trip_add_menu))
-        }
-      }
-      if (selectedTab != TripSection.Map && isSharing) {
-        TextButton(onClick = onPauseSharing) {
-          Text(stringResource(R.string.trip_map_pause_sharing))
-        }
-      }
-    }
+              { syncModifier ->
+                TripSyncStatus(syncState, lastConfirmedAt, today, zone, syncModifier)
+              }
+            } else null,
+    )
     if (showEndedBanner) {
       EndedTripBanner(
           Modifier.padding(horizontal = Spacing.screenPadding, vertical = Spacing.small)
@@ -183,19 +148,7 @@ internal fun TripScreen(
               .padding(horizontal = Spacing.screenPadding, vertical = Spacing.small),
       )
     }
-    // The same background as the header above it, not the white of a surface.
-    SecondaryTabRow(
-        selectedTabIndex = selectedTab.ordinal,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-      TripSection.entries.forEach { section ->
-        Tab(
-            selected = section == selectedTab,
-            onClick = { onTabSelected(section) },
-            text = { Text(stringResource(section.label)) },
-        )
-      }
-    }
+    TripTabRow(selectedTab, onTabSelected)
     Box(Modifier.weight(1f)) {
       content()
       SnackbarHost(
@@ -211,6 +164,78 @@ internal fun TripScreen(
         onFriendsClick = onFriendsClick,
         tripsSelected = true,
     )
+  }
+}
+
+/**
+ * The trip's name, dates and members with its actions, identical on every section.
+ *
+ * @param inlineSyncStatus shows the sync status beside the dates, where there is room for it.
+ */
+@Composable
+private fun TripHeaderRow(
+    trip: TripHeaderUiState?,
+    showPauseSharing: Boolean,
+    onBack: () -> Unit,
+    onMembersClick: () -> Unit,
+    onAddClick: (() -> Unit)?,
+    onPauseSharing: () -> Unit,
+    inlineSyncStatus: (@Composable (Modifier) -> Unit)?,
+) {
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    IconButton(onClick = onBack) {
+      Icon(
+          Icons.AutoMirrored.Filled.ArrowBack,
+          contentDescription = stringResource(R.string.trip_details_back),
+      )
+    }
+    Column(Modifier.weight(1f)) {
+      if (trip != null) {
+        Text(trip.name, style = MaterialTheme.typography.headlineMedium)
+        val locale = LocalConfiguration.current.locales[0]
+        val formatter = DateTimeFormatter.ofPattern("EEE d MMM", locale)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+          Text(
+              "${formatter.format(trip.startDate)} – ${formatter.format(trip.endDate)}",
+              modifier = Modifier.align(Alignment.CenterVertically),
+              style = MaterialTheme.typography.bodyMedium,
+          )
+          inlineSyncStatus?.invoke(Modifier.align(Alignment.CenterVertically))
+        }
+      }
+    }
+    if (trip != null) {
+      TripMemberAvatars(
+          members = trip.members,
+          memberCount = trip.memberCount,
+          onClick = onMembersClick,
+      )
+    }
+    if (onAddClick != null) {
+      IconButton(onClick = onAddClick, modifier = Modifier.testTag(C.Tag.trip_add_button)) {
+        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.trip_add_menu))
+      }
+    }
+    if (showPauseSharing) {
+      TextButton(onClick = onPauseSharing) { Text(stringResource(R.string.trip_map_pause_sharing)) }
+    }
+  }
+}
+
+/** One tab per [TripSection], on the same background as the header above it. */
+@Composable
+private fun TripTabRow(selectedTab: TripSection, onTabSelected: (TripSection) -> Unit) {
+  SecondaryTabRow(
+      selectedTabIndex = selectedTab.ordinal,
+      containerColor = MaterialTheme.colorScheme.background,
+  ) {
+    TripSection.entries.forEach { section ->
+      Tab(
+          selected = section == selectedTab,
+          onClick = { onTabSelected(section) },
+          text = { Text(stringResource(section.label)) },
+      )
+    }
   }
 }
 
