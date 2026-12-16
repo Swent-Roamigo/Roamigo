@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -395,6 +396,10 @@ class RoamigoAppTest {
 
     waitForTag(C.Tag.trips_main_trip_card)
     composeRule.onAllNodesWithTag("trip_ready").assertCountEquals(0)
+    // The card is the trip that was just created, not a stale or other trip.
+    composeRule
+        .onNodeWithTag(C.Tag.trips_main_trip_card)
+        .assertTextContains("Lisbon", substring = true)
   }
 
   @Test

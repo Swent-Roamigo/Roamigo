@@ -662,7 +662,8 @@ private fun RoamigoNavigation(
           onInviteClick = { inviteTripId = id },
           onShareLocationClick = { openTrip(openMap = true) },
           onOpenItineraryClick = { openTrip(openMap = false) },
-          onBackToTripsClick = { leaveForTrips(navController) },
+          // Repeated taps must not start another navigation while this screen is leaving.
+          onBackToTripsClick = dropUnlessResumed { leaveForTrips(navController) },
           currentUserId = authRepository.getCurrentUser()?.uid.orEmpty(),
       )
     }
