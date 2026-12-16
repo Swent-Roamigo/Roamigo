@@ -19,6 +19,7 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import java.util.concurrent.Executor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -1243,6 +1244,110 @@ class VoteRepositoryFirestoreTest {
         .exceptionOrNull()
     assertTrue(failure is IllegalStateException)
     assertEquals(error.message, failure?.message)
+  }
+
+  private fun membership(
+      ids: Any?,
+      cached: Boolean = false,
+      pending: Boolean = false,
+  ): DocumentSnapshot {
+    val snapshot = mock(DocumentSnapshot::class.java)
+    val metadata = mock(SnapshotMetadata::class.java)
+    `when`(snapshot.metadata).thenReturn(metadata)
+    `when`(metadata.isFromCache).thenReturn(cached)
+    `when`(metadata.hasPendingWrites()).thenReturn(pending)
+    doReturn(if (ids == null) emptyMap<String, Any>() else mapOf("memberIds" to ids))
+        .`when`(snapshot)
+        .data
+    return snapshot
+  }
+
+  @Test
+  fun tripListenerOnlyPublishesCompleteConfirmedMembershipAndDetaches() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    lateinit var listener: EventListener<DocumentSnapshot>
+    `when`(
+            trip.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<DocumentSnapshot>>(),
+            )
+        )
+        .thenAnswer {
+          listener = it.getArgument(1)
+          registration
+        }
+    val decoding = ArrayDeque<Runnable>()
+    val dispatcher = Executor { decoding.addLast(it) }.asCoroutineDispatcher()
+    val repository =
+        VoteRepositoryFirestore(db, resolutionService, collectionDispatcher = dispatcher)
+    val changes = mutableListOf<Set<String>?>()
+    val job = async {
+      runCatching { repository.observeConfirmedMemberIds("trip-1").toList(changes) }
+          .exceptionOrNull()
+    }
+    runCurrent()
+    val ids = listOf("one", "one", "two")
+    for (unavailable in
+        listOf(
+            membership(ids, cached = true),
+            membership(ids, pending = true),
+            membership(listOf("one", " ")),
+            membership(listOf("one", 1)),
+            membership(listOf("one", ".")),
+            membership(listOf("one", "..")),
+            membership(listOf("one", "a/b")),
+            membership("one"),
+            membership(null),
+            mock(DocumentSnapshot::class.java).also {
+              `when`(it.metadata).thenReturn(mock(SnapshotMetadata::class.java))
+            },
+            null,
+        )) {
+      val confirmed = membership(ids)
+      listener.onEvent(confirmed, null)
+      listener.onEvent(unavailable, null)
+      runCurrent()
+      assertTrue(changes.isEmpty())
+      verify(confirmed, never()).data
+      while (decoding.isNotEmpty()) {
+        decoding.removeFirst().run()
+        runCurrent()
+      }
+      assertEquals(listOf(setOf("one", "two"), null), changes)
+      changes.clear()
+    }
+    val denied =
+        FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+    listener.onEvent(null, denied)
+    assertSame(denied, job.await())
+    verify(registration).remove()
+  }
+
+  @Test
+  fun liveBallotMetadataRevokesConfirmationWithoutLosingChoices() = runTest {
+    val registration = mock(ListenerRegistration::class.java)
+    `when`(
+            ballots.addSnapshotListener(
+                eq(MetadataChanges.INCLUDE),
+                any<EventListener<QuerySnapshot>>(),
+            )
+        )
+        .thenReturn(registration)
+    val updates = async { repository.observeBallotSnapshots("trip-1", "vote-1").take(2).toList() }
+    runCurrent()
+    val listener = capturedListener(includeMetadata = true)
+    val ballot = VoteBallot("user-1", "option-2", timestamp)
+    val document = document("user-1", ballotData(ballot))
+    listener.onEvent(voteQuery(document), null)
+    listener.onEvent(voteQuery(document, pending = true), null)
+    assertEquals(
+        listOf(
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.SERVER_CONFIRMED),
+            BallotSnapshot(listOf(ballot), VoteSnapshotSource.PENDING_WRITES),
+        ),
+        updates.await(),
+    )
+    verify(registration).remove()
   }
 
   @Test

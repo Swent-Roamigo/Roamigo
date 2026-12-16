@@ -23,7 +23,8 @@ class PhotoModule(
 ) {
   private val appContext = context.applicationContext
   private val files = PhotoFileStore(File(appContext.filesDir, PHOTO_DIRECTORY))
-  private val queue = DataStorePhotoQueue(appContext)
+  /** The photos waiting on this device, which the trip header counts. */
+  internal val queue: PhotoQueue = DataStorePhotoQueue(appContext)
 
   val syncer =
       PhotoSyncer(queue, files, PhotoUploaderFirestore(firestore = firestore), currentUserId)

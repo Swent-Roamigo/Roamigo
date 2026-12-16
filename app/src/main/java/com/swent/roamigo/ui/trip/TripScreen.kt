@@ -30,12 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.swent.roamigo.R
+import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
 import com.swent.roamigo.ui.map.MemberDisplayInfo
@@ -76,7 +78,7 @@ internal fun TripScreen(
     trip: TripHeaderUiState?,
     selectedTab: TripSection,
     isSharing: Boolean,
-    isOnline: Boolean?,
+    syncState: TripSyncState?,
     lastConfirmedAt: Instant?,
     today: LocalDate,
     zone: ZoneId,
@@ -118,7 +120,7 @@ internal fun TripScreen(
             )
             if (inlineSyncStatus) {
               TripSyncStatus(
-                  isOnline,
+                  syncState,
                   lastConfirmedAt,
                   today,
                   zone,
@@ -154,7 +156,7 @@ internal fun TripScreen(
     if (onRetryStopSharing != null) SharingStopError(onRetryStopSharing)
     if (!inlineSyncStatus) {
       TripSyncStatus(
-          isOnline,
+          syncState,
           lastConfirmedAt,
           today,
           zone,
@@ -208,7 +210,7 @@ private fun SharingStopError(onRetry: () -> Unit) {
 
 @Composable
 private fun TripSyncStatus(
-    isOnline: Boolean?,
+    syncState: TripSyncState?,
     lastConfirmedAt: Instant?,
     today: LocalDate,
     zone: ZoneId,
@@ -233,27 +235,7 @@ private fun TripSyncStatus(
       horizontalArrangement = Arrangement.spacedBy(Spacing.small),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
-    val colors = MaterialTheme.colorScheme
-    if (isOnline != null) {
-      Surface(
-          shape = CircleShape,
-          color = if (isOnline) colors.primaryContainer else colors.errorContainer,
-          contentColor = if (isOnline) colors.onPrimaryContainer else colors.onErrorContainer,
-          modifier = Modifier.align(Alignment.CenterVertically),
-      ) {
-        Text(
-            text =
-                stringResource(
-                    if (isOnline) R.string.trip_sync_synced else R.string.trip_sync_offline
-                ),
-            modifier =
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                    .testTag(C.Tag.trip_sync_status)
-                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-            style = MaterialTheme.typography.labelMedium,
-        )
-      }
-    }
+    if (syncState != null) SyncChip(syncState, Modifier.align(Alignment.CenterVertically))
     if (time != null) {
       val lastSyncDescription = stringResource(R.string.trip_sync_last_accessibility, time)
       Surface(
@@ -272,5 +254,62 @@ private fun TripSyncStatus(
         )
       }
     }
+  }
+}
+
+/** The trip's sync state, announced by screen readers whenever it changes. */
+@Composable
+private fun SyncChip(state: TripSyncState, modifier: Modifier) {
+  val colors = MaterialTheme.colorScheme
+  val (container, content) =
+      when (state) {
+        is TripSyncState.Offline,
+        is TripSyncState.NotSent -> colors.errorContainer to colors.onErrorContainer
+        TripSyncState.Syncing -> colors.tertiaryContainer to colors.onTertiaryContainer
+        TripSyncState.Synced -> colors.primaryContainer to colors.onPrimaryContainer
+      }
+  val (label, description) =
+      when (state) {
+        is TripSyncState.Offline ->
+            if (state.waitingCount == 0) {
+              stringResource(R.string.trip_sync_offline).let { it to it }
+            } else {
+              pluralStringResource(
+                  R.plurals.trip_sync_offline_waiting,
+                  state.waitingCount,
+                  state.waitingCount,
+              ) to
+                  pluralStringResource(
+                      R.plurals.trip_sync_offline_waiting_accessibility,
+                      state.waitingCount,
+                      state.waitingCount,
+                  )
+            }
+        is TripSyncState.NotSent ->
+            pluralStringResource(
+                R.plurals.trip_sync_not_sent,
+                state.waitingCount,
+                state.waitingCount,
+            ) to
+                pluralStringResource(
+                    R.plurals.trip_sync_not_sent_accessibility,
+                    state.waitingCount,
+                    state.waitingCount,
+                )
+        TripSyncState.Syncing -> stringResource(R.string.trip_sync_syncing).let { it to it }
+        TripSyncState.Synced -> stringResource(R.string.trip_sync_synced).let { it to it }
+      }
+  Surface(shape = CircleShape, color = container, contentColor = content, modifier = modifier) {
+    Text(
+        text = label,
+        modifier =
+            Modifier.semantics {
+                  liveRegion = LiveRegionMode.Polite
+                  contentDescription = description
+                }
+                .testTag(C.Tag.trip_sync_status)
+                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+        style = MaterialTheme.typography.labelMedium,
+    )
   }
 }

@@ -18,6 +18,7 @@ import com.swent.roamigo.model.trip.activity.ActivityChangeException
 import com.swent.roamigo.model.trip.activity.ActivityCreationException
 import com.swent.roamigo.model.trip.activity.ActivityDraft
 import com.swent.roamigo.model.trip.activity.ActivityRepository
+import com.swent.roamigo.model.trip.activity.MAX_ACTIVITY_NAME_LENGTH
 import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.activity.toDraft
 import java.time.Duration
@@ -78,6 +79,14 @@ class ActivityFormViewModel(
       savedState[KEY_SAVE_ATTEMPTED] = value
     }
 
+  // Tells a name filled in from the place from one the user typed, which the place must not
+  // replace.
+  private var nameAutoFilled: Boolean = savedState[KEY_NAME_AUTOFILLED] ?: false
+    set(value) {
+      field = value
+      savedState[KEY_NAME_AUTOFILLED] = value
+    }
+
   private val _uiState =
       MutableStateFlow(
           (savedState.restoreFields() ?: initialFields).let { fields ->
@@ -98,7 +107,10 @@ class ActivityFormViewModel(
   }
 
   /** Changes the activity name. */
-  fun updateName(name: String) = edit { it.copy(name = name) }
+  fun updateName(name: String) {
+    nameAutoFilled = false
+    edit { it.copy(name = name) }
+  }
 
   /** Changes the day of the activity. */
   fun updateDate(date: LocalDate) = edit { it.copy(date = date) }
@@ -112,8 +124,19 @@ class ActivityFormViewModel(
   /** Changes how long the activity lasts, or removes its end with `null`. */
   fun updateDuration(duration: Duration?) = edit { it.copy(duration = duration) }
 
-  /** Sets the place picked in the place picker. */
-  fun updatePlace(place: TripLocation) = edit { it.copy(place = place) }
+  /**
+   * Sets the place picked in the place picker. When creating, an activity is usually the place
+   * itself, so a name that is still empty, or was filled in from the previous place, becomes the
+   * new place's name, trimmed and cut to the name limit. A name the user wrote is kept, even when
+   * it matches the previous place, and so is the name of an activity being edited.
+   */
+  fun updatePlace(place: TripLocation) = edit {
+    val followsPlace = editedActivity == null && (it.name.isBlank() || nameAutoFilled)
+    if (followsPlace) nameAutoFilled = true
+    it.copy(place = place, name = if (followsPlace) place.name.asActivityName() else it.name)
+  }
+
+  private fun String.asActivityName() = trim().take(MAX_ACTIVITY_NAME_LENGTH)
 
   /** Changes the optional description. */
   fun updateDescription(description: String) = edit { it.copy(description = description) }
@@ -294,6 +317,7 @@ class ActivityFormViewModel(
 
 private const val KEY_ACTIVITY_ID = "activity_form_id"
 private const val KEY_SAVE_ATTEMPTED = "activity_form_save_attempted"
+private const val KEY_NAME_AUTOFILLED = "activity_form_name_autofilled"
 // The duration is specific to activities, so it is stored next to the draft shared with
 // suggestions.
 private const val KEY_DURATION = "activity_form_duration"
@@ -350,7 +374,7 @@ private fun ActivityFormFields.draftAt(
       }
   // Adding the duration to the instant keeps the real length when the day changes its offset.
   val length = duration
-  val end = if (start != null && length != null) start + length else null
+  val end = start?.let { began -> length?.let { began + it } }
   return formDraft(name, description, location, start, end)
 }
 

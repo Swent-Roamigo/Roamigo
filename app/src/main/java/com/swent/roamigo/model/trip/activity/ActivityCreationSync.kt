@@ -178,7 +178,10 @@ internal class ActivityCreationWork(private val manager: () -> WorkManager) {
     manager().cancelUniqueWork(workName(userId)).await()
   }
 
-  private fun workName(userId: String): String = "offline-activity-creation-$userId"
+  companion object {
+    /** The name of the unique sync work of [userId]. */
+    fun workName(userId: String): String = "offline-activity-creation-$userId"
+  }
 }
 
 /**

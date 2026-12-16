@@ -97,6 +97,198 @@ class VoteViewModelTest {
 
   private fun ballot(optionId: String) = VoteBallot("member", optionId, Timestamp(1, 0))
 
+  private fun TestScope.openConfirmation(
+      vote: Vote = interactionVote().copy(createdByUserId = "member"),
+      source: VoteRepository = repository,
+  ) {
+    repository.vote = vote
+    repository.liveSource.value = SERVER_CONFIRMED
+    viewModel = VoteViewModel(source, vote.tripId, vote.uid, "member", observeParticipation = true)
+    store.put("vote", viewModel)
+    runCurrent()
+  }
+
+  private fun TestScope.confirmMembers(vararg ids: String) {
+    repository.members.value = Result.success(ids.toSet())
+    runCurrent()
+  }
+
+  @Test
+  fun payloadOnlyRepositoryKeepsClosingAvailableWithoutParticipation() = runTest {
+    val vote = interactionVote()
+    val backend = InMemoryVoteRepository(listOf(vote))
+    backend.emitBallots(vote.tripId, vote.uid, listOf(ballot("a")))
+    viewModel =
+        VoteViewModel(
+            backend,
+            vote.tripId,
+            vote.uid,
+            vote.createdByUserId,
+            observeParticipation = true,
+        )
+    store.put("vote", viewModel)
+    runCurrent()
+    assertNull(ready().missingVoters)
+    assertEquals(1, ready().voteCounts["a"])
+    assertTrue(ready().canClose)
+  }
+
+  @Test
+  fun confirmationTracksCurrentMembersWithoutDroppingFormerBallots() = runTest {
+    openConfirmation()
+    assertNull(ready().missingVoters)
+    assertTrue(ready().canClose)
+    confirmMembers()
+    assertNull(ready().missingVoters)
+    confirmMembers("member", "other", "third")
+    assertEquals(3, ready().missingVoters)
+    repository.ballots.value = listOf(ballot("a"), ballot("b").copy(userId = "other"))
+    runCurrent()
+    assertEquals(1, ready().missingVoters)
+    confirmMembers("member", "third")
+    assertEquals(1, ready().missingVoters)
+    assertEquals(mapOf("a" to 1, "b" to 1), ready().voteCounts)
+    confirmMembers("member")
+    assertNull(ready().missingVoters)
+    confirmMembers("third")
+    assertNull(ready().missingVoters)
+  }
+
+  @Test
+  fun revoteUsesOnlySelectedRoundAndReleasesBothListeners() = runTest {
+    openConfirmation(
+        interactionVote()
+            .copy(uid = "new", parentVoteId = "vote", round = 2, createdByUserId = "member")
+    )
+    confirmMembers("member")
+    assertEquals("new", repository.ballotRound)
+    assertEquals(1, ready().missingVoters)
+    assertEquals(1, repository.activeObservers)
+    assertEquals(1, repository.members.subscriptionCount.value)
+    val atDisposal = ready()
+    store.clear()
+    runCurrent()
+    assertEquals(0, repository.activeObservers)
+    assertEquals(0, repository.members.subscriptionCount.value)
+    confirmMembers("member", "other")
+    assertEquals(atDisposal, ready())
+    repository.ballots.value = listOf(ballot("a"))
+    runCurrent()
+    assertEquals(atDisposal, ready())
+  }
+
+  @Test
+  fun changedVoteRevokesParticipationAndCreatorAccessBeforeReplacementBallots() = runTest {
+    openConfirmation()
+    confirmMembers("member")
+    assertEquals(1, ready().missingVoters)
+    val gate = CompletableDeferred<Unit>()
+    repository.observationGate = gate
+    repository.vote = interactionVote().copy(createdByUserId = "other")
+    runCurrent()
+    assertNull(ready().missingVoters)
+    assertFalse(ready().canClose)
+    assertEquals(0, repository.members.subscriptionCount.value)
+    gate.complete(Unit)
+    runCurrent()
+    assertEquals(repository.vote, ready().vote)
+    assertFalse(ready().canClose)
+    assertNull(ready().missingVoters)
+  }
+
+  @Test
+  fun confirmationRequiresBothSourcesAndPreservesDraftAcrossMetadataChanges() = runTest {
+    repository.ballots.value = listOf(ballot("a"))
+    openConfirmation()
+    confirmMembers("member", "other")
+    viewModel.selectOption("b")
+    val original = ready()
+    assertEquals("b", original.selectedOptionId)
+    assertEquals(1, original.missingVoters)
+    for (source in listOf(CACHED, PENDING_WRITES, UNKNOWN)) {
+      repository.liveSource.value = source
+      runCurrent()
+      assertEquals(original.copy(missingVoters = null), ready())
+      repository.liveSource.value = SERVER_CONFIRMED
+      runCurrent()
+      assertEquals(original, ready())
+    }
+    repository.members.value = Result.success(null)
+    runCurrent()
+    assertEquals(original.copy(missingVoters = null), ready())
+    confirmMembers("member", "other")
+    assertEquals(original, ready())
+  }
+
+  @Test
+  fun malformedBallotsHideParticipationButPreserveOrdinaryCounts() = runTest {
+    openConfirmation()
+    confirmMembers("member", "other")
+    assertEquals(2, ready().missingVoters)
+    val unknown = ballot("unknown").copy(userId = "former")
+    for (bad in listOf(ballot("a"), ballot("a").copy(userId = " "), unknown)) {
+      repository.ballots.value = listOf(ballot("a"), bad)
+      runCurrent()
+      assertNull(ready().missingVoters)
+      val count = if (bad == unknown) 1 else 2
+      assertEquals(mapOf("a" to count, "b" to 0), ready().voteCounts)
+      assertTrue(ready().canClose)
+    }
+  }
+
+  @Test
+  fun membershipFailureClearsCountButDoesNotBlockClosing() = runTest {
+    openConfirmation()
+    confirmMembers("member")
+    assertEquals(1, ready().missingVoters)
+    repository.members.value = Result.failure(IllegalStateException())
+    runCurrent()
+    assertNull(ready().missingVoters)
+    viewModel.closeVote()
+    runCurrent()
+    assertEquals(1, repository.closeCalls)
+    assertEquals(VoteStatus.CLOSED, repository.vote?.status)
+  }
+
+  @Test
+  fun completedBallotListenerRevokesParticipationAndRequiresRetry() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val source =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(emptyList(), SERVER_CONFIRMED))
+            finish.await()
+          }
+        }
+    openConfirmation(source = source)
+    confirmMembers("member")
+    assertEquals(1, ready().missingVoters)
+    finish.complete(Unit)
+    runCurrent()
+    assertNull(ready().missingVoters)
+    assertEquals(VoteSyncState.Failed, ready().syncState)
+    assertFalse(ready().canClose)
+  }
+
+  @Test
+  fun ballotFailureClearsParticipationUntilSuccessfulRetry() = runTest {
+    openConfirmation()
+    confirmMembers("member")
+    assertEquals(1, ready().missingVoters)
+    repository.observationFailure = IllegalStateException()
+    repository.ballots.value = listOf(ballot("a"))
+    runCurrent()
+    assertNull(ready().missingVoters)
+    assertFalse(ready().canClose)
+    assertEquals(0, repository.members.subscriptionCount.value)
+    repository.observationFailure = null
+    confirmMembers("member", "other", "third")
+    viewModel.retryLoad()
+    runCurrent()
+    assertTrue(ready().canClose)
+    assertEquals(2, ready().missingVoters)
+  }
+
   @Test
   fun submissionRechecksEligibilityAfterSuspendedVoteLookup() = runTest {
     var writable = true
@@ -329,10 +521,9 @@ class VoteViewModelTest {
   }
 
   @Test
-  fun nonCreatorCannotClose() = runTest {
-    repository.vote = interactionVote().copy(createdByUserId = "other")
-    createViewModel()
-    advanceUntilIdle()
+  fun nonCreatorCannotCloseOrObserveParticipation() = runTest {
+    openConfirmation(interactionVote().copy(createdByUserId = "other"))
+    assertEquals(0, repository.members.subscriptionCount.value)
     assertFalse(ready().canClose)
     viewModel.closeVote()
     advanceUntilIdle()
@@ -1245,6 +1436,17 @@ internal class InteractionVoteRepository : VoteRepository {
     } finally {
       activeObservers--
     }
+  }
+
+  val members = MutableStateFlow<Result<Set<String>?>>(Result.success(null))
+  val liveSource = MutableStateFlow(UNKNOWN)
+  var ballotRound: String? = null
+
+  override fun observeConfirmedMemberIds(tripId: String) = members.map { it.getOrThrow() }
+
+  override fun observeBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> {
+    ballotRound = voteId
+    return observeBallots(tripId, voteId).combine(liveSource, ::BallotSnapshot)
   }
 
   var finalConfirmation: CompletableDeferred<Unit>? = null

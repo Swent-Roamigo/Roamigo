@@ -301,7 +301,7 @@ class SuggestionFormUiTest {
     compose.runOnIdle { assertNotNull(form.consumeSaved()) }
     text(R.string.suggestion_added).performScrollTo().assertIsDisplayed()
     node(ActivityFormTestTags.SUBMIT).assertIsNotEnabled()
-    close().performClick()
+    close().performScrollTo().performClick()
     compose.runOnIdle { assertTrue(closed) }
   }
 

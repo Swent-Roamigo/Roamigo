@@ -129,6 +129,26 @@ class ItineraryViewModelTest {
       }
 
   @Test
+  fun activitiesAtTheSameTimeStayInTheOrderTheyWereAdded() =
+      runTest(dispatcher) {
+        val nine = DAY_1.atTime(9, 0)
+        observation.activities =
+            listOf(
+                activity("b-added-last", nine).copy(creationTime = Timestamp(300, 0)),
+                activity("z-added-first", nine).copy(creationTime = Timestamp(100, 0)),
+                activity("a-added-second", nine).copy(creationTime = Timestamp(200, 0)),
+            )
+        createViewModel()
+        viewModel.setTripDates(DAY_1, DAY_2)
+        runCurrent()
+
+        assertEquals(
+            listOf("z-added-first", "a-added-second", "b-added-last"),
+            ready().activities.map { it.id },
+        )
+      }
+
+  @Test
   fun eachRowGetsThePhotoOfItsPlaceWhenItIsFound() =
       runTest(dispatcher) {
         observation.activities = listOf(activity("early", DAY_1.atTime(9, 30)))

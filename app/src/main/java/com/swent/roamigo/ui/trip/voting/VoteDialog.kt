@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -147,7 +150,10 @@ internal fun VoteCloseConfirmation(
         )
       },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+        ) {
           when (state) {
             VoteUiState.Loading -> {
               CircularProgressIndicator()
@@ -165,6 +171,9 @@ internal fun VoteCloseConfirmation(
                 state.isClosing -> Text(stringResource(R.string.vote_closing))
                 !state.isCreator -> Text(stringResource(R.string.vote_close_unavailable))
                 else -> {
+                  state.missingVoters?.let {
+                    Text(pluralStringResource(R.plurals.vote_missing_voters, it, it))
+                  }
                   Text(stringResource(R.string.vote_close_confirmation))
                   if (state.closingState == VoteSubmissionState.Failed) {
                     VoteErrorContent(R.string.vote_close_error)

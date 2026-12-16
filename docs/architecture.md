@@ -74,8 +74,19 @@ for read-only notification navigation. Voting and resolution use the existing di
 entry rechecks account, writability and current-round eligibility before submitting, using the
 same observations that drive the cards.
 
-The offline read results, the activity write queue and the removal Undo window are explained in
-[offline.md](offline.md).
+The creator's close dialog uses the selected round's ballot listener with metadata changes
+enabled. Its ViewModel combines that stream with one temporary listener on the trip document.
+Only server-confirmed ballots with unique, valid voter choices and confirmed `memberIds` that
+include the creator support a participation count. Former members' ballots still count toward
+the result. Only a result calculated from valid ballots exposes voter choices. Aggregate
+counts alone cannot establish participation or verify a suggestion outcome.
+These reads are independent and advisory. Losing membership confirmation hides
+the count without changing write authorization. If the membership listener fails, the count
+stays hidden until observation restarts, normally by reopening the dialog. There is no automatic
+retry for membership alone. Dismissal releases both listeners.
+
+The offline read results, the activity write queue, the removal Undo window and the trip header's
+sync state (`TripSyncRepository`) are explained in [offline.md](offline.md).
 
 ### Firestore session ownership and sign-out
 

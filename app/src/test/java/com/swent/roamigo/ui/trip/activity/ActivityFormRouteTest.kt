@@ -195,7 +195,11 @@ class ActivityFormRouteTest {
     compose.onNodeWithTag(ActivityFormTestTags.SAVED_PLACES_DIALOG).assertIsDisplayed()
     compose.onNodeWithTag(ActivityFormTestTags.savedPlace(0)).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.SCREEN).assertIsDisplayed()
-    compose.onNodeWithText(place.name).assertIsDisplayed()
+    // The empty name also takes the place's name, so the place field is what is checked.
+    compose
+        .onNodeWithTag(ActivityFormTestTags.PLACE)
+        .assertTextContains(place.name, substring = true)
+    compose.onNodeWithTag(ActivityFormTestTags.NAME).assertTextContains(place.name)
   }
 
   @Test
@@ -370,8 +374,11 @@ class ActivityFormRouteTest {
     show()
     compose.onNodeWithTag(ActivityFormTestTags.SUBMIT).performClick()
     compose.onNodeWithText("Enter a name for the activity.").assertIsDisplayed()
-    compose.onNodeWithText("Choose a place for the activity.").assertIsDisplayed()
-    compose.onNodeWithText("Choose when this activity starts.").assertIsDisplayed()
+    compose.onNodeWithText("Choose a place for the activity.").performScrollTo().assertIsDisplayed()
+    compose
+        .onNodeWithText("Choose when this activity starts.")
+        .performScrollTo()
+        .assertIsDisplayed()
     compose.runOnIdle {
       assertTrue(saved.isEmpty())
       assertTrue(runBlocking { activities.observeActivities(TRIP_ID).first() }.isEmpty())

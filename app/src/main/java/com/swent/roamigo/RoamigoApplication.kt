@@ -30,6 +30,9 @@ import com.swent.roamigo.model.place.PlaceRepository
 import com.swent.roamigo.model.place.PopularPlaceRepository
 import com.swent.roamigo.model.place.WikipediaPlacePhotoRepository
 import com.swent.roamigo.model.place.WikipediaPopularPlaceRepository
+import com.swent.roamigo.model.sync.DefaultTripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
+import com.swent.roamigo.model.sync.WorkManagerSyncWorkMonitor
 import com.swent.roamigo.model.trip.TripQueryCache
 import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
 import com.swent.roamigo.model.trip.activity.ActivityCreationSync
@@ -92,6 +95,17 @@ class RoamigoApplication : Application(), ImageLoaderFactory, Configuration.Prov
   internal val activityCreationQueue by lazy { ActivityCreationQueue(this) }
   internal val activityCreationWork by lazy {
     ActivityCreationWork { WorkManager.getInstance(this) }
+  }
+
+  // Reads the same queues and jobs as the background syncs, for the trip header.
+  internal val tripSyncRepository: TripSyncRepository by lazy {
+    DefaultTripSyncRepository(
+        activities = activityCreationQueue,
+        photos = photos.queue,
+        connectivity = connectivityRepository,
+        work = WorkManagerSyncWorkMonitor { WorkManager.getInstance(this) },
+        currentUserId = ::activeUserId,
+    )
   }
 
   /**

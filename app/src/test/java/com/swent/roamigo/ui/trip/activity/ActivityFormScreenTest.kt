@@ -322,6 +322,7 @@ class ActivityFormScreenTest {
     compose.onNodeWithTag(ActivityFormTestTags.TIME).performClick()
     compose.onNodeWithTag(ActivityFormTestTags.TIME_DIALOG).assertExists()
     // The picker opens on 7:30 PM; choosing 9 on the clock keeps PM and the minutes.
+    compose.onNodeWithTag(ActivityFormTestTags.TIME_MODE).performClick()
     compose.onNodeWithContentDescription("9 o'clock").performClick()
     compose.onNodeWithText("OK").performClick()
     compose.onNodeWithTag(ActivityFormTestTags.TIME_DIALOG).assertDoesNotExist()
@@ -329,11 +330,35 @@ class ActivityFormScreenTest {
   }
 
   @Test
-  fun timeDialogWithoutATimeStartsAtNoon() {
+  fun aSuggestedTimeIsOneTapAndOnlyOfferedWhileNoTimeIsChosen() {
+    show(createState)
+    compose.onNodeWithTag(ActivityFormTestTags.TIME_SUGGESTIONS).assertExists()
+
+    compose
+        .onNodeWithTag(ActivityFormTestTags.timeSuggestion(LocalTime.of(15, 0)))
+        .performScrollTo()
+        .performClick()
+    assertEquals(listOf<Any>(LocalTime.of(15, 0)), events)
+
+    show(editState)
+    compose.onNodeWithTag(ActivityFormTestTags.TIME_SUGGESTIONS).assertDoesNotExist()
+  }
+
+  @Test
+  fun timeDialogOpensOnTheKeyboardInsteadOfTheClockDial() {
+    show(createState)
+    compose.onNodeWithTag(ActivityFormTestTags.TIME).performClick()
+
+    compose.onNodeWithContentDescription("Use the clock").assertExists()
+    compose.onNodeWithContentDescription("9 o'clock").assertDoesNotExist()
+  }
+
+  @Test
+  fun timeDialogWithoutATimeStartsAtNineInTheMorning() {
     show(createState)
     compose.onNodeWithTag(ActivityFormTestTags.TIME).performClick()
     compose.onNodeWithText("OK").performClick()
-    assertEquals(listOf<Any>(LocalTime.NOON), events)
+    assertEquals(listOf<Any>(LocalTime.of(9, 0)), events)
   }
 
   @Test

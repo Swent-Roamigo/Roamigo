@@ -108,6 +108,7 @@ fun ItineraryRoute(
     onRetryTrip: () -> Unit = {},
     forecast: TripForecastUi? = null,
     placePhotos: PlacePhotoRepository? = null,
+    onSelectedDayChange: (LocalDate?) -> Unit = {},
 ) {
   val model: ItineraryViewModel =
       viewModel(
@@ -129,6 +130,9 @@ fun ItineraryRoute(
     }
   }
   val state by model.uiState.collectAsStateWithLifecycle()
+  // The "+" menu is outside the plan and must open the form on the day shown here.
+  val selectedDay = (state as? ItineraryUiState.Ready)?.selectedDay
+  LaunchedEffect(selectedDay) { onSelectedDayChange(selectedDay) }
   val removals = activityRemovals?.uiState?.collectAsStateWithLifecycle()?.value
   val removalMessage = removals?.messageFor(tripId)
   ItineraryScreen(

@@ -42,6 +42,8 @@ import com.swent.roamigo.model.connectivity.DefaultConnectivityRepository
 import com.swent.roamigo.model.location.LocationRepository
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.place.PlacePhotoRepository
+import com.swent.roamigo.model.sync.ConnectivityTripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -84,6 +86,8 @@ import kotlinx.coroutines.launch
 /**
  * Hosts the tabs and shared UI state for a single trip.
  *
+ * @param tripSyncRepository tells the header whether the trip's offline work is waiting, being sent
+ *   or sent; without it the header only follows the connection.
  * @param clock tells today's date, which decides when the trip has ended and becomes read-only.
  */
 @Composable
@@ -99,6 +103,7 @@ internal fun TripRoute(
     photoRepository: PhotoRepository,
     connectivityRepository: ConnectivityRepository?,
     locationRepository: LocationRepository?,
+    tripSyncRepository: TripSyncRepository? = null,
     weatherRepository: WeatherRepository? = null,
     placePhotoRepository: PlacePhotoRepository? = null,
     onBack: () -> Unit,
@@ -165,7 +170,16 @@ internal fun TripRoute(
       remember(context, connectivityRepository) {
         connectivityRepository ?: DefaultConnectivityRepository(context)
       }
-  val isOnline by connectivity.isOnline.collectAsStateWithLifecycle(initialValue = null)
+  // The key restarts the collection for each trip, account and session, so the header never keeps
+  // the previous one's state while the new observation has not emitted yet.
+  val syncState =
+      key(tripDataOwner.saveKey) {
+        val syncStates =
+            remember(tripSyncRepository, connectivity) {
+              (tripSyncRepository ?: ConnectivityTripSyncRepository(connectivity)).observe(tripId)
+            }
+        syncStates.collectAsStateWithLifecycle(initialValue = null).value
+      }
   LaunchedEffect(connectivity, tripModel) {
     connectivity.isOnline.drop(1).filter { it }.collect { tripModel.refreshTrip() }
   }
@@ -221,6 +235,7 @@ internal fun TripRoute(
   val writableTrip =
       header?.takeUnless { readOnly }?.let { ActivityFormTrip(it.name, it.startDate, it.endDate) }
   val openActivityForm = onCreateActivity.forWritableTrip(writableTrip, ::canUseTrip)
+  val (planDay, onPlanDayChange) = key(tripDataOwner.saveKey) { rememberPlanDay() }
   val createVote = onCreateVote.forTripAccount(::canUseTrip)
   val editActivity = onEditActivity?.forWritableTrip(writableTrip, ::canUseTrip)
   var showAdd by key(tripDataOwner.saveKey) { rememberSaveable { mutableStateOf(false) } }
@@ -247,6 +262,7 @@ internal fun TripRoute(
                 tripStartDate = header?.startDate,
                 tripEndDate = header?.endDate,
                 onAddActivity = openActivityForm,
+                onSelectedDayChange = onPlanDayChange,
                 onOpenActivity = editActivity,
                 activityRemovals = scopedRemovals,
                 onOpenVotes = { openTab(TripSection.Votes) },
@@ -323,7 +339,7 @@ internal fun TripRoute(
       trip = header,
       selectedTab = tab,
       isSharing = locationState?.isSharing == true,
-      isOnline = isOnline,
+      syncState = syncState,
       lastConfirmedAt = lastConfirmedAt,
       today = today,
       zone = zone,
@@ -352,7 +368,7 @@ internal fun TripRoute(
     val suggest = onCreateSuggestion?.takeIf { canSuggest }
     AddToTripSheet(
         onDismiss = dismissAdd,
-        onActivity = { openActivityForm?.invoke(null) },
+        onActivity = { openActivityForm?.invoke(planDay) },
         onSuggestion =
             suggest?.let { create ->
               {
@@ -534,6 +550,7 @@ private fun TripVotes(
                 tripId,
                 it,
                 userId,
+                observeParticipation = confirmClose,
                 canWrite = {
                   val accountMatches = isCurrentAccount()
                   if (!accountMatches && selectedVoteId == id) selectedVoteId = null
@@ -560,4 +577,14 @@ private fun TripVotes(
         }
       },
   )
+}
+
+/**
+ * The day the plan shows, and how to change it. A plan that shows no day yet keeps the last chosen
+ * one. It is saved as text, since a day is not a type the saved state can hold.
+ */
+@Composable
+private fun rememberPlanDay(): Pair<LocalDate?, (LocalDate?) -> Unit> {
+  var text by rememberSaveable { mutableStateOf<String?>(null) }
+  return text?.let(LocalDate::parse) to { day -> day?.let { text = it.toString() } }
 }

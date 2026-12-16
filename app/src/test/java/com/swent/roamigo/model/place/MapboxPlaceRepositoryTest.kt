@@ -112,6 +112,42 @@ class MapboxPlaceRepositoryTest {
   }
 
   @Test
+  fun aResultCarriesTheProvidersFirstCategoryWhenThereIsOne() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi",
+           "poi_category":["stadium","sports"],"poi_category_ids":["stadium"]},
+          {"name":"La Rambla","mapbox_id":"b","feature_type":"street"}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertEquals(listOf("stadium", null), found.map { it.category })
+  }
+
+  @Test
+  fun aNullCategoryIsNotShownAsText() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi","poi_category":[null]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertNull(found.single().category)
+  }
+
+  @Test
+  fun anEmptyOrBlankCategoryListGivesNoCategory() = runTest {
+    val body =
+        """{"suggestions":[
+          {"name":"Camp Nou","mapbox_id":"a","feature_type":"poi","poi_category":[],"poi_category_ids":["x"]},
+          {"name":"Camp Nou Museum","mapbox_id":"b","feature_type":"poi","poi_category":["  "],"poi_category_ids":["x"]}]}"""
+
+    val found = repository { 200 to body }.searchPlaces("camp nou")
+
+    assertEquals(listOf(null, null), found.map { it.category })
+  }
+
+  @Test
   fun deviceLanguagesAreSentAsTwoLetterCodesOrLeftOut() {
     assertEquals("id", supportedLanguage("in"))
     assertEquals("he", supportedLanguage("iw"))

@@ -3,6 +3,7 @@ package com.swent.roamigo.model.trip.voting
 
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -124,6 +125,22 @@ interface VoteRepository {
    *   fails.
    */
   fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>>
+
+  /**
+   * Live ballots including metadata-only changes in either direction. Only a server-confirmed
+   * snapshot can establish participation. Payload-only sources emit [VoteSnapshotSource.UNKNOWN].
+   * Listener lifetime and decoding errors follow [observeBallots].
+   */
+  fun observeBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
+      observeBallots(tripId, voteId).map { BallotSnapshot(it, VoteSnapshotSource.UNKNOWN) }
+
+  /**
+   * Observes distinct trip member IDs for the lifetime of the collector. Emits null for cached,
+   * pending or malformed membership, including metadata-only confirmation loss. Listener failure
+   * terminates observation and invalidates the previous set. Implementations that can confirm
+   * membership must override this default.
+   */
+  fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = flowOf(null)
 
   /**
    * Observes closed-vote ballots, including metadata-only changes in either direction. Only

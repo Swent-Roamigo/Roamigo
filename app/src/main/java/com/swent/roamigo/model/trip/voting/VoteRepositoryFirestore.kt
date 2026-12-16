@@ -13,6 +13,8 @@ import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.trip.activity.SUGGESTION_VOTE_PREFIX
 import com.swent.roamigo.model.trip.isBeforeLocalDate
+import com.swent.roamigo.model.trip.memberIdsFromFirestore
+import com.swent.roamigo.model.trip.tripDocument
 import java.time.Clock
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineDispatcher
@@ -207,25 +209,58 @@ class VoteRepositoryFirestore(
       observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
           .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
-  override fun observeFinalBallotSnapshots(tripId: String, voteId: String): Flow<BallotSnapshot> =
-      flow {
-        var decoded: List<VoteBallot>? = null
-        observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
-            .collect { snapshot ->
-              val update =
-                  withContext(collectionDispatcher) {
-                    val source = snapshot.voteSnapshotSource()
-                    val previous = decoded
-                    val ballots =
-                        if (previous != null && snapshot.documentChanges.isEmpty()) previous
-                        else snapshot.decodeFinalBallots(source)
-                    // A malformed unconfirmed payload is never a reusable decode.
-                    decoded = ballots
-                    BallotSnapshot(ballots.orEmpty(), source)
-                  }
-              emit(update)
-            }
-      }
+  // Only the closing confirmation needs live membership to count missing voters for this round.
+  override fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = callbackFlow {
+    val registration =
+        db.tripDocument(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+          if (error != null) close(error) else trySend(snapshot)
+        }
+    awaitClose { registration.remove() }
+  }
+      .buffer(Channel.UNLIMITED)
+      .map { snapshot -> withContext(collectionDispatcher) { snapshot?.confirmedMembers() } }
+      .distinctUntilChanged()
+
+  private fun DocumentSnapshot.confirmedMembers(): Set<String>? {
+    if (metadata.isFromCache || metadata.hasPendingWrites()) return null
+    val ids =
+        try {
+          memberIdsFromFirestore(data ?: return null)
+        } catch (_: IllegalArgumentException) {
+          return null
+        }
+    return ids.takeIf { it.all(::isDocumentId) }?.toSet()
+  }
+
+  override fun observeBallotSnapshots(tripId: String, voteId: String) =
+      ballotSnapshots(tripId, voteId, finalOnly = false)
+
+  override fun observeFinalBallotSnapshots(tripId: String, voteId: String) =
+      ballotSnapshots(tripId, voteId, finalOnly = true)
+
+  private fun ballotSnapshots(
+      tripId: String,
+      voteId: String,
+      finalOnly: Boolean,
+  ): Flow<BallotSnapshot> = flow {
+    var decoded: List<VoteBallot>? = null
+    observeQuery(includeMetadata = true) { ballots(tripId, voteId) }
+        .collect { snapshot ->
+          val update =
+              withContext(collectionDispatcher) {
+                val source = snapshot.voteSnapshotSource()
+                val previous = decoded
+                val ballots =
+                    if (previous != null && snapshot.documentChanges.isEmpty()) previous
+                    else if (finalOnly) snapshot.decodeFinalBallots(source)
+                    else snapshot.decodeBallots()
+                // A malformed unconfirmed payload is never a reusable decode.
+                decoded = ballots
+                BallotSnapshot(ballots.orEmpty(), source)
+              }
+          emit(update)
+        }
+  }
       .distinctUntilChanged()
 
   private fun observeQuery(
@@ -259,10 +294,10 @@ class VoteRepositoryFirestore(
   }
 }
 
+private fun isDocumentId(id: String) = id.isNotBlank() && '/' !in id && id != "." && id != ".."
+
 private fun requireDocumentId(id: String) {
-  require(id.isNotBlank() && '/' !in id && id != "." && id != "..") {
-    "Expected a non-blank Firestore document ID without path separators"
-  }
+  require(isDocumentId(id)) { "Expected a non-blank Firestore document ID without path separators" }
 }
 
 // Explicit mapping preserves the immutable models, which have no Firestore no-argument constructor.

@@ -112,7 +112,7 @@ class ClosedVoteCardTest {
             Triple(vote.copy(resolvedOptionId = "missing"), tied, "Owner decided"),
             Triple(
                 vote.copy(resolvedOptionId = "a"),
-                tied.copy(counts = emptyMap()),
+                VoteResult(emptyMap(), tied.winningOptionIds),
                 "Owner decided",
             ),
             Triple(vote, VoteResult(mapOf("b" to 1), setOf("a")), "—"),

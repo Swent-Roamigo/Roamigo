@@ -15,12 +15,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
@@ -38,7 +40,7 @@ import org.robolectric.annotation.Config
 class TripScreenTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
   private var selectedTab by mutableStateOf(TripSection.Detail)
-  private var online by mutableStateOf<Boolean?>(true)
+  private var syncState by mutableStateOf<TripSyncState?>(TripSyncState.Synced)
   private var today by mutableStateOf(LocalDate.of(2026, 11, 5))
   private val zone = ZoneId.systemDefault()
   private var lastConfirmedAt by mutableStateOf<Instant?>(null)
@@ -64,7 +66,7 @@ class TripScreenTest {
                 else TripHeaderUiState(name, date, date.plusDays(3), memberCount),
             selectedTab = selectedTab,
             isSharing = isSharing,
-            isOnline = online,
+            syncState = syncState,
             lastConfirmedAt = lastConfirmedAt,
             today = today,
             zone = zone,
@@ -115,7 +117,7 @@ class TripScreenTest {
     this.today = today
     show()
     composeRule.runOnIdle {
-      online = false
+      syncState = TripSyncState.Offline(0)
       lastConfirmedAt = earlier
     }
 
@@ -138,14 +140,101 @@ class TripScreenTest {
         .onNodeWithTag(C.Tag.trip_sync_status)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-    composeRule.runOnIdle { online = null }
+    composeRule.runOnIdle { syncState = null }
     composeRule.onNodeWithTag(C.Tag.trip_sync_status).assertDoesNotExist()
 
-    composeRule.runOnIdle { online = false }
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(0) }
     composeRule.onNodeWithText("Offline").assertIsDisplayed()
     composeRule
         .onNodeWithTag(C.Tag.trip_sync_status)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+  }
+
+  @Test
+  fun chipCountsWaitingWorkOfflineThenShowsSyncingAndSynced() {
+    syncState = TripSyncState.Offline(3)
+    show()
+
+    composeRule.onNodeWithText("Offline · 3 waiting").assertIsDisplayed()
+    composeRule
+        .onNodeWithContentDescription("Offline, 3 changes or photos waiting to be sent")
+        .assertIsDisplayed()
+
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(1) }
+    composeRule
+        .onNodeWithContentDescription("Offline, 1 change or photo waiting to be sent")
+        .assertIsDisplayed()
+
+    composeRule.runOnIdle { syncState = TripSyncState.Syncing }
+    composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+    composeRule.runOnIdle { syncState = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Synced").assertIsDisplayed()
+  }
+
+  @Test
+  fun syncChipLabelsEachStateForScreenReaders() {
+    syncState = TripSyncState.Offline(0)
+    show()
+    assertChip(text = "Offline", description = "Offline")
+
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(1) }
+    assertChip(
+        text = "Offline · 1 waiting",
+        description = "Offline, 1 change or photo waiting to be sent",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.Offline(2) }
+    assertChip(
+        text = "Offline · 2 waiting",
+        description = "Offline, 2 changes or photos waiting to be sent",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.Syncing }
+    assertChip(text = "Syncing…", description = "Syncing…")
+
+    composeRule.runOnIdle { syncState = TripSyncState.NotSent(1) }
+    assertChip(
+        text = "1 not sent",
+        description = "1 change or photo could not be sent, it will be tried again later",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.NotSent(3) }
+    assertChip(
+        text = "3 not sent",
+        description = "3 changes or photos could not be sent, they will be tried again later",
+    )
+
+    composeRule.runOnIdle { syncState = TripSyncState.Synced }
+    assertChip(text = "Synced", description = "Synced")
+  }
+
+  private fun assertChip(text: String, description: String) {
+    composeRule
+        .onNodeWithTag(C.Tag.trip_sync_status)
+        .assertIsDisplayed()
+        .assertTextEquals(text)
+        .assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ContentDescription,
+                listOf(description),
+            )
+        )
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w480dp-h320dp-land", fontScale = 1.5f)
+  fun waitingCountStaysVisibleInLandscapeOnASmallDisplay() {
+    syncState = TripSyncState.Offline(12)
+    show(withAddButton = true)
+
+    composeRule.onNodeWithText("Offline · 12 waiting").assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).assertIsDisplayed()
+    composeRule.onNodeWithText("Primary action").assertIsDisplayed()
   }
 
   @Test

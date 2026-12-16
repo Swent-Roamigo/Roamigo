@@ -58,6 +58,9 @@ import com.swent.roamigo.model.photo.PhotoModule
 import com.swent.roamigo.model.photo.PhotoRepository
 import com.swent.roamigo.model.photo.TripPhoto
 import com.swent.roamigo.model.photo.tripPhoto
+import com.swent.roamigo.model.sync.FakeTripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncRepository
+import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -104,6 +107,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -665,6 +669,53 @@ class TripRouteTest {
     }
   }
 
+  private fun fadoSuggestion() =
+      ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
+          .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+
+  @Test
+  fun signOutDisposesSuggestionParticipationAndRejectsRetainedConfirmation() {
+    val (suggestion, vote) = fadoSuggestion()
+    val backend = InMemoryVoteRepository(listOf(vote))
+    val members = MutableStateFlow(setOf("member"))
+    val votes =
+        object : VoteRepository by backend {
+          override fun observeConfirmedMemberIds(tripId: String) = members
+
+          override fun observeBallotSnapshots(tripId: String, voteId: String) =
+              backend.observeFinalBallotSnapshots(tripId, voteId)
+        }
+    backend.finalBallotSource(vote.tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    val auth = signedInAuth()
+    showRoute(
+        fromHistory = false,
+        voteRepository = votes,
+        authRepository = auth,
+        activityRepository = FakeActivityRepository(listOf(suggestion)),
+    )
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.closeVote(vote.uid)).performClick()
+    composeRule.onNodeWithText("1 member hasn't voted yet.").assertIsDisplayed()
+    val confirm =
+        checkNotNull(
+            composeRule
+                .onNodeWithTag(C.Tag.vote_close_confirm)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action
+        )
+    composeRule.runOnIdle {
+      auth.signOut()
+      confirm()
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_close_dialog).assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(0, members.subscriptionCount.value)
+      assertEquals(listOf(vote), backend.snapshots.value.getOrThrow())
+    }
+  }
+
   @Test
   fun anOpenBallotDialogCannotSubmitAfterTheTripEndsBeforeTheNextFrame() {
     val zone = ZoneId.systemDefault()
@@ -1039,7 +1090,7 @@ class TripRouteTest {
       onCreateSuggestion: ((ActivityFormTrip, String) -> Unit)? = null,
       suggestionAction: () -> ((ActivityFormTrip, String) -> Unit)? = { onCreateSuggestion },
       activityRepository: ActivityRepository = FakeActivityRepository(),
-      voteRepository: InMemoryVoteRepository = InMemoryVoteRepository(),
+      voteRepository: VoteRepository = InMemoryVoteRepository(),
       authRepository: AuthRepository = signedInAuth(),
       onAuthenticationRequired: () -> Unit = {},
       tripStored: Boolean = true,
@@ -1052,6 +1103,7 @@ class TripRouteTest {
       weatherRepository: FakeWeatherRepository? = null,
       destinations: List<TripLocation> = listOf(TripLocation(38.7, -9.1, "Lisbon")),
       connectivity: ConnectivityRepository? = FakeConnectivityRepository(),
+      tripSync: TripSyncRepository? = null,
       tripRepositoryFor: (Trip) -> TripRepository = {
         FakeTripRepository(trips = listOfNotNull(it.takeIf { tripStored }))
       },
@@ -1118,6 +1170,7 @@ class TripRouteTest {
                 photoRepository = photoRepository,
                 connectivityRepository = connectivity,
                 locationRepository = locationRepository,
+                tripSyncRepository = tripSync,
                 weatherRepository = weatherRepository,
                 onBack = {},
                 onAuthenticationRequired = onAuthenticationRequired,
@@ -1148,6 +1201,68 @@ class TripRouteTest {
         }
       }
     }
+  }
+
+  @Test
+  fun headerFollowsTheTripsSyncStateRatherThanTheConnectionAlone() {
+    val sync = FakeTripSyncRepository(TripSyncState.Offline(2))
+    showRoute(fromHistory = false, tripSync = sync)
+
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Syncing }
+    composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
+    composeRule.runOnIdle { sync.state.value = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+  }
+
+  @Test
+  fun anAccountChangeDropsTheOldAccountsSyncStateBeforeTheNewOneArrives() {
+    val auth = signedInAuth()
+    val first = MutableStateFlow<TripSyncState>(TripSyncState.Offline(2))
+    // The second account's queues have not been read yet: its first state comes later.
+    val second = MutableStateFlow<TripSyncState?>(null)
+    val sync = TripSyncRepository {
+      if (auth.getCurrentUser()?.uid == "member") first else second.filterNotNull()
+    }
+    showRoute(fromHistory = false, authRepository = auth, tripSync = sync)
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("other", "Other", null, null))
+    }
+    composeRule.onNodeWithText("Offline · 2 waiting").assertDoesNotExist()
+    composeRule.onNodeWithText("Synced").assertDoesNotExist()
+
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(5) }
+    composeRule.onNodeWithText("Offline · 5 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { second.value = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(7) }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
+    composeRule.onNodeWithText("Offline · 7 waiting").assertDoesNotExist()
+  }
+
+  @Test
+  fun aTripChangeDropsTheOldTripsSyncStateBeforeTheNewOneArrives() {
+    val currentTrip = mutableStateOf("trip-id")
+    val first = MutableStateFlow<TripSyncState>(TripSyncState.Offline(2))
+    // The second trip's queues have not been read yet: its first state comes later.
+    val second = MutableStateFlow<TripSyncState?>(null)
+    val sync = TripSyncRepository { tripId ->
+      if (tripId == "trip-id") first else second.filterNotNull()
+    }
+    showRoute(fromHistory = false, displayedTripId = { currentTrip.value }, tripSync = sync)
+    composeRule.onNodeWithText("Offline · 2 waiting").assertIsDisplayed()
+
+    composeRule.runOnIdle { currentTrip.value = "another-trip" }
+    composeRule.onNodeWithText("Offline · 2 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { first.value = TripSyncState.Offline(5) }
+    composeRule.onNodeWithText("Offline · 5 waiting").assertDoesNotExist()
+
+    composeRule.runOnIdle { second.value = TripSyncState.Synced }
+    composeRule.onNodeWithText("Synced").assertIsDisplayed()
   }
 
   @Test
@@ -1560,6 +1675,19 @@ class TripRouteTest {
   }
 
   @Test
+  fun addMenuOpensTheActivityFormOnTheDayShownInThePlan() {
+    val days = mutableListOf<LocalDate?>()
+    showRoute(fromHistory = false, onCreateActivity = { _, day -> days += day })
+    val tomorrow = today().plusDays(1)
+
+    composeRule.onNodeWithTag(C.Tag.itineraryDay(tomorrow)).performClick()
+    composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
+    addActivityInSheet().performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf<LocalDate?>(tomorrow), days) }
+  }
+
+  @Test
   fun addSheetLetsTheOrganizerInvitePeople() {
     var inviteClicks = 0
     showRoute(fromHistory = false, onInviteClick = { inviteClicks++ })
@@ -1588,11 +1716,13 @@ class TripRouteTest {
     composeRule.onNodeWithTag(C.Tag.trip_add_button).performClick()
     addActivityInSheet().performClick()
 
-    // The sheet is the same on every tab, so it doesn't pick the day shown on the Plan.
+    // Without another choice the form starts on the day the Plan shows, which is today.
     val today = LocalDate.now(ZoneId.systemDefault())
     composeRule.runOnIdle {
       assertEquals(
-          listOf(ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1)) to null),
+          listOf(
+              ActivityFormTrip("Lisbon & Porto", today.minusDays(1), today.plusDays(1)) to today
+          ),
           opened,
       )
     }
@@ -1679,9 +1809,7 @@ class TripRouteTest {
 
   @Test
   fun aSuggestionWithAnOpenVoteLeadsFromThePlanToItsVote() {
-    val (suggestion, vote) =
-        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
-            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    val (suggestion, vote) = fadoSuggestion()
     showRoute(
         fromHistory = false,
         activityRepository = FakeActivityRepository(listOf(suggestion)),
@@ -1696,9 +1824,7 @@ class TripRouteTest {
 
   @Test
   fun theSuggestionsRowAsksASignedOutUserToSignInAndStaysOnThePlan() {
-    val (suggestion, vote) =
-        ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
-            .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+    val (suggestion, vote) = fadoSuggestion()
     val auth = signedInAuth()
     var authenticationRequests = 0
     showRoute(

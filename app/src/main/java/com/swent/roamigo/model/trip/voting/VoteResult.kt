@@ -5,16 +5,33 @@ package com.swent.roamigo.model.trip.voting
  * Derived from complete ballot snapshots; never persisted alongside the vote. [currentUserOptionId]
  * is the requested member's persisted ballot choice, when available.
  *
+ * @property optionByVoter Choices keyed by voter ID, or null when the ballots cannot be verified.
+ *   Only [calculateVoteResult] can supply these identities.
  * @property hasInvalidBallots Whether the snapshot contains an unknown option, blank voter ID, or
- *   repeated voter. Suggestion approval requires valid ballots. This flag leaves the ordinary
- *   counts and winners intact.
+ *   repeated voter, or only aggregate counts are available. Suggestion approval requires valid
+ *   ballots. This flag leaves the ordinary counts and winners intact.
  */
-data class VoteResult(
+@ConsistentCopyVisibility
+data class VoteResult
+private constructor(
     val counts: Map<String, Int>,
     val winningOptionIds: Set<String>,
     val currentUserOptionId: String? = null,
-    val hasInvalidBallots: Boolean = false,
+    val optionByVoter: Map<String, String>?,
 ) {
+  /**
+   * Aggregate-only results for previews and tests cannot establish ballot validity or voter
+   * attribution. Production derives both from actual ballots via [calculateVoteResult].
+   */
+  internal constructor(
+      counts: Map<String, Int>,
+      winningOptionIds: Set<String>,
+      currentUserOptionId: String? = null,
+  ) : this(counts, winningOptionIds, currentUserOptionId, null)
+
+  val hasInvalidBallots: Boolean
+    get() = optionByVoter == null
+
   val castBallots: Int
     get() = counts.values.sum()
 
@@ -38,6 +55,33 @@ data class VoteResult(
 
   val hasNoVotes: Boolean
     get() = winningOptionIds.isEmpty()
+
+  internal companion object {
+    /** Derives attribution and the ordinary tally together so they cannot be copied separately. */
+    fun fromBallots(
+        options: List<VoteOption>,
+        ballots: List<VoteBallot>,
+        currentUserId: String?,
+    ): VoteResult {
+      val ballotCounts = ballots.groupingBy { it.optionId }.eachCount()
+      val counts = buildMap {
+        for (option in options) put(option.uid, ballotCounts[option.uid] ?: 0)
+      }
+      val highest = counts.values.maxOrNull() ?: 0
+      val winners = if (highest == 0) emptySet() else counts.filterValues { it == highest }.keys
+      val choices = buildMap { for (ballot in ballots) put(ballot.userId, ballot.optionId) }
+      return VoteResult(
+          counts,
+          winners,
+          ballots.firstOrNull { it.userId == currentUserId }?.optionId,
+          choices.takeIf {
+            counts.values.sum() == ballots.size &&
+                it.size == ballots.size &&
+                it.keys.none(String::isBlank)
+          },
+      )
+    }
+  }
 }
 
 /**
@@ -50,21 +94,7 @@ fun calculateVoteResult(
     options: List<VoteOption>,
     ballots: List<VoteBallot>,
     currentUserId: String? = null,
-): VoteResult {
-  val ballotCounts = ballots.groupingBy { it.optionId }.eachCount()
-  val counts = options.associate { it.uid to (ballotCounts[it.uid] ?: 0) }
-  val highest = counts.values.maxOrNull() ?: 0
-  val winners = if (highest == 0) emptySet() else counts.filterValues { it == highest }.keys
-  val voters = mutableSetOf<String>()
-  return VoteResult(
-      counts,
-      winners,
-      ballots.firstOrNull { it.userId == currentUserId }?.optionId,
-      hasInvalidBallots =
-          counts.values.sum() != ballots.size ||
-              ballots.any { it.userId.isBlank() || !voters.add(it.userId) },
-  )
-}
+): VoteResult = VoteResult.fromBallots(options, ballots, currentUserId)
 
 /** Derives a final result only while the ballot snapshot is server-confirmed. */
 internal fun BallotSnapshot.confirmedResult(

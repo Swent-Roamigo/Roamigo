@@ -196,7 +196,12 @@ class ItineraryViewModel(
     val rows =
         byDay[selected]
             .orEmpty()
-            .sortedWith(compareBy<PlanEntry> { it.start.toInstant() }.thenBy { it.activity.uid })
+            .sortedWith(
+                compareBy<PlanEntry> { it.start.toInstant() }
+                    // Activities at the same time stay in the order they were added.
+                    .thenBy { it.activity.creationTime }
+                    .thenBy { it.activity.uid }
+            )
             .map {
               ItineraryActivity(
                   id = it.activity.uid,
