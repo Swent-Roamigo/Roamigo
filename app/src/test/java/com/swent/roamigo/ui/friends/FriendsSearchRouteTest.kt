@@ -22,6 +22,7 @@ import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -106,11 +107,13 @@ class FriendsSearchRouteTest {
     waitForTag(C.Tag.friends_directory_send_prefix + "bob")
     compose.onNodeWithTag(C.Tag.friends_directory_send_prefix + "bob").performClick()
 
-    compose.waitUntil(5_000) { runBlocking { bobFriends.getIncomingRequests().size == 1 } }
+    compose.waitUntil(5_000) {
+      runBlocking { bobFriends.observeIncomingRequests().first().size == 1 }
+    }
 
     assertEquals(
         1,
-        runBlocking { bobFriends.getIncomingRequests().size },
+        runBlocking { bobFriends.observeIncomingRequests().first().size },
     )
 
     compose

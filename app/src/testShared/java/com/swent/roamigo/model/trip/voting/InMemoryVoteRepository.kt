@@ -99,10 +99,10 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
 
   override suspend fun getVote(tripId: String, voteId: String): Vote? {
     lookups += tripId to voteId
-    return getVotes(tripId).firstOrNull { it.uid == voteId }
+    return votesOf(tripId).firstOrNull { it.uid == voteId }
   }
 
-  override suspend fun getVotes(tripId: String): List<Vote> =
+  private fun votesOf(tripId: String): List<Vote> =
       snapshots.value.getOrThrow().filter { it.tripId == tripId }
 
   override fun observeBallots(tripId: String, voteId: String): Flow<List<VoteBallot>> =
@@ -117,7 +117,7 @@ class InMemoryVoteRepository(initialVotes: List<Vote> = emptyList()) : VoteRepos
       }
 
   override suspend fun submitBallot(tripId: String, voteId: String, ballot: VoteBallot) {
-    check(getVotes(tripId).firstOrNull { it.uid == voteId }?.status == VoteStatus.OPEN)
+    check(votesOf(tripId).firstOrNull { it.uid == voteId }?.status == VoteStatus.OPEN)
     submitFailure?.let { throw it }
     submissions += Triple(tripId, voteId, ballot)
     val stream = ballotStream(tripId, voteId)

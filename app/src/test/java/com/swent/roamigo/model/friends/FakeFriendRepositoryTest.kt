@@ -37,8 +37,8 @@ class FakeFriendRepositoryTest {
   @Test
   fun newAccount_hasNoFriendsOrRequests() = runTest {
     assertTrue(alice.getFriends().isEmpty())
-    assertTrue(alice.getIncomingRequests().isEmpty())
-    assertTrue(alice.getOutgoingRequests().isEmpty())
+    assertTrue(alice.observeIncomingRequests().first().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
   }
 
   @Test
@@ -49,10 +49,10 @@ class FakeFriendRepositoryTest {
     assertEquals("bob", request.recipientUserId)
     assertEquals(FriendRequestStatus.PENDING, request.status)
     assertEquals(now, request.createdAt)
-    assertEquals(listOf(request), alice.getOutgoingRequests())
-    assertEquals(listOf(request), bob.getIncomingRequests())
-    assertTrue(alice.getIncomingRequests().isEmpty())
-    assertTrue(bob.getOutgoingRequests().isEmpty())
+    assertEquals(listOf(request), alice.observeOutgoingRequests().first())
+    assertEquals(listOf(request), bob.observeIncomingRequests().first())
+    assertTrue(alice.observeIncomingRequests().first().isEmpty())
+    assertTrue(bob.observeOutgoingRequests().first().isEmpty())
     assertTrue(alice.getFriends().isEmpty())
     assertTrue(bob.getFriends().isEmpty())
   }
@@ -62,7 +62,7 @@ class FakeFriendRepositoryTest {
     val original = alice.sendFriendRequest("bob")
 
     assertEquals(original, alice.sendFriendRequest("bob"))
-    assertEquals(listOf(original), bob.getIncomingRequests())
+    assertEquals(listOf(original), bob.observeIncomingRequests().first())
   }
 
   @Test
@@ -74,8 +74,8 @@ class FakeFriendRepositoryTest {
     assertEquals(now, friendship.acceptedAt)
     assertEquals(listOf(friendship), alice.getFriends())
     assertEquals(listOf(friendship), bob.getFriends())
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
     assertEquals(friendship, bob.acceptFriendRequest("alice", request.uid))
     assertEquals(FriendRequestStatus.ACCEPTED, alice.sendFriendRequest("bob").status)
     assertEquals(listOf(friendship), alice.getFriends())
@@ -93,8 +93,8 @@ class FakeFriendRepositoryTest {
     assertEquals(now, accepted.respondedAt)
     assertEquals(1, alice.getFriends().size)
     assertEquals(alice.getFriends(), bob.getFriends())
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -124,8 +124,8 @@ class FakeFriendRepositoryTest {
       recipient.declineFriendRequest("alice", request.uid)
       recipient.declineFriendRequest("alice", request.uid)
 
-      assertTrue(alice.getOutgoingRequests().isEmpty())
-      assertTrue(recipient.getIncomingRequests().isEmpty())
+      assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+      assertTrue(recipient.observeIncomingRequests().first().isEmpty())
       assertTrue(alice.getFriends().isEmpty())
       assertTrue(recipient.getFriends().isEmpty())
     }
@@ -155,8 +155,8 @@ class FakeFriendRepositoryTest {
     bob.declineFriendRequest("alice", request.uid)
     bob.declineFriendRequest("alice", request.uid)
 
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
     assertTrue(alice.getFriends().isEmpty())
     assertTrue(bob.getFriends().isEmpty())
     expectFailure<FriendRepositoryException.Conflict> {
@@ -173,7 +173,7 @@ class FakeFriendRepositoryTest {
       val fresh = sender.sendFriendRequest(requireNotNull(recipient.currentUserId))
       assertNotEquals(request.uid, fresh.uid)
       assertEquals(now, fresh.createdAt)
-      assertEquals(listOf(fresh), recipient.getIncomingRequests())
+      assertEquals(listOf(fresh), recipient.observeIncomingRequests().first())
       recipient.declineFriendRequest(requireNotNull(sender.currentUserId), fresh.uid)
       request = fresh
     }
@@ -220,7 +220,7 @@ class FakeFriendRepositoryTest {
     expectFailure<FriendRepositoryException.Conflict> {
       bob.declineFriendRequest("alice", original.uid)
     }
-    assertEquals(listOf(fresh), bob.getIncomingRequests())
+    assertEquals(listOf(fresh), bob.observeIncomingRequests().first())
     assertEquals(fresh.uid, bob.acceptFriendRequest("alice", fresh.uid).uid)
   }
 
@@ -243,7 +243,7 @@ class FakeFriendRepositoryTest {
     val fresh = alice.sendFriendRequest("bob")
 
     expectFailure<FriendRepositoryException.Conflict> { alice.removeFriend("bob", original.uid) }
-    assertEquals(listOf(fresh), bob.getIncomingRequests())
+    assertEquals(listOf(fresh), bob.observeIncomingRequests().first())
     val friendship = bob.acceptFriendRequest("alice", fresh.uid)
     expectFailure<FriendRepositoryException.Conflict> { alice.removeFriend("bob", original.uid) }
     assertEquals(listOf(friendship), alice.getFriends())
@@ -261,7 +261,7 @@ class FakeFriendRepositoryTest {
       alice.declineFriendRequest("bob", request.uid)
     }
     expectFailure<FriendRepositoryException.Conflict> { alice.removeFriend("bob", request.uid) }
-    assertEquals(listOf(request), bob.getIncomingRequests())
+    assertEquals(listOf(request), bob.observeIncomingRequests().first())
   }
 
   @Test
@@ -278,8 +278,8 @@ class FakeFriendRepositoryTest {
   fun unrelatedUser_cannotReadOrRespondToAnotherPairsRequest() = runTest {
     val request = alice.sendFriendRequest("bob")
 
-    assertTrue(charlie.getIncomingRequests().isEmpty())
-    assertTrue(charlie.getOutgoingRequests().isEmpty())
+    assertTrue(charlie.observeIncomingRequests().first().isEmpty())
+    assertTrue(charlie.observeOutgoingRequests().first().isEmpty())
     assertTrue(charlie.getFriends().isEmpty())
     expectFailure<FriendRepositoryException.Conflict> {
       charlie.acceptFriendRequest("alice", request.uid)
@@ -311,7 +311,7 @@ class FakeFriendRepositoryTest {
           )
       operations.forEach { expectFailure<IllegalArgumentException>(it) }
     }
-    assertEquals(listOf(request), bob.getIncomingRequests())
+    assertEquals(listOf(request), bob.observeIncomingRequests().first())
   }
 
   @Test
@@ -320,8 +320,8 @@ class FakeFriendRepositoryTest {
     val operations =
         listOf<suspend () -> Unit>(
             { signedOut.getFriends() },
-            { signedOut.getIncomingRequests() },
-            { signedOut.getOutgoingRequests() },
+            { signedOut.observeIncomingRequests().first() },
+            { signedOut.observeOutgoingRequests().first() },
             { signedOut.observeFriends().first() },
             { signedOut.observeIncomingRequests().first() },
             { signedOut.observeOutgoingRequests().first() },
@@ -332,7 +332,7 @@ class FakeFriendRepositoryTest {
         )
 
     operations.forEach { expectFailure<FriendRepositoryException.NotAuthenticated>(it) }
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -342,8 +342,8 @@ class FakeFriendRepositoryTest {
     val operations =
         listOf<suspend () -> Unit>(
             { bob.getFriends() },
-            { bob.getIncomingRequests() },
-            { bob.getOutgoingRequests() },
+            { bob.observeIncomingRequests().first() },
+            { bob.observeOutgoingRequests().first() },
             { bob.observeFriends().first() },
             { bob.observeIncomingRequests().first() },
             { bob.observeOutgoingRequests().first() },
@@ -368,8 +368,8 @@ class FakeFriendRepositoryTest {
     }
     bob.failure = null
 
-    assertEquals(listOf(request), bob.getIncomingRequests())
-    assertTrue(charlie.getIncomingRequests().isEmpty())
+    assertEquals(listOf(request), bob.observeIncomingRequests().first())
+    assertTrue(charlie.observeIncomingRequests().first().isEmpty())
     assertEquals(request.uid, bob.acceptFriendRequest("alice", request.uid).uid)
   }
 
@@ -653,8 +653,8 @@ class FakeFriendRepositoryTest {
         }
 
     expectFailure<CancellationException> { operation.await() }
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -671,7 +671,7 @@ class FakeFriendRepositoryTest {
     val requests = operations.awaitAll()
 
     assertEquals(1, requests.map { it.uid }.toSet().size)
-    assertEquals(listOf(requests.first()), bob.getIncomingRequests())
+    assertEquals(listOf(requests.first()), bob.observeIncomingRequests().first())
     assertTrue(alice.getFriends().isEmpty())
   }
 
@@ -691,8 +691,8 @@ class FakeFriendRepositoryTest {
     assertEquals(1, requests.map { it.uid }.toSet().size)
     assertEquals(1, alice.getFriends().size)
     assertEquals(alice.getFriends(), bob.getFriends())
-    assertTrue(alice.getIncomingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeIncomingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -720,8 +720,8 @@ class FakeFriendRepositoryTest {
     )
     assertEquals(if (accepted.isSuccess) 1 else 0, alice.getFriends().size)
     assertEquals(alice.getFriends(), bob.getFriends())
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -731,8 +731,8 @@ class FakeFriendRepositoryTest {
     alice.cancelFriendRequest("bob", request.uid)
     alice.cancelFriendRequest("bob", request.uid)
 
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
     assertTrue(alice.getFriends().isEmpty())
 
     val fresh = bob.sendFriendRequest("alice")
@@ -767,8 +767,8 @@ class FakeFriendRepositoryTest {
 
     expectFailure<FriendRepositoryException.Conflict> { alice.cancelFriendRequest("bob", old.uid) }
 
-    assertEquals(listOf(newRequest), bob.getOutgoingRequests())
-    assertEquals(listOf(newRequest), alice.getIncomingRequests())
+    assertEquals(listOf(newRequest), bob.observeOutgoingRequests().first())
+    assertEquals(listOf(newRequest), alice.observeIncomingRequests().first())
   }
 
   @Test
@@ -780,12 +780,12 @@ class FakeFriendRepositoryTest {
       alice.cancelFriendRequest("bob", request.uid)
     }
 
-    assertEquals(listOf(request), bob.getIncomingRequests())
+    assertEquals(listOf(request), bob.observeIncomingRequests().first())
 
     alice.failure = null
     alice.cancelFriendRequest("bob", request.uid)
 
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
   }
 
   @Test
@@ -800,8 +800,8 @@ class FakeFriendRepositoryTest {
             .awaitAll()
 
     assertEquals(1, results.count { it.isSuccess })
-    assertTrue(alice.getOutgoingRequests().isEmpty())
-    assertTrue(bob.getIncomingRequests().isEmpty())
+    assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.observeIncomingRequests().first().isEmpty())
     assertEquals(alice.getFriends(), bob.getFriends())
   }
 

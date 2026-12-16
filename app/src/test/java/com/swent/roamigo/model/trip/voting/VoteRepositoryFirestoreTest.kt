@@ -739,98 +739,6 @@ class VoteRepositoryFirestoreTest {
   }
 
   @Test
-  fun getVotesMapsNestedOptionsAndUsesTripAndDocumentIds() = runTest {
-    val second =
-        vote.copy(
-            uid = "vote-2",
-            status = VoteStatus.CLOSED,
-            closingTime = timestamp,
-            winningOptionId = "option-2",
-        )
-    val snapshot =
-        query(
-            document("vote-1", voteData - "uid" - "tripId"),
-            document(
-                "vote-2",
-                voteData +
-                    mapOf(
-                        "status" to "CLOSED",
-                        "closingTime" to timestamp,
-                        "winningOptionId" to "option-2",
-                    ),
-            ),
-        )
-    doReturn(successfulTask(snapshot)).`when`(votes).get()
-    val result = repository.getVotes("trip-1")
-
-    assertEquals(listOf(vote, second), result)
-    verify(trips).document("trip-1")
-    verify(trip).collection("votes")
-  }
-
-  @Test
-  fun getVotesSuspendsUntilTaskCompletes() = runTest {
-    val task = successfulTask(query(document("vote-1", voteData)))
-    `when`(task.isComplete).thenReturn(false)
-    `when`(task.addOnCompleteListener(any<Executor>(), any<OnCompleteListener<QuerySnapshot>>()))
-        .thenReturn(task)
-    doReturn(task).`when`(votes).get()
-    val result = async { repository.getVotes("trip-1") }
-    runCurrent()
-    assertFalse(result.isCompleted)
-    @Suppress("UNCHECKED_CAST")
-    val captor =
-        ArgumentCaptor.forClass(OnCompleteListener::class.java)
-            as ArgumentCaptor<OnCompleteListener<QuerySnapshot>>
-    verify(task).addOnCompleteListener(any<Executor>(), captor.capture())
-    captor.value.onComplete(task)
-    assertEquals(listOf(vote), result.await())
-  }
-
-  @Test
-  fun getVotesCanBeCancelledWhileAwaitingTask() = runTest {
-    val task = successfulTask(query())
-    `when`(task.isComplete).thenReturn(false)
-    `when`(task.addOnCompleteListener(any<Executor>(), any<OnCompleteListener<QuerySnapshot>>()))
-        .thenReturn(task)
-    doReturn(task).`when`(votes).get()
-    val result = async { repository.getVotes("trip-1") }
-    runCurrent()
-    result.cancel()
-    result.join()
-    assertTrue(result.isCancelled)
-  }
-
-  @Test
-  fun getVotesReturnsEmptyListForTripWithoutVotes() = runTest {
-    doReturn(successfulTask(query())).`when`(votes).get()
-    val result = repository.getVotes("trip-1")
-
-    assertEquals(emptyList<Vote>(), result)
-  }
-
-  @Test
-  fun getVotesReportsMalformedDataWithoutPartialSuccess() = runTest {
-    val invalidDocuments =
-        listOf(
-            voteData - "question",
-            voteData + ("status" to "UNKNOWN"),
-            voteData + ("options" to listOf(mapOf("uid" to "option-1"))),
-            voteData + ("creationTime" to "yesterday"),
-            voteData + ("closingTime" to "tomorrow"),
-            voteData + ("winningOptionId" to 42),
-        )
-    for (data in invalidDocuments) {
-      doReturn(successfulTask(query(document("vote-1", voteData), document("bad", data))))
-          .`when`(votes)
-          .get()
-      val error = runCatching { repository.getVotes("trip-1") }.exceptionOrNull()
-
-      assertTrue(error is IllegalArgumentException)
-    }
-  }
-
-  @Test
   fun changingChoiceReplacesTheSameUserBallotDocument() = runTest {
     doReturn(successfulTask<Void>(null)).`when`(ballotDocument).set(any())
     val initial = VoteBallot("user-1", "option-1", timestamp)
@@ -862,17 +770,15 @@ class VoteRepositoryFirestoreTest {
   }
 
   @Test
-  fun firestoreErrorsArePropagatedUnchangedForReadsAndWrites() = runTest {
+  fun firestoreErrorsArePropagatedUnchangedForWrites() = runTest {
     val error =
         FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
     doReturn(failedTask<Unit>(error)).`when`(db).runTransaction(any<Transaction.Function<Unit>>())
-    doReturn(failedTask<QuerySnapshot>(error)).`when`(votes).get()
     doReturn(failedTask<Void>(error)).`when`(ballotDocument).set(any())
     val failures = mutableListOf<Exception>()
 
     listOf<suspend () -> Unit>(
             { repository.createVote(vote) },
-            { repository.getVotes("trip-1") },
             {
               repository.submitBallot(
                   "trip-1",
@@ -885,7 +791,7 @@ class VoteRepositoryFirestoreTest {
           failures.add(runCatching { operation() }.exceptionOrNull() as Exception)
         }
 
-    assertEquals(3, failures.size)
+    assertEquals(2, failures.size)
     failures.forEach { assertSame(error, it) }
   }
 
@@ -903,7 +809,6 @@ class VoteRepositoryFirestoreTest {
     val operations =
         listOf<suspend () -> Unit>(
             { repository.createVote(vote.copy(uid = "bad/id")) },
-            { repository.getVotes("") },
             { repository.observeVotes("").first() },
             {
               repository.submitBallot(

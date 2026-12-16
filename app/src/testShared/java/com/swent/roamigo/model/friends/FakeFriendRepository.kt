@@ -67,15 +67,7 @@ class FakeFriendRepository(
 
   override fun observeFriends(): Flow<List<Friendship>> = observe(::friendships)
 
-  override suspend fun getIncomingRequests(): List<FriendRequest> = access { userId ->
-    incomingRequests(store.requests.value.values, userId)
-  }
-
   override fun observeIncomingRequests(): Flow<List<FriendRequest>> = observe(::incomingRequests)
-
-  override suspend fun getOutgoingRequests(): List<FriendRequest> = access { userId ->
-    outgoingRequests(store.requests.value.values, userId)
-  }
 
   override fun observeOutgoingRequests(): Flow<List<FriendRequest>> = observe(::outgoingRequests)
 

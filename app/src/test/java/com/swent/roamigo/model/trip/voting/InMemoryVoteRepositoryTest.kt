@@ -32,7 +32,7 @@ class InMemoryVoteRepositoryTest {
             )
         repository.createRevote(next)
         repository.createRevote(next)
-        assertEquals(2, repository.getVotes("trip").size)
+        assertEquals(2, repository.observeVotes("trip").first().size)
         assertEquals("round2", repository.getVote("trip", "vote")?.nextRoundVoteId)
         assertEquals(ballots, repository.observeBallots("trip", "vote").first())
         repository.emitBallots("trip", "round2", ballots)

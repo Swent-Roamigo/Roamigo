@@ -27,6 +27,7 @@ import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteRepositoryFirestore
 import com.swent.roamigo.model.trip.voting.VoteStatus
+import com.swent.roamigo.serverVotes
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
@@ -564,7 +565,7 @@ class TripRepositoryFirestoreEmulatorTest {
     bob.voteRepository.createVote(vote)
 
     assertEquals(vote, alice.voteRepository.getVote(tripId, vote.uid))
-    assertEquals(listOf(vote), bob.voteRepository.getVotes(tripId))
+    assertEquals(listOf(vote), bob.voteRepository.serverVotes(tripId))
     assertEquals(
         listOf(vote),
         withTimeout(10_000) {
@@ -580,7 +581,7 @@ class TripRepositoryFirestoreEmulatorTest {
     alice.voteRepository.createVote(vote)
 
     assertPermissionDenied { bob.voteRepository.getVote(tripId, vote.uid) }
-    assertPermissionDenied { bob.voteRepository.getVotes(tripId) }
+    assertPermissionDenied { bob.voteRepository.serverVotes(tripId) }
     assertPermissionDenied {
       withTimeout(10_000) { bob.voteRepository.observeVotes(tripId).first() }
     }
@@ -776,7 +777,7 @@ class TripRepositoryFirestoreEmulatorTest {
     assertPermissionDenied { bob.voteRepository.submitBallot(tripId, "vote", ballot) }
 
     alice.auth.signOut()
-    assertPermissionDenied { alice.voteRepository.getVotes(tripId) }
+    assertPermissionDenied { alice.voteRepository.serverVotes(tripId) }
     assertPermissionDenied {
       alice.voteRepository.createVote(voteCreatedBy(alice).copy(uid = "new"))
     }

@@ -62,16 +62,6 @@ interface VoteRepository {
   suspend fun closeVote(tripId: String, voteId: String)
 
   /**
-   * Retrieves all votes for a trip, using the trip and document IDs from their paths.
-   *
-   * @param tripId ID of the trip to read.
-   * @return All votes in unspecified order, or an empty list if none exist.
-   * @throws IllegalArgumentException If the trip ID or stored vote data is invalid.
-   * @throws FirebaseFirestoreException If the read fails.
-   */
-  suspend fun getVotes(tripId: String): List<Vote>
-
-  /**
    * Observes all votes in the specified trip, including the initial empty list and subsequent
    * additions, updates, and removals. Each collector owns a listener removed when collection ends.
    * Listener or mapping errors terminate collection without emitting partial data.

@@ -172,11 +172,6 @@ class VoteRepositoryFirestore(
         .await()
   }
 
-  override suspend fun getVotes(tripId: String): List<Vote> {
-    val snapshot = votes(tripId).get().await()
-    return withContext(collectionDispatcher) { snapshot.documents.map { it.toVote(tripId) } }
-  }
-
   override fun observeVotes(tripId: String): Flow<List<Vote>> =
       observeVoteSnapshots(tripId).map { it.votes }.distinctUntilChanged()
 

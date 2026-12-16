@@ -42,6 +42,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -279,7 +280,9 @@ class FriendsRouteTest {
         .performClick()
 
     composeRule.onNodeWithTag(C.Tag.friends_empty_state).assertIsDisplayed()
-    composeRule.runOnIdle { runBlocking { assertTrue(bob.getOutgoingRequests().isEmpty()) } }
+    composeRule.runOnIdle {
+      runBlocking { assertTrue(bob.observeOutgoingRequests().first().isEmpty()) }
+    }
   }
 
   @Test
@@ -377,8 +380,8 @@ class FriendsRouteTest {
 
     composeRule.runOnIdle {
       runBlocking {
-        assertTrue(alice.getOutgoingRequests().isEmpty())
-        assertTrue(bob.getIncomingRequests().isEmpty())
+        assertTrue(alice.observeOutgoingRequests().first().isEmpty())
+        assertTrue(bob.observeIncomingRequests().first().isEmpty())
       }
     }
   }
@@ -521,7 +524,9 @@ class FriendsRouteTest {
         .performScrollTo()
         .performClick()
 
-    composeRule.runOnIdle { runBlocking { assertTrue(alice.getIncomingRequests().isEmpty()) } }
+    composeRule.runOnIdle {
+      runBlocking { assertTrue(alice.observeIncomingRequests().first().isEmpty()) }
+    }
     composeRule
         .onNodeWithTag(C.Tag.friends_decline_prefix + request.uid)
         .assertIsNotEnabled()

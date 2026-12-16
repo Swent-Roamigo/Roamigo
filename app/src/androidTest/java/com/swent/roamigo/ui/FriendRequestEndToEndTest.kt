@@ -24,6 +24,7 @@ import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.waitFor
 import com.swent.roamigo.waitUntilGone
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
@@ -76,7 +77,7 @@ class FriendRequestEndToEndTest {
 
     assertEquals("ACCEPTED", friendshipStatus())
     assertEquals(listOf(recipient.uid), friendIdsAsSender())
-    assertTrue(emulatorCall { recipient.friends.getIncomingRequests() }.isEmpty())
+    assertTrue(emulatorCall { recipient.friends.observeIncomingRequests().first() }.isEmpty())
   }
 
   @Test
@@ -90,7 +91,7 @@ class FriendRequestEndToEndTest {
     assertEquals("DECLINED", friendshipStatus())
     assertTrue(friendIdsAsSender().isEmpty())
     assertTrue(emulatorCall { recipient.friends.getFriends() }.isEmpty())
-    assertTrue(emulatorCall { recipient.friends.getIncomingRequests() }.isEmpty())
+    assertTrue(emulatorCall { recipient.friends.observeIncomingRequests().first() }.isEmpty())
   }
 
   private fun openFriendsAsRecipient() {

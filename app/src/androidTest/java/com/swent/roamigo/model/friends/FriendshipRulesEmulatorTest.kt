@@ -26,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
@@ -405,8 +406,8 @@ class FriendshipRulesEmulatorTest {
 
     assertEquals(1, results.count { it.isSuccess })
 
-    assertTrue(alice.repository.getOutgoingRequests().isEmpty())
-    assertTrue(bob.repository.getIncomingRequests().isEmpty())
+    assertTrue(alice.repository.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.repository.observeIncomingRequests().first().isEmpty())
 
     val friends = alice.repository.getFriends()
 
@@ -458,15 +459,15 @@ class FriendshipRulesEmulatorTest {
   fun repository_roundTripLoadsRequestsAndEstablishesOneMutualFriendship() = emulatorTest {
     val request = alice.repository.sendFriendRequest(bob.id)
     assertEquals(FriendRequestStatus.PENDING, request.status)
-    assertEquals(listOf(request), alice.repository.getOutgoingRequests())
-    assertEquals(listOf(request), bob.repository.getIncomingRequests())
+    assertEquals(listOf(request), alice.repository.observeOutgoingRequests().first())
+    assertEquals(listOf(request), bob.repository.observeIncomingRequests().first())
     assertTrue(alice.repository.getFriends().isEmpty())
     assertTrue(charlie.repository.getFriends().isEmpty())
     val friendship = bob.repository.acceptFriendRequest(alice.id, request.uid)
     assertEquals(request.uid, friendship.uid)
     assertEquals(listOf(friendship), alice.repository.getFriends())
     assertEquals(listOf(friendship), bob.repository.getFriends())
-    assertTrue(bob.repository.getIncomingRequests().isEmpty())
+    assertTrue(bob.repository.observeIncomingRequests().first().isEmpty())
     assertEquals(friendship, bob.repository.acceptFriendRequest(alice.id, request.uid))
     assertEquals(FriendRequestStatus.ACCEPTED, alice.repository.sendFriendRequest(bob.id).status)
   }
@@ -483,15 +484,15 @@ class FriendshipRulesEmulatorTest {
     assertEquals(1, requests.map { it.uid }.toSet().size)
     assertEquals(1, alice.repository.getFriends().size)
     assertEquals(alice.repository.getFriends(), bob.repository.getFriends())
-    assertTrue(alice.repository.getOutgoingRequests().isEmpty())
-    assertTrue(bob.repository.getOutgoingRequests().isEmpty())
+    assertTrue(alice.repository.observeOutgoingRequests().first().isEmpty())
+    assertTrue(bob.repository.observeOutgoingRequests().first().isEmpty())
   }
 
   @Test
   fun repository_concurrentDuplicateSendsLeaveOnePendingRequest() = emulatorTest {
     val requests = concurrently(List(4) { { alice.repository.sendFriendRequest(bob.id) } })
     assertEquals(1, requests.map { it.uid }.toSet().size)
-    assertEquals(listOf(requests.first()), bob.repository.getIncomingRequests())
+    assertEquals(listOf(requests.first()), bob.repository.observeIncomingRequests().first())
     assertTrue(alice.repository.getFriends().isEmpty())
   }
 
@@ -501,7 +502,7 @@ class FriendshipRulesEmulatorTest {
         val original = alice.repository.sendFriendRequest(bob.id)
         bob.repository.declineFriendRequest(alice.id, original.uid)
         bob.repository.declineFriendRequest(alice.id, original.uid)
-        assertTrue(alice.repository.getOutgoingRequests().isEmpty())
+        assertTrue(alice.repository.observeOutgoingRequests().first().isEmpty())
         val fresh = alice.repository.sendFriendRequest(bob.id)
         assertNotEquals(original.uid, fresh.uid)
         repositoryFailure<FriendRepositoryException.Conflict> {
@@ -510,7 +511,7 @@ class FriendshipRulesEmulatorTest {
         bob.repository.declineFriendRequest(alice.id, fresh.uid)
         val reversed = bob.repository.sendFriendRequest(alice.id)
         assertNotEquals(fresh.uid, reversed.uid)
-        assertEquals(listOf(reversed), alice.repository.getIncomingRequests())
+        assertEquals(listOf(reversed), alice.repository.observeIncomingRequests().first())
         repositoryFailure<FriendRepositoryException.PermissionDenied> {
           bob.repository.acceptFriendRequest(alice.id, reversed.uid)
         }

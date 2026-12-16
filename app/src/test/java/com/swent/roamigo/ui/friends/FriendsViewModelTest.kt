@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -296,7 +297,7 @@ class FriendsViewModelTest {
 
         assertTrue(model.uiState.value.incomingRequests.isEmpty())
         assertTrue(model.uiState.value.friends.isEmpty())
-        assertTrue(bob.getOutgoingRequests().isEmpty())
+        assertTrue(bob.observeOutgoingRequests().first().isEmpty())
         assertEquals("bob" to request.uid, repository.lastTarget)
       }
 
@@ -311,7 +312,7 @@ class FriendsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(model.uiState.value.outgoingRequests.isEmpty())
-        assertTrue(bob.getIncomingRequests().isEmpty())
+        assertTrue(bob.observeIncomingRequests().first().isEmpty())
         assertEquals("bob" to request.uid, repository.lastTarget)
         assertEquals(1, repository.actionCount)
         assertTrue(model.uiState.value.processingIds.isEmpty())
@@ -638,7 +639,7 @@ class FriendsViewModelTest {
         runCurrent()
         model.declineRequest(request.uid)
         runCurrent()
-        assertTrue(alice.getIncomingRequests().isEmpty())
+        assertTrue(alice.observeIncomingRequests().first().isEmpty())
         assertEquals(listOf(request), model.uiState.value.incomingRequests)
         assertEquals(setOf(request.uid), model.uiState.value.processingIds)
 
@@ -679,7 +680,7 @@ class FriendsViewModelTest {
         model.declineRequest(incoming.uid)
         runCurrent()
         assertTrue(alice.getFriends().isEmpty())
-        assertTrue(alice.getIncomingRequests().isEmpty())
+        assertTrue(alice.observeIncomingRequests().first().isEmpty())
         assertEquals(listOf(friendship), model.uiState.value.friends)
         assertEquals(setOf(friendship.uid, incoming.uid), model.uiState.value.processingIds)
         model.removeFriend(friendship.uid)
@@ -803,7 +804,7 @@ class FriendsViewModelTest {
           runCurrent()
           model.declineRequest(request.uid)
           runCurrent()
-          assertTrue(alice.getIncomingRequests().isEmpty())
+          assertTrue(alice.observeIncomingRequests().first().isEmpty())
           assertEquals(setOf(request.uid), model.uiState.value.processingIds)
 
           auth.setCurrentAccount(account)
@@ -828,7 +829,7 @@ class FriendsViewModelTest {
         runCurrent()
         model.declineRequest(request.uid)
         runCurrent()
-        assertTrue(alice.getIncomingRequests().isEmpty())
+        assertTrue(alice.observeIncomingRequests().first().isEmpty())
         assertEquals(setOf(request.uid), model.uiState.value.processingIds)
 
         viewModelStore.clear()
@@ -1054,8 +1055,8 @@ class FriendsViewModelTest {
         gate.complete(Unit)
         advanceUntilIdle()
         assertTrue(alice.getFriends().isEmpty())
-        assertEquals(listOf(incoming), bob.getOutgoingRequests())
-        assertEquals(listOf(otherIncoming), carol.getOutgoingRequests())
+        assertEquals(listOf(incoming), bob.observeOutgoingRequests().first())
+        assertEquals(listOf(otherIncoming), carol.observeOutgoingRequests().first())
       }
 
   @Test
@@ -1149,7 +1150,7 @@ class FriendsViewModelTest {
         gate.complete(Unit)
         advanceUntilIdle()
         assertTrue(bob.getFriends().isEmpty())
-        assertEquals(listOf(incoming), bob.getOutgoingRequests())
+        assertEquals(listOf(incoming), bob.observeOutgoingRequests().first())
         assertEquals(FriendsLoadError.SESSION, model.uiState.value.loadError)
       }
 
