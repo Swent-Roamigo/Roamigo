@@ -18,3 +18,13 @@ sealed interface TripReadResult<out T> {
   /** The account is absent or changed while the read was in progress. */
   data object SignedOut : TripReadResult<Nothing>
 }
+
+/** Applies [transform] to the value of a read that has one, and keeps every other outcome. */
+internal inline fun <T, R> TripReadResult<T>.map(transform: (T) -> R): TripReadResult<R> =
+    when (this) {
+      is TripReadResult.ServerConfirmed -> TripReadResult.ServerConfirmed(transform(value))
+      is TripReadResult.Cached -> TripReadResult.Cached(transform(value))
+      TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
+      TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
+      TripReadResult.SignedOut -> TripReadResult.SignedOut
+    }

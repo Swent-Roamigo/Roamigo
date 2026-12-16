@@ -1,7 +1,6 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
-import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
@@ -23,6 +22,7 @@ import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
 import com.swent.roamigo.model.trip.readBackOr
 import com.swent.roamigo.model.trip.requireData
+import com.swent.roamigo.model.trip.toActivityOrNull
 import com.swent.roamigo.model.trip.toFirestoreData
 import com.swent.roamigo.model.trip.toNewFirestoreData
 import com.swent.roamigo.model.trip.toTripReadResult
@@ -53,8 +53,6 @@ import kotlinx.coroutines.withContext
  * after weeks offline, still finds it. The rules accept one day of device clock error around it.
  */
 internal val ACTIVITY_CHANGE_RETENTION: Duration = Duration.ofDays(30)
-
-private const val TAG = "ActivityRepository"
 
 /**
  * Firestore activity, snapshot, and suggestion repository, following
@@ -472,17 +470,6 @@ class ActivityRepositoryFirestore(
     val registration = activities(tripId).addSnapshotListener(MetadataChanges.INCLUDE, listener)
     awaitClose { registration.remove() }
   }
-
-  // The rules refuse malformed activities, but older or externally written documents may still be
-  // stored. Skipping one keeps the rest of the trip's activities readable; to this client it is
-  // absent, as for an activity it cannot see.
-  private fun DocumentSnapshot.toActivityOrNull(tripId: String): Activity? =
-      try {
-        activityFromFirestore(id, tripId, requireData())
-      } catch (error: IllegalArgumentException) {
-        Log.w(TAG, "Skipping malformed activity $id", error)
-        null
-      }
 
   private fun activities(tripId: String): CollectionReference =
       db.collection("trips").document(validDocumentId(tripId)).collection("activities")

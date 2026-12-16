@@ -91,6 +91,21 @@ class TripRepositoryFirestoreReadTest {
           status = TripStatus.PLANNED,
           createdAt = createdAt,
       )
+  private val viewpoint =
+      Activity(
+          uid = "viewpoint",
+          tripId = trip.uid,
+          activityType = ActivityType.ACCEPTED,
+          name = "Visit the viewpoint",
+          description = null,
+          location = location,
+          startTime = createdAt,
+          endTime = null,
+          createdByUserId = "alice",
+          creationTime = createdAt,
+      )
+  // Stored before the rules refused it: without a name, it cannot be read.
+  private val malformedActivity = document("broken", viewpoint.toFirestoreData() - "name")
 
   @Before
   fun setUp() {
@@ -545,19 +560,7 @@ class TripRepositoryFirestoreReadTest {
 
   @Test
   fun readsCachedActivitiesSuggestionsAndMembersWhenParentShowsMembership() = runBlocking {
-    val activity =
-        Activity(
-            uid = "viewpoint",
-            tripId = trip.uid,
-            activityType = ActivityType.ACCEPTED,
-            name = "Visit the viewpoint",
-            description = null,
-            location = location,
-            startTime = createdAt,
-            endTime = null,
-            createdByUserId = "alice",
-            creationTime = createdAt,
-        )
+    val activity = viewpoint
     val suggestion =
         activity.copy(uid = "tram", activityType = ActivityType.SUGGESTION, startTime = null)
     val member = TripMember("alice", TripMemberRole.OWNER, createdAt)
@@ -721,6 +724,50 @@ class TripRepositoryFirestoreReadTest {
         first.readTripPlan(trip.uid),
     )
     assertEquals(nextTime, next.readTripPlan(trip.uid).lastConfirmedAt)
+  }
+
+  @Test
+  fun planAndActivityReadsSkipMalformedActivitiesAndKeepTheOthers() = runBlocking {
+    val time = Instant.parse("2026-12-03T09:00:00Z")
+    val reader = planRepository(memoryPlanCache(), time)
+    val serverTrip = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    activities.returns(
+        querySnapshot(
+            false,
+            document(viewpoint.uid, viewpoint.toFirestoreData()),
+            malformedActivity,
+        )
+    )
+
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(listOf(viewpoint)),
+            time,
+        ),
+        reader.readTripPlan(trip.uid),
+    )
+    assertEquals(listOf(viewpoint), reader.getActivitiesForTrip(trip.uid))
+  }
+
+  @Test
+  fun planWithOnlyMalformedActivitiesIsNotRecordedAsAConfirmedEmptyItinerary() = runBlocking {
+    val cache = memoryPlanCache()
+    val time = Instant.parse("2026-12-03T09:00:00Z")
+    val serverTrip = document(trip.uid, trip.toFirestoreData())
+    `when`(tripReference.get(Source.DEFAULT)).thenReturn(Tasks.forResult(serverTrip))
+    activities.returns(querySnapshot(false, malformedActivity))
+
+    assertEquals(
+        TripPlanRead(
+            TripReadResult.ServerConfirmed(trip),
+            TripReadResult.ServerConfirmed(emptyList<Activity>()),
+            time,
+        ),
+        planRepository(cache, time).readTripPlan(trip.uid),
+    )
+    assertFalse(cache.wasConfirmedEmpty("alice", TripReadQuery.Activities(trip.uid)))
   }
 
   @Test

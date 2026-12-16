@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.model.trip
 
+import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -8,6 +9,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.toFirebaseTimestamp
@@ -18,6 +20,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private const val TAG = "TripRepository"
 
 /**
  * Firestore implementation of [TripRepository], following `model/database_structure.txt`.
@@ -69,13 +73,13 @@ class TripRepositoryFirestore(
   }
 
   override suspend fun getActivitiesForTrip(tripId: String): List<Activity> =
-      activities(tripId).get().await().documents.map { it.toActivity(tripId) }
+      activities(tripId).get().await().documents.mapNotNull { it.toActivityOrNull(tripId) }
 
   override suspend fun getMembersForTrip(tripId: String): List<TripMember> =
       members(tripId).get().await().documents.map { it.toMember() }
 
   override suspend fun readTrips(): TripReadResult<List<Trip>> = readForCurrentUser { userId ->
-    readQuery(tripsForMember(userId), userId, TripReadQuery.Trips) { it.toTrip() }
+    readQuery(tripsForMember(userId), userId, TripReadQuery.Trips) { documents.map { it.toTrip() } }
   }
 
   override suspend fun readTrip(tripId: String): TripReadResult<Trip?> =
@@ -102,13 +106,13 @@ class TripRepositoryFirestore(
       }
 
   override suspend fun readActivitiesForTrip(tripId: String): TripReadResult<List<Activity>> =
-      readActivitiesForTrip(tripId, currentUserId())
+      readItinerary(tripId, currentUserId()).map { it.activities }
 
-  private suspend fun readActivitiesForTrip(
+  private suspend fun readItinerary(
       tripId: String,
       userId: String?,
       recordConfirmation: Boolean = true,
-  ): TripReadResult<List<Activity>> =
+  ): TripReadResult<ItineraryRead> =
       readForCurrentUser(userId) { accountId ->
         readQuery(
             activities(tripId),
@@ -116,13 +120,15 @@ class TripRepositoryFirestore(
             TripReadQuery.Activities(tripId),
             recordConfirmation,
         ) {
-          it.toActivity(tripId)
+          ItineraryRead(documents.mapNotNull { it.toActivityOrNull(tripId) }, queryEmpty = isEmpty)
         }
       }
 
   override suspend fun readMembersForTrip(tripId: String): TripReadResult<List<TripMember>> =
       readForCurrentUser { userId ->
-        readQuery(members(tripId), userId, TripReadQuery.Members(tripId)) { it.toMember() }
+        readQuery(members(tripId), userId, TripReadQuery.Members(tripId)) {
+          documents.map { it.toMember() }
+        }
       }
 
   override suspend fun readTripPlan(tripId: String): TripPlanRead {
@@ -132,7 +138,7 @@ class TripRepositoryFirestore(
 
     val detailsConfirmed = details is TripReadResult.ServerConfirmed
     // Defer itinerary metadata so the empty status and refresh time share one DataStore edit.
-    val itinerary = readActivitiesForTrip(tripId, userId, recordConfirmation = !detailsConfirmed)
+    val itinerary = readItinerary(tripId, userId, recordConfirmation = !detailsConfirmed)
     if (currentUserId() != userId || itinerary == TripReadResult.SignedOut) {
       return TripPlanRead(TripReadResult.SignedOut)
     }
@@ -142,15 +148,18 @@ class TripRepositoryFirestore(
               userId,
               tripId,
               clock.instant(),
-              itinerary.value.isEmpty(),
+              itinerary.value.queryEmpty,
           ) {
             currentUserId() == userId
           }
         } else {
           queryCache?.lastConfirmedPlanRefresh(userId, tripId)
         }
-    return if (currentUserId() == userId) TripPlanRead(details, itinerary, lastConfirmedAt)
-    else TripPlanRead(TripReadResult.SignedOut)
+    return if (currentUserId() == userId) {
+      TripPlanRead(details, itinerary.map { it.activities }, lastConfirmedAt)
+    } else {
+      TripPlanRead(TripReadResult.SignedOut)
+    }
   }
 
   private suspend fun <T> readForCurrentUser(
@@ -173,8 +182,8 @@ class TripRepositoryFirestore(
       userId: String,
       readQuery: TripReadQuery,
       recordConfirmation: Boolean = true,
-      decode: (DocumentSnapshot) -> T,
-  ): TripReadResult<List<T>> =
+      decode: QuerySnapshot.() -> T,
+  ): TripReadResult<T> =
       query.get().await().toTripReadResult(
           db,
           userId,
@@ -183,7 +192,7 @@ class TripRepositoryFirestore(
           isCurrentAccount = { currentUserId() == userId },
           recordConfirmation = recordConfirmation,
       ) {
-        withContext(decodingDispatcher) { documents.map(decode) }
+        withContext(decodingDispatcher) { decode() }
       }
 
   override suspend fun createTrip(tripId: String, draft: TripDraft): Trip {
@@ -238,8 +247,28 @@ class TripRepositoryFirestore(
       db.tripDocument(tripId).collection("members")
 }
 
-private fun DocumentSnapshot.toActivity(tripId: String): Activity =
-    activityFromFirestore(id, tripId, requireData())
+/**
+ * The activities of an itinerary read, without the malformed ones, and whether the query itself was
+ * empty. Only an empty query may be recorded as a confirmed empty itinerary, as the observer does,
+ * since a skipped document still exists on the server.
+ */
+private class ItineraryRead(val activities: List<Activity>, val queryEmpty: Boolean)
+
+/**
+ * Reads the activity stored in this document of the trip [tripId], or returns `null` and logs the
+ * document ID when it is malformed.
+ *
+ * The rules refuse malformed activities, but older or externally written documents may still be
+ * stored. Skipping one keeps the rest of the trip's activities readable; to this client it is
+ * absent, as for an activity it cannot see.
+ */
+internal fun DocumentSnapshot.toActivityOrNull(tripId: String): Activity? =
+    try {
+      activityFromFirestore(id, tripId, requireData())
+    } catch (error: IllegalArgumentException) {
+      Log.w(TAG, "Skipping malformed activity $id", error)
+      null
+    }
 
 private fun DocumentSnapshot.toMember(): TripMember = tripMemberFromFirestore(requireData())
 
