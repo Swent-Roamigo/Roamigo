@@ -112,7 +112,8 @@ interface ActivityRepository {
   /**
    * Observes the activities of a trip, emitting the full list again after every change.
    *
-   * Collection fails if the stored data cannot be read or the current user may not see the trip.
+   * A stored activity that is malformed is left out and logged, so the others are still emitted.
+   * Collection fails if the activities cannot be read or the current user may not see the trip.
    * Both types are emitted in no particular order, including suggestions without a proposed start.
    *
    * @param tripId the trip whose activities are observed.
