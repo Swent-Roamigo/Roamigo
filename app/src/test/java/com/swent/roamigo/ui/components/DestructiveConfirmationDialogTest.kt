@@ -6,12 +6,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,7 +30,12 @@ class DestructiveConfirmationDialogTest {
 
   private val events = mutableListOf<String>()
 
-  private fun show(modifier: Modifier = Modifier) {
+  private fun show(
+      modifier: Modifier = Modifier,
+      confirmEnabled: Boolean = true,
+      dismissEnabled: Boolean = true,
+      hasConfirmAction: Boolean = true,
+  ) {
     compose.setContent {
       RoamigoTheme {
         DestructiveConfirmationDialog(
@@ -35,10 +43,12 @@ class DestructiveConfirmationDialogTest {
             message = "Your changes will be lost.",
             confirmLabel = "Discard",
             dismissLabel = "Keep editing",
-            onConfirm = { events += "confirm" },
+            onConfirm = if (hasConfirmAction) ({ events += "confirm" }) else null,
             onDismiss = { events += "dismiss" },
             confirmTestTag = CONFIRM_TAG,
             modifier = modifier,
+            confirmEnabled = confirmEnabled,
+            dismissEnabled = dismissEnabled,
         )
       }
     }
@@ -65,6 +75,41 @@ class DestructiveConfirmationDialogTest {
   fun appliesTheCallerModifier() {
     show(Modifier.semantics { contentDescription = "dialog host" })
     compose.onNodeWithContentDescription("dialog host").assertExists()
+  }
+
+  @Test
+  fun disabledConfirmationCannotInvokeTheDestructiveAction() {
+    show(confirmEnabled = false)
+    compose.onNodeWithTag(CONFIRM_TAG).assertIsNotEnabled().performTouchInput { click() }
+    compose.runOnIdle { assertEquals(emptyList<String>(), events) }
+    compose.onNodeWithText("Keep editing").performClick()
+    compose.runOnIdle { assertEquals(listOf("dismiss"), events) }
+  }
+
+  @Test
+  fun absentConfirmationActionLeavesOnlyDismissal() {
+    show(hasConfirmAction = false)
+    compose.onNodeWithTag(CONFIRM_TAG).assertDoesNotExist()
+    compose.onNodeWithText("Discard").assertDoesNotExist()
+    compose.onNodeWithText("Keep editing").performClick()
+    compose.runOnIdle { assertEquals(listOf("dismiss"), events) }
+  }
+
+  @Test
+  fun disabledDismissalStillAllowsConfirmation() {
+    show(dismissEnabled = false)
+    compose.onNodeWithText("Keep editing").assertIsNotEnabled().performTouchInput { click() }
+    compose.runOnIdle { assertEquals(emptyList<String>(), events) }
+    compose.onNodeWithTag(CONFIRM_TAG).performClick()
+    compose.runOnIdle { assertEquals(listOf("confirm"), events) }
+  }
+
+  @Test
+  fun bothDisabledActionsIgnoreTouch() {
+    show(confirmEnabled = false, dismissEnabled = false)
+    compose.onNodeWithTag(CONFIRM_TAG).assertIsNotEnabled().performTouchInput { click() }
+    compose.onNodeWithText("Keep editing").assertIsNotEnabled().performTouchInput { click() }
+    compose.runOnIdle { assertEquals(emptyList<String>(), events) }
   }
 
   private companion object {

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +26,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +46,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.inviting.TripInvitationService
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
+import com.swent.roamigo.ui.components.DestructiveTextButton
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.theme.Spacing
 import java.time.Instant
@@ -208,11 +208,10 @@ fun InviteSheetContent(
           onCopyCode(state)
         }
         DestructiveTextButton(
-            R.string.invite_stop,
-            Modifier.fillMaxWidth().testTag(C.Tag.invite_stop),
-        ) {
-          confirmingStop = true
-        }
+            label = stringResource(R.string.invite_stop),
+            modifier = Modifier.fillMaxWidth().testTag(C.Tag.invite_stop),
+            onClick = { confirmingStop = true },
+        )
       }
       InviteUiState.Stopped -> {
         MutedText(R.string.invite_stopped)
@@ -227,25 +226,17 @@ fun InviteSheetContent(
     }
   }
   if (confirmingStop) {
-    // Cancel is always available, and the destructive action says what it does.
-    AlertDialog(
-        onDismissRequest = { confirmingStop = false },
-        title = { Text(stringResource(R.string.invite_stop_title)) },
-        text = { Text(stringResource(R.string.invite_stop_message)) },
-        confirmButton = {
-          DestructiveTextButton(
-              R.string.invite_stop_confirm,
-              Modifier.testTag(C.Tag.invite_stop_confirm),
-          ) {
-            confirmingStop = false
-            onStopSharing()
-          }
+    DestructiveConfirmationDialog(
+        title = stringResource(R.string.invite_stop_title),
+        message = stringResource(R.string.invite_stop_message),
+        confirmLabel = stringResource(R.string.invite_stop_confirm),
+        dismissLabel = stringResource(R.string.invite_cancel),
+        onConfirm = {
+          confirmingStop = false
+          onStopSharing()
         },
-        dismissButton = {
-          TextButton(onClick = { confirmingStop = false }) {
-            Text(stringResource(R.string.invite_cancel))
-          }
-        },
+        onDismiss = { confirmingStop = false },
+        confirmTestTag = C.Tag.invite_stop_confirm,
     )
   }
 }
@@ -279,12 +270,6 @@ private fun ActionButton(
 ) =
     TripActionButton(onClick = onClick, modifier = Modifier.testTag(tag), outlined = outlined) {
       Text(stringResource(label))
-    }
-
-@Composable
-private fun DestructiveTextButton(@StringRes label: Int, modifier: Modifier, onClick: () -> Unit) =
-    TextButton(onClick = onClick, modifier = modifier) {
-      Text(stringResource(label), color = MaterialTheme.colorScheme.error)
     }
 
 private fun shareInvitation(context: Context, ready: InviteUiState.Ready) {

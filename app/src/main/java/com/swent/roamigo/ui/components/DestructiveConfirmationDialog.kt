@@ -42,18 +42,12 @@ fun DestructiveConfirmationDialog(
       text = { Text(message) },
       confirmButton = {
         if (onConfirm != null) {
-          TextButton(
+          DestructiveTextButton(
+              label = confirmLabel,
               onClick = onConfirm,
               enabled = confirmEnabled,
               modifier = Modifier.testTag(confirmTestTag),
-          ) {
-            Text(
-                confirmLabel,
-                color =
-                    if (confirmEnabled) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
+          )
         }
       },
       dismissButton = {
@@ -61,4 +55,32 @@ fun DestructiveConfirmationDialog(
       },
       modifier = modifier,
   )
+}
+
+/**
+ * A text action for destructive operations, shared by confirmation dialogs and standalone actions.
+ *
+ * The caller supplies a localized label and owns confirmation and execution of the action. Disabled
+ * actions retain their label but cannot be activated.
+ *
+ * @param label the visible action label.
+ * @param onClick called when the enabled action is activated.
+ * @param modifier caller-provided layout and semantics, including test tags.
+ * @param enabled whether the action can be activated.
+ */
+@Composable
+internal fun DestructiveTextButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+  TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+    Text(
+        label,
+        color =
+            if (enabled) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
 }
