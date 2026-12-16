@@ -16,6 +16,7 @@ import com.swent.roamigo.model.sync.ConnectivityTripSyncRepository
 import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
+import com.swent.roamigo.model.toLocalDate
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.trip.activity.ActivityRepository
@@ -153,8 +154,8 @@ internal fun areTripVotesReadOnly(
 internal fun Trip.toHeader(members: Map<String, MemberDisplayInfo>, zone: ZoneId) =
     TripHeaderUiState(
         name = name,
-        startDate = startDate.toDate().toInstant().atZone(zone).toLocalDate(),
-        endDate = endDate.toDate().toInstant().atZone(zone).toLocalDate(),
+        startDate = startDate.toLocalDate(zone),
+        endDate = endDate.toLocalDate(zone),
         memberCount = memberIds.distinct().size,
         members = memberIds.distinct().mapNotNull { members[it] },
     )
