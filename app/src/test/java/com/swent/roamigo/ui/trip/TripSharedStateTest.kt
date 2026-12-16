@@ -39,7 +39,7 @@ class TripSharedStateTest {
           ownerId = "me",
           memberIds = memberIds,
           status = TripStatus.ACTIVE,
-          createdAt = Timestamp.now(),
+          createdAt = Timestamp(Instant.EPOCH.epochSecond, 0),
       )
 
   @Test
