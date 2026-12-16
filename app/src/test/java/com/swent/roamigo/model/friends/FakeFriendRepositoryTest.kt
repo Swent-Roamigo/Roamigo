@@ -320,8 +320,6 @@ class FakeFriendRepositoryTest {
     val operations =
         listOf<suspend () -> Unit>(
             { signedOut.getFriends() },
-            { signedOut.observeIncomingRequests().first() },
-            { signedOut.observeOutgoingRequests().first() },
             { signedOut.observeFriends().first() },
             { signedOut.observeIncomingRequests().first() },
             { signedOut.observeOutgoingRequests().first() },
@@ -342,8 +340,6 @@ class FakeFriendRepositoryTest {
     val operations =
         listOf<suspend () -> Unit>(
             { bob.getFriends() },
-            { bob.observeIncomingRequests().first() },
-            { bob.observeOutgoingRequests().first() },
             { bob.observeFriends().first() },
             { bob.observeIncomingRequests().first() },
             { bob.observeOutgoingRequests().first() },
