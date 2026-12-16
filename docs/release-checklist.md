@@ -40,7 +40,7 @@ Actions artifact handoff alone does not publish a release.
   **Run workflow** on `main` with label `S10` while it points to the approved SHA. Recheck the
   run SHA. Manual artifact `Roamigo-S10-<run number>` contains `app-debug.apk`.
   Manual runs leave the pre-release and wiki unchanged. Set `APK` to the extracted file
-  and save its digest.
+  and save its digest. On macOS, use `shasum -a 256 "$APK"` instead of `sha256sum "$APK"`.
 
   ```sh
   APK='<absolute path to extracted APK>'
@@ -130,8 +130,10 @@ trip. Use only approved test data. Record device versions and results.
 - [ ] Cache the trip, disconnect one phone, edit an activity and reconnect. Check the
   [sync indicator](offline.md#what-the-user-sees) reaches **Synced** and the other phone
   sees the edit once. Upload a photo and open it on the other device.
-- [ ] Confirm location sharing starts off. Enable it with permission, verify the other member
-  sees the position on the map, then stop sharing and verify the position disappears.
+- [ ] On a fresh install, confirm location sharing is off by default. Enable it with permission
+  and verify the other member sees the position on the map. After an app restart or upgrade,
+  confirm previously enabled sharing resumes if the user still has the required permissions
+  and remains eligible to share. Stop sharing and verify the position disappears.
 
 ## 4. Publish and verify
 
@@ -150,8 +152,9 @@ trip. Use only approved test data. Record device versions and results.
 - [ ] In GitHub Releases, verify the draft tag resolves to the full approved SHA, the APK is
   attached and **pre-release** is unchecked. Publish the versioned release. Leave `latest`
   and the milestone wiki untouched.
-- [ ] Download the published APK from **Assets** into a fresh directory. Compare its
-  `sha256sum` with the tested file, verify the tag and run links, then install and launch
+- [ ] Download the published APK from **Assets** into a fresh directory. Set `APK` to the
+  downloaded file and run `sha256sum "$APK"` (on macOS, `shasum -a 256 "$APK"`). Confirm
+  the digest matches the saved digest. Verify the tag and run links, then install and launch
   the download on a physical phone. Share the release URL, SHA, test results, backend status
   and known limitations with the team.
 
