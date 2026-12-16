@@ -272,6 +272,13 @@
     <!-- Friends -->
     <string name="friends_title">Friends</string>
     <string name="friends_show_more">Show more friends</string>
+    <string name="friends_show_more_loading">Loading more friends…</string>
+    <string name="friends_total_unavailable">Friend total unavailable</string>
+    <string name="friends_no_matches_loaded">No match among the friends loaded so far. Show more friends to search further.</string>
+    <plurals name="friends_search_loaded_only">
+        <item quantity="one">Searching only the %d friend loaded so far. Show more friends to include the rest.</item>
+        <item quantity="other">Searching only the %d friends loaded so far. Show more friends to include the rest.</item>
+    </plurals>
     <string name="friends_loading">Loading friends…</string>
     <string name="friends_load_failed">Could not load friends and requests.</string>
     <string name="friends_profiles_failed">Some names and photos could not be loaded.</string>

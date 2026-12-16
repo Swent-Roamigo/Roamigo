@@ -129,20 +129,49 @@ class CachingUserRepositoryTest {
   }
 
   @Test
-  fun aProfileFetchedWhileTheAccountChangesIsNotKeptForTheNewAccount() = runTest {
+  fun aFetchDuringWhichTheSessionChangedIsDiscardedAndRepeatedForTheNewSession() = runTest {
     val backend = Backend(me, listOf(ann, bob))
     val users = cache(backend)
-    // Another account signs in and reads a profile while the first account's read is under way.
+    // The account changes while the read is suspended, with no other lookup in between.
     backend.whileFetching = {
       backend.whileFetching = {}
       backend.current = User("you", "You", null)
-      users.getUsers(setOf("bob"))
     }
+
+    val result = users.getUsers(setOf("ann"))
     users.getUsers(setOf("ann"))
 
+    assertEquals(listOf(ann), result)
+    // Read for the old session, discarded, read again for the new one, then served from cache.
+    assertEquals(listOf(setOf("ann"), setOf("ann")), backend.requests)
+  }
+
+  @Test
+  fun aSessionThatKeepsChangingWhileProfilesAreReadFailsInsteadOfReturningStaleProfiles() =
+      runTest {
+        val backend = Backend(me, listOf(ann))
+        val users = cache(backend)
+        var flips = 0
+        backend.whileFetching = { backend.current = User("account-${flips++}", "Other", null) }
+
+        assertThrows(IllegalStateException::class.java) { runBlockingGet(users, setOf("ann")) }
+        backend.whileFetching = {}
+
+        // Nothing from those reads was kept.
+        users.getUsers(setOf("ann"))
+        assertEquals(4, backend.requests.size)
+      }
+
+  @Test
+  fun clearForgetsEveryProfile() = runTest {
+    val backend = Backend(me, listOf(ann))
+    val users = cache(backend)
     users.getUsers(setOf("ann"))
 
-    assertEquals(listOf(setOf("ann"), setOf("bob"), setOf("ann")), backend.requests)
+    users.clear()
+    users.getUsers(setOf("ann"))
+
+    assertEquals(2, backend.requests.size)
   }
 
   @Test

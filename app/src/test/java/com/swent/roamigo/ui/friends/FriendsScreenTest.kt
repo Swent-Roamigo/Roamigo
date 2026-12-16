@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
@@ -949,5 +950,55 @@ class FriendsScreenTest {
     show(populatedState.copy(hasMoreFriends = false))
 
     composeRule.onNodeWithTag(C.Tag.friends_show_more).assertDoesNotExist()
+  }
+
+  @Test
+  fun theHeaderHidesAnUnknownTotalAndSaysWhenItCouldNotBeRead() {
+    show(populatedState.copy(totalFriends = null))
+    composeRule.onNodeWithText("Friend total unavailable").assertDoesNotExist()
+    composeRule.onNodeWithText("2 friends").assertDoesNotExist()
+  }
+
+  @Test
+  fun theHeaderSaysWhenTheTotalIsUnavailable() {
+    show(populatedState.copy(totalFriends = null, totalUnavailable = true))
+    composeRule.onNodeWithText("Friend total unavailable").assertIsDisplayed()
+  }
+
+  @Test
+  fun searchingWithMoreFriendsToLoadSaysOnlyLoadedFriendsAreSearched() {
+    show(populatedState.copy(totalFriends = 120, hasMoreFriends = true))
+    composeRule.onNodeWithTag(C.Tag.friends_search_scope).assertDoesNotExist()
+
+    composeRule.onNodeWithTag(C.Tag.friends_search).performTextInput("zzz")
+
+    composeRule
+        .onNodeWithTag(C.Tag.friends_search_scope)
+        .assertTextContains("Searching only the 2 friends loaded so far", substring = true)
+    composeRule
+        .onNodeWithText("No match among the friends loaded so far", substring = true)
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("No matching friends or requests.").assertDoesNotExist()
+  }
+
+  @Test
+  fun searchingWhenEveryFriendIsLoadedKeepsTheUsualNoMatchesMessage() {
+    show(populatedState)
+
+    composeRule.onNodeWithTag(C.Tag.friends_search).performTextInput("zzz")
+
+    composeRule.onNodeWithTag(C.Tag.friends_search_scope).assertDoesNotExist()
+    composeRule.onNodeWithText("No matching friends or requests.").assertIsDisplayed()
+  }
+
+  @Test
+  fun showMoreIsDisabledWhileTheLargerPageLoads() {
+    show(populatedState.copy(hasMoreFriends = true, isLoadingMoreFriends = true))
+
+    composeRule
+        .onNodeWithTag(C.Tag.friends_show_more)
+        .performScrollTo()
+        .assertIsNotEnabled()
+        .assertTextContains("Loading more friends", substring = true)
   }
 }

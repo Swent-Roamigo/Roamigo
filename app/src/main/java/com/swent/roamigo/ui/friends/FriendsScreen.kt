@@ -334,7 +334,7 @@ private fun FriendsUiState.matching(query: String): FriendsUiState {
 }
 
 @Composable
-private fun FriendsHeader(friendCount: Int) {
+private fun FriendsHeader(friendCount: Int?, totalUnavailable: Boolean) {
   Column(
       verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
   ) {
@@ -344,9 +344,14 @@ private fun FriendsHeader(friendCount: Int) {
         fontWeight = FontWeight.Bold,
     )
 
-    if (friendCount > 0) {
+    if (friendCount != null && friendCount > 0 || totalUnavailable) {
       Text(
-          text = pluralStringResource(R.plurals.friends_count, friendCount, friendCount),
+          text =
+              if (friendCount != null) {
+                pluralStringResource(R.plurals.friends_count, friendCount, friendCount)
+              } else {
+                stringResource(R.string.friends_total_unavailable)
+              },
           style =
               MaterialTheme.typography.bodySmall.copy(
                   fontSize = friendCountFontSize,
@@ -383,10 +388,26 @@ private fun FriendsList(
           ),
       verticalArrangement = Arrangement.spacedBy(Spacing.large),
   ) {
-    item(key = "header") { FriendsHeader(friendCount = uiState.totalFriends) }
+    item(key = "header") { FriendsHeader(uiState.totalFriends, uiState.totalUnavailable) }
     statusItems(uiState, onRetry, showEmptyInline)
     if (uiState.hasRelationships || query.isNotEmpty()) {
       searchItem(query, onQueryChange)
+    }
+    // The search only sees the friends that are loaded, so say so instead of implying a full
+    // search.
+    if (uiState.hasMoreFriends && query.isNotBlank()) {
+      item(key = "search_scope") {
+        Text(
+            pluralStringResource(
+                R.plurals.friends_search_loaded_only,
+                uiState.friends.size,
+                uiState.friends.size,
+            ),
+            modifier = Modifier.testTag(C.Tag.friends_search_scope),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
     incomingSection(filtered.incomingRequests, onAcceptRequest, onDeclineRequest)
     friendsSection(
@@ -399,15 +420,28 @@ private fun FriendsList(
       item(key = "show_more_friends") {
         OutlinedButton(
             onClick = onShowMoreFriends,
+            enabled = !uiState.isLoadingMoreFriends,
             modifier = Modifier.fillMaxWidth().testTag(C.Tag.friends_show_more),
         ) {
-          Text(stringResource(R.string.friends_show_more))
+          Text(
+              stringResource(
+                  if (uiState.isLoadingMoreFriends) R.string.friends_show_more_loading
+                  else R.string.friends_show_more
+              )
+          )
         }
       }
     }
     outgoingSection(filtered.outgoingRequests, onCancelRequest)
     if (uiState.hasRelationships && query.isNotBlank() && !filtered.hasRelationships) {
-      item(key = "no_matches") { Text(stringResource(R.string.friends_no_matches)) }
+      item(key = "no_matches") {
+        Text(
+            stringResource(
+                if (uiState.hasMoreFriends) R.string.friends_no_matches_loaded
+                else R.string.friends_no_matches
+            )
+        )
+      }
     }
   }
 }

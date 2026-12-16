@@ -8,6 +8,7 @@ import com.swent.roamigo.model.users.User
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -114,16 +115,22 @@ class FriendsUiStateTest {
   }
 
   @Test
-  fun theFriendCountIsTheTotalWhenItIsKnownAndTheFriendsShownOtherwise() {
+  fun theTotalIsOnlyShownOnceItIsKnownAndFlagsWhenItCouldNotBeRead() {
     val friendship = Friendship("r1", "me", "ann", java.time.Instant.EPOCH)
+    val state = FriendsState(friends = listOf(friendship))
     val known =
-        FriendsState(friends = listOf(friendship), friendCount = 120, hasMoreFriends = true)
+        state
+            .copy(friendCount = 120, hasMoreFriends = true, isLoadingMoreFriends = true)
             .toUiState("me", "Unknown")
-    val unknown = FriendsState(friends = listOf(friendship)).toUiState("me", "Unknown")
+    val pending = state.toUiState("me", "Unknown")
+    val failed = state.copy(friendCountUnavailable = true).toUiState("me", "Unknown")
 
     assertEquals(120, known.totalFriends)
     assertTrue(known.hasMoreFriends)
-    assertEquals(1, unknown.totalFriends)
-    assertFalse(unknown.hasMoreFriends)
+    assertTrue(known.isLoadingMoreFriends)
+    assertNull(pending.totalFriends)
+    assertFalse(pending.totalUnavailable)
+    assertNull(failed.totalFriends)
+    assertTrue(failed.totalUnavailable)
   }
 }

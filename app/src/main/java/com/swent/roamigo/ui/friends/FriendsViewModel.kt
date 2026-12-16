@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -76,7 +77,9 @@ data class FriendsState(
     val outgoingRequests: List<FriendRequest> = emptyList(),
     val profiles: Map<String, User> = emptyMap(),
     val friendCount: Int? = null,
+    val friendCountUnavailable: Boolean = false,
     val hasMoreFriends: Boolean = false,
+    val isLoadingMoreFriends: Boolean = false,
     val isLoading: Boolean = true,
     val loadError: FriendsLoadError? = null,
     val processingIds: Set<String> = emptySet(),
@@ -99,6 +102,7 @@ class FriendsViewModel(
   val uiState: StateFlow<FriendsState> = _uiState.asStateFlow()
   private val friendLimit = MutableStateFlow(FRIEND_PAGE_SIZE)
   private var observationJob: Job? = null
+  private var countJob: Job? = null
   private var sessionJob: Job? = null
   private val actionJobs = mutableMapOf<String, Job>()
 
@@ -116,9 +120,28 @@ class FriendsViewModel(
     }
   }
 
-  /** Shows more friends: twice as many as now, so a long list is reached in a few steps. */
+  /**
+   * Shows more friends: twice as many as now, so a long list is reached in a few steps. Ignored
+   * while a larger page is still loading, so repeated taps do not keep doubling the limit.
+   */
   fun showMoreFriends() {
-    if (_uiState.value.hasMoreFriends) friendLimit.update { it * 2 }
+    val state = _uiState.value
+    if (!state.hasMoreFriends || state.isLoadingMoreFriends) return
+    _uiState.update { it.copy(isLoadingMoreFriends = true) }
+    friendLimit.update { it * 2 }
+  }
+
+  /**
+   * Reads the friend total again. A friend removed outside the loaded page, for example by the
+   * other person, sends no snapshot, so the screen asks again whenever it comes back.
+   */
+  fun refreshFriendCount() {
+    val state = _uiState.value
+    if (state.isLoading || state.loadError == FriendsLoadError.SESSION) return
+    countJob?.cancel()
+    countJob = viewModelScope.launch {
+      loadFriendCount(friendLimit.value, _uiState.value.friends.size)
+    }
   }
 
   /** Accepts the incoming friend request [requestId]. */
@@ -190,16 +213,19 @@ class FriendsViewModel(
         userRepository.ensureCurrentUser(currentUserId)
 
         friendLimit
-            .flatMapLatest { limit -> friendRepository.observeRelationshipSnapshots(limit) }
-            .collectLatest { snapshot ->
+            .flatMapLatest { limit ->
+              friendRepository.observeRelationshipSnapshots(limit).map { limit to it }
+            }
+            .collectLatest { (limit, snapshot) ->
               val ids =
                   publishRelationships(
                       snapshot.friends,
                       snapshot.incoming,
                       snapshot.outgoing,
+                      isRequestedPage = limit == friendLimit.value,
                   )
               loadProfiles(ids)
-              loadFriendCount(snapshot.friends.size)
+              loadFriendCount(limit, snapshot.friends.size)
             }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -207,7 +233,11 @@ class FriendsViewModel(
         if (error.isSessionFailure()) endSession()
         else
             _uiState.update {
-              it.copy(isLoading = false, loadError = FriendsLoadError.RELATIONSHIPS)
+              it.copy(
+                  isLoading = false,
+                  isLoadingMoreFriends = false,
+                  loadError = FriendsLoadError.RELATIONSHIPS,
+              )
             }
       }
     }
@@ -217,6 +247,7 @@ class FriendsViewModel(
       friends: List<Friendship>,
       incoming: List<FriendRequest>,
       outgoing: List<FriendRequest>,
+      isRequestedPage: Boolean,
   ): Set<String> {
     val ids =
         (friends.flatMap { listOf(it.firstUserId, it.secondUserId) } +
@@ -230,19 +261,18 @@ class FriendsViewModel(
           outgoingRequests = outgoing,
           profiles = it.profiles.filterKeys { id -> id in ids },
           isLoading = false,
+          // A snapshot of an earlier, smaller limit is not the page that was asked for.
+          isLoadingMoreFriends = it.isLoadingMoreFriends && !isRequestedPage,
           loadError = null,
       )
     }
     return ids
   }
 
-  // A page that is not full is everything there is. A full one may have more, which a count tells
-  // without loading them; if the count fails, more is still offered, since it may exist.
-  private suspend fun loadFriendCount(shown: Int) {
-    if (shown < friendLimit.value) {
-      _uiState.update { it.copy(friendCount = null, hasMoreFriends = false) }
-      return
-    }
+  // The total is always counted: a page that is not full can still be a stale cached one, so its
+  // size says nothing about how many friends there are. A failed count leaves the total unknown
+  // (the screen says so) and offers more whenever the page is full.
+  private suspend fun loadFriendCount(limit: Int, shown: Int) {
     val total =
         try {
           friendRepository.countFriends()
@@ -252,7 +282,11 @@ class FriendsViewModel(
           null
         }
     _uiState.update {
-      it.copy(friendCount = total, hasMoreFriends = total == null || total > shown)
+      it.copy(
+          friendCount = total,
+          friendCountUnavailable = total == null,
+          hasMoreFriends = if (total != null) total > shown else shown >= limit,
+      )
     }
   }
 

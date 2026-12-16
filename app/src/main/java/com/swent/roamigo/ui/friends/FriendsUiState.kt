@@ -58,8 +58,10 @@ data class OutgoingFriendRequestUiModel(
  *
  * @property friends established friendships displayed by the screen.
  * @property totalFriends how many friends the user has, which is more than [friends] while only the
- *   newest are loaded.
+ *   newest are loaded; null while the total is not known.
+ * @property totalUnavailable whether reading the total failed, as opposed to still being read.
  * @property hasMoreFriends whether more friends can be loaded.
+ * @property isLoadingMoreFriends whether a larger page was asked for and has not arrived yet.
  * @property outgoingRequests pending requests sent by the current user.
  * @property isLoading whether initial loading or a retry is in progress.
  * @property loadError a load failure, with any previously loaded rows retained.
@@ -68,8 +70,10 @@ data class OutgoingFriendRequestUiModel(
  */
 data class FriendsUiState(
     val friends: List<FriendUiModel> = emptyList(),
-    val totalFriends: Int = friends.size,
+    val totalFriends: Int? = friends.size,
+    val totalUnavailable: Boolean = false,
     val hasMoreFriends: Boolean = false,
+    val isLoadingMoreFriends: Boolean = false,
     val outgoingRequests: List<OutgoingFriendRequestUiModel> = emptyList(),
     val isLoading: Boolean = false,
     val loadError: FriendsLoadError? = null,
@@ -87,8 +91,10 @@ internal fun FriendsState.toUiState(
     unknownTraveler: String,
 ): FriendsUiState =
     FriendsUiState(
-        totalFriends = friendCount ?: friends.size,
+        totalFriends = friendCount,
+        totalUnavailable = friendCountUnavailable,
         hasMoreFriends = hasMoreFriends,
+        isLoadingMoreFriends = isLoadingMoreFriends,
         friends =
             friends.map { friendship ->
               val otherUserId =

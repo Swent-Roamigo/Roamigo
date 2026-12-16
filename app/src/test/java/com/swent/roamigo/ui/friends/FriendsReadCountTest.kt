@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -70,12 +71,14 @@ class FriendsReadCountTest {
 
     private fun billed(limit: Int): Flow<List<Friendship>> {
       var previous: List<Friendship>? = null
-      return all.map { everyone ->
-        val now = everyone.sortedByDescending { it.acceptedAt }.take(limit)
-        documentsRead += previous?.let { before -> (now - before.toSet()).size } ?: now.size
-        previous = now
-        now
-      }
+      // Like a Firestore listener, it stays quiet while the page itself does not change.
+      return all.map { everyone -> everyone.sortedByDescending { it.acceptedAt }.take(limit) }
+          .distinctUntilChanged()
+          .map { now ->
+            documentsRead += previous?.let { before -> (now - before.toSet()).size } ?: now.size
+            previous = now
+            now
+          }
     }
 
     override fun observeIncomingRequests(): Flow<List<FriendRequest>> =
@@ -99,7 +102,9 @@ class FriendsReadCountTest {
 
     override suspend fun cancelFriendRequest(otherUserId: String, requestId: String) = Unit
 
-    override suspend fun removeFriend(otherUserId: String, friendshipId: String) = Unit
+    override suspend fun removeFriend(otherUserId: String, friendshipId: String) {
+      all.value = all.value.filterNot { it.uid == friendshipId }
+    }
   }
 
   private class CountingUsers(private val delegate: UserRepository) : UserRepository by delegate {
@@ -226,45 +231,16 @@ class FriendsReadCountTest {
       }
 
   @Test
-  fun aPageThatIsNotFullNeedsNoCount() =
+  fun aPageThatIsNotFullIsStillCountedBecauseItCouldBeStale() =
       runTest(dispatcher) {
         val friends = CountingFriends(10)
         val model = model(friends)
         advanceUntilIdle()
 
         assertEquals(10, model.uiState.value.friends.size)
-        assertNull(model.uiState.value.friendCount)
+        assertEquals(10, model.uiState.value.friendCount)
         assertFalse(model.uiState.value.hasMoreFriends)
-        assertEquals(10, friends.documentsRead)
-      }
-
-  @Test
-  fun aPageThatIsExactlyFullHasNothingMoreToShow() =
-      runTest(dispatcher) {
-        val model = model(CountingFriends(30))
-        advanceUntilIdle()
-
-        assertEquals(30, model.uiState.value.friendCount)
-        assertFalse(model.uiState.value.hasMoreFriends)
-      }
-
-  @Test
-  fun aCountStillRunningWhenFriendsChangeIsCancelledNotReported() =
-      runTest(dispatcher) {
-        val friends =
-            CountingFriends(45).apply { countGate = kotlinx.coroutines.CompletableDeferred() }
-        val model = model(friends)
-        advanceUntilIdle()
-        assertNull(model.uiState.value.friendCount)
-
-        // A new friend arrives while the first count waits, so that count is dropped and a new one
-        // runs.
-        friends.countGate = null
-        friends.all.value = friends.all.value + friendship(45)
-        advanceUntilIdle()
-
-        assertEquals(46, model.uiState.value.friendCount)
-        assertNull(model.uiState.value.loadError)
+        assertEquals(11, friends.documentsRead)
       }
 
   @Test
@@ -276,7 +252,66 @@ class FriendsReadCountTest {
 
         assertEquals(30, model.uiState.value.friends.size)
         assertNull(model.uiState.value.friendCount)
+        assertTrue(model.uiState.value.friendCountUnavailable)
         assertTrue(model.uiState.value.hasMoreFriends)
+      }
+
+  @Test
+  fun anUnfilledPageWithoutACountOffersNothingMore() =
+      runTest(dispatcher) {
+        val friends = CountingFriends(10).apply { countFailure = IllegalStateException("offline") }
+        val model = model(friends)
+        advanceUntilIdle()
+
+        assertTrue(model.uiState.value.friendCountUnavailable)
+        assertFalse(model.uiState.value.hasMoreFriends)
+      }
+
+  @Test
+  fun theTotalIsReadAgainOnRequestWhenAFriendWasRemovedOutsideThePage() =
+      runTest(dispatcher) {
+        val friends = CountingFriends(45)
+        val model = model(friends)
+        advanceUntilIdle()
+        assertEquals(45, model.uiState.value.friendCount)
+
+        // The oldest friend is not on the page, so no snapshot arrives for it.
+        friends.removeFriend("f0", "req0")
+        advanceUntilIdle()
+        assertEquals(45, model.uiState.value.friendCount)
+
+        model.refreshFriendCount()
+        advanceUntilIdle()
+        assertEquals(44, model.uiState.value.friendCount)
+        assertTrue(model.uiState.value.hasMoreFriends)
+      }
+
+  @Test
+  fun theTotalIsNotReadAgainWhileTheScreenIsStillLoading() =
+      runTest(dispatcher) {
+        val friends = CountingFriends(45)
+        val model = model(friends)
+
+        model.refreshFriendCount()
+        advanceUntilIdle()
+
+        assertEquals(30 + 1, friends.documentsRead)
+      }
+
+  @Test
+  fun showingMoreIsIgnoredWhileTheLargerPageIsStillLoading() =
+      runTest(dispatcher) {
+        val model = model(CountingFriends(200))
+        advanceUntilIdle()
+
+        model.showMoreFriends()
+        assertTrue(model.uiState.value.isLoadingMoreFriends)
+        model.showMoreFriends()
+        model.showMoreFriends()
+        advanceUntilIdle()
+
+        assertEquals(60, model.uiState.value.friends.size)
+        assertFalse(model.uiState.value.isLoadingMoreFriends)
       }
 
   private companion object {
