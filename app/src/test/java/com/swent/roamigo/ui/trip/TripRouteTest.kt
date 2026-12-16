@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -1901,6 +1902,24 @@ class TripRouteTest {
     }
     composeRule.onNodeWithTag(C.Tag.itineraryActivity("current")).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.itineraryActivity("old")).assertDoesNotExist()
+  }
+
+  @Test
+  fun aTabCannotBeOpenedForThePreviousAccountBeforeTheObserverUpdates() {
+    val auth = signedInAuth()
+    val reported = MutableStateFlow(auth.getCurrentUser())
+    val delayedAuth =
+        object : AuthRepository by auth {
+          override fun observeCurrentUser() = reported
+        }
+    showRoute(fromHistory = false, authRepository = delayedAuth)
+
+    composeRule.runOnIdle {
+      auth.setCurrentAccount(AuthenticatedUser("second", "Second", null, null))
+    }
+    composeRule.onNodeWithText("Votes").performClick()
+
+    composeRule.onNodeWithText("Votes").assertIsNotSelected()
   }
 
   @Test
