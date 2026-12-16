@@ -7,6 +7,7 @@ import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.TripRepository
+import com.swent.roamigo.model.trip.map
 import com.swent.roamigo.model.trip.validDocumentId
 import java.time.Clock
 import java.time.Instant
@@ -238,16 +239,7 @@ internal class OfflineActivityRepository(
       }
 
   override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-      observeActivitySnapshots(tripId).map { result ->
-        when (result) {
-          is TripReadResult.ServerConfirmed ->
-              TripReadResult.ServerConfirmed(result.value.activities)
-          is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
-          TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
-          TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
-          TripReadResult.SignedOut -> TripReadResult.SignedOut
-        }
-      }
+      observeActivitySnapshots(tripId).map { result -> result.map { it.activities } }
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
       ownedFlow(TripReadResult.SignedOut) { userId ->

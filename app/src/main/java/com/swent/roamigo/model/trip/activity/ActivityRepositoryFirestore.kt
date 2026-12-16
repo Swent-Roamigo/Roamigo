@@ -20,6 +20,7 @@ import com.swent.roamigo.model.trip.TripQueryCache
 import com.swent.roamigo.model.trip.TripReadQuery
 import com.swent.roamigo.model.trip.TripReadResult
 import com.swent.roamigo.model.trip.activityFromFirestore
+import com.swent.roamigo.model.trip.map
 import com.swent.roamigo.model.trip.readBackOr
 import com.swent.roamigo.model.trip.requireData
 import com.swent.roamigo.model.trip.toActivityOrNull
@@ -405,16 +406,7 @@ class ActivityRepositoryFirestore(
       }
 
   override fun observeActivityReads(tripId: String): Flow<TripReadResult<List<Activity>>> =
-      observeActivitySnapshots(tripId).map { result ->
-        when (result) {
-          is TripReadResult.ServerConfirmed ->
-              TripReadResult.ServerConfirmed(result.value.activities)
-          is TripReadResult.Cached -> TripReadResult.Cached(result.value.activities)
-          TripReadResult.UnavailableOffline -> TripReadResult.UnavailableOffline
-          TripReadResult.PermissionDenied -> TripReadResult.PermissionDenied
-          TripReadResult.SignedOut -> TripReadResult.SignedOut
-        }
-      }
+      observeActivitySnapshots(tripId).map { result -> result.map { it.activities } }
 
   private fun observeClassifiedActivities(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
       flow {
