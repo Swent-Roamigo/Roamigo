@@ -192,7 +192,7 @@ internal fun TripRoute(
           tab = section
         }
       },
-      onPauseSharing = sharing::pause,
+      onPauseSharing = sharing.pause,
       onMembersClick = onMembersClick.forTripAccount(::canUseTrip),
       onAddClick = openAdd,
       showEndedBanner = readOnly && loaded?.trip != null,

@@ -131,7 +131,7 @@ internal fun TripMapUiState.Error.toTripLoadError(): TripLoadError =
 private fun TripLandingPlaceholder(
     error: TripMapUiState.Error?,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
 ) {
   Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     when {
@@ -154,16 +154,12 @@ internal fun hasVoteWriteAccess(
     userId: String,
     fromHistory: Boolean,
     clock: Clock,
-): Boolean =
-    !fromHistory &&
-        auth.getCurrentUser()?.uid == userId &&
-        (state as? TripMapUiState.Loaded)
-            ?.trip
-            ?.isWritableBy(
-                userId,
-                LocalDate.now(clock),
-                clock.zone,
-            ) == true
+): Boolean {
+  val trip = (state as? TripMapUiState.Loaded)?.trip ?: return false
+  return !fromHistory &&
+      auth.getCurrentUser()?.uid == userId &&
+      trip.isWritableBy(userId, LocalDate.now(clock), clock.zone)
+}
 
 /** The trip's votes, with the ballot and close dialogs they open. */
 @Composable

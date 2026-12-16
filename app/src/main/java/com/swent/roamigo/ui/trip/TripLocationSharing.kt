@@ -25,20 +25,17 @@ import com.swent.roamigo.ui.map.LocationViewModel
  * The location sharing of one trip, as the trip screen uses it.
  *
  * @property factory creates the map's location session; null until the map may share.
+ * @property pause stops the map's session, which keeps sharing while the user is on another
+ *   section; it does nothing before the map has started one.
  * @property onRetryStop tries again to stop sharing with the ended trip; null unless the last
  *   attempt failed.
  */
 internal class TripLocationSharing(
     val factory: ViewModelProvider.Factory?,
-    private val model: LocationViewModel?,
+    val pause: () -> Unit,
     val isSharing: Boolean,
     val onRetryStop: (() -> Unit)?,
-) {
-  /** Stops the map's session, which keeps sharing while the user is on another section. */
-  fun pause() {
-    model?.stopSharing()
-  }
-}
+)
 
 /**
  * Starts the location session the first time the map of a writable [trip] is open, keeps it while
@@ -84,7 +81,7 @@ internal fun rememberTripLocationSharing(
   val isSharing = model?.uiState?.collectAsStateWithLifecycle()?.value?.isSharing == true
   return TripLocationSharing(
       factory = factory,
-      model = model,
+      pause = model?.let { it::stopSharing } ?: {},
       isSharing = isSharing,
       onRetryStop = if (stopFailed) endedSharing::stopSharing else null,
   )
