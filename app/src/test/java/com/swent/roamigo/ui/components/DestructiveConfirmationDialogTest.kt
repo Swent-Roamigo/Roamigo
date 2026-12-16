@@ -112,6 +112,30 @@ class DestructiveConfirmationDialogTest {
     compose.runOnIdle { assertEquals(emptyList<String>(), events) }
   }
 
+  @Test
+  fun standaloneDestructiveActionUsesDefaultParameters() {
+    compose.setContent {
+      RoamigoTheme { DestructiveTextButton(label = "Remove", onClick = { events += "remove" }) }
+    }
+    compose.onNodeWithText("Remove").assertIsDisplayed().performClick()
+    compose.runOnIdle { assertEquals(listOf("remove"), events) }
+  }
+
+  @Test
+  fun standaloneDisabledDestructiveActionCannotBeActivated() {
+    compose.setContent {
+      RoamigoTheme {
+        DestructiveTextButton(
+            label = "Remove",
+            onClick = { events += "remove" },
+            enabled = false,
+        )
+      }
+    }
+    compose.onNodeWithText("Remove").assertIsNotEnabled().performTouchInput { click() }
+    compose.runOnIdle { assertEquals(emptyList<String>(), events) }
+  }
+
   private companion object {
     const val CONFIRM_TAG = "destructive_test_confirm"
   }
