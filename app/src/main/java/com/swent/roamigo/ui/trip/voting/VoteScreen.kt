@@ -16,7 +16,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,7 +28,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
+import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.theme.Spacing
+import com.swent.roamigo.ui.trip.voting.components.OptionWithVoters
 import com.swent.roamigo.ui.trip.voting.components.VoteActions
 import com.swent.roamigo.ui.trip.voting.components.VoteErrorContent
 import com.swent.roamigo.ui.trip.voting.components.VoteOptionRow
@@ -42,18 +46,32 @@ fun VoteRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    userRepository: UserRepository? = null,
 ) {
-  val viewModel = viewModel { VoteViewModel(voteRepository, tripId, voteId, currentUserId) }
-  val state by viewModel.uiState.collectAsStateWithLifecycle()
-  VoteScreen(
-      state,
-      viewModel::selectOption,
-      viewModel::submitVote,
-      viewModel::retryLoad,
-      onBack,
-      modifier,
-      readOnly,
-  )
+  key(tripId, voteId, currentUserId) {
+    val scope = "$tripId/$voteId/$currentUserId"
+    val voters =
+        viewModel(key = "profiles-$scope") {
+          VoterProfilesViewModel(voteRepository, tripId, currentUserId, userRepository)
+        }
+    val access by voters.access.collectAsStateWithLifecycle()
+    val viewModel =
+        viewModel(key = "vote-$scope") {
+          VoteViewModel(voteRepository, tripId, voteId, currentUserId)
+        }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalVoterProfiles provides access?.profiles) {
+      VoteScreen(
+          state,
+          viewModel::selectOption,
+          viewModel::submitVote,
+          viewModel::retryLoad,
+          onBack,
+          modifier,
+          readOnly,
+      )
+    }
+  }
 }
 
 /** Renders [state] and forwards selection, submission, retry, and back actions. */
@@ -110,18 +128,25 @@ fun VoteScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.large),
             ) {
               Text(state.vote.question, style = MaterialTheme.typography.headlineLarge)
+              if (!readOnly)
+                  Text(
+                      stringResource(R.string.vote_visibility),
+                      style = MaterialTheme.typography.bodyMedium,
+                  )
               Column(
                   Modifier.selectableGroup(),
                   verticalArrangement = Arrangement.spacedBy(Spacing.small),
               ) {
                 state.vote.options.forEach { option ->
-                  VoteOptionRow(
-                      option.name,
-                      state.selectedOptionId == option.uid,
-                      state.canSelect && !readOnly,
-                      voteCount = state.voteCounts[option.uid] ?: 0,
-                      onClick = { onSelectOption(option.uid) },
-                  )
+                  OptionWithVoters(state.vote, option, state.optionByVoter) {
+                    VoteOptionRow(
+                        option.name,
+                        state.selectedOptionId == option.uid,
+                        state.canSelect && !readOnly,
+                        voteCount = state.voteCounts[option.uid] ?: 0,
+                        onClick = { onSelectOption(option.uid) },
+                    )
+                  }
                 }
               }
             }

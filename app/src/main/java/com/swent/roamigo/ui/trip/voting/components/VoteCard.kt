@@ -150,11 +150,13 @@ private fun LiveVoteCard(
       }
       if (details == null) Text(vote.question, style = heading) else details()
       vote.options.forEach { option ->
-        VoteCountRow(
-            option.name,
-            summary?.counts?.get(option.uid) ?: 0,
-            C.Tag.voteCount(vote.uid, option.uid),
-        )
+        OptionWithVoters(vote, option, summary?.optionByVoter) {
+          VoteCountRow(
+              option.name,
+              summary?.counts?.get(option.uid) ?: 0,
+              C.Tag.voteCount(vote.uid, option.uid),
+          )
+        }
       }
       FlowRow(
           horizontalArrangement = Arrangement.spacedBy(Spacing.small),

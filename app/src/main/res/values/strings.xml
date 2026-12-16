@@ -751,6 +751,13 @@
     <string name="photo_preview_location_open_map">Open the trip map</string>
     <string name="photo_preview_location_next_photo">Location is on for your next photo · Retake to add it</string>
     <string name="photo_preview_location_retake">Retake the photo with location</string>
+    <string name="vote_voter_overflow">+%1$d</string>
+    <string name="vote_visibility">Your vote is visible to other trip members.</string>
+    <string name="vote_voters_title">Voters for %1$s</string>
+    <plurals name="vote_show_voters">
+        <item quantity="one">Show %1$d voter for %2$s</item>
+        <item quantity="other">Show %1$d voters for %2$s</item>
+    </plurals>
     <string name="vote_close">Close vote</string>
     <string name="vote_closing">Closing vote…</string>
     <string name="vote_close_title">Close this vote?</string>

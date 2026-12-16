@@ -140,8 +140,11 @@ class VotesNavigationTest {
             }
       }
   private val voteProvenance = MutableStateFlow(VoteSnapshotSource.SERVER_CONFIRMED)
+  private val confirmedMembers = MutableStateFlow<Set<String>?>(null)
   private val voteSource =
       object : VoteRepository by repository {
+        override fun observeConfirmedMemberIds(tripId: String) = confirmedMembers
+
         override fun observeVoteSnapshots(tripId: String) =
             repository.observeVotes(tripId).map { VoteSnapshot(it, voteProvenance.value) }
       }
@@ -1172,6 +1175,30 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun permissionDenialRemovesVotersFromRetainedTieAndClosesList() {
+    confirmedMembers.value = setOf("member", "other")
+    repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
+    repository.finalBallotSource(tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    repository.emitBallots(
+        tripId,
+        vote.uid,
+        listOf(
+            VoteBallot("member", "a", Timestamp(1, 0)),
+            VoteBallot("other", "b", Timestamp(1, 0)),
+        ),
+    )
+    openVotes()
+    val group = C.Tag.voters(vote.uid, "a")
+    composeRule.onNodeWithTag(group).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertIsDisplayed()
+    composeRule.runOnIdle { activityReadFailure.value = TripReadResult.PermissionDenied }
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertDoesNotExist()
+    composeRule.onNodeWithTag(group).assertDoesNotExist()
+    composeRule.onNodeWithText(vote.question).assertHasNoClickAction()
+  }
+
+  @Test
   fun retainedVoteCardLosesItsClickActionUntilPermissionRecovers() {
     val closed = vote.copy(status = VoteStatus.CLOSED)
     repository.snapshots.value = Result.success(listOf(closed))
@@ -1230,6 +1257,25 @@ class VotesNavigationTest {
     composeRule.onNodeWithText("Decided").assertDoesNotExist()
     composeRule.onNodeWithText(vote.question).performClick()
     composeRule.onNodeWithText("No votes cast · no winner").assertIsDisplayed()
+  }
+
+  @Test
+  fun historicalDecidedVoteShowsVotersOnlyInDetailAndDismissesThemOnSignOut() {
+    confirmedMembers.value = setOf("member")
+    repository.finalBallotSource(tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
+    repository.emitBallots(tripId, vote.uid, listOf(VoteBallot("member", "a", Timestamp(1, 0))))
+    openVotes(historical = true)
+    val group = C.Tag.voters(vote.uid, "a")
+    composeRule.onNodeWithTag(group).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.decidedVote(vote.uid)).performClick()
+    composeRule.onNodeWithTag(group).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertIsDisplayed()
+    composeRule.onNodeWithText("Member").assertIsDisplayed()
+    composeRule.runOnIdle { auth.signOut() }
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertDoesNotExist()
+    composeRule.onNodeWithTag(group).assertDoesNotExist()
   }
 
   @Test

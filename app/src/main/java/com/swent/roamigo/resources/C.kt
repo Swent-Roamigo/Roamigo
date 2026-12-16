@@ -46,6 +46,10 @@ object C {
 
     fun decidedVoteCount(voteId: String) = "decided_vote_count_${voteId}"
 
+    fun voters(voteId: String, optionId: String) = "voters_${voteId}_${optionId}"
+
+    const val voter_list = "voter_list"
+
     fun voteCount(voteId: String, optionId: String) = "vote_count_${voteId}_${optionId}"
 
     fun voteResult(optionId: String) = "vote_result_${optionId}"

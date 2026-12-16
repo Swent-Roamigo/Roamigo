@@ -62,6 +62,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.IconTile
 import com.swent.roamigo.ui.components.IconTileDefaults
 import com.swent.roamigo.ui.components.TripActionButton
+import com.swent.roamigo.ui.map.MemberDisplayInfo
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
@@ -122,11 +123,12 @@ fun VotesRoute(
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
     authorNames: Map<String, String> = emptyMap(),
+    members: Map<String, MemberDisplayInfo> = emptyMap(),
     canWrite: () -> Boolean = { !readOnly },
     checkAccount: () -> Boolean = { true },
     interactionHost: @Composable (VotesUiState, (String) -> Boolean) -> Unit = { _, _ -> },
 ) {
-  val scopeKey = "$tripId-$currentUserId"
+  val scopeKey = "$tripId/$currentUserId"
   val viewModel: VotesViewModel =
       viewModel(
           key = "votes-$scopeKey",
@@ -198,7 +200,21 @@ fun VotesRoute(
   val resolutionAllowed =
       resolutionId == null || !readOnly && ready?.allowsResolutionDraft(resolutionId) != false
   LaunchedEffect(resolutionAllowed) { if (!resolutionAllowed) resolution.invalidateDraft() }
-  interactionHost(state, ::currentOpenAction)
+  val voters =
+      viewModel(key = "profiles-$scopeKey") {
+        VoterProfilesViewModel(voteRepository, tripId, currentUserId)
+      }
+  val access by voters.access.collectAsStateWithLifecycle()
+  val profiles =
+      access
+          ?.takeIf {
+            ready?.syncState == VotesSyncState.SYNCED &&
+                ready.activityState !is TripActivityState.Invalidated
+          }
+          ?.let { confirmed -> members.filterKeys { it in confirmed.ids } }
+  CompositionLocalProvider(LocalVoterProfiles provides profiles) {
+    interactionHost(state, ::currentOpenAction)
+  }
 
   val source = resolutionState.revoteSource
   if (source != null && resolutionAllowed) {
@@ -244,6 +260,7 @@ fun VotesRoute(
           resolution::refreshEligibility,
       )
   VotesScreen(
+      voterProfiles = profiles,
       state = state,
       onOpenVote = { id ->
         viewModel.stateForVote(id)?.let { ready ->
@@ -327,6 +344,7 @@ fun VotesScreen(
     authorNames: Map<String, String> = emptyMap(),
     zone: ZoneId = ZoneId.systemDefault(),
     onRetryActivities: () -> Unit = {},
+    voterProfiles: Map<String, MemberDisplayInfo>? = null,
 ) {
   var snackbarHeight by remember { mutableIntStateOf(0) }
   val density = LocalDensity.current
@@ -409,21 +427,23 @@ fun VotesScreen(
               }
           VotesUiState.Error -> VoteErrorContent(R.string.votes_load_error, onRetry)
           is VotesUiState.Ready ->
-              VotesList(
-                  state,
-                  onOpenVote,
-                  onRetry,
-                  onCloseVote = onCloseVote.takeUnless { readOnly },
-                  onRevote = onRevote.takeUnless { readOnly },
-                  onOwnerDecides = onOwnerDecides.takeUnless { readOnly },
-                  listState = listState,
-                  extraBottomPadding = with(density) { snackbarHeight.toDp() },
-                  highlightedVoteId = highlightedVoteId,
-                  authorNames = authorNames,
-                  zone = zone,
-                  onRetryActivities = onRetryActivities,
-                  readOnly = readOnly,
-              )
+              CompositionLocalProvider(LocalVoterProfiles provides voterProfiles) {
+                VotesList(
+                    state,
+                    onOpenVote,
+                    onRetry,
+                    onCloseVote = onCloseVote.takeUnless { readOnly },
+                    onRevote = onRevote.takeUnless { readOnly },
+                    onOwnerDecides = onOwnerDecides.takeUnless { readOnly },
+                    listState = listState,
+                    extraBottomPadding = with(density) { snackbarHeight.toDp() },
+                    highlightedVoteId = highlightedVoteId,
+                    authorNames = authorNames,
+                    zone = zone,
+                    onRetryActivities = onRetryActivities,
+                    readOnly = readOnly,
+                )
+              }
         }
         // Floats over the bottom of the list rather than the Scaffold's slot, so that a snackbar
         // never covers New vote below it. Its measured height (0 when nothing is shown) lets the

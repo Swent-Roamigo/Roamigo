@@ -31,6 +31,7 @@ import com.swent.roamigo.model.trip.activity.ActivityRepository
 import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.weather.WeatherRepository
+import com.swent.roamigo.ui.map.MemberDisplayInfo
 import com.swent.roamigo.ui.map.TripMapUiState
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
@@ -173,6 +174,7 @@ internal fun TripVotes(
     tripRepository: TripRepository,
     activityObservation: TripActivityObservation,
     authorNames: Map<String, String>,
+    members: Map<String, MemberDisplayInfo>,
     isCurrentAccount: () -> Boolean,
     canWrite: () -> Boolean,
     onOpenVote: (String, Boolean) -> Unit,
@@ -215,6 +217,7 @@ internal fun TripVotes(
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
       authorNames = authorNames,
+      members = members,
       canWrite = canWrite,
       checkAccount = isCurrentAccount,
       interactionHost = { state, canAct ->

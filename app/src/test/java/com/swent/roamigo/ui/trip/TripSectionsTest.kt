@@ -103,6 +103,7 @@ class TripSectionsTest {
           tripRepository = FakeTripRepository(),
           activityObservation = NoActivities,
           authorNames = emptyMap(),
+          members = emptyMap(),
           isCurrentAccount = { true },
           canWrite = { true },
           onOpenVote = { _, _ -> },

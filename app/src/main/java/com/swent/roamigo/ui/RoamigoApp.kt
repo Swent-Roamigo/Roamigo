@@ -373,6 +373,7 @@ private fun RoamigoNavigation(
               LocalViewModelStoreOwner provides store.ownerFor(tripId, entry)
           ) {
             VoteRoute(
+                userRepository = userRepository,
                 voteRepository = voteRepository,
                 tripId = tripId,
                 voteId = voteId,
