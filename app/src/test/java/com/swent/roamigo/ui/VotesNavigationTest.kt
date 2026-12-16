@@ -1188,6 +1188,21 @@ class VotesNavigationTest {
   }
 
   @Test
+  fun signOutWhileViewingClosedVoteRemovesThePreviousMembersResults() {
+    repository.snapshots.value = Result.success(listOf(vote.copy(status = VoteStatus.CLOSED)))
+    repository.finalBallotSource(tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    openVotes()
+    composeRule.onNodeWithText(vote.question).performClick()
+    composeRule.onNodeWithText("No votes cast · no winner").assertIsDisplayed()
+
+    composeRule.runOnIdle { auth.signOut() }
+
+    composeRule.onNodeWithText("No votes cast · no winner").assertDoesNotExist()
+    composeRule.onNodeWithText(vote.question).assertDoesNotExist()
+  }
+
+  @Test
   fun closedVoteNavigatesToItsDetailScreenWithoutOpeningDialog() {
     openVotes()
     composeRule.runOnIdle {

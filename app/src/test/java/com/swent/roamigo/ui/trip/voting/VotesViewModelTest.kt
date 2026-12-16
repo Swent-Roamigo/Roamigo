@@ -249,6 +249,59 @@ class VotesViewModelTest {
   }
 
   @Test
+  fun completedMembershipListenerRevokesAccessEvenWithoutProfileLookup() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val ids = setOf("member", "other")
+    val source =
+        object : VoteRepository by repository {
+          override fun observeConfirmedMemberIds(tripId: String) = flow {
+            emit(ids)
+            finish.await()
+          }
+        }
+    val model = VoterProfilesViewModel(source, "trip", "member")
+    store.put("profiles", model)
+    subscribers.launch { model.access.collect() }
+    runCurrent()
+    assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
+
+    finish.complete(Unit)
+    runCurrent()
+    assertNull(model.access.value)
+  }
+
+  @Test
+  fun lookupFailureKeepsConfirmedAccessButListenerFailureClearsRecoveredProfiles() = runTest {
+    val source = InteractionVoteRepository()
+    val login = User("member", "Mia", null)
+    val users =
+        object : UserRepository by FakeUserRepository(login) {
+          override suspend fun getUsers(userIds: Set<String>): List<User> {
+            if ("other" in userIds) error("Lookup unavailable")
+            return listOf(login)
+          }
+        }
+    val model = VoterProfilesViewModel(source, "trip", login.uid, users)
+    store.put("profiles", model)
+    subscribers.launch { model.access.collect() }
+    source.members.value = Result.success(setOf("other"))
+    runCurrent()
+    assertNull(model.access.value)
+
+    val ids = setOf(login.uid, "other")
+    source.members.value = Result.success(ids)
+    runCurrent()
+    assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
+    source.members.value = Result.success(setOf(login.uid))
+    runCurrent()
+    assertEquals("Mia", model.access.value?.profiles?.get(login.uid)?.displayName)
+
+    source.members.value = Result.failure(IllegalStateException("Membership unavailable"))
+    runCurrent()
+    assertNull(model.access.value)
+  }
+
+  @Test
   fun membershipLossCancelsProfileLoadingAndDiscardsAccess() = runTest {
     val source = InteractionVoteRepository()
     val login = User("member", "Mia", null)
@@ -283,6 +336,32 @@ class VotesViewModelTest {
     runCurrent()
     assertNull(model.access.value)
     assertEquals(0, source.members.subscriptionCount.value)
+  }
+
+  @Test
+  fun completedLiveListenerClearsAttributionAndKeepsLastCounts() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val ballot = VoteBallot("member", "a", Timestamp(1, 0))
+    val source =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(listOf(ballot), SERVER_CONFIRMED))
+            finish.await()
+          }
+        }
+    repository.snapshots.value = Result.success(listOf(first))
+    viewModel = VotesViewModel(source, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    fun summary() = ready().liveSummaries.getValue(first.uid)
+    runCurrent()
+    assertEquals(mapOf("member" to "a"), summary().optionByVoter)
+
+    finish.complete(Unit)
+    runCurrent()
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertNull(summary().optionByVoter)
+    assertEquals(1, summary().counts["a"])
   }
 
   @Test

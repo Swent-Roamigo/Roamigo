@@ -251,6 +251,29 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun completedLiveListenerClearsAttributionAndKeepsLastCounts() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val ballot = VoteBallot("member", "a", Timestamp(1, 0))
+    val source =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(listOf(ballot), SERVER_CONFIRMED))
+            finish.await()
+          }
+        }
+    viewModel = VoteViewModel(source, "trip", "vote", "member")
+    store.put("vote", viewModel)
+    runCurrent()
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
+
+    finish.complete(Unit)
+    runCurrent()
+    assertEquals(VoteSyncState.Failed, ready().syncState)
+    assertNull(ready().optionByVoter)
+    assertEquals(1, ready().voteCounts["a"])
+  }
+
+  @Test
   fun completedBallotListenerRevokesParticipationAndRequiresRetry() = runTest {
     val finish = CompletableDeferred<Unit>()
     val source =
