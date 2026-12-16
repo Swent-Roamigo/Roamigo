@@ -43,6 +43,15 @@ class FriendsUiStateTest {
       )
 
   @Test
+  fun friendshipsWithoutTheCurrentUserAreIgnored() {
+    val unrelated = Friendship("friend-x", "bob", "carol", Instant.EPOCH)
+    val ui =
+        relationships.copy(friends = relationships.friends + unrelated).toUiState("alice", fallback)
+    assertEquals(listOf("bob", "carol"), ui.friends.map { it.userId })
+    assertEquals(listOf("friend-bob", "friend-carol"), ui.friends.map { it.friendshipId })
+  }
+
+  @Test
   fun missingProfilesUseTheSuppliedFallbackWithoutDroppingRelationships() {
     val ui = relationships.toUiState("alice", fallback)
 

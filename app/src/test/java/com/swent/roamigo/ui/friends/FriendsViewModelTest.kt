@@ -109,6 +109,20 @@ class FriendsViewModelTest {
       }
 
   @Test
+  fun unrelatedFriendshipDoesNotTriggerProfileLookup() =
+      runTest(dispatcher) {
+        val snapshots = IndependentFriendRepository(alice)
+        val request = bob.sendFriendRequest("carol")
+        val unrelated = carol.acceptFriendRequest("bob", request.uid)
+        snapshots.friends.value = listOf(unrelated)
+        val model = viewModel(friendRepository = snapshots)
+        advanceUntilIdle()
+        assertFalse(model.uiState.value.isLoading)
+        assertTrue(model.uiState.value.profiles.isEmpty())
+        assertEquals(0, users.lookupCount)
+      }
+
+  @Test
   fun emptyRelationshipsFinishLoadingWithoutProfileLookup() =
       runTest(dispatcher) {
         val model = viewModel()

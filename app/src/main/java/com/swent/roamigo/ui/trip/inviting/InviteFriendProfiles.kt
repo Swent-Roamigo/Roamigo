@@ -10,16 +10,20 @@ import kotlinx.coroutines.ensureActive
 
 /** Availability of identifiable recipients, independent of relationship and invitation loading. */
 internal enum class ProfileAvailability {
+  /** Every potential recipient is identifiable, or none remain. */
   COMPLETE,
+  /** Only some potential recipients are identifiable. */
   PARTIAL,
+  /** Potential recipients exist, but none are identifiable. */
   UNAVAILABLE,
 }
 
-/** Empty friend lists are not profile failures; blank names are not identifiable profiles. */
+/** Measures profile availability only for potential new invitation recipients. */
 internal fun profileAvailability(rows: List<InviteFriendRow>): ProfileAvailability {
-  val resolved = rows.count { !it.name.isNullOrBlank() }
+  val recipients = rows.filter { !it.isMember && it.pendingKey == null }
+  val resolved = recipients.count { !it.name.isNullOrBlank() }
   return when {
-    resolved == rows.size -> ProfileAvailability.COMPLETE
+    resolved == recipients.size -> ProfileAvailability.COMPLETE
     resolved == 0 -> ProfileAvailability.UNAVAILABLE
     else -> ProfileAvailability.PARTIAL
   }

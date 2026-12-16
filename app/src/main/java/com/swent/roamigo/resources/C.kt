@@ -195,7 +195,7 @@ object C {
     const val direct_invite_loading = "direct_invite_loading"
     const val direct_invite_error = "direct_invite_error"
     const val direct_invite_action_error = "direct_invite_action_error"
-    const val invite_friend_profile_feedback = "invite_friend_profile_feedback"
+    const val direct_invite_profile_feedback = "direct_invite_profile_feedback"
     const val direct_invite_refresh = "direct_invite_refresh"
     const val incoming_invites_screen = "incoming_invites_screen"
     const val incoming_invites_list = "incoming_invites_list"

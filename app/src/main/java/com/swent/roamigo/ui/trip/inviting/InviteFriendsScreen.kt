@@ -147,7 +147,7 @@ internal fun InviteFriendsScreen(
           }
       profileMessage?.let { message ->
         item(key = "profile-feedback") {
-          InvitationError(message, tag = C.Tag.invite_friend_profile_feedback)
+          InvitationError(message, tag = C.Tag.direct_invite_profile_feedback)
         }
       }
     }
@@ -165,8 +165,8 @@ internal fun InviteFriendsScreen(
     items(state.friends, key = { "friend/${it.userId}" }) { friend ->
       InviteFriendItem(
           friend,
-          state.canAct,
-          state.isFull,
+          enabled = state.canAct,
+          sendEnabled = state.canSendTo(friend),
           processing = friend.userId == state.processingUserId,
           onSend = { onSend(friend.userId) },
           onRevoke = { friend.pendingKey?.let { onRevoke(friend.userId, it) } },
@@ -179,7 +179,7 @@ internal fun InviteFriendsScreen(
 private fun InviteFriendItem(
     friend: InviteFriendRow,
     enabled: Boolean,
-    full: Boolean,
+    sendEnabled: Boolean,
     processing: Boolean,
     onSend: () -> Unit,
     onRevoke: () -> Unit,
@@ -237,7 +237,7 @@ private fun InviteFriendItem(
 
         Button(
             onClick = onSend,
-            enabled = enabled && !full && friend.canSend,
+            enabled = sendEnabled,
             modifier =
                 Modifier.testTag(C.Tag.invite_friend_send_prefix + friend.userId).semantics {
                   contentDescription = label

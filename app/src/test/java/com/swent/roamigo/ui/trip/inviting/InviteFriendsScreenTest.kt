@@ -100,6 +100,30 @@ class InviteFriendsScreenTest {
   }
 
   @Test
+  fun partialProfilesWarnOnlyWhileAnUnidentifiedRecipientRemains() {
+    val unknown = eligible.copy(userId = "unknown", name = null)
+    val state =
+        mutableStateOf(InviteFriendsUiState(InvitationLoadState.READY, listOf(eligible, unknown)))
+    val sends = mutableListOf<String>()
+    rule.setContent {
+      RoamigoTheme { InviteFriendsScreen(state.value, {}, { sends += it }, { _, _ -> }) }
+    }
+    rule
+        .onNodeWithText(
+            "Some friend profiles are unavailable. Refresh to identify them before inviting."
+        )
+        .assertIsDisplayed()
+    rule.onNodeWithTag(C.Tag.direct_invite_profile_feedback).assertIsDisplayed()
+    rule.onNodeWithTag(C.Tag.invite_friend_send_prefix + unknown.userId).assertIsNotEnabled()
+    rule.onNodeWithTag(C.Tag.invite_friend_send_prefix + eligible.userId).performClick()
+    assertEquals(listOf(eligible.userId), sends)
+    rule.runOnIdle {
+      state.value = state.value.copy(friends = listOf(eligible, unknown.copy(isMember = true)))
+    }
+    rule.onNodeWithTag(C.Tag.direct_invite_profile_feedback).assertDoesNotExist()
+  }
+
+  @Test
   fun fullAndFailedStatesDisableSendingAndAllowRefresh() {
     val state =
         mutableStateOf(

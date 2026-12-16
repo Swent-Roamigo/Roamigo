@@ -47,11 +47,15 @@ internal data class InviteFriendsUiState(
     val processingUserId: String? = null,
     @StringRes val actionError: Int? = null,
 ) {
+  /** Profile availability among potential new invitation recipients. */
   val profileAvailability: ProfileAvailability
     get() = profileAvailability(friends)
 
   val canAct: Boolean
     get() = loadState == InvitationLoadState.READY && processingUserId == null
+
+  /** Whether a displayed recipient can receive a new invitation in this state. */
+  fun canSendTo(row: InviteFriendRow): Boolean = canAct && !isFull && row.canSend
 }
 
 /** Presents one trip's direct invitations for the account that opened the sheet. */
@@ -95,11 +99,9 @@ internal class InviteFriendsViewModel(
   /** Invites the friend [userId] to the trip. */
   fun send(userId: String) {
     val state = uiState.value
-    if (!state.canAct || state.isFull) return
-
     val row = state.friends.firstOrNull { it.userId == userId } ?: return
 
-    if (!row.canSend || userId == currentUserId) return
+    if (!state.canSendTo(row) || userId == currentUserId) return
 
     change(row) {
       val sent = service.sendDirectInvitation(tripId, userId)
