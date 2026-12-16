@@ -86,6 +86,7 @@ internal fun TripDetailSection(
     activityRemovals: ActivityRemovalViewModel?,
     onOpenVotes: () -> Unit,
     activityRepository: ActivityRepository,
+    modifier: Modifier = Modifier,
 ) {
   val header = shared.header
   ItineraryRoute(
@@ -99,6 +100,7 @@ internal fun TripDetailSection(
       onOpenActivity = onOpenActivity,
       activityRemovals = activityRemovals,
       onOpenVotes = onOpenVotes,
+      modifier = modifier,
       placePhotos = placePhotoRepository,
       tripError = shared.error?.toTripLoadError(),
       onRetryTrip = shared.model::retryTrip,
@@ -173,6 +175,7 @@ internal fun TripVotes(
     highlightedVoteId: String?,
     onHighlightedVoteVisible: (() -> Unit)?,
     clock: Clock,
+    modifier: Modifier = Modifier,
 ) {
   var selectedVoteId by rememberSaveable { mutableStateOf<String?>(null) }
   var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -199,6 +202,7 @@ internal fun TripVotes(
         selectedVoteId = voteId
       },
       onCreateVote = onCreateVote,
+      modifier = modifier,
       readOnly = readOnly,
       hintStore = hintStore,
       snackbarHostState = snackbarHostState,
