@@ -138,10 +138,7 @@ class FriendsViewModel(
   fun refreshFriendCount() {
     val state = _uiState.value
     if (state.isLoading || state.loadError == FriendsLoadError.SESSION) return
-    countJob?.cancel()
-    countJob = viewModelScope.launch {
-      loadFriendCount(friendLimit.value, _uiState.value.friends.size)
-    }
+    requestFriendCount()
   }
 
   /** Accepts the incoming friend request [requestId]. */
@@ -225,7 +222,7 @@ class FriendsViewModel(
                       isRequestedPage = limit == friendLimit.value,
                   )
               loadProfiles(ids)
-              loadFriendCount(limit, snapshot.friends.size)
+              requestFriendCount()
             }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -272,21 +269,30 @@ class FriendsViewModel(
   // The total is always counted: a page that is not full can still be a stale cached one, so its
   // size says nothing about how many friends there are. A failed count leaves the total unknown
   // (the screen says so) and offers more whenever the page is full.
-  private suspend fun loadFriendCount(limit: Int, shown: Int) {
-    val total =
-        try {
-          friendRepository.countFriends()
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (_: Exception) {
-          null
-        }
-    _uiState.update {
-      it.copy(
-          friendCount = total,
-          friendCountUnavailable = total == null,
-          hasMoreFriends = if (total != null) total > shown else shown >= limit,
-      )
+  //
+  // Snapshots and refreshes share this one job: a newer request cancels the older one, so an older
+  // page's result can never overwrite a newer state.
+  private fun requestFriendCount() {
+    countJob?.cancel()
+    countJob = viewModelScope.launch {
+      val total =
+          try {
+            friendRepository.countFriends()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+      // Compare with the page as it is when the answer arrives, not as it was when asked.
+      _uiState.update {
+        it.copy(
+            friendCount = total,
+            friendCountUnavailable = total == null,
+            hasMoreFriends =
+                if (total != null) total > it.friends.size
+                else it.friends.size >= friendLimit.value,
+        )
+      }
     }
   }
 
@@ -378,6 +384,7 @@ class FriendsViewModel(
   private fun endSession() {
     sessionJob?.cancel()
     observationJob?.cancel()
+    countJob?.cancel()
     actionJobs.values.toList().forEach { it.cancel() }
     _uiState.value = FriendsState(isLoading = false, loadError = FriendsLoadError.SESSION)
   }

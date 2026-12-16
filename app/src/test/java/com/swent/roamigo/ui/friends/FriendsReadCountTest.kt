@@ -64,9 +64,11 @@ class FriendsReadCountTest {
     // An aggregate count is billed one read for every 1,000 entries it counts, at least one.
     override suspend fun countFriends(): Int {
       countFailure?.let { throw it }
+      // The answer is what the server held when asked, so a slow one is out of date on arrival.
+      val total = all.value.size
       countGate?.await()
-      documentsRead += maxOf(1, (all.value.size + 999) / 1000)
-      return all.value.size
+      documentsRead += maxOf(1, (total + 999) / 1000)
+      return total
     }
 
     private fun billed(limit: Int): Flow<List<Friendship>> {
@@ -284,6 +286,51 @@ class FriendsReadCountTest {
         advanceUntilIdle()
         assertEquals(44, model.uiState.value.friendCount)
         assertTrue(model.uiState.value.hasMoreFriends)
+      }
+
+  @Test
+  fun anOlderCountThatArrivesLateNeverOverwritesANewerOne() =
+      runTest(dispatcher) {
+        val friends = CountingFriends(45)
+        val firstGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        friends.countGate = firstGate
+        val model = model(friends)
+        advanceUntilIdle()
+        assertNull(model.uiState.value.friendCount)
+
+        // A friend leaves outside the page and the screen asks again while the first count waits.
+        friends.countGate = null
+        friends.removeFriend("f0", "req0")
+        model.refreshFriendCount()
+        advanceUntilIdle()
+        assertEquals(44, model.uiState.value.friendCount)
+
+        firstGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(44, model.uiState.value.friendCount)
+      }
+
+  @Test
+  fun aCountStillRunningWhenTheSessionEndsIsDropped() =
+      runTest(dispatcher) {
+        val friends = CountingFriends(45)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        friends.countGate = gate
+        val auth =
+            FakeAuthRepository(AuthenticatedUser("me", "Me", null, null), initiallySignedIn = true)
+        val model =
+            FriendsViewModel(friends, FakeUserRepository(me, people()), auth, "me").also {
+              store.put("ended", it)
+            }
+        advanceUntilIdle()
+
+        auth.signOut()
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(FriendsLoadError.SESSION, model.uiState.value.loadError)
+        assertNull(model.uiState.value.friendCount)
       }
 
   @Test
