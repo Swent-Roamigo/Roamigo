@@ -13,16 +13,25 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.authentication.AuthenticatedUser
 import com.swent.roamigo.model.authentication.FakeAuthRepository
+import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
+import com.swent.roamigo.model.photo.FakePhotoRepository
+import com.swent.roamigo.model.sync.ConnectivityTripSyncRepository
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.activity.FakeActivityRepository
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.ui.map.TripMapUiState
+import com.swent.roamigo.ui.map.TripMapViewModel
 import com.swent.roamigo.ui.map.TripMapViewport
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -109,6 +118,51 @@ class TripSectionsTest {
   }
 
   @Test
+  fun thePlanSectionAppliesItsModifier() {
+    val factory =
+        TripMapViewModel.factory(
+            tripId = "trip",
+            tripRepository = FakeTripRepository(),
+            activityRepository = FakeActivityRepository(),
+            userRepository = FakeUserRepository(User("me", "Me", null)),
+            photoRepository = FakePhotoRepository(composeRule.activity.cacheDir),
+        )
+    val connectivity = FakeConnectivityRepository()
+    val shared =
+        TripSharedState(
+            model = ViewModelProvider(owner, factory)[TripMapViewModel::class.java],
+            state = TripMapUiState.Loading,
+            lastConfirmedAt = null,
+            syncState = null,
+            sync = TripSyncViewModel("trip", ConnectivityTripSyncRepository(connectivity)),
+            sentConfirmation = null,
+            connectivity = connectivity,
+            today = LocalDate.now(clock),
+            zone = clock.zone,
+            readOnly = true,
+            votesReadOnly = true,
+        )
+    composeRule.setContent {
+      TripDetailSection(
+          tripId = "trip",
+          shared = shared,
+          voteRepository = InMemoryVoteRepository(),
+          weatherRepository = null,
+          placePhotoRepository = null,
+          onAddActivity = null,
+          onSelectedDayChange = {},
+          onOpenActivity = null,
+          activityRemovals = null,
+          onOpenVotes = {},
+          activityRepository = FakeActivityRepository(),
+          modifier = Modifier.testTag(PLAN_TAG),
+      )
+    }
+
+    composeRule.onNodeWithTag(PLAN_TAG).assertExists()
+  }
+
+  @Test
   fun votesCanOnlyChangeForTheSignedInMemberOfALoadedOngoingTrip() {
     val auth =
         FakeAuthRepository(AuthenticatedUser("me", "Me", null, null), initiallySignedIn = true)
@@ -146,5 +200,6 @@ class TripSectionsTest {
   private companion object {
     const val HOST_TAG = "trip_section_host"
     const val VOTES_TAG = "trip_votes_section"
+    const val PLAN_TAG = "trip_plan_section"
   }
 }
