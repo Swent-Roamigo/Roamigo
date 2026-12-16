@@ -143,22 +143,24 @@ class VotesViewModel(
             try {
               observeTripVotes()
             } catch (cancelled: CancellationException) {
-              val latest = _uiState.value as? VotesUiState.Ready
-              if (latest != null && activityObservation != null) {
+              val latest = (_uiState.value as? VotesUiState.Ready)?.withoutVoters()
+              if (latest != null) {
                 _uiState.value =
-                    latest.copy(
-                        finalSummaries = emptyMap(),
-                        finalBallotSources = emptyMap(),
-                        suggestionVoting =
-                            SuggestionVotingState(
-                                suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
-                                historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
-                            ),
-                        activityState =
-                            (activityObservation.activityState.value
-                                as? TripActivityState.Invalidated) ?: TripActivityState.Loading,
-                        voteSource = VoteSnapshotSource.UNKNOWN,
-                    )
+                    if (activityObservation == null) latest
+                    else
+                        latest.copy(
+                            finalSummaries = emptyMap(),
+                            finalBallotSources = emptyMap(),
+                            suggestionVoting =
+                                SuggestionVotingState(
+                                    suggestionVoteIds = latest.suggestionVoting.suggestionVoteIds,
+                                    historicalVoteIds = latest.suggestionVoting.historicalVoteIds,
+                                ),
+                            activityState =
+                                (activityObservation.activityState.value
+                                    as? TripActivityState.Invalidated) ?: TripActivityState.Loading,
+                            voteSource = VoteSnapshotSource.UNKNOWN,
+                        )
               }
               throw cancelled
             } catch (_: Exception) {
@@ -171,12 +173,18 @@ class VotesViewModel(
     }
   }
 
+  private fun VotesUiState.Ready.withoutVoters() =
+      copy(
+          liveSummaries = liveSummaries.mapValues { it.value.copy(optionByVoter = null) },
+      )
+
   private fun markObservationFailed() {
     val latest =
         (_uiState.value as? VotesUiState.Ready)?.takeIf {
           it.hasVotes || it.suggestionVoting.suggestions.isNotEmpty()
         }
-    _uiState.value = latest?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
+    _uiState.value =
+        latest?.withoutVoters()?.copy(syncState = VotesSyncState.FAILED) ?: VotesUiState.Error
   }
 
   private suspend fun observeTripVotes() = coroutineScope {
@@ -194,7 +202,7 @@ class VotesViewModel(
     // children, so ordinary mutable maps are safe without synchronization.
     private val listeners = mutableMapOf<String, Job>()
     private val results = mutableMapOf<String, VoteResult>()
-    private val finalBallotSources = mutableMapOf<String, VoteSnapshotSource>()
+    private val ballotSources = mutableMapOf<String, VoteSnapshotSource>()
 
     private val sharedActivities = activityObservation?.takeIf { userId.isNotBlank() }
 
@@ -259,7 +267,7 @@ class VotesViewModel(
           }
       return obsolete.map { id ->
         results.remove(id)
-        finalBallotSources.remove(id)
+        ballotSources.remove(id)
         listeners.getValue(id).also { listeners.remove(id) }
       }
     }
@@ -271,7 +279,7 @@ class VotesViewModel(
             listeners[vote.uid] = scope.launch {
               observeVoteBallots(vote) { result, source ->
                 results.storeOrRemove(vote.uid, result)
-                finalBallotSources.storeOrRemove(vote.uid, source)
+                ballotSources.storeOrRemove(vote.uid, source)
                 publish()
               }
             }
@@ -330,12 +338,18 @@ class VotesViewModel(
                                   result.counts,
                                   result.currentUserOptionId != null,
                                   vote.createdByUserId == userId,
+                                  result.optionByVoter.takeIf {
+                                    ballotSources[vote.uid] == VoteSnapshotSource.SERVER_CONFIRMED
+                                  },
                               )
                         }
                       }
                       .toMap(),
               finalSummaries = finalSummaries,
-              finalBallotSources = finalBallotSources.toMap(),
+              finalBallotSources =
+                  closed
+                      .mapNotNull { vote -> ballotSources[vote.uid]?.let { vote.uid to it } }
+                      .toMap(),
               suggestionVoting = suggestionVoting,
               activityState = activities.takeIf { activityObservation != null },
               voteSource = source,
@@ -363,9 +377,12 @@ class VotesViewModel(
             publish(snapshot.confirmedResult(vote.options, userId), snapshot.source)
           }
     } else {
-      voteRepository.observeBallots(tripId, vote.uid).collect { ballots ->
-        publish(calculateVoteResult(vote.options, ballots, userId), null)
-      }
+      voteRepository
+          .observeBallotSnapshots(tripId, vote.uid)
+          .onCompletion { if (it == null) error("Ballot listener ended") }
+          .collect { snapshot ->
+            publish(calculateVoteResult(vote.options, snapshot.ballots, userId), snapshot.source)
+          }
     }
   }
 

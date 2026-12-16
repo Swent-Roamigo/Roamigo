@@ -269,6 +269,30 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun outsiderCannotReadAnotherMembersLiveOrClosedBallots() = runBlocking {
+    val (_, vote) =
+        alice.repository.createSuggestionWithVote(tripId, "proposal", draft, alice.userId)
+    val owner = VoteRepositoryFirestore(alice.db)
+    owner.submitBallot(tripId, vote.uid, VoteBallot(alice.userId, "YES", Timestamp.now()))
+    val outsider = VoteRepositoryFirestore(bob.db)
+    assertPermissionDenied {
+      withTimeout(10_000) {
+        outsider.observeBallotSnapshots(tripId, vote.uid).first {
+          it.source == VoteSnapshotSource.SERVER_CONFIRMED
+        }
+      }
+    }
+    owner.closeVote(tripId, vote.uid)
+    assertPermissionDenied {
+      withTimeout(10_000) {
+        outsider.observeFinalBallotSnapshots(tripId, vote.uid).first {
+          it.source == VoteSnapshotSource.SERVER_CONFIRMED
+        }
+      }
+    }
+  }
+
+  @Test
   fun linkedVoteSupportsBallotsClosingAndAnInvalidDraftRetry() = runBlocking {
     addBobToTrip()
     val (suggestion, vote) =

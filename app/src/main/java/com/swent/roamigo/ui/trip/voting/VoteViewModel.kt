@@ -151,7 +151,12 @@ class VoteViewModel(
     } catch (_: Exception) {
       _uiState.update { state ->
         when (state) {
-          is VoteUiState.Ready -> state.copy(syncState = VoteSyncState.Failed, missingVoters = null)
+          is VoteUiState.Ready ->
+              state.copy(
+                  syncState = VoteSyncState.Failed,
+                  missingVoters = null,
+                  optionByVoter = null,
+              )
           else -> VoteUiState.LoadError(VoteLoadError.BALLOTS_FAILED)
         }
       }
@@ -173,9 +178,17 @@ class VoteViewModel(
     } else if (observeParticipation && current.createdByUserId == userId) {
       observeClosingParticipation(current)
     } else {
-      voteRepository.observeBallots(tripId, voteId).collect { ballots ->
-        publishBallots(current, calculateVoteResult(current.options, ballots, userId))
-      }
+      voteRepository
+          .observeBallotSnapshots(tripId, voteId)
+          .onCompletion { if (it == null) error("Ballot listener ended") }
+          .collect { snapshot ->
+            val result = calculateVoteResult(current.options, snapshot.ballots, userId)
+            publishBallots(
+                current,
+                result,
+                confirmed = snapshot.source == VoteSnapshotSource.SERVER_CONFIRMED,
+            )
+          }
     }
   }
 
@@ -211,16 +224,22 @@ class VoteViewModel(
     return members.count { it !in choices }.takeIf { it > 0 }
   }
 
-  private fun publishBallots(current: Vote, result: VoteResult, missing: Int? = null) {
+  private fun publishBallots(
+      current: Vote,
+      result: VoteResult,
+      missing: Int? = null,
+      confirmed: Boolean = false,
+  ) {
     _uiState.update { state ->
       when (state) {
-        is VoteUiState.Ready -> state.withBallotSnapshot(result, missing)
+        is VoteUiState.Ready -> state.withBallotSnapshot(result, missing, confirmed)
         VoteUiState.Loading ->
             VoteUiState.Ready(
                 current,
                 result.currentUserOptionId,
                 isCreator = current.createdByUserId == userId,
                 voteCounts = result.counts,
+                optionByVoter = result.optionByVoter.takeIf { confirmed },
                 missingVoters = missing,
             )
         else -> state
@@ -297,11 +316,13 @@ class VoteViewModel(
 private fun VoteUiState.Ready.withBallotSnapshot(
     result: VoteResult,
     missing: Int?,
+    confirmed: Boolean,
 ): VoteUiState.Ready =
     copy(
         persistedOptionId = result.currentUserOptionId,
         missingVoters = missing,
         voteCounts = result.counts,
+        optionByVoter = result.optionByVoter.takeIf { confirmed },
         selectedOptionId =
             if (hasUnsavedSelection || isSubmitting) selectedOptionId
             else result.currentUserOptionId,

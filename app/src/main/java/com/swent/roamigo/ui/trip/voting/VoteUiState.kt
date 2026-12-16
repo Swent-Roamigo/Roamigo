@@ -52,6 +52,8 @@ sealed interface VoteUiState {
    * @property closingState The close operation's progress or failure, independent of ballots.
    * @property missingVoters Number of current members who have yet to vote in this round, or null
    *   when the count is zero or either source is unconfirmed.
+   * @property optionByVoter Valid server-confirmed choices for this round, independent of the
+   *   draft.
    * @property voteCounts Map from option ID to the current count derived from ballots. Options
    *   normally have an entry initialized to 0.
    */
@@ -64,6 +66,7 @@ sealed interface VoteUiState {
       val isCreator: Boolean = false,
       val closingState: VoteSubmissionState = VoteSubmissionState.Idle,
       val missingVoters: Int? = null,
+      val optionByVoter: Map<String, String>? = null,
       val voteCounts: Map<String, Int> = vote.options.associate { it.uid to 0 },
   ) : VoteUiState {
     val hasUnsavedSelection: Boolean

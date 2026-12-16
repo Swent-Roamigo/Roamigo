@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
@@ -93,6 +95,7 @@ import com.swent.roamigo.ui.permissions.PermissionsScreen
 import com.swent.roamigo.ui.profile.ProfileRoute
 import com.swent.roamigo.ui.profile.isProfileSigningOut
 import com.swent.roamigo.ui.trip.TripRoute
+import com.swent.roamigo.ui.trip.TripScopeStore
 import com.swent.roamigo.ui.trip.activity.ActivityFormMode
 import com.swent.roamigo.ui.trip.activity.ActivityFormRoute
 import com.swent.roamigo.ui.trip.activity.ActivityFormTrip
@@ -362,14 +365,23 @@ private fun RoamigoNavigation(
       val tripId = entry.tripId()
       val voteId = entry.voteId()
       SignedIn(authRepository, navController) { userId ->
-        VoteRoute(
-            voteRepository = voteRepository,
-            tripId = tripId,
-            voteId = voteId,
-            currentUserId = userId,
-            onBack = dropUnlessResumed { navController.popBackStack() },
-            readOnly = entry.isReadOnly(),
-        )
+        val store = viewModel<TripScopeStore>(factory = TripScopeStore.factory(authRepository))
+        val session by store.session.collectAsStateWithLifecycle()
+        if (session.userId != userId) return@SignedIn
+        key(session) {
+          CompositionLocalProvider(
+              LocalViewModelStoreOwner provides store.ownerFor(tripId, entry)
+          ) {
+            VoteRoute(
+                voteRepository = voteRepository,
+                tripId = tripId,
+                voteId = voteId,
+                currentUserId = userId,
+                onBack = dropUnlessResumed { navController.popBackStack() },
+                readOnly = entry.isReadOnly(),
+            )
+          }
+        }
       }
     }
     composable(Route.NEW_VOTE) { entry ->

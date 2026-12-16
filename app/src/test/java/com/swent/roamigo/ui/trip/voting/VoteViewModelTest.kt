@@ -887,15 +887,42 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun attributionTracksOnlyValidConfirmedBallotsAndNeverTheDraft() = runTest {
+    repository.liveSource.value = SERVER_CONFIRMED
+    createViewModel()
+    runCurrent()
+    assertEquals(emptyMap<String, String>(), ready().optionByVoter)
+    repository.ballots.value = listOf(ballot("a"))
+    runCurrent()
+    viewModel.selectOption("b")
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
+    repository.liveSource.value = PENDING_WRITES
+    runCurrent()
+    assertNull(ready().optionByVoter)
+    assertEquals("b", ready().selectedOptionId)
+    repository.liveSource.value = SERVER_CONFIRMED
+    repository.ballots.value = listOf(ballot("b"))
+    runCurrent()
+    assertEquals(mapOf("member" to "b"), ready().optionByVoter)
+    repository.ballots.value = listOf(ballot("a"), ballot("b"))
+    runCurrent()
+    assertNull(ready().optionByVoter)
+    assertEquals(mapOf("a" to 1, "b" to 1), ready().voteCounts)
+  }
+
+  @Test
   fun observerFailureKeepsReadyStateAndRetriesOnlyListener() = runTest {
+    repository.liveSource.value = SERVER_CONFIRMED
     repository.ballots.value = listOf(ballot("a"))
     createViewModel()
     advanceUntilIdle()
     viewModel.selectOption("b")
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
     repository.observationFailure = IllegalStateException("listener disconnected")
     repository.ballots.value = listOf(ballot("a"), VoteBallot("other", "a", Timestamp(1, 0)))
     runCurrent()
     assertEquals(VoteSyncState.Failed, ready().syncState)
+    assertNull(ready().optionByVoter)
     assertEquals(mapOf("a" to 1, "b" to 0), ready().voteCounts)
     assertEquals(interactionVote(), ready().vote)
     assertEquals("a", ready().persistedOptionId)

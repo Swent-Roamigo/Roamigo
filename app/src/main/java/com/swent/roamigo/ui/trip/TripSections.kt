@@ -66,11 +66,13 @@ internal fun TripSectionHost(
     modifier: Modifier = Modifier,
     section: @Composable (TripSection) -> Unit,
 ) {
-  val sectionStates = key(owner.saveKey) { rememberSaveableStateHolder() }
-  CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-    sectionStates.SaveableStateProvider(selected.name) {
-      if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip, modifier)
-      else section(selected)
+  key(owner.saveKey) {
+    val sectionStates = rememberSaveableStateHolder()
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+      sectionStates.SaveableStateProvider(selected.name) {
+        if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip, modifier)
+        else section(selected)
+      }
     }
   }
 }
