@@ -788,6 +788,36 @@ class TripRouteTest {
   }
 
   @Test
+  fun anOpenBallotDialogClosesWhenTheTripHasNoVoteOrSuggestionLeft() {
+    val vote = interactionVote().copy(tripId = "trip-id", createdByUserId = "member")
+    val confirmed =
+        MutableStateFlow(VoteSnapshot(listOf(vote), VoteSnapshotSource.SERVER_CONFIRMED))
+    val votes =
+        object : VoteRepository by InMemoryVoteRepository(listOf(vote)) {
+          override fun observeVoteSnapshots(tripId: String) = confirmed
+        }
+    val activities =
+        object : ActivityRepository by FakeActivityRepository() {
+          override fun observeActivitySnapshots(tripId: String) =
+              MutableStateFlow(
+                  TripReadResult.ServerConfirmed(
+                      ActivitySnapshot(emptyList(), ActivitySnapshotSource.SERVER_CONFIRMED)
+                  )
+              )
+        }
+    showRoute(fromHistory = false, voteRepository = votes, activityRepository = activities)
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.voteAction(vote.uid)).performClick()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertIsDisplayed()
+
+    composeRule.runOnIdle {
+      confirmed.value = VoteSnapshot(emptyList(), VoteSnapshotSource.SERVER_CONFIRMED)
+    }
+
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+  }
+
+  @Test
   fun aRetainedTripWithoutMembershipCannotOpenOrCreateABallot() {
     val vote = interactionVote().copy(tripId = "trip-id")
     val votes = InMemoryVoteRepository(listOf(vote))
