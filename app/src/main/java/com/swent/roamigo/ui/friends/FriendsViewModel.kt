@@ -213,13 +213,12 @@ class FriendsViewModel(
             .flatMapLatest { limit ->
               friendRepository.observeRelationshipSnapshots(limit).map { limit to it }
             }
-            .collectLatest { (limit, snapshot) ->
+            .collectLatest { (_, snapshot) ->
               val ids =
                   publishRelationships(
                       snapshot.friends,
                       snapshot.incoming,
                       snapshot.outgoing,
-                      isRequestedPage = limit == friendLimit.value,
                   )
               loadProfiles(ids)
               requestFriendCount()
@@ -244,7 +243,6 @@ class FriendsViewModel(
       friends: List<Friendship>,
       incoming: List<FriendRequest>,
       outgoing: List<FriendRequest>,
-      isRequestedPage: Boolean,
   ): Set<String> {
     val ids =
         (friends.flatMap { listOf(it.firstUserId, it.secondUserId) } +
@@ -258,8 +256,8 @@ class FriendsViewModel(
           outgoingRequests = outgoing,
           profiles = it.profiles.filterKeys { id -> id in ids },
           isLoading = false,
-          // A snapshot of an earlier, smaller limit is not the page that was asked for.
-          isLoadingMoreFriends = it.isLoadingMoreFriends && !isRequestedPage,
+          // Only the newest limit is observed, so any snapshot is the page that was asked for.
+          isLoadingMoreFriends = false,
           loadError = null,
       )
     }

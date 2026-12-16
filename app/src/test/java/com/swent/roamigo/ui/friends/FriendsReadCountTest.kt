@@ -328,6 +328,9 @@ class FriendsReadCountTest {
         advanceUntilIdle()
         gate.complete(Unit)
         advanceUntilIdle()
+        // Asking again after the session ended reads nothing.
+        model.refreshFriendCount()
+        advanceUntilIdle()
 
         assertEquals(FriendsLoadError.SESSION, model.uiState.value.loadError)
         assertNull(model.uiState.value.friendCount)
