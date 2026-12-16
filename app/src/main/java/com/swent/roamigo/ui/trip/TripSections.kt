@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
  *
  * @param waitingForTrip shows the trip's loading state or error instead of the section, for an
  *   entry that cannot show anything useful before the trip has loaded.
+ * @param modifier applies to that loading state or error; each section takes its own.
  */
 @Composable
 internal fun TripSectionHost(
@@ -62,12 +63,14 @@ internal fun TripSectionHost(
     waitingForTrip: Boolean,
     tripError: TripMapUiState.Error?,
     onRetryTrip: () -> Unit,
+    modifier: Modifier = Modifier,
     section: @Composable (TripSection) -> Unit,
 ) {
   val sectionStates = key(owner.saveKey) { rememberSaveableStateHolder() }
   CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
     sectionStates.SaveableStateProvider(selected.name) {
-      if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip) else section(selected)
+      if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip, modifier)
+      else section(selected)
     }
   }
 }
@@ -125,8 +128,12 @@ internal fun TripMapUiState.Error.toTripLoadError(): TripLoadError =
     }
 
 @Composable
-private fun TripLandingPlaceholder(error: TripMapUiState.Error?, onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun TripLandingPlaceholder(
+    error: TripMapUiState.Error?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+  Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     when {
       error == null -> Text(stringResource(R.string.trip_map_trip_loading))
       error.notFound -> VoteErrorContent(R.string.itinerary_trip_not_found, onRetry)
