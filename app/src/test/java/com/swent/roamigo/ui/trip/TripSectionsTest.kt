@@ -171,6 +171,12 @@ class TripSectionsTest {
     assertTrue(hasVoteWriteAccess(loaded, auth, "me", fromHistory = false, clock))
     assertFalse(hasVoteWriteAccess(loaded, auth, "me", fromHistory = true, clock))
     assertFalse(hasVoteWriteAccess(loaded, auth, "friend", fromHistory = false, clock))
+    val stranger =
+        FakeAuthRepository(
+            AuthenticatedUser("stranger", "Stranger", null, null),
+            initiallySignedIn = true,
+        )
+    assertFalse(hasVoteWriteAccess(loaded, stranger, "stranger", fromHistory = false, clock))
     assertFalse(hasVoteWriteAccess(TripMapUiState.Loading, auth, "me", fromHistory = false, clock))
     assertFalse(
         hasVoteWriteAccess(TripMapUiState.Error("failed"), auth, "me", fromHistory = false, clock)
