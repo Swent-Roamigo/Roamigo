@@ -65,7 +65,7 @@ internal class ActivityCreationSync(
           }
       if (!stillOwnedBy(userId)) return null
       // A creation's operation ID is its activity ID.
-      recordIfConfirmed(entry.key, entry.key.activityId, status)
+      recordIfConfirmed(entry.key, entry.key.activityId, status, isCreation = true)
       queue.setStatus(entry.key, status)
     }
     return needsRetry
@@ -124,9 +124,10 @@ internal class ActivityCreationSync(
       key: QueuedActivityKey,
       operationId: String,
       status: ActivityCreationStatus,
+      isCreation: Boolean = false,
   ) {
     if (status == ActivityCreationStatus.Confirmed)
-        sent.recordActivityChange(key.userId, key.tripId, operationId)
+        sent.recordActivityChange(key.userId, key.tripId, operationId, isCreation)
   }
 
   private suspend fun replayCreation(entry: QueuedActivityCreation): ActivityCreationStatus =

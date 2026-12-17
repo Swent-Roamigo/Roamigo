@@ -6,6 +6,7 @@ import com.swent.roamigo.model.sync.FakeTripSyncRepository
 import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
+import com.swent.roamigo.model.sync.sentEdits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -82,15 +83,15 @@ class TripSyncViewModelTest {
 
         repository.sent.tryEmit(TripSentWork(photos = 1))
         runCurrent()
-        repository.sent.tryEmit(TripSentWork(activityChanges = 2))
+        repository.sent.tryEmit(sentEdits("one", "two"))
         runCurrent()
-        assertEquals(TripSentWork(activityChanges = 2, photos = 1), model.confirmation.value)
+        assertEquals(sentEdits("one", "two", photos = 1), model.confirmation.value)
 
         // The first one was told, but not what was added to it since.
         model.onConfirmationShown(TripSentWork(photos = 1))
-        assertEquals(TripSentWork(activityChanges = 2, photos = 1), model.confirmation.value)
+        assertEquals(sentEdits("one", "two", photos = 1), model.confirmation.value)
 
-        model.onConfirmationShown(TripSentWork(activityChanges = 2, photos = 1))
+        model.onConfirmationShown(sentEdits("one", "two", photos = 1))
         assertNull(model.confirmation.value)
 
         repository.sent.tryEmit(TripSentWork(photos = 3))

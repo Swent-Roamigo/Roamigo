@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.sync
 
+import com.swent.roamigo.model.trip.activity.ActivityOperationId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -13,7 +14,10 @@ class SentWorkLogTest {
     repeat(3) { log.recordActivityChange("owner", "t1", "change$it") }
     repeat(2) { log.recordPhoto("owner", "t1", "photo$it") }
 
-    assertEquals(TripSentWork(activityChanges = 3, photos = 2), log.take("owner", "t1"))
+    assertEquals(
+        sentEdits("change0", "change1", "change2", tripId = "t1", photos = 2),
+        log.take("owner", "t1"),
+    )
   }
 
   @Test
@@ -23,9 +27,12 @@ class SentWorkLogTest {
     log.recordActivityChange("guest", "t1", "a")
     log.recordPhoto("guest", "t1", "p")
 
-    assertEquals(TripSentWork(activityChanges = 1), log.take("owner", "t1"))
+    assertEquals(sentEdits("a", tripId = "t1"), log.take("owner", "t1"))
     assertEquals(TripSentWork(photos = 1), log.take("owner", "t2"))
-    assertEquals(TripSentWork(activityChanges = 1, photos = 1), log.take("guest", "t1"))
+    assertEquals(
+        sentEdits("a", userId = "guest", tripId = "t1", photos = 1),
+        log.take("guest", "t1"),
+    )
     assertNull(log.take("guest", "t2"))
   }
 
@@ -38,7 +45,7 @@ class SentWorkLogTest {
     assertNull(log.take("owner", "t1"))
 
     log.recordActivityChange("owner", "t1", "a")
-    assertEquals(TripSentWork(activityChanges = 1), log.take("owner", "t1"))
+    assertEquals(sentEdits("a", tripId = "t1"), log.take("owner", "t1"))
   }
 
   @Test
@@ -49,14 +56,24 @@ class SentWorkLogTest {
     log.recordActivityChange("owner", "t1", "edit")
     log.recordPhoto("owner", "t1", "p1")
 
-    assertEquals(TripSentWork(activityChanges = 1, photos = 1), log.take("owner", "t1"))
+    assertEquals(sentEdits("edit", tripId = "t1", photos = 1), log.take("owner", "t1"))
   }
 
   @Test
   fun confirmationsNotShownYetAddUp() {
     assertEquals(
-        TripSentWork(activityChanges = 3, photos = 1),
-        TripSentWork(activityChanges = 1) + TripSentWork(activityChanges = 2, photos = 1),
+        sentEdits("a", "b", "c", photos = 1),
+        sentEdits("a") + sentEdits("a", "b", "c", photos = 1),
+    )
+  }
+
+  @Test
+  fun creationAndEditIdsUseSeparateKeySpaces() {
+    log.recordActivityChange("owner", "t1", "same", isCreation = true)
+    log.recordActivityChange("owner", "t1", "same")
+    assertEquals(
+        setOf(ActivityOperationId("same", true), ActivityOperationId("same", false)),
+        log.take("owner", "t1")?.activityConfirmation?.operations,
     )
   }
 

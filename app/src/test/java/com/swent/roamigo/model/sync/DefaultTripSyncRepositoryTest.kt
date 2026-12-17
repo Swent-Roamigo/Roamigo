@@ -11,6 +11,7 @@ import com.swent.roamigo.model.trip.activity.ActivityChange
 import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
 import com.swent.roamigo.model.trip.activity.ActivityCreationStatus
 import com.swent.roamigo.model.trip.activity.ActivityDraft
+import com.swent.roamigo.model.trip.activity.ActivityOperationId
 import com.swent.roamigo.model.trip.activity.QueuedActivityCreation
 import com.swent.roamigo.model.trip.activity.QueuedActivityKey
 import java.time.Instant
@@ -49,9 +50,11 @@ class DefaultTripSyncRepositoryTest {
   private val job = SupervisorJob()
   private val activities by lazy {
     ActivityCreationQueue(
-        PreferenceDataStoreFactory.create(scope = CoroutineScope(dispatcher + job)) {
-          folder.root.resolve("queue.preferences_pb")
-        }
+        store =
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(dispatcher + job)) {
+              folder.root.resolve("queue.preferences_pb")
+            },
+        dispatcher = dispatcher,
     )
   }
   private val photos = InMemoryPhotoQueue()
@@ -129,7 +132,7 @@ class DefaultTripSyncRepositoryTest {
     runCurrent()
 
     // The syncs record each item before they mark it sent.
-    sent.recordActivityChange("owner", "t1", "a1")
+    sent.recordActivityChange("owner", "t1", "a1", isCreation = true)
     activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
     runCurrent()
     sent.recordPhoto("owner", "t1", "p1")
@@ -138,7 +141,26 @@ class DefaultTripSyncRepositoryTest {
     assertEquals(emptyList<TripSentWork>(), confirmations)
     photos.remove("p1")
     runCurrent()
-    assertEquals(listOf(TripSentWork(activityChanges = 1, photos = 1)), confirmations)
+    val shown =
+        TripSentWork(
+            photos = 1,
+            activityConfirmation =
+                TripActivityConfirmation(
+                    "owner",
+                    "t1",
+                    setOf(ActivityOperationId("a1", isCreation = true)),
+                ),
+        )
+    assertEquals(listOf(shown), confirmations)
+    assertEquals(listOf("a1"), activities.observe("owner").first().map { it.key.activityId })
+
+    user = "guest"
+    repository.acknowledgeConfirmation("t1", shown)
+    user = "owner"
+    repository.acknowledgeConfirmation("t2", shown)
+    assertEquals(listOf("a1"), activities.observe("owner").first().map { it.key.activityId })
+    repository.acknowledgeConfirmation("t1", shown)
+    assertEquals(emptyList<QueuedActivityCreation>(), activities.observe("owner").first())
 
     // Returning to the screen does not confirm the same pass again; another trip keeps its own.
     assertEquals(emptyList<TripSentWork>(), followConfirmations())
@@ -167,7 +189,7 @@ class DefaultTripSyncRepositoryTest {
     activities.setStatus(key("a1"), ActivityCreationStatus.Confirmed)
     runCurrent()
 
-    assertEquals(listOf(TripSentWork(activityChanges = 1)), confirmations)
+    assertEquals(listOf(sentEdits("a1", tripId = "t1")), confirmations)
   }
 
   @Test
@@ -209,7 +231,7 @@ class DefaultTripSyncRepositoryTest {
     sent.recordPhoto("owner", "t1", "p2")
     photos.remove("p2")
     runCurrent()
-    assertEquals(listOf(TripSentWork(activityChanges = 1, photos = 2)), confirmations)
+    assertEquals(listOf(sentEdits("a1", tripId = "t1", photos = 2)), confirmations)
   }
 
   @Test
@@ -233,7 +255,7 @@ class DefaultTripSyncRepositoryTest {
 
     assertState(TripSyncState.Synced)
     assertEquals(emptyList<TripSentWork>(), confirmations)
-    assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "t1"))
+    assertEquals(sentEdits("a1", tripId = "t1"), sent.take("owner", "t1"))
   }
 
   @Test

@@ -198,7 +198,7 @@ internal fun TripRoute(
       showEndedBanner = readOnly && loaded?.trip != null,
       onRetryStopSharing = sharing.onRetryStop,
       sentConfirmation = shared.sentConfirmation.takeUnless { planTellsRemoval },
-      onConfirmationShown = { shared.sentConfirmation?.let(shared.sync::onConfirmationShown) },
+      onConfirmationShown = shared.sync::onConfirmationShown,
       onTripsClick = onTripsClick,
       onMapClick = onMapClick,
       onFriendsClick = onFriendsClick,

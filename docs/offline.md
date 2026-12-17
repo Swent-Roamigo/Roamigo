@@ -96,15 +96,13 @@ The Plan tab shows each refusal where it happened: under the activity's row when
 saved change of that activity was refused, or in one line above the plan when the activity is not in
 it (a refused creation, or an edit of an activity removed meanwhile). The message comes from
 `ActivityRepository.observeSyncState`. A later change of the activity that the server confirms
-clears it. **Dismiss** calls `dismissSyncFailures`, which deletes those refused entries from the
-queue; waiting and confirmed entries are never deleted this way, since the sync and the plan still
-need them. Without it, refused entries would stay in the queue, and on screen, for good. When the
+clears it. **Dismiss** calls `dismissSyncFailures` to delete those refused entries. When the
 queue cannot be written, the notice stays and a snackbar asks the user to try again. A refusal
-hidden by a later confirmed change cannot be dismissed and stays in the queue; it is small and
-shown nowhere.
+hidden by a later success stays hidden even after the success is removed, and expires with the
+other undisplayed outcomes.
 
-`ConfirmedEditTracker` keeps a confirmed edit visible until the read shows the server's copy. Without
-it the activity would flash back to its old values between the confirmation and the next snapshot.
+`ConfirmedEditTracker` keeps a confirmed edit visible until the read shows the server's copy.
+Cleanup also waits for that snapshot so finishing the snackbar cannot briefly restore the old edit.
 
 ## Removing with Undo
 
@@ -206,7 +204,8 @@ the trip is *Synced*, for example "Back online · sent 2 plan changes and 1 phot
 - `TripSyncViewModel` keeps the confirmation until its snackbar has ended, then never repeats it. One
   interrupted by a rotation or another page is shown again. One that arrives while the previous one
   is still shown is added to it. On the Plan tab it waits while a removal message is shown, so it
-  never covers **Undo**.
+  never covers **Undo**. Completing the snackbar acknowledges the exact activity operation IDs
+  it counted for that account and trip.
 - The ViewModel belongs to one trip, account and session, like the sync state behind the chip and
   the Plan tab banner: changing any of them drops both. It keeps following the trip while the app is
   in the background or a page opened from the trip covers it.
@@ -216,6 +215,13 @@ the trip is *Synced*, for example "Back online · sent 2 plan changes and 1 phot
 Accepted limitations: `SentWorkLog` lives in memory, so a confirmation is lost if the process dies.
 A reconnect is only seen while the trip is open, in front or behind another page, so a pass that ends
 after the user left the trip is not confirmed.
+
+Opening a trip also prunes the signed-in account's undisplayed outcomes seven days after settlement.
+For outcomes saved before settlement times were recorded, the seven days start when the app first
+runs cleanup. An expired confirmed edit still needs a server snapshot for its trip. Waiting entries
+include work blocked behind an earlier operation and removals within their Undo window. They stay
+queued through cleanup. The account's highest change sequence is saved separately in the same
+DataStore transaction so the next change keeps its place after a restart.
 
 ## Testing it
 

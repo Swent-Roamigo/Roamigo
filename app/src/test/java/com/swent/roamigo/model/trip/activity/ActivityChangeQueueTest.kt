@@ -10,7 +10,10 @@ import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.sync.SentWorkLog
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +44,8 @@ class ActivityChangeQueueTest {
           null,
       )
   private val renamed = draft.copy(name = "Renamed")
+  private val settlementTime = Instant.parse("2026-12-11T00:00:00Z")
+  private var now = settlementTime
   private val upstream = FakeActivityRepository(currentUserId = "owner")
   private val attempts = mutableListOf<String>()
   private var user: String? = "owner"
@@ -221,7 +226,13 @@ class ActivityChangeQueueTest {
     }
     withQueue { reopened ->
       assertEquals(
-          listOf(saved[0], saved[1].copy(status = ActivityCreationStatus.DraftRejected)),
+          listOf(
+              saved[0],
+              saved[1].copy(
+                  status = ActivityCreationStatus.DraftRejected,
+                  finishedAt = settlementTime,
+              ),
+          ),
           reopened.observeChanges("owner").first(),
       )
     }
@@ -237,7 +248,9 @@ class ActivityChangeQueueTest {
 
       assertEquals(1L, change.sequence)
       assertEquals(
-          listOf(creation.copy(status = ActivityCreationStatus.Confirmed)),
+          listOf(
+              creation.copy(status = ActivityCreationStatus.Confirmed, finishedAt = settlementTime)
+          ),
           queue.observe("owner").first(),
       )
       assertEquals(listOf(change), queue.observeChanges("owner").first())
@@ -260,7 +273,10 @@ class ActivityChangeQueueTest {
       )
 
       assertEquals(
-          listOf(first.copy(status = ActivityCreationStatus.NotFound), second),
+          listOf(
+              first.copy(status = ActivityCreationStatus.NotFound, finishedAt = settlementTime),
+              second,
+          ),
           queue.observeChanges("owner").first(),
       )
       assertEquals(listOf(elsewhere), queue.observeChanges("second").first())
@@ -350,7 +366,11 @@ class ActivityChangeQueueTest {
 
       assertFalse(queue.countChangeFailure(saved, limit = 2))
       assertEquals(
-          saved.copy(status = ActivityCreationStatus.Confirmed, failures = 1),
+          saved.copy(
+              status = ActivityCreationStatus.Confirmed,
+              failures = 1,
+              finishedAt = settlementTime,
+          ),
           queue.observeChanges("owner").first().single(),
       )
     }
@@ -421,9 +441,100 @@ class ActivityChangeQueueTest {
 
       val again = queue.enqueueChange(key("museum"), "first", ActivityChange.Edit(draft, renamed))
 
-      val rejected = first.copy(status = ActivityCreationStatus.DraftRejected)
+      val rejected =
+          first.copy(status = ActivityCreationStatus.DraftRejected, finishedAt = settlementTime)
       assertEquals(rejected, again)
       assertEquals(listOf(rejected, later), queue.observeChanges("owner").first())
+    }
+  }
+
+  @Test
+  fun cleanupSurvivesRestartAndPreservesTheHighestLegacySequence() = runBlocking {
+    val heldRemoval = ActivityChange.Removal("Museum", settlementTime.plus(Duration.ofDays(10)))
+    withStore { store ->
+      val queue = ActivityCreationQueue(store, Clock.fixed(now, ZoneOffset.UTC))
+      queue.enqueue(QueuedActivityCreation(key("success"), draft, Instant.EPOCH))
+      queue.enqueue(QueuedActivityCreation(key("failure"), draft, Instant.EPOCH))
+      queue.enqueue(QueuedActivityCreation(key("success", "second"), draft, Instant.EPOCH))
+      queue.setStatus(key("success"), ActivityCreationStatus.Confirmed)
+      queue.setStatus(key("failure"), ActivityCreationStatus.AccessRejected)
+      queue.setStatus(key("success", "second"), ActivityCreationStatus.Confirmed)
+      queue.enqueueChange(key("museum"), "held", heldRemoval)
+      queue.enqueueChange(key("museum"), "blocked", ActivityChange.Edit(renamed, draft))
+      val rejected =
+          queue.enqueueChange(key("park"), "rejected", ActivityChange.Edit(renamed, draft))
+      val confirmed = queue.enqueueChange(key("park"), "confirmed", heldRemoval)
+      val other = queue.enqueueChange(key("park", "second"), "confirmed", heldRemoval)
+      queue.setChangeStatus(rejected, ActivityCreationStatus.DraftRejected)
+      queue.setChangeStatus(confirmed, ActivityCreationStatus.Confirmed)
+      queue.setChangeStatus(other, ActivityCreationStatus.Confirmed)
+      // Recreate the pre-upgrade store, whose highest sequence is only on a row about to be
+      // removed.
+      store.edit {
+        it.remove(androidx.datastore.preferences.core.longPreferencesKey("sequence:5:owner"))
+      }
+    }
+    withQueue { queue ->
+      queue.forgetRejected("owner", "trip", setOf("failure", "rejected", "held")) { true }
+      queue.acknowledgeConfirmed(
+          "owner",
+          "trip",
+          setOf(
+              ActivityOperationId("success", true),
+              ActivityOperationId("confirmed", false),
+              ActivityOperationId("held", false),
+              ActivityOperationId("blocked", false),
+          ),
+      ) {
+        true
+      }
+    }
+    withQueue { reopened ->
+      assertTrue(reopened.observe("owner").first().isEmpty())
+      assertEquals(
+          listOf("held", "blocked"),
+          reopened.observeChanges("owner").first().map { it.operationId },
+      )
+      assertEquals(listOf("success"), reopened.observe("second").first().map { it.key.activityId })
+      assertEquals(
+          listOf("confirmed"),
+          reopened.observeChanges("second").first().map { it.operationId },
+      )
+      assertTrue(reopened.undoRemoval(key("museum")) { now })
+      val next = reopened.enqueueChange(key("park"), "next", ActivityChange.Edit(renamed, draft))
+      assertEquals(5L, next.sequence)
+    }
+  }
+
+  @Test
+  fun retentionExpiresUndisplayedOutcomesButKeepsWaitingAndUnobservedEdits() = runBlocking {
+    withQueue { queue ->
+      val creation = queue.enqueue(QueuedActivityCreation(key("museum"), draft, Instant.EPOCH))
+      queue.setStatus(creation.key, ActivityCreationStatus.Confirmed)
+      val rejected =
+          queue.enqueueChange(key("museum"), "refused", ActivityChange.Edit(renamed, draft))
+      queue.setChangeStatus(rejected, ActivityCreationStatus.DraftRejected)
+      val confirmed =
+          queue.enqueueChange(key("museum"), "confirmed", ActivityChange.Edit(renamed, draft))
+      queue.setChangeStatus(confirmed, ActivityCreationStatus.Confirmed)
+      queue.enqueueChange(key("park"), "waiting", ActivityChange.Edit(renamed, draft))
+    }
+    now = settlementTime.plus(Duration.ofDays(7)).minusSeconds(1)
+    withQueue { queue ->
+      queue.pruneExpired("owner") { true }
+      assertEquals(1, queue.observe("owner").first().size)
+      assertEquals(3, queue.observeChanges("owner").first().size)
+    }
+    now = now.plusSeconds(1)
+    withQueue { queue ->
+      queue.pruneExpired("owner") { false }
+      assertEquals(1, queue.observe("owner").first().size)
+      queue.pruneExpired("owner") { true }
+      assertTrue(queue.observe("owner").first().isEmpty())
+      val changes = queue.observeChanges("owner").first()
+      assertEquals(listOf("confirmed", "waiting"), changes.map { it.operationId })
+      queue.markServerObserved("owner", listOf(changes.first())) { true }
+      assertEquals(listOf("waiting"), queue.observeChanges("owner").first().map { it.operationId })
     }
   }
 
@@ -467,7 +578,7 @@ class ActivityChangeQueueTest {
       ActivityCreationSync(queue, { remote }, { user }, SentWorkLog())
 
   private suspend fun withQueue(test: suspend (ActivityCreationQueue) -> Unit) = withStore {
-    test(ActivityCreationQueue(it))
+    test(ActivityCreationQueue(it, Clock.fixed(now, ZoneOffset.UTC)))
   }
 
   private suspend fun withStore(test: suspend (DataStore<Preferences>) -> Unit) {

@@ -6,7 +6,7 @@ import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
 import com.swent.roamigo.model.sync.SentWorkLog
-import com.swent.roamigo.model.sync.TripSentWork
+import com.swent.roamigo.model.sync.sentEdits
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -555,7 +555,7 @@ class OfflineActivityChangeTest {
       val repository = repository(queue)
       val sent = SentWorkLog()
       repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
-      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.updateActivity("trip", "museum", renamed(), draft, "museum-edit")
       repository.holdRemoval("trip", "park", "Park", clock.instant())
       failure = {
         when (it) {
@@ -569,10 +569,13 @@ class OfflineActivityChangeTest {
       assertTrue(sync(queue, sent).replay("owner"))
 
       // The creation was sent; the edit waits for a retry and the removal was refused.
-      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "trip"))
+      assertEquals(
+          setOf(ActivityOperationId("cafe", isCreation = true)),
+          sent.take("owner", "trip")?.activityConfirmation?.operations,
+      )
       failure = { null }
       assertFalse(sync(queue, sent).replay("owner"))
-      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "trip"))
+      assertEquals(sentEdits("museum-edit"), sent.take("owner", "trip"))
       assertNull(sent.take("owner", "trip"))
     }
   }
@@ -605,6 +608,29 @@ class OfflineActivityChangeTest {
   }
 
   @Test
+  fun removingASuccessDoesNotBringBackTheRefusalItSuperseded() = runBlocking {
+    withQueue { queue ->
+      val key = QueuedActivityKey("owner", "trip", "museum")
+      val refused = queue.enqueueChange(key, "refused", ActivityChange.Edit(renamed(), draft))
+      queue.setChangeStatus(refused, ActivityCreationStatus.DraftRejected)
+      val successful =
+          queue.enqueueChange(key, "removed", ActivityChange.Removal("Museum", clock.instant()))
+      queue.setChangeStatus(successful, ActivityCreationStatus.Confirmed)
+
+      queue.acknowledgeConfirmed(
+          "owner",
+          "trip",
+          setOf(ActivityOperationId("removed", isCreation = false)),
+      ) {
+        user == "owner"
+      }
+
+      assertTrue(repository(queue).observeSyncState("trip").first().outcomes.isEmpty())
+      assertEquals("refused", queue.observeChanges("owner").first().single().operationId)
+    }
+  }
+
+  @Test
   fun replayStoppedBySignOutCountsNothing() = runBlocking {
     seed("museum")
     withQueue { queue ->
@@ -632,9 +658,10 @@ class OfflineActivityChangeTest {
       val repository = repository(queue)
       val sent = SentWorkLog()
       repository.createActivity("trip", "cafe", draft.copy(name = "Cafe"))
-      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.updateActivity("trip", "museum", renamed(), draft, "museum-edit")
       repository.updateActivity("trip", "zoo", renamed(), draft)
       repository.holdRemoval("trip", "park", "Park", clock.instant())
+      val parkRemoval = queue.observeChanges("owner").first().single { it.key.activityId == "park" }
       queue.enqueueChange(
           QueuedActivityKey("owner", "other-trip", "tower"),
           "tower-edit",
@@ -654,8 +681,15 @@ class OfflineActivityChangeTest {
           listOf("create:cafe", "edit:museum", "edit:zoo", "delete:park", "edit:tower"),
           attempts,
       )
-      assertEquals(TripSentWork(activityChanges = 3), sent.take("owner", "trip"))
-      assertEquals(TripSentWork(activityChanges = 1), sent.take("owner", "other-trip"))
+      assertEquals(
+          setOf(
+              ActivityOperationId("cafe", isCreation = true),
+              ActivityOperationId("museum-edit", isCreation = false),
+              ActivityOperationId(parkRemoval.operationId, isCreation = false),
+          ),
+          sent.take("owner", "trip")?.activityConfirmation?.operations,
+      )
+      assertEquals(sentEdits("tower-edit", tripId = "other-trip"), sent.take("owner", "other-trip"))
       assertNull(sent.take("second", "trip"))
       // The refused edit is not counted and still reported for the user to see.
       assertEquals(
@@ -1378,7 +1412,7 @@ class OfflineActivityChangeTest {
     liveRead = server
     withQueue { queue ->
       val repository = repository(queue)
-      repository.updateActivity("trip", "museum", renamed(), draft)
+      repository.updateActivity("trip", "museum", renamed(), draft, "museum-edit")
       val reads = MutableStateFlow<List<TripReadResult<List<Activity>>>>(emptyList())
       val collector =
           launch(Dispatchers.Default) {
@@ -1395,13 +1429,23 @@ class OfflineActivityChangeTest {
       val afterReplay = withTimeout(5_000) { reads.first { it.size > beforeReplay } }
       assertEquals("Renamed", shownName())
       assertEquals(beforeReplay + 1, afterReplay.size)
+      queue.acknowledgeConfirmed(
+          "owner",
+          "trip",
+          setOf(ActivityOperationId("museum-edit", isCreation = false)),
+      ) {
+        user == "owner"
+      }
+      assertTrue(queue.observeChanges("owner").first().single().outcomeShown)
       // Only the metadata of the old copy changes, for example once it is read from the cache.
+      val beforeCached = reads.value.size
       server.value = TripReadResult.Cached(museumBeforeReplay)
-      withTimeout(5_000) { reads.first { it.size > afterReplay.size } }
+      withTimeout(5_000) { reads.first { it.size > beforeCached } }
       assertEquals("Renamed", shownName())
 
       server.value = serverConfirmed()
       withTimeout(5_000) { reads.first { it.last() == serverConfirmed() } }
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
       // A later server version is shown as is: the confirmed edit is not applied again.
       upstream.updateActivity("trip", "museum", draft.copy(name = "Theirs"), renamed())
       server.value = serverConfirmed()

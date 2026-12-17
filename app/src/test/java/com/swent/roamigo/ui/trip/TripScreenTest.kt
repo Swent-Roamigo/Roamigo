@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncState
+import com.swent.roamigo.model.sync.sentEdits
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import java.time.Instant
@@ -168,7 +169,7 @@ class TripScreenTest {
 
     composeRule.onNodeWithText("Back online · sent 1 photo").assertDoesNotExist()
     composeRule.runOnIdle { assertEquals(1, confirmationsShown) }
-    composeRule.runOnIdle { sentConfirmation = TripSentWork(activityChanges = 1) }
+    composeRule.runOnIdle { sentConfirmation = sentEdits("edit") }
     composeRule.onNodeWithText("Back online · sent 1 plan change").assertIsDisplayed()
   }
 

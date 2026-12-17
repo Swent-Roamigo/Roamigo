@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -103,16 +102,15 @@ internal fun TripScreen(
     showEndedBanner: Boolean = false,
     onRetryStopSharing: (() -> Unit)? = null,
     sentConfirmation: TripSentWork?,
-    onConfirmationShown: () -> Unit,
+    onConfirmationShown: (TripSentWork) -> Unit,
     content: @Composable () -> Unit,
 ) {
   val snackbars = remember { SnackbarHostState() }
   val confirmation = sentConfirmation?.let { sentWorkMessage(it) }
-  val currentOnShown by rememberUpdatedState(onConfirmationShown)
-  LaunchedEffect(confirmation) {
-    if (confirmation == null) return@LaunchedEffect
+  LaunchedEffect(sentConfirmation, confirmation) {
+    if (sentConfirmation == null || confirmation == null) return@LaunchedEffect
     snackbars.showSnackbar(confirmation, withDismissAction = true)
-    currentOnShown()
+    onConfirmationShown(sentConfirmation)
   }
   val configuration = LocalConfiguration.current
   val inlineSyncStatus =

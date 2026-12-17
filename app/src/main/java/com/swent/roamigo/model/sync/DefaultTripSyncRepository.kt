@@ -6,6 +6,7 @@ import com.swent.roamigo.model.photo.PhotoQueue
 import com.swent.roamigo.model.photo.PhotoUploadStatus
 import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
 import com.swent.roamigo.model.trip.activity.ActivityCreationStatus
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
 
 /**
  * Combines the trip's queued activity creations and changes, its photos not uploaded yet, the
@@ -47,8 +50,7 @@ internal class DefaultTripSyncRepository(
     val userId =
         currentUserId() ?: return ConnectivityTripSyncRepository(connectivity).observe(tripId)
     val waitingActivities =
-        combine(activities.observe(userId), activities.observeChanges(userId)) { creations, changes
-          ->
+        activities.observeEntries(userId).map { (creations, changes) ->
           creations.count {
             it.key.tripId == tripId && it.status == ActivityCreationStatus.Waiting
           } +
@@ -71,7 +73,24 @@ internal class DefaultTripSyncRepository(
           tripSyncState(online, waiting, failedUpload, relevantWorkActive)
         }
         .distinctUntilChanged()
+        .onStart {
+          try {
+            activities.pruneExpired(userId) { currentUserId() == userId }
+          } catch (_: IOException) {
+            // Retention can run again on the next trip observation.
+          }
+        }
         .flowOn(dispatcher)
+  }
+
+  override suspend fun acknowledgeConfirmation(tripId: String, shown: TripSentWork) {
+    val confirmation = shown.activityConfirmation ?: return
+    if (confirmation.tripId != tripId || currentUserId() != confirmation.userId) return
+    withContext(dispatcher) {
+      activities.acknowledgeConfirmed(confirmation.userId, tripId, confirmation.operations) {
+        currentUserId() == confirmation.userId
+      }
+    }
   }
 
   // The syncs record an item before they mark it sent, so its count exists once the trip is synced.

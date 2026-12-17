@@ -42,6 +42,9 @@ fun interface TripSyncRepository {
    *   shows them observes the trip only once.
    */
   fun confirmations(tripId: String, states: Flow<TripSyncState>): Flow<TripSentWork> = emptyFlow()
+
+  /** Acknowledges the activity operations in a completed confirmation for this trip. */
+  suspend fun acknowledgeConfirmation(tripId: String, shown: TripSentWork) = Unit
 }
 
 /**

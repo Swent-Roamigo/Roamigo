@@ -3,20 +3,32 @@ package com.swent.roamigo.model.trip.activity
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Date
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
+
+private val OUTCOME_RETENTION = Duration.ofDays(7)
+
+/** Identifies an activity operation within a trip. Creations use a separate key space. */
+data class ActivityOperationId(val id: String, val isCreation: Boolean)
 
 /**
  * Where a queued creation or change stands. Only [Waiting] is sent; every other status is final.
@@ -63,6 +75,8 @@ internal data class QueuedActivityCreation(
     val draft: ActivityDraft,
     val createdAt: Instant,
     val status: ActivityCreationStatus = ActivityCreationStatus.Waiting,
+    val finishedAt: Instant? = null,
+    val failureSuperseded: Boolean = false,
 ) {
   /** The activity as the plan shows it while it waits, so a creation appears at once. */
   fun toActivity(): Activity =
@@ -98,13 +112,25 @@ internal data class QueuedActivityChange(
     val change: ActivityChange,
     val status: ActivityCreationStatus = ActivityCreationStatus.Waiting,
     val failures: Int = 0,
+    val finishedAt: Instant? = null,
+    val outcomeShown: Boolean = false,
+    val serverObserved: Boolean = false,
+    val failureSuperseded: Boolean = false,
 )
+
+internal val QueuedActivityChange.needsServerCopy: Boolean
+  get() =
+      status == ActivityCreationStatus.Confirmed && change is ActivityChange.Edit && !serverObserved
 
 /**
  * Durable activity creations, edits and removals are stored independently of the download cache
  * reset on sign-out.
  */
-internal class ActivityCreationQueue(private val store: DataStore<Preferences>) {
+internal class ActivityCreationQueue(
+    private val store: DataStore<Preferences>,
+    private val clock: Clock = Clock.systemUTC(),
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
   constructor(
       context: Context
   ) : this(
@@ -115,26 +141,31 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
 
   /** The creations of [userId] in the order they were saved, emitted again on every change. */
   fun observe(userId: String): Flow<List<QueuedActivityCreation>> =
-      store.data
-          .map { preferences ->
-            preferences
-                .asMap()
-                .mapNotNull { (key, value) ->
-                  val name = key.name
-                  if (
-                      name.startsWith(accountPrefix(userId)) &&
-                          !name.startsWith(changePrefix(userId))
-                  )
-                      decode(value as String, userId)
-                  else null
-                }
-                .sortedBy { it.createdAt }
+      store.data.map { creationsOf(it, userId) }.distinctUntilChanged().flowOn(dispatcher)
+
+  private fun creationsOf(preferences: Preferences, userId: String): List<QueuedActivityCreation> =
+      preferences
+          .asMap()
+          .mapNotNull { (key, value) ->
+            val name = key.name
+            if (name.startsWith(accountPrefix(userId)) && !name.startsWith(changePrefix(userId)))
+                decode(value as String, userId)
+            else null
           }
-          .distinctUntilChanged()
+          .sortedBy { it.createdAt }
 
   /** The account's saved edits and removals, in the order they were saved. */
   fun observeChanges(userId: String): Flow<List<QueuedActivityChange>> =
-      store.data.map { changesOf(it, userId) }.distinctUntilChanged()
+      store.data.map { changesOf(it, userId) }.distinctUntilChanged().flowOn(dispatcher)
+
+  /** Reads outcomes from one store version so cleanup cannot expose a superseded refusal. */
+  fun observeEntries(
+      userId: String
+  ): Flow<Pair<List<QueuedActivityCreation>, List<QueuedActivityChange>>> =
+      store.data
+          .map { creationsOf(it, userId) to changesOf(it, userId) }
+          .distinctUntilChanged()
+          .flowOn(dispatcher)
 
   /**
    * The first change saved with an operation ID wins, so saving it again keeps its place in the
@@ -149,7 +180,9 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     val saved = store.edit { preferences ->
       // A record that can no longer be read is replaced rather than kept forever.
       if (decodeChange(preferences[preferenceKey], key.userId) == null) {
-        val sequence = (changesOf(preferences, key.userId).maxOfOrNull { it.sequence } ?: 0) + 1
+        val counter = sequenceKey(key.userId)
+        val sequence = lastSequence(preferences, key.userId) + 1
+        preferences[counter] = sequence
         preferences[preferenceKey] =
             encodeChange(QueuedActivityChange(key, operationId, sequence, change))
       }
@@ -163,7 +196,8 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     store.edit { preferences ->
       val saved = decodeChange(preferences[preferenceKey], change.key.userId)
       if (saved?.status == ActivityCreationStatus.Waiting) {
-        preferences[preferenceKey] = encodeChange(saved.copy(status = status))
+        preferences[preferenceKey] =
+            encodeChange(saved.copy(status = status, finishedAt = finishTime(status)))
       }
     }
   }
@@ -181,7 +215,10 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
         val status =
             if (failures < limit) ActivityCreationStatus.Waiting
             else ActivityCreationStatus.ReplayFailed
-        preferences[preferenceKey] = encodeChange(saved.copy(status = status, failures = failures))
+        preferences[preferenceKey] =
+            encodeChange(
+                saved.copy(status = status, failures = failures, finishedAt = finishTime(status))
+            )
       }
     }
     return decodeChange(saved[preferenceKey], change.key.userId)?.status ==
@@ -202,6 +239,7 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
           .forEach {
             val removal = it.change as? ActivityChange.Removal ?: return@forEach
             if (now() < removal.deadline) {
+              preserveSequence(preferences, key.userId)
               preferences.remove(changeKey(key.userId, key.tripId, it.operationId))
               undone = true
             }
@@ -215,17 +253,160 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
    * the server refused them. A creation's operation ID is its activity ID. Waiting and confirmed
    * entries are kept, since the sync still needs them.
    */
-  suspend fun forgetRejected(userId: String, tripId: String, operationIds: Set<String>) {
+  suspend fun forgetRejected(
+      userId: String,
+      tripId: String,
+      operationIds: Set<String>,
+      stillOwned: () -> Boolean,
+  ) {
     store.edit { preferences ->
+      if (!stillOwned()) return@edit
       for (id in operationIds) {
         val creationKey = entryKey(QueuedActivityKey(userId, tripId, id))
         val creation = decode(preferences[creationKey], userId)
         if (creation?.status?.failure() != null) preferences.remove(creationKey)
         val changeKey = changeKey(userId, tripId, id)
         val change = decodeChange(preferences[changeKey], userId)
-        if (change?.status?.failure() != null) preferences.remove(changeKey)
+        if (change?.status?.failure() != null) {
+          preserveSequence(preferences, userId)
+          preferences.remove(changeKey)
+        }
       }
     }
+  }
+
+  /** A completed snackbar acknowledges only the confirmed activity operations it counted. */
+  suspend fun acknowledgeConfirmed(
+      userId: String,
+      tripId: String,
+      operations: Set<ActivityOperationId>,
+      stillOwned: () -> Boolean,
+  ) {
+    if (operations.isEmpty()) return
+    store.edit { preferences ->
+      if (!stillOwned()) return@edit
+      val removable = mutableListOf<QueuedActivityChange>()
+      for (operation in operations) {
+        if (operation.isCreation) {
+          val key = entryKey(QueuedActivityKey(userId, tripId, operation.id))
+          if (decode(preferences[key], userId)?.status == ActivityCreationStatus.Confirmed) {
+            preferences.remove(key)
+          }
+        } else {
+          val key = changeKey(userId, tripId, operation.id)
+          val change = decodeChange(preferences[key], userId) ?: continue
+          if (change.status != ActivityCreationStatus.Confirmed) continue
+          if (change.needsServerCopy) {
+            preferences[key] = encodeChange(change.copy(outcomeShown = true))
+          } else {
+            removable += change
+          }
+        }
+      }
+      removeFinishedChanges(preferences, userId, removable)
+    }
+  }
+
+  /** Lets acknowledged edits be removed once the trip's server snapshot can replace the overlay. */
+  suspend fun markServerObserved(
+      userId: String,
+      edits: List<QueuedActivityChange>,
+      stillOwned: () -> Boolean,
+  ) {
+    if (edits.isEmpty()) return
+    store.edit { preferences ->
+      if (!stillOwned()) return@edit
+      val removable = mutableListOf<QueuedActivityChange>()
+      for (edit in edits) {
+        val key = changeKey(userId, edit.key.tripId, edit.operationId)
+        val saved = decodeChange(preferences[key], userId) ?: continue
+        if (saved.sequence != edit.sequence || !saved.needsServerCopy) continue
+        if (saved.outcomeShown || isExpired(saved.finishedAt, clock.instant())) {
+          removable += saved
+        } else {
+          preferences[key] = encodeChange(saved.copy(serverObserved = true))
+        }
+      }
+      removeFinishedChanges(preferences, userId, removable)
+    }
+  }
+
+  /** Ages undisplayed outcomes from settlement, or from first maintenance for legacy entries. */
+  suspend fun pruneExpired(userId: String, stillOwned: () -> Boolean) {
+    store.edit { preferences ->
+      if (!stillOwned()) return@edit
+      val now = clock.instant()
+      for (creation in creationsOf(preferences, userId)) {
+        if (creation.status == ActivityCreationStatus.Waiting) continue
+        val key = entryKey(creation.key)
+        if (isExpired(creation.finishedAt, now)) preferences.remove(key)
+        else if (creation.finishedAt == null) {
+          preferences[key] = encode(creation.copy(finishedAt = now))
+        }
+      }
+      val removable = mutableListOf<QueuedActivityChange>()
+      for (change in changesOf(preferences, userId)) {
+        if (change.status == ActivityCreationStatus.Waiting) continue
+        val key = changeKey(userId, change.key.tripId, change.operationId)
+        if (!change.needsServerCopy && isExpired(change.finishedAt, now)) {
+          removable += change
+        } else if (change.finishedAt == null) {
+          preferences[key] = encodeChange(change.copy(finishedAt = now))
+        }
+      }
+      removeFinishedChanges(preferences, userId, removable)
+    }
+  }
+
+  private fun removeFinishedChanges(
+      preferences: MutablePreferences,
+      userId: String,
+      changes: List<QueuedActivityChange>,
+  ) {
+    if (changes.isEmpty()) return
+    preserveSequence(preferences, userId)
+    for (change in changes) {
+      preferences.remove(changeKey(userId, change.key.tripId, change.operationId))
+    }
+    // A success was hiding earlier refusals. Removing it must not make those notices reappear.
+    val removedSuccesses =
+        changes
+            .filter { it.status == ActivityCreationStatus.Confirmed }
+            .groupingBy { it.key }
+            .fold(0L) { sequence, change -> maxOf(sequence, change.sequence) }
+    if (removedSuccesses.isEmpty()) return
+    for (key in removedSuccesses.keys) {
+      val creationKey = entryKey(key)
+      val creation = decode(preferences[creationKey], userId)
+      if (creation != null && creation.status.failure() != null && !creation.failureSuperseded) {
+        preferences[creationKey] = encode(creation.copy(failureSuperseded = true))
+      }
+    }
+    for (earlier in changesOf(preferences, userId)) {
+      val latestSuccess = removedSuccesses[earlier.key] ?: continue
+      if (
+          earlier.sequence < latestSuccess &&
+              earlier.status.failure() != null &&
+              !earlier.failureSuperseded
+      ) {
+        preferences[changeKey(userId, earlier.key.tripId, earlier.operationId)] =
+            encodeChange(earlier.copy(failureSuperseded = true))
+      }
+    }
+  }
+
+  private fun finishTime(status: ActivityCreationStatus): Instant? =
+      if (status == ActivityCreationStatus.Waiting) null else clock.instant()
+
+  private fun isExpired(finishedAt: Instant?, now: Instant): Boolean =
+      finishedAt != null && Duration.between(finishedAt, now) >= OUTCOME_RETENTION
+
+  private fun lastSequence(preferences: Preferences, userId: String): Long =
+      preferences[sequenceKey(userId)] ?: changesOf(preferences, userId).lastOrNull()?.sequence ?: 0
+
+  private fun preserveSequence(preferences: MutablePreferences, userId: String) {
+    val key = sequenceKey(userId)
+    if (preferences[key] == null) preferences[key] = lastSequence(preferences, userId)
   }
 
   /** Whether [change] is still waiting, read after every edit already started has finished. */
@@ -265,7 +446,8 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
     store.edit { preferences ->
       val saved = decode(preferences[preferenceKey], key.userId)
       if (saved?.status == ActivityCreationStatus.Waiting) {
-        preferences[preferenceKey] = encode(saved.copy(status = status))
+        preferences[preferenceKey] =
+            encode(saved.copy(status = status, finishedAt = finishTime(status)))
       }
     }
   }
@@ -277,6 +459,8 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
             put("activityId", entry.key.activityId)
             put("createdAt", entry.createdAt.toString())
             put("status", entry.status.name)
+            put("finishedAt", entry.finishedAt?.toString())
+            if (entry.failureSuperseded) put("failureSuperseded", true)
             putDraft(entry.draft)
           }
           .toString()
@@ -290,6 +474,8 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
           draft = record.getDraft(),
           createdAt = Instant.parse(record.getString("createdAt")),
           status = ActivityCreationStatus.valueOf(record.getString("status")),
+          finishedAt = record.stringOrNull("finishedAt")?.let(Instant::parse),
+          failureSuperseded = record.optBoolean("failureSuperseded"),
       )
     }
         .getOrNull()
@@ -304,6 +490,10 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
             put("sequence", entry.sequence)
             put("status", entry.status.name)
             put("failures", entry.failures)
+            put("finishedAt", entry.finishedAt?.toString())
+            if (entry.outcomeShown) put("outcomeShown", true)
+            if (entry.serverObserved) put("serverObserved", true)
+            if (entry.failureSuperseded) put("failureSuperseded", true)
             when (val change = entry.change) {
               is ActivityChange.Edit -> {
                 put("draft", JSONObject().putDraft(change.draft))
@@ -339,6 +529,10 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
               },
           status = ActivityCreationStatus.valueOf(record.getString("status")),
           failures = record.optInt("failures"),
+          finishedAt = record.stringOrNull("finishedAt")?.let(Instant::parse),
+          outcomeShown = record.optBoolean("outcomeShown"),
+          serverObserved = record.optBoolean("serverObserved"),
+          failureSuperseded = record.optBoolean("failureSuperseded"),
       )
     }
         .getOrNull()
@@ -374,6 +568,8 @@ internal class ActivityCreationQueue(private val store: DataStore<Preferences>) 
       if (isNull(name)) null else getString(name)
 
   private fun accountPrefix(userId: String): String = "${userId.length}:$userId"
+
+  private fun sequenceKey(userId: String) = longPreferencesKey("sequence:${accountPrefix(userId)}")
 
   // Creation keys continue the account prefix with a digit, so they never start with this one.
   private fun changePrefix(userId: String): String = "${accountPrefix(userId)}~"

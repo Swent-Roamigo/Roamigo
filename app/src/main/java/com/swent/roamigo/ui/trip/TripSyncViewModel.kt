@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.ui.trip
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -8,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,10 @@ import kotlinx.coroutines.launch
  * following the trip across a rotation and in the background, so a sync that ends meanwhile is
  * still confirmed.
  */
-internal class TripSyncViewModel(tripId: String, repository: TripSyncRepository) : ViewModel() {
+internal class TripSyncViewModel(
+    private val tripId: String,
+    private val repository: TripSyncRepository,
+) : ViewModel() {
   // Shared, so the header and the confirmation follow the same states and the queues are read once.
   // Not a StateFlow: it could skip a short offline period, and the confirmation that follows it.
   private val states =
@@ -57,6 +62,13 @@ internal class TripSyncViewModel(tripId: String, repository: TripSyncRepository)
    */
   fun onConfirmationShown(shown: TripSentWork) {
     _confirmation.compareAndSet(shown, null)
+    viewModelScope.launch {
+      try {
+        repository.acknowledgeConfirmation(tripId, shown)
+      } catch (error: IOException) {
+        Log.w("TripSyncViewModel", "Could not acknowledge activity sync confirmation", error)
+      }
+    }
   }
 
   companion object {

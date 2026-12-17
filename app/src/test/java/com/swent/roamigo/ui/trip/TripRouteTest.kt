@@ -69,6 +69,7 @@ import com.swent.roamigo.model.sync.FakeTripSyncRepository
 import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
+import com.swent.roamigo.model.sync.sentEdits
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
@@ -1458,7 +1459,7 @@ class TripRouteTest {
     composeRule.runOnIdle { nav.navigate("edit") }
     composeRule.onNodeWithText("Editing activity").assertIsDisplayed()
 
-    composeRule.runOnIdle { sync.sent.tryEmit(TripSentWork(activityChanges = 1)) }
+    composeRule.runOnIdle { sync.sent.tryEmit(sentEdits("edit")) }
     composeRule.runOnIdle { nav.popBackStack() }
 
     composeRule.onNodeWithText("Back online · sent 1 plan change").assertIsDisplayed()
@@ -1467,16 +1468,20 @@ class TripRouteTest {
   @Test
   fun aSyncConfirmationSaysWhatWasSent() {
     val sync = FakeTripSyncRepository(TripSyncState.Syncing)
+    val shown = sentEdits("one", "two", photos = 1)
     showRoute(fromHistory = false, tripSync = sync)
 
     composeRule.runOnIdle {
       sync.state.value = TripSyncState.Synced
-      sync.sent.tryEmit(TripSentWork(activityChanges = 2, photos = 1))
+      sync.sent.tryEmit(shown)
     }
 
     composeRule
         .onNodeWithTag(C.Tag.trip_sync_confirmation)
         .assert(hasAnyDescendant(hasText("Back online · sent 2 plan changes and 1 photo")))
+    composeRule.runOnIdle { assertTrue(sync.acknowledged.isEmpty()) }
+    composeRule.onNodeWithContentDescription("Dismiss").performClick()
+    composeRule.runOnIdle { assertEquals(listOf(shown), sync.acknowledged.map { it.second }) }
   }
 
   @Test
@@ -1530,7 +1535,7 @@ class TripRouteTest {
 
     composeRule.runOnIdle {
       sync.state.value = TripSyncState.Synced
-      sync.sent.tryEmit(TripSentWork(activityChanges = 1))
+      sync.sent.tryEmit(sentEdits("edit"))
     }
     composeRule.onNodeWithText(message).assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Dismiss").performClick()
