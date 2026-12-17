@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.espresso.Espresso.pressBack
 import com.swent.roamigo.R
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import org.junit.Assert.assertEquals
@@ -60,6 +61,16 @@ class DiscardChangesDialogTest {
     compose.onNodeWithText(text(R.string.discard_changes_keep_editing)).performClick()
     compose.onNodeWithTag(DISCARD_TAG).performClick()
     compose.runOnIdle { assertEquals(listOf("keep", "discard"), events) }
+  }
+
+  @Test
+  fun dismissingTheDialogKeepsEditing() {
+    show()
+    compose.onNodeWithTag(DISCARD_TAG).assertExists()
+
+    pressBack()
+
+    compose.runOnIdle { assertEquals(listOf("keep"), events) }
   }
 
   @Test
