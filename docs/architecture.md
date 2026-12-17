@@ -79,7 +79,8 @@ from the payload, but only a valid, server-confirmed snapshot supplies voter cho
 draft never moves an avatar. A voting destination shares one membership observation across
 its options and voter lists. The viewer must belong to the confirmed trip. Losing confirmation
 or access removes the groups and any open list. The Votes tab reuses the trip's member profiles.
-Standalone detail loads profiles together for the confirmed members. Missing profiles and former
+Standalone detail loads profiles together for the confirmed members. Both routes hide avatars until
+the initial lookup finishes. Missing profiles, including after a failed lookup, and former
 members appear as unknown travelers without changing the tally.
 
 The creator's close dialog uses the selected round's ballot listener with metadata changes

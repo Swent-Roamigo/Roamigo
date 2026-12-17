@@ -250,21 +250,28 @@ class VotesViewModelTest {
 
   @Test
   fun completedMembershipListenerRevokesAccessEvenWithoutProfileLookup() = runTest {
+    var subscriptions = 0
     val finish = CompletableDeferred<Unit>()
     val ids = setOf("member", "other")
     val source =
         object : VoteRepository by repository {
           override fun observeConfirmedMemberIds(tripId: String) = flow {
+            subscriptions++
             emit(ids)
             finish.await()
           }
         }
-    val model = VoterProfilesViewModel(source, "trip", "member")
+    val trip = VoterProfileSource.Trip()
+    val model = VoterProfilesViewModel(source, "trip", "member", trip)
     store.put("profiles", model)
     subscribers.launch { model.access.collect() }
     runCurrent()
+    assertNull(model.access.value)
+    trip.members.value = emptyMap()
+    runCurrent()
     assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
 
+    assertEquals(1, subscriptions)
     finish.complete(Unit)
     runCurrent()
     assertNull(model.access.value)
@@ -281,7 +288,7 @@ class VotesViewModelTest {
             return listOf(login)
           }
         }
-    val model = VoterProfilesViewModel(source, "trip", login.uid, users)
+    val model = VoterProfilesViewModel(source, "trip", login.uid, VoterProfileSource.Detail(users))
     store.put("profiles", model)
     subscribers.launch { model.access.collect() }
     source.members.value = Result.success(setOf("other"))
@@ -314,7 +321,7 @@ class VotesViewModelTest {
             return lookup.await()
           }
         }
-    val model = VoterProfilesViewModel(source, "trip", login.uid, users)
+    val model = VoterProfilesViewModel(source, "trip", login.uid, VoterProfileSource.Detail(users))
     store.put("profiles", model)
     val job = subscribers.launch { model.access.collect() }
     runCurrent()
@@ -323,7 +330,7 @@ class VotesViewModelTest {
     source.members.value = Result.success(ids)
     runCurrent()
     assertEquals(listOf(ids), requests)
-    assertTrue(requireNotNull(model.access.value).profiles.isEmpty())
+    assertNull(model.access.value)
     source.members.value = Result.success(null)
     runCurrent()
     lookup.complete(listOf(login, User("other", " ", null), User("outsider", "Leo", null)))

@@ -36,8 +36,9 @@ sealed interface TripMapUiState {
    * @property photoMarkers grouped gallery photos with usable coordinates. The last successful
    *   markers remain available while refreshing or after a failed refresh.
    * @property photosLoadState loading status of the gallery, independent of trip and activities.
-   * @property photographerNames display names from the members' loaded profiles, keyed by user ID.
-   *   Unlike [members], it holds no fallback, so viewers can show their own when a name is missing.
+   * @property resolvedMemberNames (null until the initial lookup completes) display names from the
+   *   members' loaded profiles, keyed by user ID. Unlike [members], it holds no fallback, so
+   *   viewers can show their own when a name is missing.
    * @property selectedPhotoCoordinate coordinate of the photo group open in the viewer, or null
    *   when the map is shown. Only the coordinate is kept, so the group follows gallery updates.
    * @property selectedActivityId marker ID of the activity or suggestion whose popup is open, or
@@ -51,10 +52,16 @@ sealed interface TripMapUiState {
       val activitiesLoadState: ActivitiesLoadState = ActivitiesLoadState.LOADING,
       val photoMarkers: List<PhotoMarkerUiState> = emptyList(),
       val photosLoadState: PhotosLoadState = PhotosLoadState.LOADING,
-      val photographerNames: Map<String, String> = emptyMap(),
+      val resolvedMemberNames: Map<String, String>? = null,
       val selectedPhotoCoordinate: MapCoordinate? = null,
       val selectedActivityId: String? = null,
   ) : TripMapUiState {
+    val photographerNames: Map<String, String>
+      get() = resolvedMemberNames.orEmpty()
+
+    val memberProfiles: TripMemberProfiles
+      get() = TripMemberProfiles(members, resolvedMemberNames?.keys)
+
     /** The photo group open in the viewer, resolved from the latest markers, or null. */
     val selectedPhotoGroup: PhotoMarkerUiState?
       get() = selectedPhotoCoordinate?.let { coordinate ->
@@ -99,3 +106,11 @@ data class MemberDisplayInfo(
     val initial: String,
     val avatarUrl: String?,
 )
+
+/** Includes fallback labels for authors. Null resolvedIds means profiles are still loading. */
+data class TripMemberProfiles(
+    val members: Map<String, MemberDisplayInfo>,
+    val resolvedIds: Set<String>? = members.keys,
+) {
+  val resolved = resolvedIds?.let { ids -> members.filterKeys { it in ids } }
+}

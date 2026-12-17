@@ -212,7 +212,7 @@ class TripMapPhotoOverlayTest {
           activitiesLoadState = ActivitiesLoadState.LOADED,
           photoMarkers = markers,
           photosLoadState = photosLoadState,
-          photographerNames = names,
+          resolvedMemberNames = names,
           selectedPhotoCoordinate = selected,
       )
 

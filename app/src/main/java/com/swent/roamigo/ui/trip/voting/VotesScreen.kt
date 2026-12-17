@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,7 @@ import com.swent.roamigo.ui.components.IconTile
 import com.swent.roamigo.ui.components.IconTileDefaults
 import com.swent.roamigo.ui.components.TripActionButton
 import com.swent.roamigo.ui.map.MemberDisplayInfo
+import com.swent.roamigo.ui.map.TripMemberProfiles
 import com.swent.roamigo.ui.theme.Spacing
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
@@ -122,8 +124,7 @@ fun VotesRoute(
         ),
     highlightedVoteId: String? = null,
     onHighlightedVoteVisible: (() -> Unit)? = null,
-    authorNames: Map<String, String> = emptyMap(),
-    members: Map<String, MemberDisplayInfo> = emptyMap(),
+    members: TripMemberProfiles? = null,
     canWrite: () -> Boolean = { !readOnly },
     checkAccount: () -> Boolean = { true },
     interactionHost: @Composable (VotesUiState, (String) -> Boolean) -> Unit = { _, _ -> },
@@ -202,8 +203,9 @@ fun VotesRoute(
   LaunchedEffect(resolutionAllowed) { if (!resolutionAllowed) resolution.invalidateDraft() }
   val voters =
       viewModel(key = "profiles-$scopeKey") {
-        VoterProfilesViewModel(voteRepository, tripId, currentUserId)
+        VoterProfilesViewModel(voteRepository, tripId, currentUserId, VoterProfileSource.Trip())
       }
+  SideEffect { voters.source.members.value = members?.resolved }
   val access by voters.access.collectAsStateWithLifecycle()
   val profiles =
       access
@@ -211,7 +213,7 @@ fun VotesRoute(
             ready?.syncState == VotesSyncState.SYNCED &&
                 ready.activityState !is TripActivityState.Invalidated
           }
-          ?.let { confirmed -> members.filterKeys { it in confirmed.ids } }
+          ?.profiles
   CompositionLocalProvider(LocalVoterProfiles provides profiles) {
     interactionHost(state, ::currentOpenAction)
   }
@@ -297,7 +299,7 @@ fun VotesRoute(
       eligibility = resolutionState.eligibility,
       onRetryEligibility = resolution::refreshEligibility,
       snackbarHostState = snackbarHostState,
-      authorNames = authorNames,
+      authorNames = members?.members.orEmpty().mapValues { it.value.displayName },
       zone = clock.zone,
       onRetryActivities = { activityObservation?.retryActivities() },
   )

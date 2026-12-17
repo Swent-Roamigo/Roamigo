@@ -242,9 +242,7 @@ internal fun TripRoute(
                 voteRepository,
                 tripRepository,
                 shared.model,
-                loaded?.members.orEmpty().mapValues { it.value.displayName },
-                // Only photographerNames excludes the map's fallback labels derived from user IDs.
-                loaded?.members?.filterKeys { it in loaded.photographerNames }.orEmpty(),
+                loaded?.memberProfiles,
                 ::canUseTrip,
                 {
                   hasVoteWriteAccess(

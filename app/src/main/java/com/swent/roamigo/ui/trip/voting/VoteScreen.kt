@@ -46,13 +46,18 @@ fun VoteRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
-    userRepository: UserRepository? = null,
+    userRepository: UserRepository,
 ) {
   key(tripId, voteId, currentUserId) {
     val scope = "$tripId/$voteId/$currentUserId"
     val voters =
         viewModel(key = "profiles-$scope") {
-          VoterProfilesViewModel(voteRepository, tripId, currentUserId, userRepository)
+          VoterProfilesViewModel(
+              voteRepository,
+              tripId,
+              currentUserId,
+              VoterProfileSource.Detail(userRepository),
+          )
         }
     val access by voters.access.collectAsStateWithLifecycle()
     val viewModel =

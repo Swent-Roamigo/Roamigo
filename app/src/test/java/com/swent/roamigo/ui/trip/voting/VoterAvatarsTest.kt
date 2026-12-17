@@ -152,6 +152,7 @@ class VoterAvatarsTest {
             {},
             modifier = Modifier.width(320.dp),
             readOnly = readOnly,
+            userRepository = FakeUserRepository(member, failure = IllegalStateException()),
         )
       }
     }

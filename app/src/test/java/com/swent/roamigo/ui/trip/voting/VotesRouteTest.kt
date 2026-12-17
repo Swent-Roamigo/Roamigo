@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.trip.voting
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,7 @@ import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
+import com.swent.roamigo.ui.map.TripMemberProfiles
 import com.swent.roamigo.ui.map.memberDisplayInfo
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.TripActivityObservation
@@ -75,6 +77,7 @@ class VotesRouteTest {
             onCloseVote = { closeRequests += it },
             readOnly = readOnly,
             hintStore = hintStore,
+            members = TripMemberProfiles(emptyMap()),
         )
       }
     }
@@ -101,6 +104,8 @@ class VotesRouteTest {
     val member = User("member", "Mia", null)
     val ids = MutableStateFlow(setOf(viewer, member.uid))
     val source = confirmedBallotSource(ids, member.uid)
+    val profiles = mapOf(member.uid to memberDisplayInfo(member.uid, member))
+    val members = mutableStateOf(TripMemberProfiles(profiles, null))
     val activities =
         object : TripActivityObservation {
           override val activityState =
@@ -120,13 +125,17 @@ class VotesRouteTest {
             onOpenLiveVote = {},
             onCreateVote = {},
             activityObservation = activities,
-            members = mapOf(member.uid to memberDisplayInfo(member.uid, member)),
+            members = members.value,
         )
       }
     }
 
     val group = composeRule.onNodeWithTag(C.Tag.voters(live.uid, "a"))
+    group.assertDoesNotExist()
+    composeRule.runOnIdle { members.value = TripMemberProfiles(profiles, emptySet()) }
     group.performScrollTo().performClick()
+    composeRule.onNodeWithText("Unknown traveler").assertIsDisplayed()
+    composeRule.runOnIdle { members.value = TripMemberProfiles(profiles) }
     composeRule.onNodeWithText("Mia").assertIsDisplayed()
     composeRule.runOnIdle { ids.value = setOf(viewer) }
     composeRule.onNodeWithText("Mia").assertDoesNotExist()

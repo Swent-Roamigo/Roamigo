@@ -94,12 +94,7 @@ private fun VoterAvatars(
       horizontalArrangement = Arrangement.spacedBy((-8).dp),
       verticalAlignment = Alignment.CenterVertically,
   ) {
-    ids.take(shown).forEach { id ->
-      key(id) {
-        val profile = profiles[id]
-        InitialAvatar(profile?.displayName.orEmpty(), id, profile?.avatarUrl, compact = true)
-      }
-    }
+    ids.take(shown).forEach { id -> key(id) { VoterAvatar(id, profiles) } }
     if (ids.size > shown) {
       Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
         Text(
@@ -111,41 +106,49 @@ private fun VoterAvatars(
     }
   }
   if (expanded) {
-    AlertDialog(
-        onDismissRequest = { expanded = false },
-        text = {
-          LazyColumn(
-              Modifier.testTag(C.Tag.voter_list),
-              verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-          ) {
-            item {
-              Text(
-                  stringResource(R.string.vote_voters_title, option.name),
-                  style = MaterialTheme.typography.titleLarge,
-              )
-            }
-            items(ids, key = { it }) { id ->
-              val profile = profiles[id]
-              Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-              ) {
-                InitialAvatar(
-                    profile?.displayName.orEmpty(),
-                    id,
-                    profile?.avatarUrl,
-                    compact = true,
-                )
-                Text(profile?.displayName ?: stringResource(R.string.friends_unknown_traveler))
-              }
-            }
-          }
-        },
-        confirmButton = {
-          TextButton(onClick = { expanded = false }) {
-            Text(stringResource(R.string.vote_form_close))
-          }
-        },
-    )
+    VoterListDialog(option, ids, profiles) { expanded = false }
   }
+}
+
+@Composable
+private fun VoterAvatar(id: String, profiles: Map<String, MemberDisplayInfo>) {
+  val profile = profiles[id]
+  InitialAvatar(profile?.displayName.orEmpty(), id, profile?.avatarUrl, compact = true)
+}
+
+@Composable
+private fun VoterListDialog(
+    option: VoteOption,
+    ids: List<String>,
+    profiles: Map<String, MemberDisplayInfo>,
+    onDismiss: () -> Unit,
+) {
+  AlertDialog(
+      onDismissRequest = onDismiss,
+      text = {
+        LazyColumn(
+            Modifier.testTag(C.Tag.voter_list),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+        ) {
+          item {
+            Text(
+                stringResource(R.string.vote_voters_title, option.name),
+                style = MaterialTheme.typography.titleLarge,
+            )
+          }
+          items(ids, key = { it }) { id ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+            ) {
+              VoterAvatar(id, profiles)
+              Text(profiles[id]?.displayName ?: stringResource(R.string.friends_unknown_traveler))
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.vote_form_close)) }
+      },
+  )
 }

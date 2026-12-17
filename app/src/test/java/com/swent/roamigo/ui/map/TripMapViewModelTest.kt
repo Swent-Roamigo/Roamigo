@@ -91,7 +91,7 @@ class TripMapViewModelTest {
             members = mapOf(ALICE.uid to MemberDisplayInfo("Alice", "A", ALICE_AVATAR)),
             activitiesLoadState = ActivitiesLoadState.LOADED,
             photosLoadState = PhotosLoadState.LOADED,
-            photographerNames = mapOf(ALICE.uid to "Alice"),
+            resolvedMemberNames = mapOf(ALICE.uid to "Alice"),
         ),
         viewModel.uiState.value,
     )
@@ -236,6 +236,7 @@ class TripMapViewModelTest {
     val missing = model.uiState.value as TripMapUiState.Loaded
     assertEquals(snapshot.memberIds.toSet(), missing.members.keys)
     assertNull(missing.photographerNames[mia.uid])
+    assertEquals(setOf(ALICE.uid), missing.memberProfiles.resolved?.keys)
     profiles = listOf(ALICE, mia)
     model.refreshTrip()
     advanceUntilIdle()
@@ -1445,6 +1446,10 @@ class TripMapViewModelTest {
         )
 
     advanceUntilIdle()
+    assertEquals(
+        emptyMap<String, MemberDisplayInfo>(),
+        (viewModel.uiState.value as TripMapUiState.Loaded).memberProfiles.resolved,
+    )
 
     assertEquals(
         mapOf(
@@ -1496,7 +1501,7 @@ class TripMapViewModelTest {
                 ),
             activitiesLoadState = ActivitiesLoadState.LOADED,
             photosLoadState = PhotosLoadState.LOADED,
-            photographerNames = mapOf(ALICE.uid to "Alice", "bob-id" to "Bob"),
+            resolvedMemberNames = mapOf(ALICE.uid to "Alice", "bob-id" to "Bob"),
         ),
         viewModel.uiState.value,
     )
@@ -1608,7 +1613,7 @@ class TripMapViewModelTest {
       assertEquals(
           initial.copy(
               members = profiles,
-              photographerNames = names,
+              resolvedMemberNames = names,
               activitiesLoadState = ActivitiesLoadState.LOADING,
           ),
           viewModel.uiState.value,
@@ -1639,7 +1644,7 @@ class TripMapViewModelTest {
     assertEquals(
         expected.copy(
             members = if (profilesFirst) profiles else initial.members,
-            photographerNames = if (profilesFirst) names else emptyMap(),
+            resolvedMemberNames = if (profilesFirst) names else null,
         ),
         viewModel.uiState.value,
     )
@@ -1650,7 +1655,7 @@ class TripMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(
-        expected.copy(members = profiles, photographerNames = names),
+        expected.copy(members = profiles, resolvedMemberNames = names),
         viewModel.uiState.value,
     )
     assertEquals(1, tripRequests)

@@ -154,7 +154,7 @@ class TripMapViewModel(
                   trip.memberIds.associateWith {
                     loaded.members[it] ?: memberDisplayInfo(it, null)
                   },
-              photographerNames = loaded.photographerNames.filterKeys { it in trip.memberIds },
+              resolvedMemberNames = loaded.resolvedMemberNames?.filterKeys { it in trip.memberIds },
           )
         }
         refreshMemberProfiles(trip.memberIds)
@@ -354,10 +354,9 @@ class TripMapViewModel(
               .toMap()
       loaded.copy(
           members = members,
-          photographerNames =
-              (loaded.photographerNames.filterKeys { it !in profiles } + names).filterKeys {
-                it in memberIds
-              },
+          resolvedMemberNames =
+              (loaded.resolvedMemberNames.orEmpty().filterKeys { it !in profiles } + names)
+                  .filterKeys { it in memberIds },
       )
     }
   }
