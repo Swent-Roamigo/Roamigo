@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -28,9 +29,13 @@ internal fun interface VoterProfileSource {
   fun profiles(ids: Set<String>): Flow<Map<String, MemberDisplayInfo>?>
 
   class Trip : VoterProfileSource {
-    val members = MutableStateFlow<Map<String, MemberDisplayInfo>?>(null)
+    private val members = MutableStateFlow<Map<String, MemberDisplayInfo>?>(null)
 
-    override fun profiles(ids: Set<String>) = members
+    override fun profiles(ids: Set<String>) = members.asStateFlow()
+
+    fun updateMembers(profiles: Map<String, MemberDisplayInfo>?) {
+      members.value = profiles
+    }
   }
 
   class Detail(private val users: UserRepository) : VoterProfileSource {

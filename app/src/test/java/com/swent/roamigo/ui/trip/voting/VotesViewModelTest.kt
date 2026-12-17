@@ -267,7 +267,7 @@ class VotesViewModelTest {
     subscribers.launch { model.access.collect() }
     runCurrent()
     assertNull(model.access.value)
-    trip.members.value = emptyMap()
+    trip.updateMembers(emptyMap())
     runCurrent()
     assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
 

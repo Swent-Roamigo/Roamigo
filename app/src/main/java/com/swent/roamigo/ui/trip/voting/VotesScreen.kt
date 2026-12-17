@@ -205,7 +205,7 @@ fun VotesRoute(
       viewModel(key = "profiles-$scopeKey") {
         VoterProfilesViewModel(voteRepository, tripId, currentUserId, VoterProfileSource.Trip())
       }
-  SideEffect { voters.source.members.value = members?.resolved }
+  SideEffect { voters.source.updateMembers(members?.resolved) }
   val access by voters.access.collectAsStateWithLifecycle()
   val profiles =
       access
