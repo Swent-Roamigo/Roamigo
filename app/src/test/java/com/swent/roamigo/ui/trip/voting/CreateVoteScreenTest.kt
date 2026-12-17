@@ -66,18 +66,7 @@ class CreateVoteScreenTest {
 
   @Test
   fun enteringQuestionAndOptionsEnablesSubmissionAndEmptyAddedOptionDisablesIt() {
-    val repository = FakeVoteRepository()
-    composeRule.setContent {
-      RoamigoTheme {
-        CreateVoteRoute(
-            voteRepository = repository,
-            tripId = "trip",
-            currentUserId = "member",
-            onBack = {},
-            onVoteCreated = {},
-        )
-      }
-    }
+    setRouteContent()
     composeRule.onNodeWithTag(C.Tag.vote_submit).assertIsNotEnabled()
     composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
     composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Market")
@@ -101,21 +90,13 @@ class CreateVoteScreenTest {
     val successes = mutableListOf<String>()
     var cancelled = false
     var showScreen by mutableStateOf(true)
-    composeRule.setContent {
-      // Let the Route retrieve this prefilled ViewModel from the test owner's store.
-      composeViewModel { viewModel }
-      RoamigoTheme {
-        if (showScreen) {
-          CreateVoteRoute(
-              voteRepository = repository,
-              tripId = "trip",
-              currentUserId = "member",
-              onBack = { cancelled = true },
-              onVoteCreated = { successes += it },
-          )
-        }
-      }
-    }
+    setRouteContent(
+        repository = repository,
+        viewModel = viewModel,
+        isShown = { showScreen },
+        onBack = { cancelled = true },
+        onVoteCreated = { successes += it },
+    )
     composeRule.onNodeWithTag(C.Tag.vote_submit).performClick()
     composeRule.waitForIdle()
     composeRule.runOnIdle { assertEquals(listOf(repository.created.single().uid), successes) }
@@ -136,21 +117,13 @@ class CreateVoteScreenTest {
     val repository = FakeVoteRepository().apply { gate = pendingSubmission }
     val successes = mutableListOf<String>()
     var backRequests = 0
-    lateinit var backDispatcher: OnBackPressedDispatcher
-    composeRule.setContent {
-      backDispatcher =
-          requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-      BackHandler { backRequests++ }
-      RoamigoTheme {
-        CreateVoteRoute(
-            voteRepository = repository,
-            tripId = "trip",
-            currentUserId = "member",
+    val backDispatcher =
+        setRouteContent(
+            repository = repository,
+            onUnhandledBack = { backRequests++ },
             onBack = { backRequests++ },
             onVoteCreated = { successes += it },
         )
-      }
-    }
     composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
     composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Market")
     composeRule.onNodeWithTag(C.Tag.voteOption(1)).performTextInput("Restaurant")
@@ -214,18 +187,7 @@ class CreateVoteScreenTest {
     viewModel.updateQuestion("Where next?")
     viewModel.updateOption(0, "First")
     viewModel.updateOption(1, "Second")
-    composeRule.setContent {
-      composeViewModel { viewModel }
-      RoamigoTheme {
-        CreateVoteRoute(
-            voteRepository = repository,
-            tripId = "trip",
-            currentUserId = "member",
-            onBack = {},
-            onVoteCreated = {},
-        )
-      }
-    }
+    setRouteContent(repository = repository, viewModel = viewModel)
     for (index in 2..9) {
       composeRule.onNodeWithText("+ Add option").performScrollTo().assertIsEnabled().performClick()
       composeRule
@@ -250,24 +212,45 @@ class CreateVoteScreenTest {
     }
   }
 
-  private fun setRouteContent(onBack: () -> Unit) {
+  /**
+   * Shows [CreateVoteRoute] and returns the dispatcher that delivers system Back to it.
+   *
+   * A [viewModel] is put in the test owner's store first, so the Route retrieves it prefilled.
+   * [onUnhandledBack] receives the Back presses the Route lets through.
+   */
+  private fun setRouteContent(
+      repository: FakeVoteRepository = FakeVoteRepository(),
+      viewModel: CreateVoteViewModel? = null,
+      isShown: () -> Boolean = { true },
+      onUnhandledBack: (() -> Unit)? = null,
+      onBack: () -> Unit = {},
+      onVoteCreated: (String) -> Unit = {},
+  ): OnBackPressedDispatcher {
+    lateinit var backDispatcher: OnBackPressedDispatcher
     composeRule.setContent {
+      backDispatcher =
+          requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+      viewModel?.let { composeViewModel { it } }
+      onUnhandledBack?.let { BackHandler(onBack = it) }
       RoamigoTheme {
-        CreateVoteRoute(
-            voteRepository = FakeVoteRepository(),
-            tripId = "trip",
-            currentUserId = "member",
-            onBack = onBack,
-            onVoteCreated = {},
-        )
+        if (isShown()) {
+          CreateVoteRoute(
+              voteRepository = repository,
+              tripId = "trip",
+              currentUserId = "member",
+              onBack = onBack,
+              onVoteCreated = onVoteCreated,
+          )
+        }
       }
     }
+    return backDispatcher
   }
 
   @Test
   fun closingAnEmptyFormLeavesWithoutAsking() {
     var closed = 0
-    setRouteContent { closed++ }
+    setRouteContent(onBack = { closed++ })
 
     composeRule.onNodeWithContentDescription("Close").performClick()
 
@@ -278,7 +261,7 @@ class CreateVoteScreenTest {
   @Test
   fun closingAfterTypingAQuestionAsksBeforeDiscarding() {
     var closed = 0
-    setRouteContent { closed++ }
+    setRouteContent(onBack = { closed++ })
     composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
 
     composeRule.onNodeWithContentDescription("Close").performClick()
@@ -290,7 +273,7 @@ class CreateVoteScreenTest {
   @Test
   fun closingAfterTypingAnOptionAsksBeforeDiscarding() {
     var closed = 0
-    setRouteContent { closed++ }
+    setRouteContent(onBack = { closed++ })
     composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Market")
 
     composeRule.onNodeWithContentDescription("Close").performClick()
@@ -302,7 +285,7 @@ class CreateVoteScreenTest {
   @Test
   fun keepEditingKeepsTheDraftAndDiscardLeaves() {
     var closed = 0
-    setRouteContent { closed++ }
+    setRouteContent(onBack = { closed++ })
     composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
     composeRule.onNodeWithContentDescription("Close").performClick()
 
@@ -321,20 +304,7 @@ class CreateVoteScreenTest {
   @Test
   fun systemBackAfterTypingAsksBeforeDiscarding() {
     var closed = 0
-    lateinit var backDispatcher: OnBackPressedDispatcher
-    composeRule.setContent {
-      backDispatcher =
-          requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-      RoamigoTheme {
-        CreateVoteRoute(
-            voteRepository = FakeVoteRepository(),
-            tripId = "trip",
-            currentUserId = "member",
-            onBack = { closed++ },
-            onVoteCreated = {},
-        )
-      }
-    }
+    val backDispatcher = setRouteContent(onBack = { closed++ })
     composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
 
     composeRule.waitForIdle()
