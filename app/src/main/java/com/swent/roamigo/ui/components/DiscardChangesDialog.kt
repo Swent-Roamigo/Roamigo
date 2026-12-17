@@ -3,6 +3,7 @@ package com.swent.roamigo.ui.components
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.swent.roamigo.R
 
@@ -16,6 +17,7 @@ import com.swent.roamigo.R
  * @param onKeepEditing called when the user goes back to the form, including when the dialog is
  *   dismissed.
  * @param discardTestTag the test tag of the Discard button.
+ * @param modifier applied to the dialog.
  */
 @Composable
 fun DiscardChangesDialog(
@@ -24,6 +26,7 @@ fun DiscardChangesDialog(
     onDiscard: () -> Unit,
     onKeepEditing: () -> Unit,
     discardTestTag: String,
+    modifier: Modifier = Modifier,
 ) {
   DestructiveConfirmationDialog(
       title = stringResource(title),
@@ -33,5 +36,6 @@ fun DiscardChangesDialog(
       onConfirm = onDiscard,
       onDismiss = onKeepEditing,
       confirmTestTag = discardTestTag,
+      modifier = modifier,
   )
 }
