@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Place
@@ -289,14 +289,12 @@ internal fun TripRows(
   var creditsFor by remember { mutableStateOf<String?>(null) }
   val trips = markers.groupBy { it.tripId }
   if (trips.isEmpty()) return
-  Column(
-      modifier =
-          modifier
-              .verticalScroll(rememberScrollState())
-              .padding(horizontal = Spacing.screenPadding),
+  // Lazy, so a thumbnail far outside the visible area does not start an image request.
+  LazyColumn(
+      modifier = modifier.padding(horizontal = Spacing.screenPadding),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
-    trips.forEach { (tripId, tripMarkers) ->
+    items(trips.entries.toList(), key = { it.key }) { (tripId, tripMarkers) ->
       Surface(
           onClick = { onTripClick(tripId) },
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.trip_overview_row_prefix + tripId),
@@ -331,7 +329,7 @@ internal fun TripRows(
               )
             }
           }
-          photos[tripId]?.let { photo ->
+          if (tripId in photos) {
             IconButton(
                 onClick = { creditsFor = tripId },
                 modifier =
@@ -373,7 +371,11 @@ internal fun TripRows(
   }
 }
 
-/** The trip's photo, or a neutral placeholder while there is none. */
+/**
+ * The trip's photo, or a neutral placeholder while there is none. While a photo loads, and if it
+ * cannot (for example offline once the image cache is gone), the stock destination picture shows
+ * instead of an empty box.
+ */
 @Composable
 private fun TripThumbnail(tripId: String, photo: DestinationPhoto?) {
   val shape = MaterialTheme.shapes.small
@@ -381,17 +383,14 @@ private fun TripThumbnail(tripId: String, photo: DestinationPhoto?) {
       modifier =
           Modifier.size(THUMBNAIL_SIZE)
               .clip(shape)
-              .background(MaterialTheme.colorScheme.surfaceVariant)
-              .testTag(
-                  if (photo == null) TripRowTestTags.placeholder(tripId)
-                  else TripRowTestTags.photo(tripId)
-              ),
+              .background(MaterialTheme.colorScheme.surfaceVariant),
       contentAlignment = Alignment.Center,
   ) {
     if (photo == null) {
       Icon(
           Icons.Outlined.Place,
           contentDescription = null,
+          modifier = Modifier.testTag(TripRowTestTags.placeholder(tripId)),
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     } else {
@@ -400,7 +399,10 @@ private fun TripThumbnail(tripId: String, photo: DestinationPhoto?) {
           // Decorative: the row already names the trip.
           contentDescription = null,
           contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
+          placeholder = painterResource(R.drawable.destination_placeholder),
+          error = painterResource(R.drawable.destination_placeholder),
+          // The tag is on the image itself, so it disappears if the image is ever removed.
+          modifier = Modifier.fillMaxSize().testTag(TripRowTestTags.photo(tripId)),
       )
     }
   }

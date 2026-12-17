@@ -359,14 +359,47 @@ class TripOverviewMapViewModelTest {
   }
 
   @Test
+  fun aPhotoLookupThatFailedIsTriedAgainOnReload() = runTest {
+    var calls = 0
+    val destinations =
+        FakeDestinationRepository(
+            cachedPhoto = { if (calls++ == 0) error("disk unavailable") else photoOf("l") }
+        )
+    val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) }, destinations)
+    advanceUntilIdle()
+    assertTrue(viewModel.uiState.value.photos.isEmpty())
+
+    viewModel.loadTrips()
+    advanceUntilIdle()
+
+    assertEquals(mapOf("a" to photoOf("l")), viewModel.uiState.value.photos)
+    assertEquals(listOf("geonames:1", "geonames:1"), destinations.cachedPhotoRequests)
+  }
+
+  @Test
   fun leavingTheScreenStopsAPhotoLookupThatIsStillRunning() = runTest {
-    val destinations = FakeDestinationRepository(cachedPhoto = { awaitCancellation() })
+    val cancelled = CompletableDeferred<Unit>()
+    val destinations =
+        FakeDestinationRepository(
+            cachedPhoto = {
+              try {
+                awaitCancellation()
+              } finally {
+                cancelled.complete(Unit)
+              }
+            }
+        )
     val viewModel = createViewModel(repository { listOf(trip("a", listOf(lisbon))) }, destinations)
     runCurrent()
+
+    // The lookup started and is still suspended.
+    assertEquals(listOf("geonames:1"), destinations.cachedPhotoRequests)
+    assertFalse(cancelled.isCompleted)
 
     store.clear()
     advanceUntilIdle()
 
+    assertTrue(cancelled.isCompleted)
     assertTrue(viewModel.uiState.value.photos.isEmpty())
   }
 

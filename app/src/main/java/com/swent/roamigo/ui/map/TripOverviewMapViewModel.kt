@@ -84,8 +84,9 @@ class TripOverviewMapViewModel(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (_: Exception) {
-              // A photo is only decoration: the row stays usable without one.
-              null
+              // A photo is only decoration: the row stays usable without one. The failure is not
+              // remembered, so a reload can recover; only answers, including "none", are kept.
+              continue
             }
       }
       val photos = buildMap {

@@ -163,7 +163,9 @@ class TripOverviewMapRouteTest {
   fun showsThePhotoKeptForTheTripsCityOnItsRowAndItsCredit() {
     val photo =
         DestinationPhoto(
-            imageUrl = "https://img/paris.jpg",
+            // A local drawable: the test must not depend on the network.
+            imageUrl =
+                "android.resource://${composeRule.activity.packageName}/${R.drawable.test_trip_photo}",
             creator = "Ann Photographer",
             sourceUrl = "https://commons/paris",
             license = "CC BY 4.0",
