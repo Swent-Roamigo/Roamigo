@@ -1446,10 +1446,10 @@ class TripMapViewModelTest {
         )
 
     advanceUntilIdle()
-    assertEquals(
-        emptyMap<String, MemberDisplayInfo>(),
-        (viewModel.uiState.value as TripMapUiState.Loaded).memberProfiles.resolved,
-    )
+    val loaded = viewModel.uiState.value as TripMapUiState.Loaded
+    assertNull(loaded.resolvedMemberNames)
+    assertNull(loaded.memberProfiles.resolved)
+    assertTrue(loaded.photographerNames.isEmpty())
 
     assertEquals(
         mapOf(
@@ -1458,6 +1458,51 @@ class TripMapViewModelTest {
         ),
         (viewModel.uiState.value as TripMapUiState.Loaded).members,
     )
+  }
+
+  @Test
+  fun successfulEmptyLookupAllowsAnonymousVoters() = runTest {
+    val model =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            userRepository { emptyList() },
+        )
+    advanceUntilIdle()
+
+    val loaded = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(emptyMap<String, String>(), loaded.resolvedMemberNames)
+    assertEquals(emptyMap<String, MemberDisplayInfo>(), loaded.memberProfiles.resolved)
+  }
+
+  @Test
+  fun refreshRecoversFromInitialFailureAndKeepsProfilesOnLaterFailure() = runTest {
+    var reads = 0
+    val model =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            userRepository {
+              reads++
+              if (reads == 2) listOf(ALICE) else error("Profiles unavailable")
+            },
+        )
+    advanceUntilIdle()
+    assertNull((model.uiState.value as TripMapUiState.Loaded).memberProfiles.resolved)
+
+    model.refreshTrip()
+    advanceUntilIdle()
+    val recovered = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(mapOf(ALICE.uid to "Alice"), recovered.photographerNames)
+    assertEquals(
+        mapOf(ALICE.uid to MemberDisplayInfo("Alice", "A", ALICE_AVATAR)),
+        recovered.memberProfiles.resolved,
+    )
+
+    model.refreshTrip()
+    advanceUntilIdle()
+    val retained = model.uiState.value as TripMapUiState.Loaded
+    assertEquals(recovered.memberProfiles, retained.memberProfiles)
+    assertEquals(recovered.photographerNames, retained.photographerNames)
+    assertEquals(3, reads)
   }
 
   @Test

@@ -36,7 +36,7 @@ sealed interface TripMapUiState {
    * @property photoMarkers grouped gallery photos with usable coordinates. The last successful
    *   markers remain available while refreshing or after a failed refresh.
    * @property photosLoadState loading status of the gallery, independent of trip and activities.
-   * @property resolvedMemberNames (null until the initial lookup completes) display names from the
+   * @property resolvedMemberNames (null until the first successful lookup) display names from the
    *   members' loaded profiles, keyed by user ID. Unlike [members], it holds no fallback, so
    *   viewers can show their own when a name is missing.
    * @property selectedPhotoCoordinate coordinate of the photo group open in the viewer, or null
@@ -107,7 +107,7 @@ data class MemberDisplayInfo(
     val avatarUrl: String?,
 )
 
-/** Includes fallback labels for authors. Null resolvedIds means profiles are still loading. */
+/** Includes fallback labels for authors. Null resolvedIds means no lookup has succeeded yet. */
 data class TripMemberProfiles(
     val members: Map<String, MemberDisplayInfo>,
     val resolvedIds: Set<String>? = members.keys,

@@ -340,6 +340,7 @@ class TripMapViewModel(
   private suspend fun refreshMemberProfiles(memberIds: List<String>) {
     val profiles = loadProfiles(memberIds)
     currentCoroutineContext().ensureActive()
+    if (profiles == null) return
     updateLoaded { loaded ->
       val members = memberIds.associateWith { id ->
         profiles[id]?.let { memberDisplayInfo(id, it) }
@@ -361,14 +362,14 @@ class TripMapViewModel(
     }
   }
 
-  private suspend fun loadProfiles(memberIds: List<String>): Map<String, User> =
+  private suspend fun loadProfiles(memberIds: List<String>): Map<String, User>? =
       try {
         userRepository.getUsers(memberIds.toSet()).associateBy { it.uid }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        // Profiles only decorate the markers: the map stays usable with the fallback names.
-        emptyMap()
+        // Keep the last successful profiles, or leave voter avatars hidden until a refresh.
+        null
       }
 
   companion object {
