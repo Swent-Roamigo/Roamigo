@@ -174,7 +174,7 @@ class CreateVoteViewModel(
 
   /** Sets the question of the vote. */
   fun updateQuestion(question: String) = edit {
-    it.copy(question = question.take(MAX_NEW_VOTE_QUESTION_LENGTH))
+    it.copy(question = question.truncateUtf16(MAX_NEW_VOTE_QUESTION_LENGTH))
   }
 
   /** Adds an empty option, up to the maximum. */
@@ -185,7 +185,7 @@ class CreateVoteViewModel(
 
   /** Sets the text of the option at [index]. */
   fun updateOption(index: Int, text: String) = edit { state ->
-    val limited = text.take(MAX_NEW_VOTE_OPTION_LENGTH)
+    val limited = text.truncateUtf16(MAX_NEW_VOTE_OPTION_LENGTH)
     state.copy(
         options = state.options.mapIndexed { i, option -> if (i == index) limited else option }
     )
@@ -277,4 +277,11 @@ class CreateVoteViewModel(
 
     fun newVoteKey(tripId: String, userId: String) = "new-vote:$tripId:$userId"
   }
+}
+
+private fun String.truncateUtf16(maxLength: Int): String {
+  if (length <= maxLength) return this
+  // A high surrogate at the cutoff would leave half a Unicode code point in the draft.
+  val end = if (this[maxLength - 1].isHighSurrogate()) maxLength - 1 else maxLength
+  return substring(0, end)
 }

@@ -246,6 +246,25 @@ class CreateVoteViewModelTest {
   }
 
   @Test
+  fun pastingAnEmojiDoesNotSplitItsSurrogatePairAtTheDraftLimit() {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    val emoji = "\uD83D\uDE00"
+    val questionPrefix = "q".repeat(499)
+    val optionAtLimit = "a".repeat(254) + emoji
+    val optionPrefix = "b".repeat(255)
+
+    draft.updateQuestion(questionPrefix + emoji)
+    draft.updateOption(0, optionAtLimit + "!")
+    draft.updateOption(1, optionPrefix + emoji)
+
+    val state = draft.uiState.value
+    assertEquals(questionPrefix, state.question)
+    assertEquals(listOf(optionAtLimit, optionPrefix), state.options)
+    assertEquals(state, newVote(afterProcessDeath(saved)).uiState.value)
+  }
+
+  @Test
   fun incompleteSavedRequestKeepsTheDraftAndAllowsAFreshSubmission() = runTest {
     val saved = SavedStateHandle()
     val draft = newVote(saved)
