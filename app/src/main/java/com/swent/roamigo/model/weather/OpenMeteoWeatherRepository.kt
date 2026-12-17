@@ -51,12 +51,20 @@ class OpenMeteoWeatherRepository(
     require(latitude in MIN_LATITUDE..MAX_LATITUDE && longitude in MIN_LONGITUDE..MAX_LONGITUDE) {
       "Invalid coordinates: $latitude, $longitude"
     }
-    val today = LocalDate.now(clock)
+    val fetchedAt = clock.instant()
+    val today = fetchedAt.atZone(clock.zone).toLocalDate()
+    val utcToday = fetchedAt.atZone(ZoneOffset.UTC).toLocalDate()
     // The device and the destination can be a day apart, so ask for one day more on each side and
     // cut the answer to the destination's own window once its time zone is known.
-    val first = maxOf(from, today.minusDays(ZONE_MARGIN_DAYS))
-    val last = minOf(to, ForecastWindow.lastDay(today).plusDays(ZONE_MARGIN_DAYS))
-    val fetchedAt = clock.instant()
+    val margin = ForecastWindow.DESTINATION_DATE_MARGIN_DAYS
+    val first = maxOf(from, today.minusDays(margin))
+    // The API validates the end date against its UTC date, including the day after our window.
+    val last =
+        minOf(
+            to,
+            ForecastWindow.lastDay(today).plusDays(margin),
+            utcToday.plusDays(API_DAYS_AHEAD),
+        )
     if (first.isAfter(last)) return Forecast(emptyList(), fetchedAt, destinationToday = today)
 
     val url =
@@ -212,8 +220,8 @@ class OpenMeteoWeatherRepository(
     const val DAILY_FIELDS =
         "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     const val TIMEOUT_SECONDS = 12L
-    const val ZONE_MARGIN_DAYS = 1L
     const val COORDINATE_DECIMALS = 3
+    const val API_DAYS_AHEAD = 15L
     const val MAX_OFFSET_SECONDS = 18 * 60 * 60
     const val ATTEMPTS = 2
     const val RETRY_DELAY_MILLIS = 400L

@@ -14,6 +14,9 @@ import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource.*
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
+import com.swent.roamigo.model.users.UserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -243,6 +246,170 @@ class VotesViewModelTest {
     runCurrent()
     assertEquals(mapOf("a" to 1, "b" to 1), summary().counts)
     assertTrue(summary().hasPersistedBallot)
+  }
+
+  @Test
+  fun completedMembershipListenerRevokesAccessEvenWithoutProfileLookup() = runTest {
+    var subscriptions = 0
+    val finish = CompletableDeferred<Unit>()
+    val ids = setOf("member", "other")
+    val source =
+        object : VoteRepository by repository {
+          override fun observeConfirmedMemberIds(tripId: String) = flow {
+            subscriptions++
+            emit(ids)
+            finish.await()
+          }
+        }
+    val trip = VoterProfileSource.Trip()
+    val model = VoterProfilesViewModel(source, "trip", "member", trip)
+    store.put("profiles", model)
+    subscribers.launch { model.access.collect() }
+    runCurrent()
+    assertNull(model.access.value)
+    trip.updateMembers(emptyMap())
+    runCurrent()
+    assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
+
+    assertEquals(1, subscriptions)
+    finish.complete(Unit)
+    runCurrent()
+    assertNull(model.access.value)
+  }
+
+  @Test
+  fun lookupFailureKeepsConfirmedAccessButListenerFailureClearsRecoveredProfiles() = runTest {
+    val source = InteractionVoteRepository()
+    val login = User("member", "Mia", null)
+    val users =
+        object : UserRepository by FakeUserRepository(login) {
+          override suspend fun getUsers(userIds: Set<String>): List<User> {
+            if ("other" in userIds) error("Lookup unavailable")
+            return listOf(login)
+          }
+        }
+    val model = VoterProfilesViewModel(source, "trip", login.uid, VoterProfileSource.Detail(users))
+    store.put("profiles", model)
+    subscribers.launch { model.access.collect() }
+    source.members.value = Result.success(setOf("other"))
+    runCurrent()
+    assertNull(model.access.value)
+
+    val ids = setOf(login.uid, "other")
+    source.members.value = Result.success(ids)
+    runCurrent()
+    assertEquals(VoterProfilesViewModel.Access(ids), model.access.value)
+    source.members.value = Result.success(setOf(login.uid))
+    runCurrent()
+    assertEquals("Mia", model.access.value?.profiles?.get(login.uid)?.displayName)
+
+    source.members.value = Result.failure(IllegalStateException("Membership unavailable"))
+    runCurrent()
+    assertNull(model.access.value)
+  }
+
+  @Test
+  fun membershipLossCancelsProfileLoadingAndDiscardsAccess() = runTest {
+    val source = InteractionVoteRepository()
+    val login = User("member", "Mia", null)
+    val lookup = CompletableDeferred<List<User>>()
+    val requests = mutableListOf<Set<String>>()
+    val users =
+        object : UserRepository by FakeUserRepository(login) {
+          override suspend fun getUsers(userIds: Set<String>): List<User> {
+            requests.add(userIds)
+            return lookup.await()
+          }
+        }
+    val model = VoterProfilesViewModel(source, "trip", login.uid, VoterProfileSource.Detail(users))
+    store.put("profiles", model)
+    val job = subscribers.launch { model.access.collect() }
+    runCurrent()
+    assertNull(model.access.value)
+    val ids = setOf("member", "other")
+    source.members.value = Result.success(ids)
+    runCurrent()
+    assertEquals(listOf(ids), requests)
+    assertNull(model.access.value)
+    source.members.value = Result.success(null)
+    runCurrent()
+    lookup.complete(listOf(login, User("other", " ", null), User("outsider", "Leo", null)))
+    runCurrent()
+    assertNull(model.access.value)
+    source.members.value = Result.success(ids)
+    runCurrent()
+    assertEquals(setOf("member"), model.access.value?.profiles?.keys)
+    job.cancel()
+    runCurrent()
+    assertNull(model.access.value)
+    assertEquals(0, source.members.subscriptionCount.value)
+  }
+
+  @Test
+  fun completedLiveListenerClearsAttributionAndKeepsLastCounts() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val ballot = VoteBallot("member", "a", Timestamp(1, 0))
+    val source =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(listOf(ballot), SERVER_CONFIRMED))
+            finish.await()
+          }
+        }
+    repository.snapshots.value = Result.success(listOf(first))
+    viewModel = VotesViewModel(source, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    fun summary() = ready().liveSummaries.getValue(first.uid)
+    runCurrent()
+    assertEquals(mapOf("member" to "a"), summary().optionByVoter)
+
+    finish.complete(Unit)
+    runCurrent()
+    assertEquals(VotesSyncState.FAILED, ready().syncState)
+    assertNull(summary().optionByVoter)
+    assertEquals(1, summary().counts["a"])
+  }
+
+  @Test
+  fun voterChoicesAreScopedToConfirmedRoundsAndClearedAfterFailure() = runTest {
+    val parent = first.copy(status = VoteStatus.CLOSED, nextRoundVoteId = second.uid)
+    val child = second.copy(round = 2, parentVoteId = first.uid)
+    repository.snapshots.value = Result.success(listOf(parent, child))
+    val votes =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) =
+              repository.observeFinalBallotSnapshots(tripId, voteId)
+        }
+    for (vote in listOf(parent, child)) {
+      repository.emitBallots(
+          "trip",
+          vote.uid,
+          listOf(VoteBallot("member", if (vote == parent) "a" else "b", Timestamp(1, 0))),
+      )
+      repository.finalBallotSource("trip", vote.uid).value = Result.success(SERVER_CONFIRMED)
+    }
+    viewModel = VotesViewModel(votes, "trip", "member")
+    store.put("votes", viewModel)
+    subscribers.launch { viewModel.uiState.collect() }
+    runCurrent()
+    fun current() = ready().liveSummaries.getValue(child.uid)
+    assertEquals(mapOf("member" to "a"), ready().finalSummaries.getValue(parent.uid).optionByVoter)
+    assertEquals(mapOf("member" to "b"), current().optionByVoter)
+    repository.submitBallot("trip", child.uid, VoteBallot("member", "a", Timestamp(2, 0)))
+    runCurrent()
+    assertEquals(mapOf("member" to "a"), current().optionByVoter)
+    repository.finalBallotSource("trip", child.uid).value = Result.success(CACHED)
+    runCurrent()
+    assertNull(current().optionByVoter)
+    repository.finalBallotSource("trip", child.uid).value = Result.success(SERVER_CONFIRMED)
+    runCurrent()
+    assertNotNull(current().optionByVoter)
+    repository.snapshots.value = Result.failure(IllegalStateException("denied"))
+    runCurrent()
+    assertNull(current().optionByVoter)
+    assertEquals(1, current().counts["a"])
+    assertTrue(ready().finalSummaries.isEmpty())
   }
 
   @Test

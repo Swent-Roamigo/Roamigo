@@ -32,6 +32,7 @@ import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.toFirestoreData as toVoteFirestoreData
 import com.swent.roamigo.model.trip.voting.toNewFirestoreData as toNewVoteFirestoreData
+import com.swent.roamigo.serverVotes
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Duration
@@ -196,7 +197,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
         trip.collection("votes").get(Source.SERVER).await().documents.map { it.id },
     )
     assertEquals(listOf(first.activity), alice.tripRepository.getActivitiesForTrip(tripId))
-    assertEquals(listOf(first.vote), VoteRepositoryFirestore(alice.db).getVotes(tripId))
+    assertEquals(listOf(first.vote), VoteRepositoryFirestore(alice.db).serverVotes(tripId))
   }
 
   @Test
@@ -269,6 +270,30 @@ class ActivityRepositoryFirestoreEmulatorTest {
   }
 
   @Test
+  fun outsiderCannotReadAnotherMembersLiveOrClosedBallots() = runBlocking {
+    val (_, vote) =
+        alice.repository.createSuggestionWithVote(tripId, "proposal", draft, alice.userId)
+    val owner = VoteRepositoryFirestore(alice.db)
+    owner.submitBallot(tripId, vote.uid, VoteBallot(alice.userId, "YES", Timestamp.now()))
+    val outsider = VoteRepositoryFirestore(bob.db)
+    assertPermissionDenied {
+      withTimeout(10_000) {
+        outsider.observeBallotSnapshots(tripId, vote.uid).first {
+          it.source == VoteSnapshotSource.SERVER_CONFIRMED
+        }
+      }
+    }
+    owner.closeVote(tripId, vote.uid)
+    assertPermissionDenied {
+      withTimeout(10_000) {
+        outsider.observeFinalBallotSnapshots(tripId, vote.uid).first {
+          it.source == VoteSnapshotSource.SERVER_CONFIRMED
+        }
+      }
+    }
+  }
+
+  @Test
   fun linkedVoteSupportsBallotsClosingAndAnInvalidDraftRetry() = runBlocking {
     addBobToTrip()
     val (suggestion, vote) =
@@ -318,7 +343,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
 
     assertTrue(failure is ActivityCreationException.PermissionDenied)
     assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
-    assertTrue(VoteRepositoryFirestore(alice.db).getVotes(tripId).isEmpty())
+    assertTrue(VoteRepositoryFirestore(alice.db).serverVotes(tripId).isEmpty())
   }
 
   @Test
@@ -328,7 +353,7 @@ class ActivityRepositoryFirestoreEmulatorTest {
     }
     assertTrue(error.exceptionOrNull() is ActivityCreationException.PermissionDenied)
     assertTrue(alice.tripRepository.getActivitiesForTrip(tripId).isEmpty())
-    assertTrue(VoteRepositoryFirestore(alice.db).getVotes(tripId).isEmpty())
+    assertTrue(VoteRepositoryFirestore(alice.db).serverVotes(tripId).isEmpty())
   }
 
   @Test

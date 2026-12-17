@@ -172,11 +172,6 @@ class VoteRepositoryFirestore(
         .await()
   }
 
-  override suspend fun getVotes(tripId: String): List<Vote> {
-    val snapshot = votes(tripId).get().await()
-    return withContext(collectionDispatcher) { snapshot.documents.map { it.toVote(tripId) } }
-  }
-
   override fun observeVotes(tripId: String): Flow<List<Vote>> =
       observeVoteSnapshots(tripId).map { it.votes }.distinctUntilChanged()
 
@@ -209,7 +204,7 @@ class VoteRepositoryFirestore(
       observeQuery(includeMetadata = false) { ballots(tripId, voteId) }
           .map { snapshot -> withContext(collectionDispatcher) { snapshot.decodeBallots() } }
 
-  // Only the closing confirmation needs live membership to count missing voters for this round.
+  // Voter identities and closing participation both require current, confirmed membership.
   override fun observeConfirmedMemberIds(tripId: String): Flow<Set<String>?> = callbackFlow {
     val registration =
         db.tripDocument(tripId).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->

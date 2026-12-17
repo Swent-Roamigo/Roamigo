@@ -137,4 +137,5 @@ data class LiveVoteSummary(
     val counts: Map<String, Int>,
     val hasPersistedBallot: Boolean,
     val isCreator: Boolean = false,
+    val optionByVoter: Map<String, String>? = null,
 )

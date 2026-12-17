@@ -74,6 +74,17 @@ for read-only notification navigation. Voting and resolution use the existing di
 entry rechecks account, writability and current-round eligibility before submitting, using the
 same observations that drive the cards.
 
+Voter avatars use the selected round's existing ballot stream. Live counts continue to update
+from the payload, but only a valid, server-confirmed snapshot supplies voter choices. The local
+draft never moves an avatar. A voting destination shares one membership observation across
+its options and voter lists. The viewer must belong to the confirmed trip. Losing confirmation
+or access removes the groups and any open list. The Votes tab reuses the trip's member profiles.
+The tab hides avatars until the first successful profile lookup, even if the trip opens offline.
+A later failed refresh preserves previously resolved profiles for current members. A successful
+lookup can return no profiles. Missing profiles and former members appear as unknown travelers
+without changing the tally. Standalone detail loads confirmed members together and still shows
+anonymous placeholders if its lookup fails.
+
 The creator's close dialog uses the selected round's ballot listener with metadata changes
 enabled. Its ViewModel combines that stream with one temporary listener on the trip document.
 Only server-confirmed ballots with unique, valid voter choices and confirmed `memberIds` that

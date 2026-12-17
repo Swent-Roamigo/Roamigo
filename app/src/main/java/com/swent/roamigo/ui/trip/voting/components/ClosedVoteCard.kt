@@ -76,7 +76,11 @@ internal fun ClosedVoteCard(
         )
         if (details == null) Text(vote.question, style = MaterialTheme.typography.headlineLarge)
         else details()
-        vote.options.forEach { option -> ClosedVoteOption(vote.uid, option, result) }
+        vote.options.forEach { option ->
+          OptionWithVoters(vote, option, result?.optionByVoter) {
+            ClosedVoteOption(vote.uid, option, result)
+          }
+        }
         if (onRevote != null || onOwnerDecides != null) {
           FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
             onRevote?.let { action ->

@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -198,7 +199,7 @@ class FriendsSearchViewModelTest {
             SearchRelationship.OUTGOING_PENDING,
             model.status("bob"),
         )
-        assertEquals(1, bobFriends.getIncomingRequests().size)
+        assertEquals(1, bobFriends.observeIncomingRequests().first().size)
         assertTrue(model.uiState.value.sendingIds.isEmpty())
         assertNull(model.uiState.value.sendFailure)
       }
@@ -314,7 +315,7 @@ class FriendsSearchViewModelTest {
         model.sendRequest("bob")
         advanceUntilIdle()
 
-        assertEquals(1, bobFriends.getIncomingRequests().size)
+        assertEquals(1, bobFriends.observeIncomingRequests().first().size)
         assertEquals(
             SearchRelationship.OUTGOING_PENDING,
             model.status("bob"),
@@ -372,7 +373,7 @@ class FriendsSearchViewModelTest {
         advanceUntilIdle()
 
         assertTrue(model.uiState.value.sessionEnded)
-        assertTrue(bobFriends.getIncomingRequests().isEmpty())
+        assertTrue(bobFriends.observeIncomingRequests().first().isEmpty())
         assertEquals(0, aliceFriends.activeObservers)
       }
 
@@ -837,7 +838,7 @@ class FriendsSearchViewModelTest {
         assertTrue(model.uiState.value.sessionEnded)
         assertTrue(model.uiState.value.results.isEmpty())
         assertTrue(model.uiState.value.sendingIds.isEmpty())
-        assertTrue(bobFriends.getIncomingRequests().isEmpty())
+        assertTrue(bobFriends.observeIncomingRequests().first().isEmpty())
         assertEquals(0, aliceFriends.activeObservers)
       }
 
@@ -897,8 +898,8 @@ class FriendsSearchViewModelTest {
             model.status("carol"),
         )
         assertTrue(model.uiState.value.sendingIds.isEmpty())
-        assertEquals(1, bobFriends.getIncomingRequests().size)
-        assertEquals(1, carolFriends.getIncomingRequests().size)
+        assertEquals(1, bobFriends.observeIncomingRequests().first().size)
+        assertEquals(1, carolFriends.observeIncomingRequests().first().size)
       }
 
   @Test
@@ -929,7 +930,7 @@ class FriendsSearchViewModelTest {
             listOf("carol"),
             model.uiState.value.results.map { it.user.uid },
         )
-        assertEquals(1, bobFriends.getIncomingRequests().size)
+        assertEquals(1, bobFriends.observeIncomingRequests().first().size)
         assertTrue(model.uiState.value.sendingIds.isEmpty())
         assertNull(model.uiState.value.sendFailure)
       }

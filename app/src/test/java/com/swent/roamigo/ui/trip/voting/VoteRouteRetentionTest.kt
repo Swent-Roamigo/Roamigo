@@ -22,6 +22,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -69,6 +71,7 @@ class VoteRouteRetentionTest {
       ) {
         RoamigoTheme {
           VoteRoute(
+              userRepository = FakeUserRepository(User("member", "Mia", null)),
               voteRepository = if (showOther) otherRepository else repository,
               tripId = if (showOther) otherVote.tripId else "trip",
               voteId = if (showOther) otherVote.uid else "vote",

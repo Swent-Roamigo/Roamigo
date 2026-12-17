@@ -78,10 +78,8 @@ class FriendRepositoryFirestoreTest {
     `when`(memberQuery.whereEqualTo("status", "PENDING")).thenReturn(pending)
     `when`(pending.whereEqualTo("recipientUserId", "alice")).thenReturn(incoming)
     `when`(pending.whereEqualTo("senderUserId", "alice")).thenReturn(outgoing)
-    for (query in listOf(friends, incoming, outgoing)) {
-      `when`(query.get(Source.SERVER)).thenAnswer {
-        readFailure?.let { failedTask<QuerySnapshot>(it) } ?: successfulTask(querySnapshot())
-      }
+    `when`(friends.get(Source.SERVER)).thenAnswer {
+      readFailure?.let { failedTask<QuerySnapshot>(it) } ?: successfulTask(querySnapshot())
     }
     `when`(reference.get(Source.SERVER)).thenAnswer { successfulTask(document()) }
     `when`(transaction.get(reference)).thenAnswer { document() }
@@ -142,16 +140,12 @@ class FriendRepositoryFirestoreTest {
   }
 
   @Test
-  fun reads_useServerAndTheCurrentUserStatusAndDirectionFilters() = runTest {
+  fun friendsRead_usesServerAndTheCurrentUserAcceptedFilter() = runTest {
     val repository = FriendRepositoryFirestore(db, auth, UnconfinedTestDispatcher(testScheduler))
     stored = record("ACCEPTED")
     assertEquals("request-1", repository.getFriends().single().uid)
-    stored = record(sender = "bob", recipient = "alice")
-    assertEquals("bob", repository.getIncomingRequests().single().senderUserId)
-    stored = record()
-    assertEquals("bob", repository.getOutgoingRequests().single().recipientUserId)
-    verify(collection, times(3)).whereArrayContains("participantIds", "alice")
-    for (query in listOf(friends, incoming, outgoing)) verify(query).get(Source.SERVER)
+    verify(collection).whereArrayContains("participantIds", "alice")
+    verify(friends).get(Source.SERVER)
   }
 
   @Test

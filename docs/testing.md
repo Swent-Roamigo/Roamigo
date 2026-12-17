@@ -15,7 +15,11 @@ Shared fakes and sample data live in `app/src/testShared` and are used by both `
 For vote closing, JVM tests drive ballot and membership confirmation independently, including
 metadata-only changes and listener failure. The linked-vote case in
 `ActivityRepositoryFirestoreEmulatorTest` checks the real trip and ballot document paths
-before closing a suggestion vote.
+before closing a suggestion vote. It also checks that outsiders cannot read live or final ballots.
+
+For voter attribution, `VotesViewModelTest` and `VoteViewModelTest` exercise persisted choices,
+drafts, separate rounds and confirmation loss. `VoterAvatarsTest` and `TripRouteTest` check
+overflow, list interaction, suggestion votes and removal of visible identities on access loss.
 
 ## Commands
 

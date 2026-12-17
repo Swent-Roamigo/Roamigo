@@ -163,22 +163,34 @@ class InviteSheetContentTest {
 
     composeRule.onNodeWithTag(C.Tag.invite_stop).performClick()
 
+    composeRule.onNodeWithText(text(R.string.invite_stop_title)).assertIsDisplayed()
     composeRule.onNodeWithText(text(R.string.invite_stop_message)).assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.invite_stop_confirm)
+        .assertTextEquals(text(R.string.invite_stop_confirm))
     assertEquals(0, stops)
     composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).performClick()
     assertEquals(1, stops)
+    composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).assertDoesNotExist()
   }
 
   @Test
-  fun cancellingTheConfirmationKeepsTheLink() {
+  fun cancellingKeepsTheLinkAndAllowsLaterConfirmation() {
     show(ready)
 
     composeRule.onNodeWithTag(C.Tag.invite_stop).performClick()
     composeRule.onNodeWithText(text(R.string.invite_cancel)).performClick()
 
     assertEquals(0, stops)
-    composeRule.onAllNodesWithTag(C.Tag.invite_stop_confirm).assertCountEquals(0)
+    composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.invite_code).assertTextEquals(ready.token)
     composeRule.onNodeWithTag(C.Tag.invite_share).assertIsDisplayed()
+
+    composeRule.onNodeWithTag(C.Tag.invite_stop).performClick()
+    composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).performClick()
+
+    assertEquals(1, stops)
+    composeRule.onNodeWithTag(C.Tag.invite_stop_confirm).assertDoesNotExist()
   }
 
   @Test

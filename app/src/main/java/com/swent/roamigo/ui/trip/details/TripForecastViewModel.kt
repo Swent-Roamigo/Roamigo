@@ -1,4 +1,5 @@
 // Implemented with assistance from Claude (Anthropic).
+// Destination-date handling updated with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip.details
 
 import androidx.lifecycle.ViewModel
@@ -96,12 +97,14 @@ class TripForecastViewModel(
     job = viewModelScope.launch {
       val startedAt = clock.instant()
       val today = LocalDate.now(clock)
+      val margin = ForecastWindow.DESTINATION_DATE_MARGIN_DAYS
+      // Near the edges only the forecast can tell us which date it is at the destination.
       val next =
           when {
-            endDate.isBefore(today) -> ForecastUiState.Hidden
-            !ForecastWindow.isAvailable(startDate, today) ->
+            endDate.isBefore(today.minusDays(margin)) -> ForecastUiState.Hidden
+            !ForecastWindow.isAvailable(startDate, today.plusDays(margin)) ->
                 ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
-            else -> fetch()
+            else -> fetch(today)
           }
       // Only a forecast is worth keeping when a refresh fails. Any other message, such as "too far
       // ahead", may be out of date by now. A kept forecast does not count as refreshed, so the next
@@ -116,21 +119,38 @@ class TripForecastViewModel(
     }
   }
 
-  private suspend fun fetch(): ForecastUiState =
+  private suspend fun fetch(deviceToday: LocalDate): ForecastUiState =
       try {
         val forecast =
             repository.forecast(location.latitude, location.longitude, startDate, endDate)
-        if (forecast.days.isEmpty()) ForecastUiState.Hidden
-        else ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
+        val today = forecast.destinationToday ?: deviceToday
+        // Saved days at the far edge can confirm availability without a destination date.
+        val hasDaysWithoutDestinationDate =
+            forecast.destinationToday == null && forecast.days.isNotEmpty()
+        outsideWindow(today, hasDaysWithoutDestinationDate)
+            ?: if (forecast.days.isEmpty()) ForecastUiState.Hidden
+            else ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: IllegalArgumentException) {
         // Coordinates that are not on Earth: asking again would fail the same way.
         ForecastUiState.Hidden
       } catch (unavailable: WeatherUnavailableException) {
-        if (unavailable.rateLimited) ForecastUiState.Busy else ForecastUiState.Failed
+        outsideWindow(deviceToday)
+            ?: if (unavailable.rateLimited) ForecastUiState.Busy else ForecastUiState.Failed
       } catch (_: Exception) {
-        ForecastUiState.Failed
+        outsideWindow(deviceToday) ?: ForecastUiState.Failed
+      }
+
+  private fun outsideWindow(
+      today: LocalDate,
+      hasDaysWithoutDestinationDate: Boolean = false,
+  ): ForecastUiState? =
+      when {
+        endDate.isBefore(today) -> ForecastUiState.Hidden
+        !hasDaysWithoutDestinationDate && !ForecastWindow.isAvailable(startDate, today) ->
+            ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
+        else -> null
       }
 
   private companion object {

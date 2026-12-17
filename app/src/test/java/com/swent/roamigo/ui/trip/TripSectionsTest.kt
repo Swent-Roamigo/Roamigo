@@ -102,7 +102,7 @@ class TripSectionsTest {
           repository = InMemoryVoteRepository(),
           tripRepository = FakeTripRepository(),
           activityObservation = NoActivities,
-          authorNames = emptyMap(),
+          members = null,
           isCurrentAccount = { true },
           canWrite = { true },
           onOpenVote = { _, _ -> },

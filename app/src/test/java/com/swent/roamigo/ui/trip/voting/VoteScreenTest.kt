@@ -37,6 +37,8 @@ import com.swent.roamigo.model.trip.voting.VoteOption
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
 import com.swent.roamigo.model.trip.voting.VoteStatus
 import com.swent.roamigo.model.trip.voting.calculateVoteResult
+import com.swent.roamigo.model.users.FakeUserRepository
+import com.swent.roamigo.model.users.User
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import com.swent.roamigo.ui.trip.voting.components.VoteCard
 import org.junit.Assert.assertEquals
@@ -286,6 +288,7 @@ class VoteScreenTest {
     composeRule.setContent {
       RoamigoTheme {
         VoteRoute(
+            userRepository = FakeUserRepository(User("member", "Mia", null)),
             voteRepository = repository,
             tripId = "trip",
             voteId = "vote",
@@ -632,7 +635,18 @@ class VoteScreenTest {
   fun routeTransitionsToFinalResultsIncludingLateBallots() {
     val repository = InteractionVoteRepository()
     repository.finalSource.value = VoteSnapshotSource.SERVER_CONFIRMED
-    composeRule.setContent { RoamigoTheme { VoteRoute(repository, "trip", "vote", "member", {}) } }
+    composeRule.setContent {
+      RoamigoTheme {
+        VoteRoute(
+            repository,
+            "trip",
+            "vote",
+            "member",
+            {},
+            userRepository = FakeUserRepository(User("member", "Mia", null)),
+        )
+      }
+    }
     composeRule.onNodeWithText("Submit vote").assertIsDisplayed()
     composeRule.runOnIdle { repository.vote = repository.vote!!.copy(status = VoteStatus.CLOSED) }
     composeRule.onNodeWithText("No votes cast · no winner").assertIsDisplayed()

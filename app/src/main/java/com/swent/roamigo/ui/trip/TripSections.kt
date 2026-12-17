@@ -32,6 +32,7 @@ import com.swent.roamigo.model.trip.isWritableBy
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.weather.WeatherRepository
 import com.swent.roamigo.ui.map.TripMapUiState
+import com.swent.roamigo.ui.map.TripMemberProfiles
 import com.swent.roamigo.ui.trip.details.rememberTripForecast
 import com.swent.roamigo.ui.trip.itinerary.ActivityRemovalViewModel
 import com.swent.roamigo.ui.trip.itinerary.ItineraryRoute
@@ -66,11 +67,13 @@ internal fun TripSectionHost(
     modifier: Modifier = Modifier,
     section: @Composable (TripSection) -> Unit,
 ) {
-  val sectionStates = key(owner.saveKey) { rememberSaveableStateHolder() }
-  CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-    sectionStates.SaveableStateProvider(selected.name) {
-      if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip, modifier)
-      else section(selected)
+  key(owner.saveKey) {
+    val sectionStates = rememberSaveableStateHolder()
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+      sectionStates.SaveableStateProvider(selected.name) {
+        if (waitingForTrip) TripLandingPlaceholder(tripError, onRetryTrip, modifier)
+        else section(selected)
+      }
     }
   }
 }
@@ -170,7 +173,7 @@ internal fun TripVotes(
     repository: VoteRepository,
     tripRepository: TripRepository,
     activityObservation: TripActivityObservation,
-    authorNames: Map<String, String>,
+    members: TripMemberProfiles?,
     isCurrentAccount: () -> Boolean,
     canWrite: () -> Boolean,
     onOpenVote: (String, Boolean) -> Unit,
@@ -212,7 +215,7 @@ internal fun TripVotes(
       highlightedVoteId = highlightedVoteId,
       onHighlightedVoteVisible = onHighlightedVoteVisible,
       clock = clock,
-      authorNames = authorNames,
+      members = members,
       canWrite = canWrite,
       checkAccount = isCurrentAccount,
       interactionHost = { state, canAct ->

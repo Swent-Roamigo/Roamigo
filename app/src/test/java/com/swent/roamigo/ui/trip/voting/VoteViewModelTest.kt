@@ -134,6 +134,18 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun closeConfirmationCountsConfirmedBallotsWithoutExposingVoterChoices() = runTest {
+    openConfirmation()
+    confirmMembers("member", "other", "third")
+    repository.ballots.value = listOf(ballot("a"), ballot("b").copy(userId = "other"))
+    runCurrent()
+
+    assertEquals(mapOf("a" to 1, "b" to 1), ready().voteCounts)
+    assertEquals(1, ready().missingVoters)
+    assertNull(ready().optionByVoter)
+  }
+
+  @Test
   fun confirmationTracksCurrentMembersWithoutDroppingFormerBallots() = runTest {
     openConfirmation()
     assertNull(ready().missingVoters)
@@ -248,6 +260,29 @@ class VoteViewModelTest {
     runCurrent()
     assertEquals(1, repository.closeCalls)
     assertEquals(VoteStatus.CLOSED, repository.vote?.status)
+  }
+
+  @Test
+  fun completedLiveListenerClearsAttributionAndKeepsLastCounts() = runTest {
+    val finish = CompletableDeferred<Unit>()
+    val ballot = VoteBallot("member", "a", Timestamp(1, 0))
+    val source =
+        object : VoteRepository by repository {
+          override fun observeBallotSnapshots(tripId: String, voteId: String) = flow {
+            emit(BallotSnapshot(listOf(ballot), SERVER_CONFIRMED))
+            finish.await()
+          }
+        }
+    viewModel = VoteViewModel(source, "trip", "vote", "member")
+    store.put("vote", viewModel)
+    runCurrent()
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
+
+    finish.complete(Unit)
+    runCurrent()
+    assertEquals(VoteSyncState.Failed, ready().syncState)
+    assertNull(ready().optionByVoter)
+    assertEquals(1, ready().voteCounts["a"])
   }
 
   @Test
@@ -887,15 +922,42 @@ class VoteViewModelTest {
   }
 
   @Test
+  fun attributionTracksOnlyValidConfirmedBallotsAndNeverTheDraft() = runTest {
+    repository.liveSource.value = SERVER_CONFIRMED
+    createViewModel()
+    runCurrent()
+    assertEquals(emptyMap<String, String>(), ready().optionByVoter)
+    repository.ballots.value = listOf(ballot("a"))
+    runCurrent()
+    viewModel.selectOption("b")
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
+    repository.liveSource.value = PENDING_WRITES
+    runCurrent()
+    assertNull(ready().optionByVoter)
+    assertEquals("b", ready().selectedOptionId)
+    repository.liveSource.value = SERVER_CONFIRMED
+    repository.ballots.value = listOf(ballot("b"))
+    runCurrent()
+    assertEquals(mapOf("member" to "b"), ready().optionByVoter)
+    repository.ballots.value = listOf(ballot("a"), ballot("b"))
+    runCurrent()
+    assertNull(ready().optionByVoter)
+    assertEquals(mapOf("a" to 1, "b" to 1), ready().voteCounts)
+  }
+
+  @Test
   fun observerFailureKeepsReadyStateAndRetriesOnlyListener() = runTest {
+    repository.liveSource.value = SERVER_CONFIRMED
     repository.ballots.value = listOf(ballot("a"))
     createViewModel()
     advanceUntilIdle()
     viewModel.selectOption("b")
+    assertEquals(mapOf("member" to "a"), ready().optionByVoter)
     repository.observationFailure = IllegalStateException("listener disconnected")
     repository.ballots.value = listOf(ballot("a"), VoteBallot("other", "a", Timestamp(1, 0)))
     runCurrent()
     assertEquals(VoteSyncState.Failed, ready().syncState)
+    assertNull(ready().optionByVoter)
     assertEquals(mapOf("a" to 1, "b" to 0), ready().voteCounts)
     assertEquals(interactionVote(), ready().vote)
     assertEquals("a", ready().persistedOptionId)
@@ -1502,8 +1564,6 @@ internal class InteractionVoteRepository : VoteRepository {
   }
 
   override suspend fun createVote(vote: Vote) = error("Not used")
-
-  override suspend fun getVotes(tripId: String): List<Vote> = error("Not used")
 
   override fun observeVote(tripId: String, voteId: String): Flow<Vote?> =
       votes

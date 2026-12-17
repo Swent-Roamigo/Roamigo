@@ -58,42 +58,44 @@ fun VoteResultContent(vote: Vote, result: VoteResult, modifier: Modifier = Modif
     if (vote.parentVoteId != null) Text(stringResource(R.string.vote_revote_round, vote.round))
     vote.options.forEach { option ->
       val leading = option.uid in result.winningOptionIds
-      Surface(
-          modifier =
-              Modifier.fillMaxWidth().testTag(C.Tag.voteResult(option.uid)).semantics(
-                  mergeDescendants = true
-              ) {},
-          shape = MaterialTheme.shapes.small,
-          color =
-              if (leading) MaterialTheme.colorScheme.secondaryContainer
-              else MaterialTheme.colorScheme.surfaceVariant,
-      ) {
-        Row(
-            Modifier.padding(Spacing.medium),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+      OptionWithVoters(vote, option, result.optionByVoter) {
+        Surface(
+            modifier =
+                Modifier.fillMaxWidth().testTag(C.Tag.voteResult(option.uid)).semantics(
+                    mergeDescendants = true
+                ) {},
+            shape = MaterialTheme.shapes.small,
+            color =
+                if (leading) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant,
         ) {
-          Column(Modifier.weight(1f)) {
+          Row(
+              Modifier.padding(Spacing.medium),
+              horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+          ) {
+            Column(Modifier.weight(1f)) {
+              Text(
+                  if (result.currentUserOptionId == option.uid)
+                      stringResource(R.string.vote_option_yours, option.name)
+                  else option.name,
+                  style = MaterialTheme.typography.bodyLarge,
+              )
+              if (leading)
+                  Text(
+                      stringResource(
+                          if (result.isTie) R.string.vote_result_tied_option
+                          else R.string.vote_result_winner
+                      ),
+                      style = MaterialTheme.typography.labelLarge,
+                  )
+            }
+            val count = result.counts[option.uid]
             Text(
-                if (result.currentUserOptionId == option.uid)
-                    stringResource(R.string.vote_option_yours, option.name)
-                else option.name,
-                style = MaterialTheme.typography.bodyLarge,
+                if (count == null) stringResource(R.string.vote_result_pending_count)
+                else pluralStringResource(R.plurals.vote_count, count, count),
+                style = MaterialTheme.typography.bodySmall,
             )
-            if (leading)
-                Text(
-                    stringResource(
-                        if (result.isTie) R.string.vote_result_tied_option
-                        else R.string.vote_result_winner
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                )
           }
-          val count = result.counts[option.uid]
-          Text(
-              if (count == null) stringResource(R.string.vote_result_pending_count)
-              else pluralStringResource(R.plurals.vote_count, count, count),
-              style = MaterialTheme.typography.bodySmall,
-          )
         }
       }
     }

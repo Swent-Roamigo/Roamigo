@@ -89,6 +89,7 @@ import com.swent.roamigo.model.trip.activity.initialSuggestionVoteId
 import com.swent.roamigo.model.trip.activity.newSuggestionPair
 import com.swent.roamigo.model.trip.activity.toActivity
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
+import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.model.trip.voting.VoteSnapshot
 import com.swent.roamigo.model.trip.voting.VoteSnapshotSource
@@ -683,6 +684,41 @@ class TripRouteTest {
   private fun fadoSuggestion() =
       ActivityDraft("Fado night", null, TripLocation(38.71, -9.13, "Alfama"), null, null)
           .newSuggestionPair("trip-id", "fado", initialSuggestionVoteId("fado"), "member")
+
+  @Test
+  fun suggestionVoterListUsesTripProfilesAndDisappearsOnSignOut() {
+    val (suggestion, vote) = fadoSuggestion()
+    val backend = InMemoryVoteRepository(listOf(vote))
+    val votes =
+        object : VoteRepository by backend {
+          override fun observeConfirmedMemberIds(tripId: String) = MutableStateFlow(setOf("member"))
+
+          override fun observeBallotSnapshots(tripId: String, voteId: String) =
+              backend.observeFinalBallotSnapshots(tripId, voteId)
+        }
+    backend.finalBallotSource(vote.tripId, vote.uid).value =
+        Result.success(VoteSnapshotSource.SERVER_CONFIRMED)
+    runBlocking {
+      backend.submitBallot(vote.tripId, vote.uid, VoteBallot("member", "YES", Timestamp(1, 0)))
+    }
+    val auth = signedInAuth()
+    showRoute(
+        false,
+        voteRepository = votes,
+        authRepository = auth,
+        activityRepository = FakeActivityRepository(listOf(suggestion)),
+        users = FakeUserRepository(User("member", "Mia", null)),
+    )
+    composeRule.onNodeWithText("Votes").performClick()
+    composeRule.onNodeWithTag(C.Tag.voters(vote.uid, "NO")).assertDoesNotExist()
+    composeRule.onNodeWithTag(C.Tag.voters(vote.uid, "YES")).performScrollTo().performClick()
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertIsDisplayed()
+    composeRule.onNodeWithTag(C.Tag.vote_dialog).assertDoesNotExist()
+    composeRule.onNodeWithText("Mia").assertIsDisplayed()
+    composeRule.runOnIdle { auth.signOut() }
+    composeRule.onNodeWithTag(C.Tag.voter_list).assertDoesNotExist()
+    composeRule.onNodeWithText("Mia").assertDoesNotExist()
+  }
 
   @Test
   fun signOutDisposesSuggestionParticipationAndRejectsRetainedConfirmation() {

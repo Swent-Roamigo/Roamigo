@@ -32,6 +32,7 @@ import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.navigation.Route
 import com.swent.roamigo.ui.theme.RoamigoTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -217,7 +218,7 @@ class FriendsSearchNavigationTest {
 
     compose.onNodeWithTag(C.Tag.friends_directory_send_prefix + "bob").performClick()
 
-    compose.waitUntil(5_000) { runBlocking { bob.getIncomingRequests().size == 1 } }
+    compose.waitUntil(5_000) { runBlocking { bob.observeIncomingRequests().first().size == 1 } }
 
     compose.onNodeWithTag(C.Tag.friends_search_back).performClick()
 
@@ -236,7 +237,7 @@ class FriendsSearchNavigationTest {
 
     assertEquals(
         1,
-        runBlocking { bob.getIncomingRequests().size },
+        runBlocking { bob.observeIncomingRequests().first().size },
     )
   }
 }

@@ -93,14 +93,6 @@ class FriendRepositoryFirestore(
   }
       .catch { error -> throw if (error is Exception) error.asRepositoryFailure() else error }
 
-  override suspend fun getIncomingRequests(): List<FriendRequest> = operation { user ->
-    pendingRequests(user.uid, "recipientUserId")
-  }
-
-  override suspend fun getOutgoingRequests(): List<FriendRequest> = operation { user ->
-    pendingRequests(user.uid, "senderUserId")
-  }
-
   override suspend fun sendFriendRequest(otherUserId: String): FriendRequest = operation { user ->
     val reference = document(user.uid, otherUserId)
     // Keep this ID stable if Firestore retries the transaction after concurrent changes.
@@ -296,9 +288,6 @@ class FriendRepositoryFirestore(
     if (request.uid != requestId) throw FriendRepositoryException.Conflict()
     return request
   }
-
-  private suspend fun pendingRequests(userId: String, direction: String): List<FriendRequest> =
-      requests(pendingQuery(userId, direction).get(Source.SERVER).await())
 
   private fun pendingQuery(userId: String, direction: String): Query =
       query(userId, FriendRequestStatus.PENDING).whereEqualTo(direction, userId)

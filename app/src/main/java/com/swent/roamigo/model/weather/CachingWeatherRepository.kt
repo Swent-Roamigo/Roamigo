@@ -60,8 +60,9 @@ class CachingWeatherRepository(
       to: LocalDate,
   ): Forecast? {
     val today = LocalDate.now(clock)
-    val first = maxOf(from, today.minusDays(1))
-    val last = minOf(to, ForecastWindow.lastDay(today).plusDays(1))
+    val margin = ForecastWindow.DESTINATION_DATE_MARGIN_DAYS
+    val first = maxOf(from, today.minusDays(margin))
+    val last = minOf(to, ForecastWindow.lastDay(today).plusDays(margin))
     if (first.isAfter(last)) return null
     val forecast = quietly { cache.get(latitude, longitude, first, last) } ?: return null
     return if (forecast.days.isEmpty()) null else forecast.copy(fromCache = true)

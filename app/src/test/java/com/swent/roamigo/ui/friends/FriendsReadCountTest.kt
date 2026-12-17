@@ -91,10 +91,6 @@ class FriendsReadCountTest {
 
     override suspend fun getFriends() = all.value
 
-    override suspend fun getIncomingRequests() = emptyList<FriendRequest>()
-
-    override suspend fun getOutgoingRequests() = emptyList<FriendRequest>()
-
     override suspend fun sendFriendRequest(otherUserId: String) = error("unused")
 
     override suspend fun acceptFriendRequest(otherUserId: String, requestId: String) =

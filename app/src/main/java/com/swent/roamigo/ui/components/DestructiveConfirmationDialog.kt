@@ -2,7 +2,6 @@
 package com.swent.roamigo.ui.components
 
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,18 +41,12 @@ fun DestructiveConfirmationDialog(
       text = { Text(message) },
       confirmButton = {
         if (onConfirm != null) {
-          TextButton(
+          DestructiveTextButton(
+              label = confirmLabel,
               onClick = onConfirm,
               enabled = confirmEnabled,
               modifier = Modifier.testTag(confirmTestTag),
-          ) {
-            Text(
-                confirmLabel,
-                color =
-                    if (confirmEnabled) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
+          )
         }
       },
       dismissButton = {

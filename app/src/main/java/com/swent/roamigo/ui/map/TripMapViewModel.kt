@@ -154,7 +154,7 @@ class TripMapViewModel(
                   trip.memberIds.associateWith {
                     loaded.members[it] ?: memberDisplayInfo(it, null)
                   },
-              photographerNames = loaded.photographerNames.filterKeys { it in trip.memberIds },
+              resolvedMemberNames = loaded.resolvedMemberNames?.filterKeys { it in trip.memberIds },
           )
         }
         refreshMemberProfiles(trip.memberIds)
@@ -340,6 +340,7 @@ class TripMapViewModel(
   private suspend fun refreshMemberProfiles(memberIds: List<String>) {
     val profiles = loadProfiles(memberIds)
     currentCoroutineContext().ensureActive()
+    if (profiles == null) return
     updateLoaded { loaded ->
       val members = memberIds.associateWith { id ->
         profiles[id]?.let { memberDisplayInfo(id, it) }
@@ -354,22 +355,21 @@ class TripMapViewModel(
               .toMap()
       loaded.copy(
           members = members,
-          photographerNames =
-              (loaded.photographerNames.filterKeys { it !in profiles } + names).filterKeys {
-                it in memberIds
-              },
+          resolvedMemberNames =
+              (loaded.resolvedMemberNames.orEmpty().filterKeys { it !in profiles } + names)
+                  .filterKeys { it in memberIds },
       )
     }
   }
 
-  private suspend fun loadProfiles(memberIds: List<String>): Map<String, User> =
+  private suspend fun loadProfiles(memberIds: List<String>): Map<String, User>? =
       try {
         userRepository.getUsers(memberIds.toSet()).associateBy { it.uid }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        // Profiles only decorate the markers: the map stays usable with the fallback names.
-        emptyMap()
+        // Keep the last successful profiles, or leave voter avatars hidden until a refresh.
+        null
       }
 
   companion object {

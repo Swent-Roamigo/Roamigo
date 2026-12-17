@@ -2,6 +2,7 @@
 package com.swent.roamigo.ui.map
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,21 +17,29 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -41,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.mapbox.geojson.Point
 import com.mapbox.maps.ViewAnnotationAnchor
 import com.mapbox.maps.extension.compose.MapboxMap
@@ -49,9 +59,12 @@ import com.mapbox.maps.viewannotation.annotationAnchor
 import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import com.swent.roamigo.R
+import com.swent.roamigo.model.destination.DestinationPhoto
+import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.resources.C
 import com.swent.roamigo.ui.components.AppBottomBar
+import com.swent.roamigo.ui.components.PhotoCreditsDialog
 import com.swent.roamigo.ui.components.markNotImplemented
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 import com.swent.roamigo.ui.theme.Spacing
@@ -69,8 +82,9 @@ fun TripOverviewMapRoute(
     onTripsClick: () -> Unit = {},
     onMapClick: () -> Unit = {},
     onFriendsClick: () -> Unit = rememberNotImplementedAction(),
+    destinationRepository: DestinationRepository? = null,
 ) {
-  val viewModel = viewModel { TripOverviewMapViewModel(tripRepository) }
+  val viewModel = viewModel { TripOverviewMapViewModel(tripRepository, destinationRepository) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
   TripOverviewMapScreen(
@@ -154,6 +168,7 @@ fun TripOverviewMapScreen(
             TripRows(
                 uiState.markers,
                 onMarkerClick,
+                photos = uiState.photos,
                 today = today,
                 modifier =
                     Modifier.width(LANDSCAPE_ROWS_WIDTH)
@@ -172,6 +187,7 @@ fun TripOverviewMapScreen(
           TripRows(
               uiState.markers,
               onMarkerClick,
+              photos = uiState.photos,
               today = today,
               modifier = Modifier.heightIn(max = TRIP_ROWS_MAX_HEIGHT),
           )
@@ -267,18 +283,18 @@ internal fun TripRows(
     markers: List<TripMarkerUiState>,
     onTripClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    photos: Map<String, DestinationPhoto> = emptyMap(),
     today: LocalDate = LocalDate.now(),
 ) {
+  var creditsFor by remember { mutableStateOf<String?>(null) }
   val trips = markers.groupBy { it.tripId }
   if (trips.isEmpty()) return
-  Column(
-      modifier =
-          modifier
-              .verticalScroll(rememberScrollState())
-              .padding(horizontal = Spacing.screenPadding),
+  // Lazy, so a thumbnail far outside the visible area does not start an image request.
+  LazyColumn(
+      modifier = modifier.padding(horizontal = Spacing.screenPadding),
       verticalArrangement = Arrangement.spacedBy(Spacing.small),
   ) {
-    trips.forEach { (tripId, tripMarkers) ->
+    items(trips.entries.toList(), key = { it.key }) { (tripId, tripMarkers) ->
       Surface(
           onClick = { onTripClick(tripId) },
           modifier = Modifier.fillMaxWidth().testTag(C.Tag.trip_overview_row_prefix + tripId),
@@ -292,6 +308,7 @@ internal fun TripRows(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
         ) {
+          TripThumbnail(tripId, photos[tripId])
           Column(modifier = Modifier.weight(1f)) {
             Text(
                 tripMarkers.first().title,
@@ -312,6 +329,22 @@ internal fun TripRows(
               )
             }
           }
+          if (tripId in photos) {
+            IconButton(
+                onClick = { creditsFor = tripId },
+                modifier =
+                    Modifier.size(CREDIT_BUTTON_SIZE).testTag(TripRowTestTags.credit(tripId)),
+            ) {
+              Icon(
+                  Icons.Outlined.Info,
+                  stringResource(
+                      R.string.destination_photo_info_description,
+                      tripMarkers.first().locationName,
+                  ),
+                  Modifier.size(CREDIT_ICON_SIZE),
+              )
+            }
+          }
           Icon(
               painter = painterResource(R.drawable.ic_c2_chevron_right),
               contentDescription = null,
@@ -322,7 +355,71 @@ internal fun TripRows(
       }
     }
   }
+  creditsFor?.let { tripId ->
+    photos[tripId]?.let { photo ->
+      PhotoCreditsDialog(
+          title = photo.title,
+          creator = photo.creator,
+          credit = photo.credit,
+          license = photo.license,
+          sourceUrl = photo.sourceUrl,
+          licenseUrl = photo.licenseUrl,
+          closeLabel = stringResource(android.R.string.ok),
+          onDismiss = { creditsFor = null },
+      )
+    }
+  }
 }
+
+/**
+ * The trip's photo, or a neutral placeholder while there is none. While a photo loads, and if it
+ * cannot (for example offline once the image cache is gone), the stock destination picture shows
+ * instead of an empty box.
+ */
+@Composable
+private fun TripThumbnail(tripId: String, photo: DestinationPhoto?) {
+  val shape = MaterialTheme.shapes.small
+  Box(
+      modifier =
+          Modifier.size(THUMBNAIL_SIZE)
+              .clip(shape)
+              .background(MaterialTheme.colorScheme.surfaceVariant),
+      contentAlignment = Alignment.Center,
+  ) {
+    if (photo == null) {
+      Icon(
+          Icons.Outlined.Place,
+          contentDescription = null,
+          modifier = Modifier.testTag(TripRowTestTags.placeholder(tripId)),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    } else {
+      AsyncImage(
+          model = photo.imageUrl,
+          // Decorative: the row already names the trip.
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          placeholder = painterResource(R.drawable.destination_placeholder),
+          error = painterResource(R.drawable.destination_placeholder),
+          // The tag is on the image itself, so it disappears if the image is ever removed.
+          modifier = Modifier.fillMaxSize().testTag(TripRowTestTags.photo(tripId)),
+      )
+    }
+  }
+}
+
+/** Test tags of the thumbnail and photo credit of a trip row. */
+internal object TripRowTestTags {
+  fun photo(tripId: String) = "trip_overview_photo_$tripId"
+
+  fun placeholder(tripId: String) = "trip_overview_photo_placeholder_$tripId"
+
+  fun credit(tripId: String) = "trip_overview_photo_credit_$tripId"
+}
+
+private val THUMBNAIL_SIZE = 48.dp
+private val CREDIT_BUTTON_SIZE = 36.dp
+private val CREDIT_ICON_SIZE = 18.dp
 
 private val MAP_CARD_RADIUS = 20.dp
 

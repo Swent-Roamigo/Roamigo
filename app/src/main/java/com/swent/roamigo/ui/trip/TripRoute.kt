@@ -242,7 +242,7 @@ internal fun TripRoute(
                 voteRepository,
                 tripRepository,
                 shared.model,
-                loaded?.members.orEmpty().mapValues { it.value.displayName },
+                loaded?.memberProfiles,
                 ::canUseTrip,
                 {
                   hasVoteWriteAccess(

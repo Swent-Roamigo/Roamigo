@@ -4,6 +4,7 @@ package com.swent.roamigo.ui.trip.voting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.Timestamp
+import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteBallot
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -15,6 +16,7 @@ import com.swent.roamigo.model.trip.voting.confirmedResult
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -151,7 +153,12 @@ class VoteViewModel(
     } catch (_: Exception) {
       _uiState.update { state ->
         when (state) {
-          is VoteUiState.Ready -> state.copy(syncState = VoteSyncState.Failed, missingVoters = null)
+          is VoteUiState.Ready ->
+              state.copy(
+                  syncState = VoteSyncState.Failed,
+                  missingVoters = null,
+                  optionByVoter = null,
+              )
           else -> VoteUiState.LoadError(VoteLoadError.BALLOTS_FAILED)
         }
       }
@@ -173,9 +180,17 @@ class VoteViewModel(
     } else if (observeParticipation && current.createdByUserId == userId) {
       observeClosingParticipation(current)
     } else {
-      voteRepository.observeBallots(tripId, voteId).collect { ballots ->
-        publishBallots(current, calculateVoteResult(current.options, ballots, userId))
-      }
+      voteRepository
+          .observeBallotSnapshots(tripId, voteId)
+          .failOnBallotListenerCompletion()
+          .collect { snapshot ->
+            val result = calculateVoteResult(current.options, snapshot.ballots, userId)
+            publishBallots(
+                current,
+                result,
+                includeAttribution = snapshot.source == VoteSnapshotSource.SERVER_CONFIRMED,
+            )
+          }
     }
   }
 
@@ -194,10 +209,13 @@ class VoteViewModel(
             .catch { emit(null) }
     voteRepository
         .observeBallotSnapshots(tripId, voteId)
-        .onCompletion { if (it == null) error("Ballot listener ended") }
+        .failOnBallotListenerCompletion()
         .map { calculateVoteResult(current.options, it.ballots, userId) to it.source }
         .combine(members) { (result, source), ids -> result to missingVoters(result, source, ids) }
-        .collect { (result, missing) -> publishBallots(current, result, missing) }
+        .collect { (result, missing) ->
+          // Close confirmation shows a participation warning and has no options to attribute.
+          publishBallots(current, result, missing, includeAttribution = false)
+        }
   }
 
   private fun missingVoters(
@@ -211,16 +229,22 @@ class VoteViewModel(
     return members.count { it !in choices }.takeIf { it > 0 }
   }
 
-  private fun publishBallots(current: Vote, result: VoteResult, missing: Int? = null) {
+  private fun publishBallots(
+      current: Vote,
+      result: VoteResult,
+      missing: Int? = null,
+      includeAttribution: Boolean,
+  ) {
     _uiState.update { state ->
       when (state) {
-        is VoteUiState.Ready -> state.withBallotSnapshot(result, missing)
+        is VoteUiState.Ready -> state.withBallotSnapshot(result, missing, includeAttribution)
         VoteUiState.Loading ->
             VoteUiState.Ready(
                 current,
                 result.currentUserOptionId,
                 isCreator = current.createdByUserId == userId,
                 voteCounts = result.counts,
+                optionByVoter = result.optionByVoter.takeIf { includeAttribution },
                 missingVoters = missing,
             )
         else -> state
@@ -297,13 +321,20 @@ class VoteViewModel(
 private fun VoteUiState.Ready.withBallotSnapshot(
     result: VoteResult,
     missing: Int?,
+    includeAttribution: Boolean,
 ): VoteUiState.Ready =
     copy(
         persistedOptionId = result.currentUserOptionId,
         missingVoters = missing,
         voteCounts = result.counts,
+        optionByVoter = result.optionByVoter.takeIf { includeAttribution },
         selectedOptionId =
             if (hasUnsavedSelection || isSubmitting) selectedOptionId
             else result.currentUserOptionId,
         syncState = VoteSyncState.Synced,
     )
+
+internal fun Flow<BallotSnapshot>.failOnBallotListenerCompletion(): Flow<BallotSnapshot> =
+    onCompletion { cause ->
+      if (cause == null) error("Ballot listener ended")
+    }
