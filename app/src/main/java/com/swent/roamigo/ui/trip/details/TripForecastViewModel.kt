@@ -1,4 +1,5 @@
 // Implemented with assistance from Claude (Anthropic).
+// Destination-date handling updated with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip.details
 
 import androidx.lifecycle.ViewModel
@@ -96,12 +97,14 @@ class TripForecastViewModel(
     job = viewModelScope.launch {
       val startedAt = clock.instant()
       val today = LocalDate.now(clock)
+      val margin = ForecastWindow.DESTINATION_DATE_MARGIN_DAYS
+      // Near the edges only the forecast can tell us which date it is at the destination.
       val next =
           when {
-            endDate.isBefore(today) -> ForecastUiState.Hidden
-            !ForecastWindow.isAvailable(startDate, today) ->
+            endDate.isBefore(today.minusDays(margin)) -> ForecastUiState.Hidden
+            !ForecastWindow.isAvailable(startDate, today.plusDays(margin)) ->
                 ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
-            else -> fetch()
+            else -> fetch(today)
           }
       // Only a forecast is worth keeping when a refresh fails. Any other message, such as "too far
       // ahead", may be out of date by now. A kept forecast does not count as refreshed, so the next
@@ -116,12 +119,19 @@ class TripForecastViewModel(
     }
   }
 
-  private suspend fun fetch(): ForecastUiState =
+  private suspend fun fetch(deviceToday: LocalDate): ForecastUiState =
       try {
         val forecast =
             repository.forecast(location.latitude, location.longitude, startDate, endDate)
-        if (forecast.days.isEmpty()) ForecastUiState.Hidden
-        else ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
+        // The cache can supply usable days without knowing the current destination date.
+        val today = forecast.destinationToday ?: deviceToday.takeIf { forecast.days.isEmpty() }
+        when {
+          today != null && endDate.isBefore(today) -> ForecastUiState.Hidden
+          today != null && !ForecastWindow.isAvailable(startDate, today) ->
+              ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
+          forecast.days.isEmpty() -> ForecastUiState.Hidden
+          else -> ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: IllegalArgumentException) {

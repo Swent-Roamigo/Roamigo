@@ -54,8 +54,9 @@ class OpenMeteoWeatherRepository(
     val today = LocalDate.now(clock)
     // The device and the destination can be a day apart, so ask for one day more on each side and
     // cut the answer to the destination's own window once its time zone is known.
-    val first = maxOf(from, today.minusDays(ZONE_MARGIN_DAYS))
-    val last = minOf(to, ForecastWindow.lastDay(today).plusDays(ZONE_MARGIN_DAYS))
+    val margin = ForecastWindow.DESTINATION_DATE_MARGIN_DAYS
+    val first = maxOf(from, today.minusDays(margin))
+    val last = minOf(to, ForecastWindow.lastDay(today).plusDays(margin))
     val fetchedAt = clock.instant()
     if (first.isAfter(last)) return Forecast(emptyList(), fetchedAt, destinationToday = today)
 
@@ -212,7 +213,6 @@ class OpenMeteoWeatherRepository(
     const val DAILY_FIELDS =
         "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     const val TIMEOUT_SECONDS = 12L
-    const val ZONE_MARGIN_DAYS = 1L
     const val COORDINATE_DECIMALS = 3
     const val MAX_OFFSET_SECONDS = 18 * 60 * 60
     const val ATTEMPTS = 2

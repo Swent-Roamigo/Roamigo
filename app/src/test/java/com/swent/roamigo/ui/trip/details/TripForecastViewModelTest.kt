@@ -1,4 +1,5 @@
 // Implemented with assistance from Claude (Anthropic).
+// Destination-date tests added with assistance from OpenAI Codex.
 package com.swent.roamigo.ui.trip.details
 
 import com.swent.roamigo.model.TripLocation
@@ -172,12 +173,79 @@ class TripForecastViewModelTest {
     val today = LocalDate.of(2026, 11, 23)
     val inside = FakeWeatherRepository(listOf(day(today.plusDays(14))))
     val insideModel = viewModel(inside, today.plusDays(14), today.plusDays(16))
-    val beyondModel = viewModel(FakeWeatherRepository(), today.plusDays(15), today.plusDays(17))
+    val beyond = FakeWeatherRepository()
+    val beyondModel = viewModel(beyond, today.plusDays(15), today.plusDays(17))
 
     advanceUntilIdle()
 
     assertTrue(insideModel.state.value is ForecastUiState.Ready)
     assertEquals(ForecastUiState.TooFar(today.plusDays(1)), beyondModel.state.value)
+    assertEquals(listOf(today.plusDays(15) to today.plusDays(17)), beyond.requests)
+  }
+
+  @Test
+  fun aDestinationOneDayBehindCanStillBeTooFarAhead() = runTest {
+    val deviceToday = LocalDate.now(clock)
+    val start = deviceToday.plusDays(14)
+    val repository =
+        FakeWeatherRepository(listOf(day(start)), destinationToday = deviceToday.minusDays(1))
+    val model = viewModel(repository, start, start.plusDays(1))
+
+    advanceUntilIdle()
+
+    assertEquals(ForecastUiState.TooFar(deviceToday), model.state.value)
+    assertEquals(listOf(start to start.plusDays(1)), repository.requests)
+  }
+
+  @Test
+  fun aDestinationOneDayAheadCanAlreadyHaveAForecast() = runTest {
+    val deviceToday = LocalDate.now(clock)
+    val start = deviceToday.plusDays(15)
+    val repository =
+        FakeWeatherRepository(listOf(day(start)), destinationToday = deviceToday.plusDays(1))
+    val model = viewModel(repository, start, start.plusDays(1))
+
+    advanceUntilIdle()
+
+    assertEquals(listOf(day(start)), (model.state.value as ForecastUiState.Ready).days)
+  }
+
+  @Test
+  fun theTripCanStillBeUnderwayAtADestinationOneDayBehind() = runTest {
+    val destinationToday = LocalDate.now(clock).minusDays(1)
+    val repository =
+        FakeWeatherRepository(listOf(day(destinationToday)), destinationToday = destinationToday)
+    val model = viewModel(repository, destinationToday.minusDays(1), destinationToday)
+
+    advanceUntilIdle()
+
+    assertEquals(listOf(day(destinationToday)), (model.state.value as ForecastUiState.Ready).days)
+  }
+
+  @Test
+  fun theTripCanAlreadyBeOverAtADestinationOneDayAhead() = runTest {
+    val deviceToday = LocalDate.now(clock)
+    val repository =
+        FakeWeatherRepository(listOf(day(deviceToday)), destinationToday = deviceToday.plusDays(1))
+    val model = viewModel(repository, deviceToday.minusDays(1), deviceToday)
+
+    advanceUntilIdle()
+
+    assertEquals(ForecastUiState.Hidden, model.state.value)
+    assertEquals(listOf(deviceToday.minusDays(1) to deviceToday), repository.requests)
+  }
+
+  @Test
+  fun savedDaysWithoutADestinationDateStillShowAtTheEdgeOfTheWindow() = runTest {
+    val start = LocalDate.now(clock).plusDays(15)
+    val repository = FlakyNetwork(offline = true, days = listOf(day(start)))
+    val model = TripForecastViewModel(lisbon, start, start.plusDays(1), repository, clock)
+
+    advanceUntilIdle()
+
+    val ready = model.state.value as ForecastUiState.Ready
+    assertEquals(listOf(day(start)), ready.days)
+    assertTrue(ready.fromCache)
   }
 
   @Test
