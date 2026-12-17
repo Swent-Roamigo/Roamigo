@@ -32,7 +32,6 @@ internal fun PhotoCreditsDialog(
     license: String,
     sourceUrl: String?,
     licenseUrl: String?,
-    closeLabel: String,
     onDismiss: () -> Unit,
 ) {
   val uriHandler = LocalUriHandler.current
@@ -70,7 +69,7 @@ internal fun PhotoCreditsDialog(
             onClick = onDismiss,
             modifier = Modifier.semantics { testTag = PhotoCreditsDialogTestTags.CLOSE },
         ) {
-          Text(closeLabel)
+          Text(stringResource(R.string.close))
         }
       },
   )

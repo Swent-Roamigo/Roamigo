@@ -229,7 +229,6 @@ internal fun MainTripCard(
         license = photo.license,
         sourceUrl = photo.sourceUrl,
         licenseUrl = photo.licenseUrl,
-        closeLabel = stringResource(android.R.string.ok),
         onDismiss = { showCredits = false },
     )
   }

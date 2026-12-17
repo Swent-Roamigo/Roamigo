@@ -82,7 +82,6 @@ internal fun TripReadyHeader(dateSummary: String, photo: Bundle?) {
         license = photo.getString("license").orEmpty(),
         sourceUrl = photo.getString("source"),
         licenseUrl = photo.getString("licenseUrl"),
-        closeLabel = stringResource(android.R.string.ok),
         onDismiss = { showPhotoCredits = false },
     )
   }

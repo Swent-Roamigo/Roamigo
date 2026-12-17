@@ -50,7 +50,7 @@ class TripPhotoCardTest {
     rule.onNodeWithTag(PhotoCreditsDialogTestTags.TITLE).assertTextEquals("Lisbon view")
     rule.onNodeWithTag(PhotoCreditsDialogTestTags.CREATOR).assertIsDisplayed()
     rule.onNodeWithTag(PhotoCreditsDialogTestTags.CREDIT).assertTextEquals("Photo credit")
-    rule.onNodeWithTag(PhotoCreditsDialogTestTags.CLOSE).performClick()
+    rule.onNodeWithTag(PhotoCreditsDialogTestTags.CLOSE).assertTextEquals("Close").performClick()
     rule.onNodeWithTag(C.Tag.trips_main_trip_card).performClick()
     rule.runOnIdle { assertEquals(1, opened) }
   }
