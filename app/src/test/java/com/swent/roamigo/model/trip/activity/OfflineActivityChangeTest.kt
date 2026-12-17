@@ -619,6 +619,7 @@ class OfflineActivityChangeTest {
       val successful =
           queue.enqueueChange(key, "removed", ActivityChange.Removal("Museum", clock.instant()))
       queue.setChangeStatus(successful, ActivityCreationStatus.Confirmed)
+      queue.markServerObserved("owner", listOf(successful)) { true }
 
       queue.acknowledgeConfirmed(
           "owner",
@@ -1572,6 +1573,114 @@ class OfflineActivityChangeTest {
         }
       }
       collector.cancelAndJoin()
+    }
+  }
+
+  @Test
+  fun anAcknowledgedRemovalStaysHiddenUntilTheServerSnapshotOmitsIt() = runBlocking {
+    seed("museum", "zoo")
+    val oldActivities = storedActivities()
+    val server =
+        MutableStateFlow<TripReadResult<List<Activity>>>(
+            TripReadResult.ServerConfirmed(oldActivities)
+        )
+    liveRead = server
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.holdRemoval("trip", "museum", "Museum", clock.instant())
+      val shown = MutableStateFlow<List<Activity>?>(null)
+      val collector = launch { repository.observeActivities("trip").collect { shown.value = it } }
+      try {
+        withTimeout(5_000) { shown.first { it?.map(Activity::uid) == listOf("zoo") } }
+        assertFalse(sync(queue).replay("owner"))
+        val removal = queue.observeChanges("owner").first().single()
+        queue.acknowledgeConfirmed(
+            "owner",
+            "trip",
+            setOf(ActivityOperationId(removal.operationId, false)),
+        ) {
+          true
+        }
+        assertTrue(queue.observeChanges("owner").first().single().outcomeShown)
+
+        // A server read can update the plan while it still has the removed activity.
+        server.value =
+            TripReadResult.ServerConfirmed(
+                oldActivities.map { if (it.uid == "zoo") it.copy(name = "New zoo name") else it },
+            )
+        val delayed =
+            withTimeout(5_000) {
+              shown.first { it?.any { day -> day.name == "New zoo name" } == true }
+            }
+        assertEquals(listOf("zoo"), delayed?.map(Activity::uid))
+        assertEquals(
+            removal.operationId,
+            queue.observeChanges("owner").first().single().operationId,
+        )
+
+        server.value = serverConfirmed()
+        withTimeout(5_000) { queue.observeChanges("owner").first { it.isEmpty() } }
+        assertEquals(listOf("zoo"), shown.value?.map(Activity::uid))
+      } finally {
+        collector.cancelAndJoin()
+      }
+    }
+  }
+
+  @Test
+  fun aSecondListenerAndAnEditFormReadCannotAcknowledgeAnOldServerSnapshot() = runBlocking {
+    seed("museum", "zoo")
+    val server = MutableStateFlow<TripReadResult<List<Activity>>>(serverConfirmed())
+    liveRead = server
+    withQueue { queue ->
+      val repository = repository(queue)
+      repository.updateActivity("trip", "museum", renamed(), draft, "museum-edit")
+      val shown = MutableStateFlow<List<Activity>?>(null)
+      val collector = launch { repository.observeActivities("trip").collect { shown.value = it } }
+      try {
+        withTimeout(5_000) {
+          shown.first {
+            it?.singleOrNull { activity -> activity.uid == "museum" }?.name == "Renamed"
+          }
+        }
+        assertFalse(sync(queue).replay("owner"))
+        queue.acknowledgeConfirmed(
+            "owner",
+            "trip",
+            setOf(ActivityOperationId("museum-edit", false)),
+        ) {
+          true
+        }
+
+        // A second listener receives the same server-confirmed snapshot as the first.
+        repository.observeActivityReads("trip").first()
+        // Queuing another edit also reads a snapshot once to load the current activity.
+        repository.updateActivity(
+            "trip",
+            "zoo",
+            draft.copy(name = "New zoo name"),
+            draft,
+            "zoo-edit",
+        )
+        val stale = queue.observeChanges("owner").first().single { it.operationId == "museum-edit" }
+        assertTrue(stale.outcomeShown)
+        assertFalse(stale.serverObserved)
+        val stillShown =
+            withTimeout(5_000) {
+              shown.first { it?.any { activity -> activity.name == "New zoo name" } == true }
+            }
+        assertEquals("Renamed", stillShown?.single { it.uid == "museum" }?.name)
+
+        server.value = serverConfirmed()
+        withTimeout(5_000) {
+          queue.observeChanges("owner").first {
+            it.none { entry -> entry.operationId == "museum-edit" }
+          }
+        }
+        assertEquals("Renamed", shown.value?.single { it.uid == "museum" }?.name)
+      } finally {
+        collector.cancelAndJoin()
+      }
     }
   }
 

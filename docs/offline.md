@@ -101,8 +101,9 @@ queue cannot be written, the notice stays and a snackbar asks the user to try ag
 hidden by a later success stays hidden even after the success is removed, and expires with the
 other undisplayed outcomes.
 
-`ConfirmedEditTracker` keeps a confirmed edit visible until the read shows the server's copy.
-Cleanup also waits for that snapshot so finishing the snackbar cannot briefly restore the old edit.
+`ConfirmedActivityChangeTracker` keeps a confirmed edit visible while its server copy is on the
+way. It also keeps a confirmed removal hidden until a server-confirmed snapshot omits the activity.
+Acknowledging a snackbar leaves those projections in place while the plan catches up.
 
 ## Removing with Undo
 
@@ -216,18 +217,21 @@ Accepted limitations: `SentWorkLog` lives in memory, so a confirmation is lost i
 A reconnect is only seen while the trip is open, in front or behind another page, so a pass that ends
 after the user left the trip is not confirmed.
 
-Opening a trip also prunes the signed-in account's undisplayed outcomes seven days after settlement.
-For outcomes saved before settlement times were recorded, the seven days start when the app first
-runs cleanup. An expired confirmed edit still needs a server snapshot for its trip. Waiting entries
-include work blocked behind an earlier operation and removals within their Undo window. They stay
-queued through cleanup. The account's highest change sequence is saved separately in the same
-DataStore transaction so the next change keeps its place after a restart.
+Opening a trip also prunes the signed-in account's outcomes after their seven-day retention window.
+For confirmed operations the window starts at confirmation, or at first cleanup for older records
+without a timestamp. Confirmed edits and removals expire even when a server snapshot never arrives.
+For refusals the window starts when their trip first opens after the refusal, so an outcome can
+still be shown after a long absence. A superseded refusal can start retention during cleanup
+because its notice is already hidden. Waiting entries include work blocked behind an earlier
+operation and removals within their Undo window. They stay queued through cleanup. The account's
+highest change sequence is saved separately in the same DataStore transaction so the next change
+keeps its place after a restart.
 
 ## Testing it
 
 - Unit tests use fakes for the queue's dependencies and control the clock and the dispatcher, so
   the tests of the sync, the tracker and the undo window run without WorkManager.
-- `OfflineActivityChangeTest` and `ConfirmedEditTrackerTest` cover the order, the retries and the
+- `OfflineActivityChangeTest` and `ConfirmedActivityChangeTrackerTest` cover the order, retries and the
   provenance of the displayed data.
 - `OfflineActivityRepositoryTest` and `ActivityChangeQueueTest` cover the queue and the repository
   decorator. `OfflineActivityCreationFlowTest` in `app/src/androidTest` runs the creation flow

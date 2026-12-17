@@ -8,7 +8,7 @@ import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class ConfirmedEditTrackerTest {
+class ConfirmedActivityChangeTrackerTest {
   private val draft =
       ActivityDraft(
           "Museum",
@@ -18,7 +18,7 @@ class ConfirmedEditTrackerTest {
           null,
       )
   private val museum = activity("museum")
-  private val tracker = ConfirmedEditTracker()
+  private val tracker = ConfirmedActivityChangeTracker()
 
   @Test
   fun waitingChangesArePendingAndRejectedOnesAreNot() {
@@ -101,12 +101,12 @@ class ConfirmedEditTrackerTest {
     val confirmed = change("museum", "edit", ActivityCreationStatus.Confirmed)
     assertEquals(
         emptyList<QueuedActivityChange>(),
-        tracker.observedServerEdits(listOf(confirmed), listOf(museum), emptySet()),
+        tracker.observedServerChanges(listOf(confirmed), listOf(museum)),
     )
 
     assertEquals(
         listOf(confirmed),
-        tracker.observedServerEdits(listOf(confirmed), emptyList(), emptySet()),
+        tracker.observedServerChanges(listOf(confirmed), emptyList()),
     )
   }
 

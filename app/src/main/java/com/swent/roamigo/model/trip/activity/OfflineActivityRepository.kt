@@ -248,45 +248,35 @@ internal class OfflineActivityRepository(
       observeActivitySnapshots(tripId).map { result -> result.map { it.activities } }
 
   override fun observeActivitySnapshots(tripId: String): Flow<TripReadResult<ActivitySnapshot>> =
+      observeProjectedSnapshots(tripId, reconcileConfirmed = true)
+
+  private fun observeProjectedSnapshots(
+      tripId: String,
+      reconcileConfirmed: Boolean,
+  ): Flow<TripReadResult<ActivitySnapshot>> =
       ownedFlow(TripReadResult.SignedOut) { userId ->
-        flow<TripReadResult<ActivitySnapshot>> {
-          // A server snapshot from a listener opened after these writes reflects them or newer
-          // work.
-          val confirmedBeforeListening =
-              queue
-                  .observeChanges(userId)
-                  .first()
-                  .filter { it.key.tripId == tripId && it.needsServerCopy }
-                  .mapTo(mutableSetOf()) { it.sequence }
-          val confirmed = ConfirmedEditTracker()
-          emitAll(
-              combine(remote.observeActivitySnapshots(tripId), queue.observeEntries(userId)) {
-                  read,
-                  (creations, changes) ->
-                if (currentUserId() != userId) return@combine TripReadResult.SignedOut
-                val tripChanges = changes.filter { it.key.tripId == tripId }
-                val pending = confirmed.pendingFrom(tripChanges, read.activitiesOrNull())
-                val observed =
-                    if (read is TripReadResult.ServerConfirmed) {
-                      confirmed.observedServerEdits(
-                          tripChanges,
-                          read.value.activities,
-                          confirmedBeforeListening,
-                      )
-                    } else emptyList()
-                try {
-                  queue.markServerObserved(userId, observed) { currentUserId() == userId }
-                } catch (_: IOException) {
-                  // A later snapshot can retry cleanup without interrupting the plan.
-                }
-                if (currentUserId() != userId) return@combine TripReadResult.SignedOut
-                val observedSequences = observed.mapTo(mutableSetOf()) { it.sequence }
-                read.withLocalWork(
-                    tripId,
-                    creations,
-                    pending.filterNot { it.serverObserved || it.sequence in observedSequences },
-                )
-              }
+        val confirmed = ConfirmedActivityChangeTracker()
+        combine(remote.observeActivitySnapshots(tripId), queue.observeEntries(userId)) {
+            read,
+            (creations, changes) ->
+          if (currentUserId() != userId) return@combine TripReadResult.SignedOut
+          val tripChanges = changes.filter { it.key.tripId == tripId }
+          val pending = confirmed.pendingFrom(tripChanges, read.activitiesOrNull())
+          val observed =
+              if (reconcileConfirmed && read is TripReadResult.ServerConfirmed) {
+                confirmed.observedServerChanges(tripChanges, read.value.activities)
+              } else emptyList()
+          try {
+            queue.markServerObserved(userId, observed) { currentUserId() == userId }
+          } catch (_: IOException) {
+            // A later snapshot can retry cleanup without interrupting the plan.
+          }
+          if (currentUserId() != userId) return@combine TripReadResult.SignedOut
+          val observedSequences = observed.mapTo(mutableSetOf()) { it.sequence }
+          read.withLocalWork(
+              tripId,
+              creations,
+              pending.filterNot { it.serverObserved || it.sequence in observedSequences },
           )
         }
       }
@@ -360,10 +350,11 @@ internal class OfflineActivityRepository(
 
   /** The activity as this device shows it, with the changes still waiting applied. */
   private suspend fun localActivity(tripId: String, activityId: String): Activity? {
+    // A one-shot listener can receive a snapshot already held by another listener.
     val activities =
-        when (val read = observeActivityReads(tripId).first()) {
-          is TripReadResult.ServerConfirmed -> read.value
-          is TripReadResult.Cached -> read.value
+        when (val read = observeProjectedSnapshots(tripId, reconcileConfirmed = false).first()) {
+          is TripReadResult.ServerConfirmed -> read.value.activities
+          is TripReadResult.Cached -> read.value.activities
           TripReadResult.UnavailableOffline -> throw ActivityChangeException.Network()
           TripReadResult.PermissionDenied -> throw ActivityChangeException.PermissionDenied()
           TripReadResult.SignedOut -> throw ActivityChangeException.NotAuthenticated()
@@ -396,8 +387,8 @@ internal class OfflineActivityRepository(
   }
 }
 
-/** Keeps an edit seen waiting applied once confirmed, until the read shows its server copy. */
-internal class ConfirmedEditTracker {
+/** Keeps pending edits and removals applied while the plan catches up to the server. */
+internal class ConfirmedActivityChangeTracker {
   private val seenWaiting = mutableSetOf<String>()
   // The edited activity as the read showed it when the edit was confirmed, by operation ID.
   private val confirmedOn = mutableMapOf<String, Activity?>()
@@ -412,6 +403,9 @@ internal class ConfirmedEditTracker {
     seenWaiting.retainAll(queued)
     confirmedOn.keys.retainAll(queued)
     return changes.filter { change ->
+      if (change.change is ActivityChange.Removal) {
+        return@filter change.status == ActivityCreationStatus.Waiting || change.needsServerCopy
+      }
       val id = change.operationId
       val activity = shown?.find { it.uid == change.key.activityId }
       if (change.status == ActivityCreationStatus.Waiting) seenWaiting += id
@@ -424,35 +418,32 @@ internal class ConfirmedEditTracker {
     }
   }
 
-  /**
-   * Finds edits the server read can replace. Compare successive server versions of the same
-   * activity, or check whether applying the confirmed edits in order leaves its details unchanged.
-   */
-  fun observedServerEdits(
+  /** Finds changes reflected or superseded in a server-confirmed snapshot. */
+  fun observedServerChanges(
       changes: List<QueuedActivityChange>,
       activities: List<Activity>,
-      confirmedBeforeListening: Set<Long>,
   ): List<QueuedActivityChange> {
-    val edits = changes.filter { it.needsServerCopy }
-    serverAtConfirmation.keys.retainAll(edits.mapTo(mutableSetOf()) { it.sequence })
+    val unobserved = changes.filter { it.needsServerCopy }
+    serverAtConfirmation.keys.retainAll(unobserved.mapTo(mutableSetOf()) { it.sequence })
     val byId = activities.associateBy { it.uid }
-    return edits
+    return unobserved
         .groupBy { it.key.activityId }
-        .flatMap { (id, activityEdits) ->
+        .flatMap { (id, activityChanges) ->
           val activity = byId[id]
+          val edits = activityChanges.mapNotNull { it.change as? ActivityChange.Edit }
           val alreadyApplied =
               activity?.toDraft()?.let { current ->
-                activityEdits.fold(current) { projection, entry ->
-                  val edit = entry.change as ActivityChange.Edit
+                edits.fold(current) { projection, edit ->
                   patch(projection, edit.draft, edit.original)
                 } == current
               } ?: false
-          activityEdits.filter { edit ->
-            val sequence = edit.sequence
+          activityChanges.filter { change ->
+            if (change.change is ActivityChange.Removal) return@filter activity == null
+            val sequence = change.sequence
             val advanced =
                 sequence in serverAtConfirmation && serverAtConfirmation[sequence] != activity
             if (sequence !in serverAtConfirmation) serverAtConfirmation[sequence] = activity
-            sequence in confirmedBeforeListening || alreadyApplied || advanced
+            alreadyApplied || advanced
           }
         }
   }

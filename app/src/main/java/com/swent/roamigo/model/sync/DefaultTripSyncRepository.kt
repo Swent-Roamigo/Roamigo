@@ -75,7 +75,7 @@ internal class DefaultTripSyncRepository(
         .distinctUntilChanged()
         .onStart {
           try {
-            activities.pruneExpired(userId) { currentUserId() == userId }
+            activities.pruneExpired(userId, tripId) { currentUserId() == userId }
           } catch (_: IOException) {
             // Retention can run again on the next trip observation.
           }

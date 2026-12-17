@@ -69,6 +69,10 @@ internal data class QueuedActivityKey(
 /**
  * An activity created offline, kept until the server confirms or rejects it. [createdAt] is the
  * device's clock and only orders the entries.
+ *
+ * @property finishedAt when outcome retention starts, at confirmation or when a refusal can be
+ *   shown.
+ * @property failureSuperseded whether a later success keeps this refusal hidden after cleanup.
  */
 internal data class QueuedActivityCreation(
     val key: QueuedActivityKey,
@@ -104,6 +108,11 @@ internal sealed interface ActivityChange {
  * @property operationId stays the same across retries, so the server applies the change once.
  * @property sequence orders the account's changes as they were saved.
  * @property failures counts the unexpected failures of earlier attempts.
+ * @property finishedAt when outcome retention starts, at confirmation or when a refusal can be
+ *   shown.
+ * @property outcomeShown whether the user has acknowledged the sync feedback.
+ * @property serverObserved whether a server snapshot can replace the local change in the plan.
+ * @property failureSuperseded whether a later success keeps this refusal hidden after cleanup.
  */
 internal data class QueuedActivityChange(
     val key: QueuedActivityKey,
@@ -119,8 +128,7 @@ internal data class QueuedActivityChange(
 )
 
 internal val QueuedActivityChange.needsServerCopy: Boolean
-  get() =
-      status == ActivityCreationStatus.Confirmed && change is ActivityChange.Edit && !serverObserved
+  get() = status == ActivityCreationStatus.Confirmed && !serverObserved
 
 /**
  * Durable activity creations, edits and removals are stored independently of the download cache
@@ -307,20 +315,20 @@ internal class ActivityCreationQueue(
     }
   }
 
-  /** Lets acknowledged edits be removed once the trip's server snapshot can replace the overlay. */
+  /** Lets acknowledged changes be removed once a server snapshot can replace their overlay. */
   suspend fun markServerObserved(
       userId: String,
-      edits: List<QueuedActivityChange>,
+      changes: List<QueuedActivityChange>,
       stillOwned: () -> Boolean,
   ) {
-    if (edits.isEmpty()) return
+    if (changes.isEmpty()) return
     store.edit { preferences ->
       if (!stillOwned()) return@edit
       val removable = mutableListOf<QueuedActivityChange>()
-      for (edit in edits) {
-        val key = changeKey(userId, edit.key.tripId, edit.operationId)
+      for (change in changes) {
+        val key = changeKey(userId, change.key.tripId, change.operationId)
         val saved = decodeChange(preferences[key], userId) ?: continue
-        if (saved.sequence != edit.sequence || !saved.needsServerCopy) continue
+        if (saved.sequence != change.sequence || !saved.needsServerCopy) continue
         if (saved.outcomeShown || isExpired(saved.finishedAt, clock.instant())) {
           removable += saved
         } else {
@@ -331,8 +339,8 @@ internal class ActivityCreationQueue(
     }
   }
 
-  /** Ages undisplayed outcomes from settlement, or from first maintenance for legacy entries. */
-  suspend fun pruneExpired(userId: String, stillOwned: () -> Boolean) {
+  /** Expires outcomes and starts retention for refusals when their trip opens. */
+  suspend fun pruneExpired(userId: String, tripId: String, stillOwned: () -> Boolean) {
     store.edit { preferences ->
       if (!stillOwned()) return@edit
       val now = clock.instant()
@@ -340,7 +348,14 @@ internal class ActivityCreationQueue(
         if (creation.status == ActivityCreationStatus.Waiting) continue
         val key = entryKey(creation.key)
         if (isExpired(creation.finishedAt, now)) preferences.remove(key)
-        else if (creation.finishedAt == null) {
+        else if (
+            shouldStartRetention(
+                creation.finishedAt,
+                creation.status,
+                creation.failureSuperseded,
+                creation.key.tripId == tripId,
+            )
+        ) {
           preferences[key] = encode(creation.copy(finishedAt = now))
         }
       }
@@ -348,9 +363,16 @@ internal class ActivityCreationQueue(
       for (change in changesOf(preferences, userId)) {
         if (change.status == ActivityCreationStatus.Waiting) continue
         val key = changeKey(userId, change.key.tripId, change.operationId)
-        if (!change.needsServerCopy && isExpired(change.finishedAt, now)) {
+        if (isExpired(change.finishedAt, now)) {
           removable += change
-        } else if (change.finishedAt == null) {
+        } else if (
+            shouldStartRetention(
+                change.finishedAt,
+                change.status,
+                change.failureSuperseded,
+                change.key.tripId == tripId,
+            )
+        ) {
           preferences[key] = encodeChange(change.copy(finishedAt = now))
         }
       }
@@ -396,7 +418,16 @@ internal class ActivityCreationQueue(
   }
 
   private fun finishTime(status: ActivityCreationStatus): Instant? =
-      if (status == ActivityCreationStatus.Waiting) null else clock.instant()
+      if (status == ActivityCreationStatus.Confirmed) clock.instant() else null
+
+  private fun shouldStartRetention(
+      finishedAt: Instant?,
+      status: ActivityCreationStatus,
+      failureSuperseded: Boolean,
+      tripIsOpen: Boolean,
+  ): Boolean =
+      finishedAt == null &&
+          (status == ActivityCreationStatus.Confirmed || failureSuperseded || tripIsOpen)
 
   private fun isExpired(finishedAt: Instant?, now: Instant): Boolean =
       finishedAt != null && Duration.between(finishedAt, now) >= OUTCOME_RETENTION

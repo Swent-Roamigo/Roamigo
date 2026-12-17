@@ -128,9 +128,10 @@ removal some time after its deadline.
 `OfflineActivityRepository` merges waiting drafts into available activity snapshots shared by
 the itinerary and map. A matching remote activity takes precedence, and a cache miss still
 reports that the itinerary is unavailable offline. Completed records are removed after the
-sync feedback is acknowledged or expires. A confirmed edit also needs a server snapshot that
-can replace its local projection. The DataStore persists a separate sequence counter for each
-account so cleanup and Undo cannot reuse earlier sequence numbers. See [offline.md](offline.md).
+sync feedback is acknowledged or expires. Acknowledged edits and removals wait for a server
+snapshot that can replace their local projection, up to the retention limit. The DataStore persists
+a separate sequence counter for each account so cleanup and Undo cannot reuse earlier sequence
+numbers. See [offline.md](offline.md).
 
 ## Where data lives
 

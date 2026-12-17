@@ -229,10 +229,7 @@ class ActivityChangeQueueTest {
       assertEquals(
           listOf(
               saved[0],
-              saved[1].copy(
-                  status = ActivityCreationStatus.DraftRejected,
-                  finishedAt = settlementTime,
-              ),
+              saved[1].copy(status = ActivityCreationStatus.DraftRejected),
           ),
           reopened.observeChanges("owner").first(),
       )
@@ -275,7 +272,7 @@ class ActivityChangeQueueTest {
 
       assertEquals(
           listOf(
-              first.copy(status = ActivityCreationStatus.NotFound, finishedAt = settlementTime),
+              first.copy(status = ActivityCreationStatus.NotFound),
               second,
           ),
           queue.observeChanges("owner").first(),
@@ -442,8 +439,7 @@ class ActivityChangeQueueTest {
 
       val again = queue.enqueueChange(key("museum"), "first", ActivityChange.Edit(draft, renamed))
 
-      val rejected =
-          first.copy(status = ActivityCreationStatus.DraftRejected, finishedAt = settlementTime)
+      val rejected = first.copy(status = ActivityCreationStatus.DraftRejected)
       assertEquals(rejected, again)
       assertEquals(listOf(rejected, later), queue.observeChanges("owner").first())
     }
@@ -477,6 +473,8 @@ class ActivityChangeQueueTest {
     }
     withQueue { queue ->
       queue.forgetRejected("owner", "trip", setOf("failure", "rejected", "held")) { true }
+      val removal = queue.observeChanges("owner").first().single { it.operationId == "confirmed" }
+      queue.markServerObserved("owner", listOf(removal)) { true }
       queue.acknowledgeConfirmed(
           "owner",
           "trip",
@@ -508,7 +506,7 @@ class ActivityChangeQueueTest {
   }
 
   @Test
-  fun retentionExpiresUndisplayedOutcomesButKeepsWaitingAndUnobservedEdits() = runBlocking {
+  fun retentionExpiresConfirmedChangesEvenWithoutASnapshotButKeepsWaitingWork() = runBlocking {
     withQueue { queue ->
       val creation = queue.enqueue(QueuedActivityCreation(key("museum"), draft, Instant.EPOCH))
       queue.setStatus(creation.key, ActivityCreationStatus.Confirmed)
@@ -519,22 +517,20 @@ class ActivityChangeQueueTest {
           queue.enqueueChange(key("museum"), "confirmed", ActivityChange.Edit(renamed, draft))
       queue.setChangeStatus(confirmed, ActivityCreationStatus.Confirmed)
       queue.enqueueChange(key("park"), "waiting", ActivityChange.Edit(renamed, draft))
+      queue.pruneExpired("owner", "trip") { true }
     }
     now = settlementTime.plus(Duration.ofDays(7)).minusSeconds(1)
     withQueue { queue ->
-      queue.pruneExpired("owner") { true }
+      queue.pruneExpired("owner", "trip") { true }
       assertEquals(1, queue.observe("owner").first().size)
       assertEquals(3, queue.observeChanges("owner").first().size)
     }
     now = now.plusSeconds(1)
     withQueue { queue ->
-      queue.pruneExpired("owner") { false }
+      queue.pruneExpired("owner", "trip") { false }
       assertEquals(1, queue.observe("owner").first().size)
-      queue.pruneExpired("owner") { true }
+      queue.pruneExpired("owner", "another-trip") { true }
       assertTrue(queue.observe("owner").first().isEmpty())
-      val changes = queue.observeChanges("owner").first()
-      assertEquals(listOf("confirmed", "waiting"), changes.map { it.operationId })
-      queue.markServerObserved("owner", listOf(changes.first())) { true }
       assertEquals(listOf("waiting"), queue.observeChanges("owner").first().map { it.operationId })
     }
   }
@@ -554,7 +550,7 @@ class ActivityChangeQueueTest {
       )
       val edit =
           queue.enqueueChange(key("museum"), "legacy-edit", ActivityChange.Edit(renamed, draft))
-      queue.setChangeStatus(edit, ActivityCreationStatus.DraftRejected)
+      queue.setChangeStatus(edit, ActivityCreationStatus.Confirmed)
       store.edit { preferences ->
         val record = JSONObject(checkNotNull(preferences[legacyChangeKey]))
         record.remove("finishedAt")
@@ -564,15 +560,54 @@ class ActivityChangeQueueTest {
 
     now = settlementTime.plus(Duration.ofDays(30))
     withQueue { queue ->
-      queue.pruneExpired("owner") { true }
+      queue.pruneExpired("owner", "another-trip") { true }
       assertEquals(now, queue.observe("owner").first().single().finishedAt)
       assertEquals(now, queue.observeChanges("owner").first().single().finishedAt)
     }
 
     now = now.plus(Duration.ofDays(7))
     withQueue { queue ->
-      queue.pruneExpired("owner") { true }
+      queue.pruneExpired("owner", "another-trip") { true }
       assertTrue(queue.observe("owner").first().isEmpty())
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun refusalsKeepTheirFullWindowAfterTheFirstOpeningOfTheirTrip() = runBlocking {
+    withQueue { queue ->
+      val activity = key("museum")
+      queue.enqueue(QueuedActivityCreation(activity, draft, Instant.EPOCH))
+      queue.setStatus(activity, ActivityCreationStatus.Conflict)
+      val edit = queue.enqueueChange(activity, "refused", ActivityChange.Edit(renamed, draft))
+      queue.setChangeStatus(edit, ActivityCreationStatus.AccessRejected)
+    }
+    now = now.plus(Duration.ofDays(8))
+    withQueue { queue ->
+      queue.pruneExpired("owner", "another-trip") { true }
+      assertEquals(null, queue.observe("owner").first().single().finishedAt)
+      assertEquals(null, queue.observeChanges("owner").first().single().finishedAt)
+      queue.pruneExpired("owner", "trip") { true }
+      assertEquals(now, queue.observe("owner").first().single().finishedAt)
+      assertEquals(now, queue.observeChanges("owner").first().single().finishedAt)
+    }
+    now = now.plus(Duration.ofDays(7))
+    withQueue { queue ->
+      queue.pruneExpired("owner", "another-trip") { true }
+      assertTrue(queue.observe("owner").first().isEmpty())
+      assertTrue(queue.observeChanges("owner").first().isEmpty())
+    }
+  }
+
+  @Test
+  fun aServerSnapshotCanClearAnExpiredChangeBeforeTheNextScheduledPrune() = runBlocking {
+    withQueue { queue ->
+      val edit = queue.enqueueChange(key("museum"), "edit", ActivityChange.Edit(renamed, draft))
+      queue.setChangeStatus(edit, ActivityCreationStatus.Confirmed)
+    }
+    now = now.plus(Duration.ofDays(7))
+    withQueue { queue ->
+      queue.markServerObserved("owner", queue.observeChanges("owner").first()) { true }
       assertTrue(queue.observeChanges("owner").first().isEmpty())
     }
   }
@@ -594,7 +629,7 @@ class ActivityChangeQueueTest {
       queue.markServerObserved("owner", listOf(confirmed)) { false }
 
       assertEquals(
-          refused.copy(status = ActivityCreationStatus.DraftRejected, finishedAt = settlementTime),
+          refused.copy(status = ActivityCreationStatus.DraftRejected),
           queue.observe("owner").first().single(),
       )
       assertEquals(listOf(confirmed), queue.observeChanges("owner").first())
@@ -615,6 +650,7 @@ class ActivityChangeQueueTest {
               ActivityChange.Removal("Sent", now),
           )
       queue.setChangeStatus(removal, ActivityCreationStatus.Confirmed)
+      queue.markServerObserved("owner", listOf(removal)) { true }
 
       val operations =
           setOf(
