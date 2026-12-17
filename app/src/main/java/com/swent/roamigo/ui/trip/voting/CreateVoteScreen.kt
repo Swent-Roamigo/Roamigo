@@ -49,7 +49,7 @@ import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
+import com.swent.roamigo.ui.components.DiscardChangesDialog
 import com.swent.roamigo.ui.theme.Spacing
 
 /** Connects [voteRepository] to [CreateVoteScreen] for the current trip and member. */
@@ -84,17 +84,15 @@ fun CreateVoteRoute(
     if (!state.isSubmitting) close()
   }
   if (confirmingDiscard) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.vote_discard_title),
-        message = stringResource(R.string.vote_discard_message),
-        confirmLabel = stringResource(R.string.discard_changes_confirm),
-        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
-        onConfirm = {
+    DiscardChangesDialog(
+        title = R.string.vote_discard_title,
+        message = R.string.vote_discard_message,
+        onDiscard = {
           confirmingDiscard = false
           onBack()
         },
-        onDismiss = { confirmingDiscard = false },
-        confirmTestTag = C.Tag.vote_discard_confirm,
+        onKeepEditing = { confirmingDiscard = false },
+        discardTestTag = C.Tag.vote_discard_confirm,
     )
   }
   val currentOnVoteCreated by rememberUpdatedState(onVoteCreated)
@@ -138,7 +136,7 @@ fun CreateVoteScreen(
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       IconButton(onClick = onBack, enabled = !state.isSubmitting) {
-        Icon(Icons.Default.Close, stringResource(R.string.vote_form_close))
+        Icon(Icons.Default.Close, stringResource(R.string.close))
       }
       Text(
           stringResource(if (state.isRevote) R.string.vote_revote else R.string.vote_new),

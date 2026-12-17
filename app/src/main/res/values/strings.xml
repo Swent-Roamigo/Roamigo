@@ -4,6 +4,12 @@
     <string name="profile_sign_out_failed">Unable to sign out. Please try again.</string>
     <string name="feature_not_implemented">Not implemented yet</string>
     <string name="app_name">Roamigo</string>
+
+    <!-- Shared form actions -->
+    <string name="close">Close</string>
+    <string name="discard_changes_confirm">Discard</string>
+    <string name="discard_changes_keep_editing">Keep editing</string>
+
     <string name="auth_tagline">Plan together. Travel together.</string>
     <string name="auth_brand">roamigo</string>
     <string name="auth_signing_in">Signing in with Google</string>
@@ -36,7 +42,6 @@
 
     <!-- Shared trip creation -->
     <string name="create_trip_back">Back</string>
-    <string name="create_trip_close">Close</string>
     <string name="create_trip_step">Step %1$d of %2$d</string>
     <string name="create_trip_destination_title">Where to?</string>
     <string name="create_trip_destination_subtitle">Add one city or a whole route. You can change it later.</string>
@@ -220,7 +225,6 @@
     <string name="vote_start">Start vote</string>
     <string name="vote_creating">Creating vote…</string>
     <string name="vote_cancel">Cancel</string>
-    <string name="vote_form_close">Close</string>
     <string name="vote_discard_title">Discard this vote?</string>
     <string name="vote_discard_message">What you typed will not be saved.</string>
     <string name="vote_invalid">Enter a question and 2–10 non-empty options.</string>
@@ -429,8 +433,6 @@
     <string name="profile_location_sharing_description">Off by default · you turn it on per trip</string>
     <string name="create_trip_discard_title">Discard this trip?</string>
     <string name="create_trip_discard_message">The destinations you chose will not be saved.</string>
-    <string name="discard_changes_confirm">Discard</string>
-    <string name="discard_changes_keep_editing">Keep editing</string>
     <string name="profile_log_out">Log out</string>
     <string name="profile_signing_out">Signing out…</string>
     <string name="profile_email">%1$s · Google account</string>
@@ -718,7 +720,6 @@
     <string name="photos_uploaded_description">Photo taken at %1$s</string>
     <string name="photos_gallery_loading">Loading the trip’s photos…</string>
     <string name="photos_gallery_error">Could not load the trip’s photos.</string>
-    <string name="photo_viewer_close">Close</string>
     <string name="photo_viewer_you">You</string>
     <string name="photo_viewer_unknown_photographer">Unknown photographer</string>
     <string name="photo_viewer_image_description">Photo taken %1$s</string>
@@ -840,7 +841,6 @@
     <!-- Both the form title and the plan row action that opens it. -->
     <string name="activity_edit">Edit activity</string>
     <string name="activity_form_subtitle">%1$s · %2$s</string>
-    <string name="activity_form_close">Close</string>
     <string name="activity_form_name">Activity</string>
     <string name="activity_form_name_placeholder">What are you planning?</string>
     <string name="activity_form_date">Date</string>

@@ -84,7 +84,7 @@ fun CreateTripScaffold(
           color = colors.onSurfaceVariant,
       )
       HeaderAction(
-          label = stringResource(R.string.create_trip_close),
+          label = stringResource(R.string.close),
           glyph = "×",
           tag = CreateTripScaffoldTestTags.CLOSE,
           onClick = onClose,

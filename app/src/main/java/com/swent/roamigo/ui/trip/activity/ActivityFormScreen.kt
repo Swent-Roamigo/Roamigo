@@ -429,7 +429,7 @@ private fun Header(title: String, subtitle: String, closeEnabled: Boolean, onClo
         enabled = closeEnabled,
         modifier = Modifier.testTag(ActivityFormTestTags.CLOSE),
     ) {
-      Icon(Icons.Default.Close, stringResource(R.string.activity_form_close))
+      Icon(Icons.Default.Close, stringResource(R.string.close))
     }
     Column(Modifier.padding(start = Spacing.small)) {
       Text(

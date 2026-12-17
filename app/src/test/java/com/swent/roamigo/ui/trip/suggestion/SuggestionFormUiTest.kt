@@ -108,7 +108,7 @@ class SuggestionFormUiTest {
 
   private fun node(tag: String) = compose.onNodeWithTag(tag)
 
-  private fun close() = compose.onNodeWithContentDescription(label(R.string.activity_form_close))
+  private fun close() = compose.onNodeWithContentDescription(label(R.string.close))
 
   private val auth =
       FakeAuthRepository(

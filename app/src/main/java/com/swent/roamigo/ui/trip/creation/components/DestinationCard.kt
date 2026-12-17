@@ -189,7 +189,7 @@ fun DestinationCard(
         license = photo.license,
         sourceUrl = photo.sourceUrl,
         licenseUrl = photo.licenseUrl,
-        closeLabel = stringResource(R.string.create_trip_close),
+        closeLabel = stringResource(R.string.close),
         onDismiss = { showPhotoCredits = false },
     )
   }

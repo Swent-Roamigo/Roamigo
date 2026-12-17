@@ -236,7 +236,7 @@ class SuggestionFormNavigationTest {
 
     // Opening and closing a fresh form re-enters the same trip without replaying the result.
     openSuggestion()
-    compose.onNodeWithContentDescription(text(R.string.activity_form_close)).performClick()
+    compose.onNodeWithContentDescription(text(R.string.close)).performClick()
     compose.onNodeWithText(text(R.string.trip_details_votes)).assertIsSelected()
     assertConfirmationShownOnce()
     compose.runOnIdle { assertSame(origin, nav.currentBackStackEntry) }

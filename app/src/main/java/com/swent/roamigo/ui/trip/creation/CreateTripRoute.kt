@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -17,7 +16,7 @@ import com.swent.roamigo.model.destination.DestinationPhoto
 import com.swent.roamigo.model.destination.DestinationRepository
 import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.resources.C
-import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
+import com.swent.roamigo.ui.components.DiscardChangesDialog
 
 /**
  * Owns the draft shared by the destination and date selection steps.
@@ -57,17 +56,15 @@ fun CreateTripRoute(
   }
   BackHandler(onBack = back)
   if (confirmingDiscard) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.create_trip_discard_title),
-        message = stringResource(R.string.create_trip_discard_message),
-        confirmLabel = stringResource(R.string.discard_changes_confirm),
-        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
-        onConfirm = {
+    DiscardChangesDialog(
+        title = R.string.create_trip_discard_title,
+        message = R.string.create_trip_discard_message,
+        onDiscard = {
           confirmingDiscard = false
           onClose()
         },
-        onDismiss = { confirmingDiscard = false },
-        confirmTestTag = C.Tag.create_trip_discard_confirm,
+        onKeepEditing = { confirmingDiscard = false },
+        discardTestTag = C.Tag.create_trip_discard_confirm,
     )
   }
   // A discarded draft has no destinations, so start again from the first step.

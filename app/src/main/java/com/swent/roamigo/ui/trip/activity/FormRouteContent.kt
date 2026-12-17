@@ -10,9 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import com.swent.roamigo.R
-import com.swent.roamigo.ui.components.DestructiveConfirmationDialog
+import com.swent.roamigo.ui.components.DiscardChangesDialog
 import java.io.Serializable
 
 // Each opening has its own identity so callbacks cannot affect a later opening of the same overlay.
@@ -79,19 +78,17 @@ internal fun FormRouteContent(
       close,
   )
   if (activeOverlay?.kind == FormOverlay.Kind.DiscardConfirmation) {
-    DestructiveConfirmationDialog(
-        title = stringResource(R.string.activity_form_discard_title),
-        message = stringResource(discardMessage),
-        confirmLabel = stringResource(R.string.discard_changes_confirm),
-        dismissLabel = stringResource(R.string.discard_changes_keep_editing),
-        onConfirm = {
+    DiscardChangesDialog(
+        title = R.string.activity_form_discard_title,
+        message = discardMessage,
+        onDiscard = {
           if (overlay === activeOverlay) {
             overlay = null
             if (latestCanClose()) latestOnClose()
           }
         },
-        onDismiss = { if (overlay === activeOverlay) overlay = null },
-        confirmTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
+        onKeepEditing = { if (overlay === activeOverlay) overlay = null },
+        discardTestTag = ActivityFormTestTags.DISCARD_CONFIRM,
     )
   }
 }

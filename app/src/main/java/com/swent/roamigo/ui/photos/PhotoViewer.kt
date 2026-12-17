@@ -145,7 +145,7 @@ fun PhotoViewer(
         ) {
           Icon(
               Icons.Filled.Close,
-              contentDescription = stringResource(R.string.photo_viewer_close),
+              contentDescription = stringResource(R.string.close),
               tint = Color.White,
           )
         }
