@@ -73,6 +73,7 @@ import com.swent.roamigo.ui.trip.voting.components.VotesHintCard
 import com.swent.roamigo.ui.trip.voting.components.VotesList
 import java.time.Clock
 import java.time.ZoneId
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -234,17 +235,7 @@ fun VotesRoute(
               eligibility = resolutionState.eligibility,
               onRetryEligibility = resolution::refreshEligibility,
               beforeSubmit = { retryVoteId ->
-                val check =
-                    resolution
-                        .validateRevoteSubmission(retryVoteId, viewModel.uiState) { canWriteNow() }
-                        .await()
-                // Observation can change after the refresh completes but before this caller
-                // resumes.
-                if (check == RevoteCheck.ALLOWED)
-                    resolution.currentRevoteCheck(retryVoteId, viewModel.uiState.value) {
-                      canWriteNow()
-                    }
-                else check
+                resolution.checkRevoteBeforeSubmit(retryVoteId, viewModel.uiState, ::canWriteNow)
               },
           )
         }
@@ -260,6 +251,7 @@ fun VotesRoute(
             resolution::dismiss,
             resolution::refreshEligibility,
         )
+    val canResolve = resolutionState.canResolve && !resolutionState.submitting
     VotesScreen(
         state = state,
         onOpenVote = { id ->
@@ -274,14 +266,8 @@ fun VotesRoute(
               else scope.launch { snackbarHostState.showSnackbar(writeUnavailableMessage) }
             },
         onRetry = { viewModel.retry(highlightedVoteId) },
-        onRevote =
-            if (resolutionState.canResolve && !resolutionState.submitting) startRevote else null,
-        onOwnerDecides =
-            if (
-                resolutionState.canResolve && resolutionState.isOwner && !resolutionState.submitting
-            )
-                startOwnerDecision
-            else null,
+        onRevote = startRevote.takeIf { canResolve },
+        onOwnerDecides = startOwnerDecision.takeIf { canResolve && resolutionState.isOwner },
         onCloseVote =
             onCloseVote?.let { close ->
               { id ->
@@ -304,6 +290,17 @@ fun VotesRoute(
         onRetryActivities = { activityObservation?.retryActivities() },
     )
   }
+}
+
+private suspend fun TieResolutionViewModel.checkRevoteBeforeSubmit(
+    retryVoteId: String?,
+    votes: StateFlow<VotesUiState>,
+    canWrite: () -> Boolean,
+): RevoteCheck {
+  val check = validateRevoteSubmission(retryVoteId, votes, canWrite).await()
+  // Observation can change after the refresh completes but before this caller resumes.
+  if (check != RevoteCheck.ALLOWED) return check
+  return currentRevoteCheck(retryVoteId, votes.value, canWrite)
 }
 
 @Composable
