@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -1420,7 +1422,9 @@ class VotesNavigationTest {
   fun cancellingCreationReturnsToTheSameObservedTrip() {
     openVotes()
     composeRule.onNodeWithText("New vote").performClick()
-    composeRule.onNodeWithTag(C.Tag.vote_question).assertTextEquals("Question", "")
+    composeRule
+        .onNodeWithTag(C.Tag.vote_question)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
     composeRule.onNodeWithContentDescription("Close").performClick()
     composeRule.onNodeWithText(vote.question).assertIsDisplayed()
     releasePlanListener()

@@ -92,6 +92,31 @@ class CreateVoteScreenTest {
   }
 
   @Test
+  fun newVoteShowsTheQuestionAndOptionLimitsAndUpdatesTheCounts() {
+    setRouteContent()
+    composeRule.onNodeWithText("0 / 500").assertIsDisplayed()
+
+    composeRule.onNodeWithTag(C.Tag.voteOption(0)).performScrollTo().performTextInput("Market")
+    composeRule.onNodeWithText("6 / 256").performScrollTo().assertIsDisplayed()
+
+    composeRule
+        .onNodeWithTag(C.Tag.vote_question)
+        .performScrollTo()
+        .performTextInput("q".repeat(501))
+    composeRule.onNodeWithText("500 / 500").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun revoteOmitsCountersForItsPrefilledText() {
+    content(
+        CreateVoteUiState(isRevote = true, question = "Dinner?", options = listOf("Market", "A"))
+    )
+
+    composeRule.onNodeWithText("7 / 500").assertDoesNotExist()
+    composeRule.onNodeWithText("6 / 256").assertDoesNotExist()
+  }
+
+  @Test
   fun startCallsRepositoryAndSuccessCallbackOnceAndCancelCallsBack() {
     val repository = FakeVoteRepository()
     val viewModel = CreateVoteViewModel(repository, "trip", "member", savedStateHandle = null)

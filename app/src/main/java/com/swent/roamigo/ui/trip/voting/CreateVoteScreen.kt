@@ -162,6 +162,8 @@ fun CreateVoteScreen(
           onValueChange = onQuestionChange,
           label = stringResource(R.string.vote_question),
           enabled = editable,
+          characterLimit =
+              CreateVoteViewModel.MAX_NEW_VOTE_QUESTION_LENGTH.takeUnless { state.isRevote },
           modifier = Modifier.testTag(C.Tag.vote_question),
       )
       Text(
@@ -175,6 +177,8 @@ fun CreateVoteScreen(
             onValueChange = { onOptionChange(index, it) },
             label = stringResource(R.string.vote_option, index + 1),
             enabled = editable,
+            characterLimit =
+                CreateVoteViewModel.MAX_NEW_VOTE_OPTION_LENGTH.takeUnless { state.isRevote },
             modifier = Modifier.testTag(C.Tag.voteOption(index)),
             trailingIcon = {
               IconButton(onClick = { onRemoveOption(index) }, enabled = editable) {
@@ -223,6 +227,7 @@ private fun VoteTextField(
     onValueChange: (String) -> Unit,
     label: String,
     enabled: Boolean,
+    characterLimit: Int?,
     modifier: Modifier = Modifier,
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
@@ -235,6 +240,11 @@ private fun VoteTextField(
       shape = MaterialTheme.shapes.small,
       textStyle = MaterialTheme.typography.bodyLarge,
       trailingIcon = trailingIcon,
+      supportingText =
+          if (characterLimit == null) null
+          else {
+            { Text(stringResource(R.string.vote_text_count, value.length, characterLimit)) }
+          },
       colors =
           OutlinedTextFieldDefaults.colors(
               focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
