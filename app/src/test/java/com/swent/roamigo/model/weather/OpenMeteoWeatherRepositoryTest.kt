@@ -7,6 +7,7 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.Executors
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -166,6 +167,42 @@ class OpenMeteoWeatherRepositoryTest {
     // One day more than the window on each side, for a destination whose date differs.
     assertEquals("2026-11-22", url.queryParameter("start_date"))
     assertEquals("2026-12-08", url.queryParameter("end_date"))
+  }
+
+  @Test
+  fun capsTheRequestAtTheUtcLimitWhenTheDeviceHasPassedMidnight() = runTest {
+    val afterMidnight =
+        Clock.fixed(
+            Instant.parse("2026-11-23T23:30:00Z"),
+            ZoneId.of("Europe/Zurich"),
+        )
+    val lastAllowed = today.plusDays(15)
+    val requests = mutableListOf<Request>()
+    val json =
+        daily(
+                times = """["$lastAllowed"]""",
+                codes = "[0]",
+                highs = "[15]",
+                lows = "[8]",
+                rain = "[10]",
+            )
+            .replaceFirst("{", """{"utc_offset_seconds":-18000,""")
+    val repository =
+        OpenMeteoWeatherRepository(
+            client = stubClient(json, 200) { requests += it },
+            clock = afterMidnight,
+        )
+
+    val atTheEdge = repository.forecast(40.71, -74.01, lastAllowed, lastAllowed.plusDays(1))
+    val beyondTheLimit =
+        repository.forecast(40.71, -74.01, lastAllowed.plusDays(1), lastAllowed.plusDays(2))
+
+    val url = requests.single().url
+    assertEquals(lastAllowed.toString(), url.queryParameter("start_date"))
+    assertEquals(lastAllowed.toString(), url.queryParameter("end_date"))
+    assertEquals(today, atTheEdge.destinationToday)
+    assertTrue(atTheEdge.days.isEmpty())
+    assertTrue(beyondTheLimit.days.isEmpty())
   }
 
   @Test

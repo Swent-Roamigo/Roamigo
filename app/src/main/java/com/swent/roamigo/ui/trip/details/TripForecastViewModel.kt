@@ -123,24 +123,34 @@ class TripForecastViewModel(
       try {
         val forecast =
             repository.forecast(location.latitude, location.longitude, startDate, endDate)
-        // The cache can supply usable days without knowing the current destination date.
-        val today = forecast.destinationToday ?: deviceToday.takeIf { forecast.days.isEmpty() }
-        when {
-          today != null && endDate.isBefore(today) -> ForecastUiState.Hidden
-          today != null && !ForecastWindow.isAvailable(startDate, today) ->
-              ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
-          forecast.days.isEmpty() -> ForecastUiState.Hidden
-          else -> ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
-        }
+        val today = forecast.destinationToday ?: deviceToday
+        // Saved days at the far edge can confirm availability without a destination date.
+        val hasDaysWithoutDestinationDate =
+            forecast.destinationToday == null && forecast.days.isNotEmpty()
+        outsideWindow(today, hasDaysWithoutDestinationDate)
+            ?: if (forecast.days.isEmpty()) ForecastUiState.Hidden
+            else ForecastUiState.Ready(forecast.days, forecast.fetchedAt, forecast.fromCache)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: IllegalArgumentException) {
         // Coordinates that are not on Earth: asking again would fail the same way.
         ForecastUiState.Hidden
       } catch (unavailable: WeatherUnavailableException) {
-        if (unavailable.rateLimited) ForecastUiState.Busy else ForecastUiState.Failed
+        outsideWindow(deviceToday)
+            ?: if (unavailable.rateLimited) ForecastUiState.Busy else ForecastUiState.Failed
       } catch (_: Exception) {
-        ForecastUiState.Failed
+        outsideWindow(deviceToday) ?: ForecastUiState.Failed
+      }
+
+  private fun outsideWindow(
+      today: LocalDate,
+      hasDaysWithoutDestinationDate: Boolean = false,
+  ): ForecastUiState? =
+      when {
+        endDate.isBefore(today) -> ForecastUiState.Hidden
+        !hasDaysWithoutDestinationDate && !ForecastWindow.isAvailable(startDate, today) ->
+            ForecastUiState.TooFar(ForecastWindow.availableFrom(startDate))
+        else -> null
       }
 
   private companion object {

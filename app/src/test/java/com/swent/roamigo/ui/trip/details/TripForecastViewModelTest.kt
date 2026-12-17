@@ -249,6 +249,60 @@ class TripForecastViewModelTest {
   }
 
   @Test
+  fun aSavedForecastWithoutADestinationDateIsHiddenWhenTheTripEndedYesterday() = runTest {
+    val yesterday = LocalDate.now(clock).minusDays(1)
+    val repository = FlakyNetwork(offline = true, days = listOf(day(yesterday)))
+    val model = TripForecastViewModel(lisbon, yesterday.minusDays(1), yesterday, repository, clock)
+
+    advanceUntilIdle()
+
+    assertEquals(ForecastUiState.Hidden, model.state.value)
+    assertEquals(1, repository.requests)
+  }
+
+  @Test
+  fun aFailedForecastHidesTheCardWhenTheTripEndedYesterdayOnTheDevice() = runTest {
+    val yesterday = LocalDate.now(clock).minusDays(1)
+    val repository = FakeWeatherRepository(failure = WeatherUnavailableException("offline"))
+    val model = viewModel(repository, yesterday.minusDays(1), yesterday)
+
+    advanceUntilIdle()
+
+    assertEquals(ForecastUiState.Hidden, model.state.value)
+    assertEquals(listOf(yesterday.minusDays(1) to yesterday), repository.requests)
+  }
+
+  @Test
+  fun aFailedForecastShowsTheAvailabilityDateForATripBeyondTheDevicesWindow() = runTest {
+    val today = LocalDate.now(clock)
+    val start = today.plusDays(15)
+    val failure = WeatherUnavailableException("offline")
+    val busy = WeatherUnavailableException("busy", rateLimited = true)
+    val unexpected = IllegalStateException("unexpected failure")
+    for (error in listOf(failure, busy, unexpected)) {
+      val repository = FakeWeatherRepository(failure = error)
+      val model = viewModel(repository, start, start.plusDays(1))
+
+      advanceUntilIdle()
+
+      assertEquals(ForecastUiState.TooFar(today.plusDays(1)), model.state.value)
+      assertEquals(listOf(start to start.plusDays(1)), repository.requests)
+    }
+  }
+
+  @Test
+  fun anEmptyForecastWithoutADestinationDateUsesTheDeviceWindow() = runTest {
+    val today = LocalDate.now(clock)
+    val start = today.plusDays(15)
+    val repository = FlakyNetwork(offline = true, days = emptyList())
+    val model = TripForecastViewModel(lisbon, start, start.plusDays(1), repository, clock)
+
+    advanceUntilIdle()
+
+    assertEquals(ForecastUiState.TooFar(today.plusDays(1)), model.state.value)
+  }
+
+  @Test
   fun aTripUnderwayAsksForItsWholeRangeAndKeepsTheDaysThatAreLeft() = runTest {
     val repository = FakeWeatherRepository(listOf(day(sunday)))
 
