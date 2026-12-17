@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -108,6 +109,9 @@ class PhotosRouteTest {
       activity: Activity? = null,
       locationRepository: FakeLocationRepository = FakeLocationRepository(),
       photoRepository: PhotoRepository = repository,
+      currentUserId: String? = null,
+      photographerNames: Map<String, String> = emptyMap(),
+      photographerNamesState: PhotographerNamesState = PhotographerNamesState.LOADED,
   ) {
     val owner =
         object : ActivityResultRegistryOwner {
@@ -124,8 +128,10 @@ class PhotosRouteTest {
               connectivityRepository = connectivity,
               locationRepository = locationRepository,
               tripId = "trip",
-              currentUserId = null,
+              currentUserId = currentUserId,
               onOpenMap = { openMapCalls++ },
+              photographerNames = photographerNames,
+              photographerNamesState = photographerNamesState,
               // Keep camera-flow tests independent of the host filesystem's path separators.
               photoUri = { file ->
                 Uri.parse("content://com.swent.roamigo.fileprovider/${file.name}")
@@ -364,6 +370,28 @@ class PhotosRouteTest {
 
     composeRule.onNodeWithTag(C.Tag.photos_screen).assertIsDisplayed()
     composeRule.onNodeWithTag(C.Tag.photo_viewer).assertDoesNotExist()
+  }
+
+  @Test
+  fun anotherMembersPhotoIsCreditedToThemInTheViewer() {
+    repository.setUploaded(listOf(tripPhoto("a", uploadedBy = "alice")))
+    show(currentUserId = "bob", photographerNames = mapOf("alice" to "Alice", "bob" to "Bob"))
+
+    tap(C.Tag.photos_uploaded_prefix + "a")
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Alice")
+  }
+
+  @Test
+  fun aPhotoIsNotCreditedToAnUnknownPhotographerWhileNamesLoad() {
+    repository.setUploaded(listOf(tripPhoto("a", uploadedBy = "alice")))
+    show(currentUserId = "bob", photographerNamesState = PhotographerNamesState.LOADING)
+
+    tap(C.Tag.photos_uploaded_prefix + "a")
+
+    composeRule
+        .onNodeWithTag(C.Tag.photo_viewer_caption)
+        .assertTextContains("Loading photographer…")
   }
 
   @Test

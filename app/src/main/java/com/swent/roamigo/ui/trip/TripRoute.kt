@@ -269,6 +269,8 @@ internal fun TripRoute(
                 currentUserId = currentUserId,
                 onOpenMap = { openTab(TripSection.Map) },
                 memberCount = header?.memberCount,
+                photographerNames = loaded?.photographerNames.orEmpty(),
+                photographerNamesState = shared.state.photographerNamesState,
                 readOnly = readOnly,
                 photoUri = photoUri,
             )

@@ -13,6 +13,7 @@ import com.swent.roamigo.model.trip.activity.ActivitySnapshot
 import com.swent.roamigo.model.trip.activity.ActivitySnapshotSource
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.ui.photos.PhotographerNamesState
 import com.swent.roamigo.ui.trip.TripActivityObservation
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.time.Instant
@@ -65,6 +66,7 @@ class TripMapViewModel(
   private var tripLoadJob: Job? = null
   private var activitiesObserveJob: Job? = null
   private var photosObserveJob: Job? = null
+  private var profilesJob: Job? = null
   private var photosRequested = false
 
   init {
@@ -83,6 +85,7 @@ class TripMapViewModel(
     tripLoadJob?.cancel()
     activitiesObserveJob?.cancel()
     photosObserveJob?.cancel()
+    profilesJob?.cancel()
     _uiState.value = TripMapUiState.Loading
     publishActivities(TripActivityState.Loading)
     tripLoadJob = viewModelScope.launch {
@@ -115,12 +118,13 @@ class TripMapViewModel(
                     ),
                 members =
                     trip.memberIds.associateWith { userId -> memberDisplayInfo(userId, null) },
+                photographerNamesState = PhotographerNamesState.LOADING,
             )
         _uiState.value = loaded
         observeActivities()
         if (photosRequested) observePhotos()
 
-        refreshMemberProfiles(trip.memberIds)
+        loadMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -157,7 +161,7 @@ class TripMapViewModel(
               resolvedMemberNames = loaded.resolvedMemberNames?.filterKeys { it in trip.memberIds },
           )
         }
-        refreshMemberProfiles(trip.memberIds)
+        loadMemberProfiles(trip.memberIds)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -337,10 +341,25 @@ class TripMapViewModel(
     }
   }
 
+  /**
+   * Loads the profiles of [memberIds] in a job of its own, so that a failed trip refresh cannot
+   * cancel it and leave the names loading. Only the latest load may update the names.
+   */
+  private fun loadMemberProfiles(memberIds: List<String>) {
+    profilesJob?.cancel()
+    updateLoaded { it.copy(photographerNamesState = PhotographerNamesState.LOADING) }
+    profilesJob = viewModelScope.launch { refreshMemberProfiles(memberIds) }
+  }
+
   private suspend fun refreshMemberProfiles(memberIds: List<String>) {
     val profiles = loadProfiles(memberIds)
     currentCoroutineContext().ensureActive()
-    if (profiles == null) return
+    if (profiles == null) {
+      // A failed read is not the same as a member without a profile: it is told apart, the names
+      // already known are kept, and they are read again when the trip is refreshed, e.g. online.
+      updateLoaded { it.copy(photographerNamesState = PhotographerNamesState.UNAVAILABLE) }
+      return
+    }
     updateLoaded { loaded ->
       val members = memberIds.associateWith { id ->
         profiles[id]?.let { memberDisplayInfo(id, it) }
@@ -358,10 +377,12 @@ class TripMapViewModel(
           resolvedMemberNames =
               (loaded.resolvedMemberNames.orEmpty().filterKeys { it !in profiles } + names)
                   .filterKeys { it in memberIds },
+          photographerNamesState = PhotographerNamesState.LOADED,
       )
     }
   }
 
+  /** The members' profiles, keyed by user ID, or null when they could not be read. */
   private suspend fun loadProfiles(memberIds: List<String>): Map<String, User>? =
       try {
         userRepository.getUsers(memberIds.toSet()).associateBy { it.uid }

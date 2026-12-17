@@ -2,11 +2,20 @@
 package com.swent.roamigo.ui.map
 
 import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.ui.photos.PhotographerNamesState
 
 /** State of the trip shown by the trip map. */
 sealed interface TripMapUiState {
+  /**
+   * How far the members' display names have been read: still loading while the trip is, and
+   * unavailable when the trip could not be read.
+   */
+  val photographerNamesState: PhotographerNamesState
+
   /** The trip is being loaded. */
-  data object Loading : TripMapUiState
+  data object Loading : TripMapUiState {
+    override val photographerNamesState = PhotographerNamesState.LOADING
+  }
 
   /**
    * The trip could not be loaded.
@@ -20,7 +29,10 @@ sealed interface TripMapUiState {
       val message: String,
       val notFound: Boolean = false,
       val unavailableOffline: Boolean = false,
-  ) : TripMapUiState
+  ) : TripMapUiState {
+    override val photographerNamesState: PhotographerNamesState
+      get() = PhotographerNamesState.UNAVAILABLE
+  }
 
   /**
    * The trip was loaded.
@@ -39,6 +51,8 @@ sealed interface TripMapUiState {
    * @property resolvedMemberNames (null until the first successful lookup) display names from the
    *   members' loaded profiles, keyed by user ID. Unlike [members], it holds no fallback, so
    *   viewers can show their own when a name is missing.
+   * @property photographerNamesState how far [resolvedMemberNames] has been read, so that a missing
+   *   name is only taken for a member without a public profile once the profiles were read.
    * @property selectedPhotoCoordinate coordinate of the photo group open in the viewer, or null
    *   when the map is shown. Only the coordinate is kept, so the group follows gallery updates.
    * @property selectedActivityId marker ID of the activity or suggestion whose popup is open, or
@@ -53,6 +67,7 @@ sealed interface TripMapUiState {
       val photoMarkers: List<PhotoMarkerUiState> = emptyList(),
       val photosLoadState: PhotosLoadState = PhotosLoadState.LOADING,
       val resolvedMemberNames: Map<String, String>? = null,
+      override val photographerNamesState: PhotographerNamesState = PhotographerNamesState.LOADED,
       val selectedPhotoCoordinate: MapCoordinate? = null,
       val selectedActivityId: String? = null,
   ) : TripMapUiState {

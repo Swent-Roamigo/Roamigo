@@ -722,6 +722,8 @@
     <string name="photos_gallery_error">Could not load the trip’s photos.</string>
     <string name="photo_viewer_you">You</string>
     <string name="photo_viewer_unknown_photographer">Unknown photographer</string>
+    <string name="photo_viewer_photographer_loading">Loading photographer…</string>
+    <string name="photo_viewer_photographer_unavailable">Photographer unavailable</string>
     <string name="photo_viewer_image_description">Photo taken %1$s</string>
     <string name="photo_viewer_previous">Previous photo</string>
     <string name="photo_viewer_next">Next photo</string>

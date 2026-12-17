@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -626,6 +627,55 @@ class TripRouteTest {
 
     composeRule.onNodeWithTag(C.Tag.photos_summary).assertTextEquals("2 photos · 1 person")
     composeRule.runOnIdle { assertEquals(listOf("trip-id"), photoRequests) }
+  }
+
+  @Test
+  fun aGalleryPhotoByAnotherMemberIsCreditedToThem() {
+    openGalleryPhotoBy(
+        "alice",
+        FakeUserRepository(User("member", "Member", null), listOf(User("alice", "Alice", null))),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Alice")
+  }
+
+  @Test
+  fun aGalleryPhotoByTheSignedInUserIsCreditedToYou() {
+    openGalleryPhotoBy(
+        "member",
+        FakeUserRepository(User("member", "Member", null), listOf(User("alice", "Alice", null))),
+    )
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("You")
+  }
+
+  @Test
+  fun aGalleryPhotoByAMemberWithoutAProfileIsCreditedToAnUnknownPhotographer() {
+    openGalleryPhotoBy("alice", FakeUserRepository(User("member", "Member", null)))
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Unknown photographer")
+  }
+
+  @Test
+  fun aGalleryPhotoIsNotCreditedToAnUnknownPhotographerWhenProfilesCannotBeRead() {
+    openGalleryPhotoBy(
+        "alice",
+        FakeUserRepository(User("member", "Member", null), failure = IOException("Offline")),
+    )
+
+    composeRule
+        .onNodeWithTag(C.Tag.photo_viewer_caption)
+        .assertTextContains("Photographer unavailable")
+  }
+
+  /** Opens, from the Photos tab, a photo uploaded by [uploaderId], a member of the trip. */
+  private fun openGalleryPhotoBy(uploaderId: String, users: UserRepository) {
+    val photos = FakePhotoRepository(composeRule.activity.cacheDir)
+    photos.setUploaded(listOf(tripPhoto("a", uploadedBy = uploaderId)))
+    showRoute(fromHistory = false, users = users, photoRepository = photos, ownerId = uploaderId)
+
+    composeRule.onNodeWithText("Photos").performClick()
+    composeRule.onNodeWithTag(C.Tag.photos_uploaded_prefix + "a").performClick()
   }
 
   @Test

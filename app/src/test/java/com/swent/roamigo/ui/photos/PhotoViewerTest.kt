@@ -99,6 +99,7 @@ class PhotoViewerTest {
       photo: TripPhoto = photos.first(),
       currentUserId: String? = null,
       photographerName: String? = null,
+      namesState: PhotographerNamesState = PhotographerNamesState.LOADED,
   ) {
     composeRule.setContent {
       RoamigoTheme {
@@ -107,6 +108,7 @@ class PhotoViewerTest {
             currentUserId = currentUserId,
             photographerName = photographerName,
             onClose = { closes++ },
+            photographerNamesState = namesState,
         )
       }
     }
@@ -144,10 +146,99 @@ class PhotoViewerTest {
   }
 
   @Test
+  fun creditsTheUsersOwnPhotoToYouEvenWhenTheirNameIsKnown() {
+    showSingle(currentUserId = "alice", photographerName = "Alice")
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("You")
+    composeRule.onNodeWithText("Alice", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun creditsEachPhotoOfAGroupToYouOrItsPhotographer() {
+    composeRule.setContent {
+      RoamigoTheme { PhotoViewer(photos, names, onClose = { closes++ }, currentUserId = "bob") }
+    }
+    val caption = composeRule.onNodeWithTag(C.Tag.photo_viewer_caption)
+    caption.assertTextContains("Alice")
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_next).performClick()
+
+    caption.assertTextContains("You")
+  }
+
+  @Test
   fun showsTheSuppliedPhotographersDisplayName() {
     showSingle(photographerName = "  Alice Smith  ")
 
     composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Alice Smith")
+  }
+
+  @Test
+  fun showsLoadingInsteadOfUnknownWhileNamesAreRead() {
+    var loadedNames by mutableStateOf(emptyMap<String, String>())
+    var namesState by mutableStateOf(PhotographerNamesState.LOADING)
+    composeRule.setContent {
+      RoamigoTheme {
+        PhotoViewer(
+            photos = photos,
+            photographerNames = loadedNames,
+            onClose = { closes++ },
+            currentUserId = "bob",
+            photographerNamesState = namesState,
+        )
+      }
+    }
+
+    val caption = composeRule.onNodeWithTag(C.Tag.photo_viewer_caption)
+    caption.assertTextContains("Loading photographer…")
+    composeRule.onNodeWithText("Unknown photographer", substring = true).assertDoesNotExist()
+    // The user's own photo needs no profile.
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_next).performClick()
+    caption.assertTextContains("You")
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_previous).performClick()
+    loadedNames = mapOf("alice" to "Alice")
+    namesState = PhotographerNamesState.LOADED
+    caption.assertTextContains("Alice")
+  }
+
+  @Test
+  fun showsUnknownOnceLoadedWithoutAProfile() {
+    var namesState by mutableStateOf(PhotographerNamesState.LOADING)
+    composeRule.setContent {
+      RoamigoTheme {
+        PhotoViewer(
+            photo = photos.first(),
+            currentUserId = "bob",
+            onClose = { closes++ },
+            photographerNamesState = namesState,
+        )
+      }
+    }
+    composeRule
+        .onNodeWithTag(C.Tag.photo_viewer_caption)
+        .assertTextContains("Loading photographer…")
+
+    namesState = PhotographerNamesState.LOADED
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Unknown photographer")
+  }
+
+  @Test
+  fun aMissingNameIsUnavailableRatherThanUnknownWhenNamesCouldNotBeRead() {
+    showSingle(currentUserId = "bob", namesState = PhotographerNamesState.UNAVAILABLE)
+
+    composeRule
+        .onNodeWithTag(C.Tag.photo_viewer_caption)
+        .assertTextContains("Photographer unavailable")
+    composeRule.onNodeWithText("Unknown photographer", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun aKnownNameIsShownEvenWhenTheOthersCouldNotBeRead() {
+    showSingle(photographerName = "Alice", namesState = PhotographerNamesState.UNAVAILABLE)
+
+    composeRule.onNodeWithTag(C.Tag.photo_viewer_caption).assertTextContains("Alice")
   }
 
   @Test

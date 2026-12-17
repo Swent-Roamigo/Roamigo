@@ -613,6 +613,7 @@ fun TripMapScreen(
             photographerNames = loaded.photographerNames,
             onClose = onPhotoViewerClose,
             currentUserId = currentUserId,
+            photographerNamesState = loaded.photographerNamesState,
         )
       }
     }

@@ -45,6 +45,8 @@ import java.io.File
  * @param onOpenMap switches the trip to its Map tab; this screen never asks for the location
  *   permission itself.
  * @param memberCount the trip's member count, shown with its photo count, or null until known.
+ * @param photographerNames the members' display names, keyed by user ID, to credit their photos.
+ * @param photographerNamesState how far [photographerNames] has been read.
  * @param photoUri provides the content URI handed to the external camera for a capture file.
  */
 @Composable
@@ -55,6 +57,8 @@ fun PhotosRoute(
     tripId: String,
     currentUserId: String?,
     onOpenMap: () -> Unit,
+    photographerNames: Map<String, String>,
+    photographerNamesState: PhotographerNamesState,
     modifier: Modifier = Modifier,
     memberCount: Int? = null,
     readOnly: Boolean = false,
@@ -164,6 +168,8 @@ fun PhotosRoute(
         currentUserId = state.currentUserId,
         onClose = viewModel::onViewerClosed,
         modifier = modifier,
+        photographerName = photographerNames[viewing.uploadedBy],
+        photographerNamesState = photographerNamesState,
     )
   } else {
     PhotosScreen(

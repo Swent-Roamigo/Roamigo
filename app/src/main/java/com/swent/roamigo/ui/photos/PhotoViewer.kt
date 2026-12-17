@@ -55,8 +55,10 @@ import java.util.Date
 /**
  * Shows one gallery photo full screen.
  *
- * @param currentUserId the signed-in user, used for the fallback when their name is unavailable.
+ * @param currentUserId the signed-in user, whose own photos are credited to "You".
  * @param photographerName the photographer's display name, if available.
+ * @param photographerNamesState how far the names were read, to explain a missing
+ *   [photographerName].
  */
 @Composable
 fun PhotoViewer(
@@ -65,11 +67,13 @@ fun PhotoViewer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     photographerName: String? = null,
+    photographerNamesState: PhotographerNamesState = PhotographerNamesState.LOADED,
 ) {
   PhotoViewer(
       photos = listOf(photo),
       photographerNames = photographerName?.let { mapOf(photo.uploadedBy to it) }.orEmpty(),
       currentUserId = currentUserId,
+      photographerNamesState = photographerNamesState,
       onClose = onClose,
       modifier = modifier,
   )
@@ -81,7 +85,9 @@ fun PhotoViewer(
  *
  * @param photos the photos to browse, newest first.
  * @param photographerNames available display names, keyed by user ID.
- * @param currentUserId the signed-in user, used for the fallback when their name is unavailable.
+ * @param currentUserId the signed-in user, whose own photos are credited to "You".
+ * @param photographerNamesState how far [photographerNames] was read. A missing name shows as an
+ *   unknown photographer only once the names were read.
  * @param onClose called by the close control, Back, or when the group becomes empty.
  */
 @Composable
@@ -91,6 +97,7 @@ fun PhotoViewer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     currentUserId: String? = null,
+    photographerNamesState: PhotographerNamesState = PhotographerNamesState.LOADED,
 ) {
   BackHandler(onBack = onClose)
   if (photos.isEmpty()) {
@@ -103,12 +110,19 @@ fun PhotoViewer(
   val photo = photos[index]
   LaunchedEffect(photo.id) { selectedId = photo.id }
 
+  // The names include the signed-in user's own, so "You" is checked first.
   val photographer =
-      photographerNames[photo.uploadedBy]?.trim()?.takeIf { it.isNotEmpty() }
-          ?: stringResource(
-              if (photo.uploadedBy == currentUserId) R.string.photo_viewer_you
-              else R.string.photo_viewer_unknown_photographer
-          )
+      if (photo.uploadedBy == currentUserId) stringResource(R.string.photo_viewer_you)
+      else
+          photographerNames[photo.uploadedBy]?.trim()?.takeIf { it.isNotEmpty() }
+              ?: stringResource(
+                  when (photographerNamesState) {
+                    PhotographerNamesState.LOADING -> R.string.photo_viewer_photographer_loading
+                    PhotographerNamesState.LOADED -> R.string.photo_viewer_unknown_photographer
+                    PhotographerNamesState.UNAVAILABLE ->
+                        R.string.photo_viewer_photographer_unavailable
+                  }
+              )
   val locale = LocalConfiguration.current.locales[0]
   val dateTime =
       DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)

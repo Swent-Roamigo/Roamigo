@@ -24,6 +24,7 @@ import com.swent.roamigo.model.trip.activity.PayloadActivityRepository
 import com.swent.roamigo.model.users.FakeUserRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import com.swent.roamigo.ui.photos.PhotographerNamesState
 import com.swent.roamigo.ui.trip.TripActivityState
 import java.io.IOException
 import java.time.Instant
@@ -1528,6 +1529,7 @@ class TripMapViewModelTest {
                 ),
             activitiesLoadState = ActivitiesLoadState.LOADED,
             photosLoadState = PhotosLoadState.LOADED,
+            photographerNamesState = PhotographerNamesState.LOADING,
         ),
         viewModel.uiState.value,
     )
@@ -1550,6 +1552,134 @@ class TripMapViewModelTest {
         ),
         viewModel.uiState.value,
     )
+  }
+
+  @Test
+  fun photographerNamesAreLoadingUntilTheProfileLookupEnds_evenWithoutAProfile() = runTest {
+    val pendingUsers = CompletableDeferred<List<User>>()
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            userRepository { pendingUsers.await() },
+        )
+    runCurrent()
+    val loading = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADING, loading.photographerNamesState)
+    assertTrue(loading.photographerNames.isEmpty())
+
+    pendingUsers.complete(emptyList())
+    advanceUntilIdle()
+
+    val loaded = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADED, loaded.photographerNamesState)
+    assertNull(loaded.photographerNames[ALICE.uid])
+  }
+
+  @Test
+  fun failedProfileLookupMarksTheNamesUnavailable() = runTest {
+    val viewModel =
+        createViewModel(
+            FakeTripRepository(trips = listOf(trip(TRIP_ID))),
+            userRepository { throw IOException("Profiles unavailable") },
+        )
+    advanceUntilIdle()
+
+    val loaded = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.UNAVAILABLE, loaded.photographerNamesState)
+    assertTrue(loaded.photographerNames.isEmpty())
+  }
+
+  @Test
+  fun failedRefreshOfProfilesKeepsKnownNamesAndAReconnectRefreshReadsThemAgain() = runTest {
+    val original = trip(TRIP_ID, listOf(PARIS))
+    val mia = User("mia", "Mia", null)
+    val snapshot = original.copy(memberIds = listOf(ALICE.uid, mia.uid))
+    var offline = false
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(original)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.ServerConfirmed(snapshot))
+        }
+    val viewModel =
+        createViewModel(
+            repository,
+            userRepository {
+              if (offline) throw IOException("Offline")
+              listOf(ALICE)
+            },
+        )
+    advanceUntilIdle()
+
+    offline = true
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+    val failed = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.UNAVAILABLE, failed.photographerNamesState)
+    assertEquals(mapOf(ALICE.uid to "Alice"), failed.photographerNames)
+
+    offline = false
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+    val recovered = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADED, recovered.photographerNamesState)
+    assertEquals(mapOf(ALICE.uid to "Alice"), recovered.photographerNames)
+  }
+
+  @Test
+  fun refreshWithANewMemberLoadsNamesAgain() = runTest {
+    val original = trip(TRIP_ID, listOf(PARIS))
+    val mia = User("mia", "Mia", null)
+    var snapshot = original
+    var pendingUsers = CompletableDeferred(listOf(ALICE))
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(original)) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead =
+              TripPlanRead(TripReadResult.ServerConfirmed(snapshot))
+        }
+    val viewModel = createViewModel(repository, userRepository { pendingUsers.await() })
+    advanceUntilIdle()
+    assertEquals(
+        PhotographerNamesState.LOADED,
+        (viewModel.uiState.value as TripMapUiState.Loaded).photographerNamesState,
+    )
+
+    snapshot = original.copy(memberIds = listOf(ALICE.uid, mia.uid))
+    pendingUsers = CompletableDeferred()
+    viewModel.refreshTrip()
+    runCurrent()
+    val refreshing = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADING, refreshing.photographerNamesState)
+    assertEquals("Alice", refreshing.photographerNames[ALICE.uid])
+
+    pendingUsers.complete(listOf(ALICE, mia))
+    advanceUntilIdle()
+    val refreshed = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADED, refreshed.photographerNamesState)
+    assertEquals("Mia", refreshed.photographerNames[mia.uid])
+  }
+
+  @Test
+  fun failedRefreshDoesNotStopTheProfileLookupInProgress() = runTest {
+    val pendingUsers = CompletableDeferred<List<User>>()
+    var reads = 0
+    val repository =
+        object : TripRepository by FakeTripRepository(trips = listOf(trip(TRIP_ID))) {
+          override suspend fun readTripPlan(tripId: String): TripPlanRead {
+            if (++reads > 1) throw IOException("Offline during refresh")
+            return TripPlanRead(TripReadResult.ServerConfirmed(trip(TRIP_ID)))
+          }
+        }
+    val viewModel = createViewModel(repository, userRepository { pendingUsers.await() })
+    runCurrent()
+
+    viewModel.refreshTrip()
+    advanceUntilIdle()
+    pendingUsers.complete(listOf(ALICE))
+    advanceUntilIdle()
+
+    val loaded = viewModel.uiState.value as TripMapUiState.Loaded
+    assertEquals(PhotographerNamesState.LOADED, loaded.photographerNamesState)
+    assertEquals("Alice", loaded.photographerNames[ALICE.uid])
   }
 
   @Test
@@ -1659,6 +1789,7 @@ class TripMapViewModelTest {
           initial.copy(
               members = profiles,
               resolvedMemberNames = names,
+              photographerNamesState = PhotographerNamesState.LOADED,
               activitiesLoadState = ActivitiesLoadState.LOADING,
           ),
           viewModel.uiState.value,
@@ -1690,6 +1821,9 @@ class TripMapViewModelTest {
         expected.copy(
             members = if (profilesFirst) profiles else initial.members,
             resolvedMemberNames = if (profilesFirst) names else null,
+            photographerNamesState =
+                if (profilesFirst) PhotographerNamesState.LOADED
+                else PhotographerNamesState.LOADING,
         ),
         viewModel.uiState.value,
     )
@@ -1700,7 +1834,11 @@ class TripMapViewModelTest {
     advanceUntilIdle()
 
     assertEquals(
-        expected.copy(members = profiles, resolvedMemberNames = names),
+        expected.copy(
+            members = profiles,
+            resolvedMemberNames = names,
+            photographerNamesState = PhotographerNamesState.LOADED,
+        ),
         viewModel.uiState.value,
     )
     assertEquals(1, tripRequests)
