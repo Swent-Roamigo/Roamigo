@@ -133,17 +133,15 @@ class VoteRouteRetentionTest {
     val results = mutableListOf<String>()
     var visible by mutableStateOf(true)
     composeRule.setContent {
-      CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-        RoamigoTheme {
-          if (visible) {
-            CreateVoteRoute(
-                voteRepository = repository,
-                tripId = "retained-trip",
-                currentUserId = "member",
-                onBack = {},
-                onVoteCreated = results::add,
-            )
-          }
+      RoamigoTheme {
+        if (visible) {
+          CreateVoteRoute(
+              voteRepository = repository,
+              tripId = "retained-trip",
+              currentUserId = "member",
+              onBack = {},
+              onVoteCreated = results::add,
+          )
         }
       }
     }

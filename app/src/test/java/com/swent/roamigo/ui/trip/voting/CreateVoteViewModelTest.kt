@@ -1,6 +1,7 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.trip.voting
 
+import androidx.lifecycle.SavedStateHandle
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.trip.voting.BallotSnapshot
 import com.swent.roamigo.model.trip.voting.InMemoryVoteRepository
@@ -43,7 +44,7 @@ class CreateVoteViewModelTest {
   @Before
   fun setUp() {
     Dispatchers.setMain(dispatcher)
-    viewModel = CreateVoteViewModel(repository, "trip", "member", Clock.fixed(now, ZoneOffset.UTC))
+    viewModel = newVote(SavedStateHandle())
   }
 
   @After
@@ -62,7 +63,14 @@ class CreateVoteViewModelTest {
         }
     val original = interactionVote().copy(status = VoteStatus.CLOSED, question = " Dinner? ")
     val vm =
-        CreateVoteViewModel(backend, "trip", "member", Clock.fixed(now, ZoneOffset.UTC), original)
+        CreateVoteViewModel(
+            backend,
+            "trip",
+            "member",
+            Clock.fixed(now, ZoneOffset.UTC),
+            original,
+            savedStateHandle = null,
+        )
     assertTrue(vm.uiState.value.isRevote)
     assertEquals(original.question, vm.uiState.value.question)
     assertEquals(original.options.map { it.name }, vm.uiState.value.options)
@@ -106,6 +114,183 @@ class CreateVoteViewModelTest {
     viewModel.removeOption(1)
     assertEquals(listOf("First", "Third"), viewModel.uiState.value.options)
   }
+
+  @Test
+  fun aRecreatedViewModelRestoresTheQuestionAndUnfinishedOptionsInOrder() {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion(" Dinner? ")
+    draft.updateOption(0, " Market ")
+    draft.addOption()
+    draft.updateOption(2, "Restaurant")
+    draft.addOption()
+    draft.removeOption(1)
+
+    val restoredState = afterProcessDeath(saved)
+    val restored = newVote(restoredState)
+    assertEquals(" Dinner? ", restored.uiState.value.question)
+    assertEquals(listOf(" Market ", "Restaurant", ""), restored.uiState.value.options)
+    assertTrue(restored.uiState.value.hasUnsavedDraft)
+    assertFalse(restored.uiState.value.canSubmit)
+    assertTrue(repository.createCalls.isEmpty())
+
+    restored.removeOption(2)
+    restored.removeOption(1)
+    restored.removeOption(0)
+    assertEquals(
+        emptyList<String>(),
+        newVote(afterProcessDeath(restoredState)).uiState.value.options,
+    )
+  }
+
+  @Test
+  fun aConfirmedDiscardClearsTheSavedDraft() {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("Dinner?")
+    draft.updateOption(0, "Market")
+    draft.discardDraft()
+
+    assertEquals(CreateVoteUiState(), draft.uiState.value)
+    draft.discardDraft()
+    assertEquals(CreateVoteUiState(), newVote(afterProcessDeath(saved)).uiState.value)
+  }
+
+  @Test
+  fun aRestoredValidDraftWaitsForTheUsersFirstSubmission() = runTest {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("Dinner?")
+    draft.updateOption(0, "Market")
+    draft.updateOption(1, "Restaurant")
+
+    val restored = newVote(afterProcessDeath(saved))
+    advanceUntilIdle()
+    assertTrue(restored.uiState.value.canSubmit)
+    assertTrue(repository.createCalls.isEmpty())
+
+    restored.submitVote()
+    advanceUntilIdle()
+    val vote = repository.created.single()
+    assertEquals("Dinner?", vote.question)
+    assertEquals(listOf("Market", "Restaurant"), vote.options.map { it.name })
+  }
+
+  @Test
+  fun retryAfterProcessDeathReusesTheWholeCreationRequest() = runTest {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("Dinner?")
+    draft.updateOption(0, "Market")
+    draft.updateOption(1, "Restaurant")
+    repository.failure = IllegalStateException("Lost response")
+    draft.submitVote()
+    advanceUntilIdle()
+    val firstRequest = repository.createCalls.single()
+
+    repository.failure = null
+    val restoredState = afterProcessDeath(saved)
+    val restored = newVote(restoredState, now.plusSeconds(60))
+    assertFalse(restored.uiState.value.isSubmitting)
+    assertEquals(CreateVoteError.SUBMISSION_FAILED, restored.uiState.value.error)
+    restored.updateQuestion("Dinner?")
+    assertEquals(CreateVoteError.SUBMISSION_FAILED, restored.uiState.value.error)
+    restored.submitVote()
+    advanceUntilIdle()
+    assertEquals(listOf(firstRequest, firstRequest), repository.createCalls)
+    assertEquals(firstRequest.uid, restored.consumeVoteCreated())
+
+    val completed = newVote(afterProcessDeath(restoredState))
+    assertEquals(firstRequest.uid, completed.consumeVoteCreated())
+    assertFalse(completed.uiState.value.hasUnsavedDraft)
+    completed.submitVote()
+    advanceUntilIdle()
+    assertEquals(2, repository.createCalls.size)
+  }
+
+  @Test
+  fun editingARestoredRequestStartsANewVote() = runTest {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("Dinner?")
+    draft.updateOption(0, "Market")
+    draft.updateOption(1, "Restaurant")
+    repository.failure = IllegalStateException("Lost response")
+    draft.submitVote()
+    advanceUntilIdle()
+    val first = repository.createCalls.single()
+
+    repository.failure = null
+    val restored = newVote(afterProcessDeath(saved))
+    restored.updateOption(1, "Picnic")
+    assertNull(restored.uiState.value.error)
+    restored.submitVote()
+    advanceUntilIdle()
+
+    val created = repository.created.single()
+    assertTrue(first.uid != created.uid)
+    assertEquals(listOf("Market", "Picnic"), created.options.map { it.name })
+  }
+
+  @Test
+  fun oversizedPastesAreBoundedBeforeTheDraftIsSaved() {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("q".repeat(10_000))
+    draft.updateOption(0, "o".repeat(10_000))
+
+    val restored = newVote(afterProcessDeath(saved)).uiState.value
+    assertEquals("q".repeat(500), restored.question)
+    assertEquals("o".repeat(256), restored.options.first())
+    assertEquals(draft.uiState.value, restored)
+  }
+
+  @Test
+  fun incompleteSavedRequestKeepsTheDraftAndAllowsAFreshSubmission() = runTest {
+    val saved = SavedStateHandle()
+    val draft = newVote(saved)
+    draft.updateQuestion("Dinner?")
+    draft.updateOption(0, "Market")
+    draft.updateOption(1, "Restaurant")
+    repository.failure = IllegalStateException("Lost response")
+    draft.submitVote()
+    advanceUntilIdle()
+    val firstRequest = repository.createCalls.single()
+    repository.failure = null
+
+    val incompleteRequests =
+        listOf(
+            "vote.submission.options" to null,
+            "vote.submission.time" to null,
+            "vote.submission.options" to arrayListOf("first-option"),
+            "vote.submission.time" to "invalid timestamp",
+        )
+    for ((key, value) in incompleteRequests) {
+      val incomplete = afterProcessDeath(saved).apply { set(key, value) }
+      val restored = newVote(incomplete)
+      assertTrue(restored.uiState.value.canSubmit)
+      restored.submitVote()
+      advanceUntilIdle()
+
+      val vote = repository.createCalls.last()
+      assertTrue(vote.uid != firstRequest.uid)
+      assertEquals(firstRequest.question, vote.question)
+      assertEquals(firstRequest.options.map { it.name }, vote.options.map { it.name })
+    }
+    assertEquals(4, repository.created.size)
+  }
+
+  private fun newVote(saved: SavedStateHandle, time: Instant = now) =
+      CreateVoteViewModel(
+          repository,
+          "trip",
+          "member",
+          Clock.fixed(time, ZoneOffset.UTC),
+          savedStateHandle = saved,
+      )
+
+  private fun afterProcessDeath(saved: SavedStateHandle) =
+      SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
 
   @Test
   fun fewerThanTwoOptionsCannotSubmit() = runTest {
@@ -209,6 +394,7 @@ class CreateVoteViewModelTest {
     viewModel.addOption()
     viewModel.updateOption(0, "Changed")
     viewModel.removeOption(1)
+    viewModel.discardDraft()
     assertEquals("  Dinner?  ", viewModel.uiState.value.question)
     assertEquals(options, viewModel.uiState.value.options)
     repository.gate!!.complete(Unit)
@@ -288,8 +474,7 @@ class CreateVoteViewModelTest {
             },
         )
     for (edit in edits) {
-      viewModel =
-          CreateVoteViewModel(repository, "trip", "member", Clock.fixed(now, ZoneOffset.UTC))
+      viewModel = newVote(SavedStateHandle())
       repository.failure = IllegalStateException("offline")
       validDraft()
       viewModel.submitVote()
@@ -323,7 +508,7 @@ class CreateVoteViewModelTest {
   @Test
   fun everySupportedOptionCountCanBeSubmitted() = runTest {
     for (count in 2..10) {
-      viewModel = CreateVoteViewModel(repository, "trip", "member")
+      viewModel = newVote(SavedStateHandle())
       viewModel.updateQuestion("Where next?")
       repeat(count - 2) { viewModel.addOption() }
       repeat(count) { viewModel.updateOption(it, "Option $it") }
@@ -361,6 +546,7 @@ class CreateVoteViewModelTest {
             "trip",
             "member",
             revoteSource = original,
+            savedStateHandle = null,
             beforeSubmit = {
               gate.await()
               if (allowed) RevoteCheck.ALLOWED else RevoteCheck.NOT_ELIGIBLE

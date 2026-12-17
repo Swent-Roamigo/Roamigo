@@ -32,8 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +43,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.withResumed
 import com.swent.roamigo.R
 import com.swent.roamigo.model.trip.voting.Vote
 import com.swent.roamigo.model.trip.voting.VoteRepository
@@ -65,39 +68,46 @@ fun CreateVoteRoute(
     onRetryEligibility: () -> Unit = {},
     beforeSubmit: suspend (String?) -> RevoteCheck = { RevoteCheck.ALLOWED },
 ) {
+  val viewModelKey =
+      if (revoteSource == null) CreateVoteViewModel.newVoteKey(tripId, currentUserId)
+      else "create-${revoteSource.uid}"
   val viewModel =
-      viewModel(key = revoteSource?.let { "create-${it.uid}" }) {
+      viewModel(key = viewModelKey) {
         CreateVoteViewModel(
             voteRepository,
             tripId,
             currentUserId,
             revoteSource = revoteSource,
+            // A revote uses a temporary owner and reads its draft from the source vote.
+            savedStateHandle = if (revoteSource == null) createSavedStateHandle() else null,
             beforeSubmit = beforeSubmit,
         )
       }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  // Not saved across process death: the draft itself is not either, so a restored prompt would
-  // ask about an empty form.
-  var confirmingDiscard by remember { mutableStateOf(false) }
+  var confirmingDiscard by rememberSaveable(tripId, currentUserId) { mutableStateOf(false) }
   val close = { if (state.hasUnsavedDraft) confirmingDiscard = true else onBack() }
   BackHandler(enabled = state.isSubmitting || revoteSource != null || state.hasUnsavedDraft) {
     if (!state.isSubmitting) close()
   }
-  if (confirmingDiscard) {
+  if (confirmingDiscard && state.hasUnsavedDraft) {
     DiscardChangesDialog(
         title = R.string.vote_discard_title,
         message = R.string.vote_discard_message,
         onDiscard = {
           confirmingDiscard = false
+          viewModel.discardDraft()
           onBack()
         },
         onKeepEditing = { confirmingDiscard = false },
         discardTestTag = C.Tag.vote_discard_confirm,
     )
   }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   val currentOnVoteCreated by rememberUpdatedState(onVoteCreated)
-  LaunchedEffect(state.pendingVoteCreatedId) {
-    viewModel.consumeVoteCreated()?.let { currentOnVoteCreated(it) }
+  LaunchedEffect(state.pendingVoteCreatedId, lifecycle) {
+    if (state.pendingVoteCreatedId != null) {
+      lifecycle.withResumed { viewModel.consumeVoteCreated()?.let(currentOnVoteCreated) }
+    }
   }
   CreateVoteScreen(
       state = state,

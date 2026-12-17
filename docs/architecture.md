@@ -57,6 +57,13 @@ FeatureViewModel  turns repository results into a UI state; created through a fe
 
 Production code gets real repositories. Fakes (`Fake*Repository`) are for tests, Compose previews and an explicitly selected demo mode.
 
+The New vote route saves its question and ordered options in a `SavedStateHandle` scoped to the
+navigation entry, trip and account. New questions are limited to 500 UTF-16 code units and options
+to 256 to bound the saved state. Discarding clears the draft. If a creation request was in progress
+or failed, the restored form shows the retry message. Retrying the same draft reuses the vote ID,
+option IDs and creation timestamp. Editing the draft starts a new request. A confirmed creation
+restores the completion event.
+
 ### Trip activity observation
 
 The trip navigation entry owns a ViewModel that clears its child store when the entry is removed or the authenticated account or trip changes. This includes account changes while an editor or another destination covers the trip. The Map and Shared Plan use the same activity observer, which starts once the trip loads and continues while the entry is on the back stack. The Plan still owns day selection, photo lookups and vote observation.

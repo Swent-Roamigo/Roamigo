@@ -1,9 +1,12 @@
 // AI assistance was used for implementation support and code review.
 package com.swent.roamigo.ui.trip.voting
 
+import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +25,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel as composeViewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.swent.roamigo.resources.C
@@ -31,6 +41,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 
 @RunWith(AndroidJUnit4::class)
 class CreateVoteScreenTest {
@@ -83,7 +94,7 @@ class CreateVoteScreenTest {
   @Test
   fun startCallsRepositoryAndSuccessCallbackOnceAndCancelCallsBack() {
     val repository = FakeVoteRepository()
-    val viewModel = CreateVoteViewModel(repository, "trip", "member")
+    val viewModel = CreateVoteViewModel(repository, "trip", "member", savedStateHandle = null)
     viewModel.updateQuestion("Dinner?")
     viewModel.updateOption(0, "Market")
     viewModel.updateOption(1, "Restaurant")
@@ -152,6 +163,47 @@ class CreateVoteScreenTest {
   }
 
   @Test
+  fun restoredCompletionWaitsForTheRouteToResume() {
+    val repository = FakeVoteRepository()
+    val successes = mutableListOf<String>()
+    val owner =
+        object : LifecycleOwner {
+          val registry = LifecycleRegistry(this)
+          override val lifecycle: Lifecycle
+            get() = registry
+        }
+    composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.STARTED }
+    composeRule.setContent {
+      composeViewModel(key = CreateVoteViewModel.newVoteKey("trip", "member")) {
+        CreateVoteViewModel(
+            repository,
+            "trip",
+            "member",
+            savedStateHandle = SavedStateHandle(mapOf("vote.createdId" to "created-vote")),
+        )
+      }
+      CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+        RoamigoTheme {
+          CreateVoteRoute(
+              voteRepository = repository,
+              tripId = "trip",
+              currentUserId = "member",
+              onBack = {},
+              onVoteCreated = { successes += it },
+          )
+        }
+      }
+    }
+
+    composeRule.runOnIdle { assertTrue(successes.isEmpty()) }
+    composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+    composeRule.runOnIdle {
+      assertEquals(listOf("created-vote"), successes)
+      assertTrue(repository.createCalls.isEmpty())
+    }
+  }
+
+  @Test
   fun loadingDisablesEditingAndShowsProgress() {
     content(
         CreateVoteUiState(question = "Dinner?", options = listOf("A", "B"), isSubmitting = true)
@@ -183,7 +235,7 @@ class CreateVoteScreenTest {
   @Test
   fun addingUpToTenDisablesAddAndAllowsCreatingTenValidOptions() {
     val repository = FakeVoteRepository()
-    val viewModel = CreateVoteViewModel(repository, "trip", "member")
+    val viewModel = CreateVoteViewModel(repository, "trip", "member", savedStateHandle = null)
     viewModel.updateQuestion("Where next?")
     viewModel.updateOption(0, "First")
     viewModel.updateOption(1, "Second")
@@ -230,7 +282,9 @@ class CreateVoteScreenTest {
     composeRule.setContent {
       backDispatcher =
           requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-      viewModel?.let { composeViewModel { it } }
+      viewModel?.let {
+        composeViewModel(key = CreateVoteViewModel.newVoteKey("trip", "member")) { it }
+      }
       onUnhandledBack?.let { BackHandler(onBack = it) }
       RoamigoTheme {
         if (isShown()) {
@@ -280,6 +334,47 @@ class CreateVoteScreenTest {
 
     composeRule.onNodeWithText("Discard this vote?").assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(0, closed) }
+  }
+
+  @Test
+  fun aFreshViewModelStoreRestoresTheDraftAndOpenDiscardPrompt() {
+    val restoration = StateRestorationTester(composeRule)
+    val repository = FakeVoteRepository()
+    var owner = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    var closed = 0
+    restoration.setContent {
+      CompositionLocalProvider(LocalViewModelStoreOwner provides owner.get()) {
+        RoamigoTheme {
+          CreateVoteRoute(
+              voteRepository = repository,
+              tripId = "trip",
+              currentUserId = "member",
+              onBack = { closed++ },
+              onVoteCreated = {},
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithTag(C.Tag.vote_question).performTextInput("Dinner?")
+    composeRule.onNodeWithTag(C.Tag.voteOption(0)).performTextInput("Market")
+    composeRule.onNodeWithContentDescription("Close").performClick()
+
+    composeRule.runOnIdle {
+      val saved = Bundle()
+      owner.saveInstanceState(saved).pause().stop().destroy()
+      owner = Robolectric.buildActivity(ComponentActivity::class.java).setup(saved)
+    }
+    try {
+      restoration.emulateSavedInstanceStateRestore()
+
+      composeRule.onNodeWithText("Discard this vote?").assertIsDisplayed()
+      composeRule.onNodeWithText("Keep editing").performClick()
+      composeRule.onNodeWithTag(C.Tag.vote_question).assertTextContains("Dinner?")
+      composeRule.onNodeWithTag(C.Tag.voteOption(0)).assertTextContains("Market")
+      composeRule.runOnIdle { assertEquals(0, closed) }
+    } finally {
+      composeRule.runOnUiThread { owner.pause().stop().destroy() }
+    }
   }
 
   @Test

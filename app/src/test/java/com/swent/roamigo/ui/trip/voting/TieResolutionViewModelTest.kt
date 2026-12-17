@@ -385,6 +385,7 @@ class TieResolutionViewModelTest {
             "alex",
             clock,
             source,
+            savedStateHandle = null,
             beforeSubmit = { vm.validateRevoteSubmission(it, observedTie()).await() },
         )
     controlled.response = CompletableDeferred()
@@ -498,6 +499,7 @@ class TieResolutionViewModelTest {
             "alex",
             clock,
             requireNotNull(resolution.state.value.revoteSource),
+            savedStateHandle = null,
             beforeSubmit = { resolution.validateRevoteSubmission(it, observedTie()).await() },
         )
     val store = ViewModelStore().apply { put("revote", creation) }
