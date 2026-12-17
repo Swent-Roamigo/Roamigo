@@ -143,6 +143,7 @@ object C {
     const val profile_log_out_confirm = "profile_screen_log_out_confirm"
     const val friends_avatar_prefix = "friends_avatar_"
     const val friends_view_map_prefix = "friends_view_map_"
+    const val friends_shared_trip_prefix = "friends_shared_trip_"
 
     const val trip_history_screen = "trip_history_screen"
     const val trip_history_card_prefix = "trip_history_card_"

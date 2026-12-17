@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -707,6 +708,23 @@ private fun FriendRow(
               metadata,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        friend.sharedTrip?.let { trip ->
+          Text(
+              stringResource(
+                  when (trip.timing) {
+                    SharedTripTiming.NOW -> R.string.friends_shared_trip_now
+                    SharedTripTiming.LAST -> R.string.friends_shared_trip_last
+                    SharedTripTiming.NEXT -> R.string.friends_shared_trip_next
+                  },
+                  trip.name,
+              ),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag(C.Tag.friends_shared_trip_prefix + friend.userId),
           )
         }
       }

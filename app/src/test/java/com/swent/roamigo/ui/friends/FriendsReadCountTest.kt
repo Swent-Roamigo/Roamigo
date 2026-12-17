@@ -125,9 +125,14 @@ class FriendsReadCountTest {
     val auth =
         FakeAuthRepository(AuthenticatedUser("me", "Me", null, null), initiallySignedIn = true)
     fun open() =
-        FriendsViewModel(friends, users, auth, "me").also {
-          store.put("friends${store.keys().size}", it)
-        }
+        FriendsViewModel(
+                friends,
+                users,
+                auth,
+                "me",
+                com.swent.roamigo.model.trip.FakeTripRepository(),
+            )
+            .also { store.put("friends${store.keys().size}", it) }
 
     var firstOpen = 0
     var firstOpenProfiles = 0
@@ -186,6 +191,7 @@ class FriendsReadCountTest {
                   initiallySignedIn = true,
               ),
               "me",
+              com.swent.roamigo.model.trip.FakeTripRepository(),
           )
           .also { store.put("model${store.keys().size}", it) }
 
@@ -315,9 +321,14 @@ class FriendsReadCountTest {
         val auth =
             FakeAuthRepository(AuthenticatedUser("me", "Me", null, null), initiallySignedIn = true)
         val model =
-            FriendsViewModel(friends, FakeUserRepository(me, people()), auth, "me").also {
-              store.put("ended", it)
-            }
+            FriendsViewModel(
+                    friends,
+                    FakeUserRepository(me, people()),
+                    auth,
+                    "me",
+                    com.swent.roamigo.model.trip.FakeTripRepository(),
+                )
+                .also { store.put("ended", it) }
         advanceUntilIdle()
 
         auth.signOut()

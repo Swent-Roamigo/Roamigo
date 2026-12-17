@@ -152,6 +152,57 @@ class FriendsScreenTest {
   }
 
   @Test
+  fun aFriendRowShowsTheSharedTripOnlyWhenThereIsOne() {
+    val state =
+        populatedState.copy(
+            friends =
+                populatedState.friends.map {
+                  if (it.userId == "sam")
+                      it.copy(sharedTrip = SharedTrip("Lisbon", SharedTripTiming.LAST))
+                  else it
+                }
+        )
+    show(state)
+
+    composeRule
+        .onNodeWithTag(C.Tag.friends_shared_trip_prefix + "sam", useUnmergedTree = true)
+        .assertIsDisplayed()
+    composeRule.onNodeWithText("Last trip together: Lisbon").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag(C.Tag.friends_shared_trip_prefix + "mia", useUnmergedTree = true)
+        .assertDoesNotExist()
+  }
+
+  private fun showSharedTrip(timing: SharedTripTiming) =
+      show(
+          populatedState.copy(
+              friends =
+                  populatedState.friends.map {
+                    if (it.userId == "sam") it.copy(sharedTrip = SharedTrip("Lisbon", timing))
+                    else it
+                  }
+          )
+      )
+
+  @Test
+  fun aTripUnderWayIsLabelledAsTogetherNow() {
+    showSharedTrip(SharedTripTiming.NOW)
+    composeRule.onNodeWithText("Trip together now: Lisbon").assertIsDisplayed()
+  }
+
+  @Test
+  fun aPastTripIsLabelledAsTheLastTripTogether() {
+    showSharedTrip(SharedTripTiming.LAST)
+    composeRule.onNodeWithText("Last trip together: Lisbon").assertIsDisplayed()
+  }
+
+  @Test
+  fun aComingTripIsLabelledAsTheNextTripTogether() {
+    showSharedTrip(SharedTripTiming.NEXT)
+    composeRule.onNodeWithText("Next trip together: Lisbon").assertIsDisplayed()
+  }
+
+  @Test
   fun avatarsDisplayCorrectInitialsForFriendsAndPendingRequests() {
     show()
 

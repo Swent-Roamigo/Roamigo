@@ -92,6 +92,7 @@ class FriendsRouteTest {
             onSessionEnded = { endedSessions++ },
             onTripsClick = {},
             onMapClick = {},
+            tripRepository = com.swent.roamigo.model.trip.FakeTripRepository(),
         )
       }
     }

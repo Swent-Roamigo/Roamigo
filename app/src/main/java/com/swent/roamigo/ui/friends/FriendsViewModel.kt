@@ -12,8 +12,12 @@ import com.swent.roamigo.model.friends.FriendRepositoryException
 import com.swent.roamigo.model.friends.FriendRequest
 import com.swent.roamigo.model.friends.Friendship
 import com.swent.roamigo.model.friends.otherUserId
+import com.swent.roamigo.model.trip.Trip
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.users.User
 import com.swent.roamigo.model.users.UserRepository
+import java.time.Clock
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -77,6 +81,7 @@ data class FriendsState(
     val incomingRequests: List<FriendRequest> = emptyList(),
     val outgoingRequests: List<FriendRequest> = emptyList(),
     val profiles: Map<String, User> = emptyMap(),
+    val sharedTrips: Map<String, SharedTrip> = emptyMap(),
     val friendCount: Int? = null,
     val friendCountUnavailable: Boolean = false,
     val hasMoreFriends: Boolean = false,
@@ -98,12 +103,17 @@ class FriendsViewModel(
     private val userRepository: UserRepository,
     private val authRepository: AuthRepository,
     private val currentUserId: String,
+    private val tripRepository: TripRepository,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(FriendsState())
   val uiState: StateFlow<FriendsState> = _uiState.asStateFlow()
   private val friendLimit = MutableStateFlow(FRIEND_PAGE_SIZE)
   private var observationJob: Job? = null
   private var countJob: Job? = null
+  private var sharedTripsJob: Job? = null
+  private var userTrips: List<Trip>? = null
+  private var sharedFriendIds: Set<String> = emptySet()
   private var sessionJob: Job? = null
   private val actionJobs = mutableMapOf<String, Job>()
 
@@ -217,6 +227,7 @@ class FriendsViewModel(
                       snapshot.outgoing,
                   )
               loadProfiles(ids)
+              requestSharedTrips(ids)
               requestFriendCount()
             }
       } catch (cancelled: CancellationException) {
@@ -304,6 +315,34 @@ class FriendsViewModel(
     }
   }
 
+  // The user's trips are read once per session: paging through more friends only re-derives the
+  // names from them, and the lookup runs in its own job so it never holds back the friend count.
+  // A failed lookup only leaves the rows without a trip line and is retried on the next snapshot.
+  private fun requestSharedTrips(friendIds: Set<String>) {
+    sharedFriendIds = friendIds
+    userTrips?.let {
+      return publishSharedTripNames(it)
+    }
+    if (sharedTripsJob?.isActive == true) return
+    sharedTripsJob = viewModelScope.launch {
+      val trips =
+          try {
+            tripRepository.getTrips()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            return@launch
+          }
+      userTrips = trips
+      publishSharedTripNames(trips)
+    }
+  }
+
+  private fun publishSharedTripNames(trips: List<Trip>) {
+    val shared = sharedTrips(trips, sharedFriendIds, LocalDate.now(clock), clock.zone)
+    _uiState.update { it.copy(sharedTrips = shared) }
+  }
+
   private fun performAction(id: String, action: FriendsAction, operation: suspend () -> Unit) {
     val state = _uiState.value
     if (state.loadError == FriendsLoadError.SESSION || id in state.processingIds) return
@@ -379,6 +418,8 @@ class FriendsViewModel(
     sessionJob?.cancel()
     observationJob?.cancel()
     countJob?.cancel()
+    sharedTripsJob?.cancel()
+    userTrips = null
     actionJobs.values.toList().forEach { it.cancel() }
     _uiState.value = FriendsState(isLoading = false, loadError = FriendsLoadError.SESSION)
   }
@@ -389,9 +430,16 @@ class FriendsViewModel(
         userRepository: UserRepository,
         authRepository: AuthRepository,
         currentUserId: String,
+        tripRepository: TripRepository,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
-        FriendsViewModel(friendRepository, userRepository, authRepository, currentUserId)
+        FriendsViewModel(
+            friendRepository,
+            userRepository,
+            authRepository,
+            currentUserId,
+            tripRepository,
+        )
       }
     }
   }

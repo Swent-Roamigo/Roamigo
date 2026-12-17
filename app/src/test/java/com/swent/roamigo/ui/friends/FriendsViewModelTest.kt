@@ -66,15 +66,27 @@ class FriendsViewModelTest {
       authRepository: AuthRepository = auth,
       friendRepository: FriendRepository = repository,
   ): FriendsViewModel =
-      FriendsViewModel(friendRepository, users, authRepository, "alice").also {
-        viewModelStore.put("friends", it)
-      }
+      FriendsViewModel(
+              friendRepository,
+              users,
+              authRepository,
+              "alice",
+              com.swent.roamigo.model.trip.FakeTripRepository(),
+          )
+          .also { viewModelStore.put("friends", it) }
 
   @Test
   fun factoryCreatesAnObservingViewModelAndHealthyRetryKeepsItsListeners() =
       runTest(dispatcher) {
         val request = bob.sendFriendRequest("alice")
-        val factory = FriendsViewModel.factory(repository, users, auth, "alice")
+        val factory =
+            FriendsViewModel.factory(
+                repository,
+                users,
+                auth,
+                "alice",
+                com.swent.roamigo.model.trip.FakeTripRepository(),
+            )
         val model = ViewModelProvider(viewModelStore, factory)[FriendsViewModel::class.java]
         advanceUntilIdle()
 
@@ -86,6 +98,216 @@ class FriendsViewModelTest {
         advanceUntilIdle()
         assertEquals(3, alice.activeObservers)
         assertEquals(1, users.lookupCount)
+      }
+
+  @Test
+  fun friendsShowTheirSharedTripFromTheUsersReadableTrips() =
+      runTest(dispatcher) {
+        val accepted = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", accepted.uid)
+        val now = java.time.Instant.now()
+        fun stamp(days: Long) =
+            com.google.firebase.Timestamp(now.plusSeconds(days * 86_400).epochSecond, 0)
+        val shared =
+            com.swent.roamigo.model.trip.Trip(
+                uid = "t1",
+                name = "Lisbon",
+                description = null,
+                destinations = emptyList(),
+                startDate = stamp(-1),
+                endDate = stamp(1),
+                flexibleDates = false,
+                travelMode = com.swent.roamigo.model.trip.TravelMode.GROUP,
+                travelerCount = 2,
+                ownerId = "alice",
+                memberIds = listOf("alice", "bob"),
+                status = com.swent.roamigo.model.trip.TripStatus.ACTIVE,
+                createdAt = stamp(-5),
+            )
+        val model =
+            FriendsViewModel(
+                repository,
+                users,
+                auth,
+                "alice",
+                com.swent.roamigo.model.trip.FakeTripRepository(listOf(shared)),
+            )
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+
+        assertEquals(
+            mapOf("bob" to SharedTrip("Lisbon", SharedTripTiming.NOW)),
+            model.uiState.value.sharedTrips,
+        )
+      }
+
+  private class CountingTrips(
+      private val gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+      private val failFirst: Boolean = false,
+      private val delegate: com.swent.roamigo.model.trip.TripRepository =
+          com.swent.roamigo.model.trip.FakeTripRepository(),
+  ) : com.swent.roamigo.model.trip.TripRepository by delegate {
+    var reads = 0
+
+    override suspend fun getTrips(): List<com.swent.roamigo.model.trip.Trip> {
+      reads++
+      if (failFirst && reads == 1) error("offline")
+      gate?.await()
+      return delegate.getTrips()
+    }
+  }
+
+  private fun tripWith(member: String, name: String): com.swent.roamigo.model.trip.Trip {
+    val now = java.time.Instant.now()
+    fun stamp(days: Long) =
+        com.google.firebase.Timestamp(now.plusSeconds(days * 86_400).epochSecond, 0)
+    return com.swent.roamigo.model.trip.Trip(
+        uid = name,
+        name = name,
+        description = null,
+        destinations = emptyList(),
+        startDate = stamp(-1),
+        endDate = stamp(1),
+        flexibleDates = false,
+        travelMode = com.swent.roamigo.model.trip.TravelMode.GROUP,
+        travelerCount = 2,
+        ownerId = "alice",
+        memberIds = listOf("alice", member),
+        status = com.swent.roamigo.model.trip.TripStatus.ACTIVE,
+        createdAt = stamp(-5),
+    )
+  }
+
+  @Test
+  fun aFriendWhoAppearsLaterGetsTheirTripFromTheTripsAlreadyRead() =
+      runTest(dispatcher) {
+        val first = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", first.uid)
+        val trips =
+            CountingTrips(
+                delegate =
+                    com.swent.roamigo.model.trip.FakeTripRepository(
+                        listOf(tripWith("bob", "Lisbon"), tripWith("carol", "Porto"))
+                    )
+            )
+        val model = FriendsViewModel(repository, users, auth, "alice", trips)
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+        assertEquals(setOf("bob"), model.uiState.value.sharedTrips.keys)
+
+        val second = carol.sendFriendRequest("alice")
+        alice.acceptFriendRequest("carol", second.uid)
+        advanceUntilIdle()
+
+        assertEquals(
+            mapOf(
+                "bob" to SharedTrip("Lisbon", SharedTripTiming.NOW),
+                "carol" to SharedTrip("Porto", SharedTripTiming.NOW),
+            ),
+            model.uiState.value.sharedTrips,
+        )
+        assertEquals(1, trips.reads)
+      }
+
+  @Test
+  fun aSlowTripLookupDoesNotHoldBackTheFriendTotal() =
+      runTest(dispatcher) {
+        val accepted = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", accepted.uid)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val model = FriendsViewModel(repository, users, auth, "alice", CountingTrips(gate))
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+
+        // The trips never arrived, yet the list and its total are already there.
+        assertEquals(1, model.uiState.value.friendCount)
+        assertEquals(emptyMap<String, SharedTrip>(), model.uiState.value.sharedTrips)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, model.uiState.value.friendCount)
+      }
+
+  @Test
+  fun aSnapshotWhileTheTripsAreStillLoadingDoesNotStartASecondRead() =
+      runTest(dispatcher) {
+        val first = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", first.uid)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val trips = CountingTrips(gate)
+        val model = FriendsViewModel(repository, users, auth, "alice", trips)
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+
+        val second = carol.sendFriendRequest("alice")
+        alice.acceptFriendRequest("carol", second.uid)
+        advanceUntilIdle()
+
+        assertEquals(2, model.uiState.value.friends.size)
+        assertEquals(1, trips.reads)
+      }
+
+  @Test
+  fun aFailedTripReadIsTriedAgainOnTheNextSnapshot() =
+      runTest(dispatcher) {
+        val first = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", first.uid)
+        val trips = CountingTrips(failFirst = true)
+        val model = FriendsViewModel(repository, users, auth, "alice", trips)
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+        assertEquals(1, trips.reads)
+
+        val second = carol.sendFriendRequest("alice")
+        alice.acceptFriendRequest("carol", second.uid)
+        advanceUntilIdle()
+
+        assertEquals(2, trips.reads)
+      }
+
+  @Test
+  fun aFailedTripLookupLeavesTheFriendsListWorking() =
+      runTest(dispatcher) {
+        val accepted = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", accepted.uid)
+        val model =
+            FriendsViewModel(
+                repository,
+                users,
+                auth,
+                "alice",
+                com.swent.roamigo.model.trip.FakeTripRepository(
+                    failure = IllegalStateException("offline")
+                ),
+            )
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+
+        assertNull(model.uiState.value.loadError)
+        assertEquals(listOf(accepted.uid), model.uiState.value.friends.map { it.uid })
+        assertEquals(emptyMap<String, SharedTrip>(), model.uiState.value.sharedTrips)
+      }
+
+  @Test
+  fun aCancelledTripLookupStopsQuietlyWithoutAnErrorOrTripLine() =
+      runTest(dispatcher) {
+        val accepted = bob.sendFriendRequest("alice")
+        alice.acceptFriendRequest("bob", accepted.uid)
+        val model =
+            FriendsViewModel(
+                repository,
+                users,
+                auth,
+                "alice",
+                com.swent.roamigo.model.trip.FakeTripRepository(
+                    failure = kotlinx.coroutines.CancellationException("left the screen")
+                ),
+            )
+        viewModelStore.put("friends", model)
+        advanceUntilIdle()
+
+        assertNull(model.uiState.value.loadError)
+        assertEquals(emptyMap<String, SharedTrip>(), model.uiState.value.sharedTrips)
       }
 
   @Test

@@ -490,6 +490,7 @@ private fun RoamigoNavigation(
             onTripsClick = onTripsClick,
             onMapClick = onMapClick,
             onAddFriendClick = { navController.navigate(Route.FRIENDS_SEARCH) },
+            tripRepository = tripRepository,
         )
       }
     }

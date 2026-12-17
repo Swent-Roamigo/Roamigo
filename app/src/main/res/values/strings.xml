@@ -327,6 +327,9 @@
         <item quantity="other">%d countries</item>
     </plurals>
 
+    <string name="friends_shared_trip_now">Trip together now: %1$s</string>
+    <string name="friends_shared_trip_last">Last trip together: %1$s</string>
+    <string name="friends_shared_trip_next">Next trip together: %1$s</string>
     <plurals name="friends_trip_together_count">
         <item quantity="one">%d trip together</item>
         <item quantity="other">%d trips together</item>

@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.swent.roamigo.R
 import com.swent.roamigo.model.authentication.AuthRepository
 import com.swent.roamigo.model.friends.FriendRepository
+import com.swent.roamigo.model.trip.TripRepository
 import com.swent.roamigo.model.users.UserRepository
 import com.swent.roamigo.ui.components.rememberNotImplementedAction
 
@@ -27,6 +28,7 @@ fun FriendsRoute(
     onMapClick: () -> Unit,
     onAddFriendClick: () -> Unit = rememberNotImplementedAction(),
     onViewMapClick: ((String) -> Unit)? = null,
+    tripRepository: TripRepository,
 ) {
   val model: FriendsViewModel =
       viewModel(
@@ -37,6 +39,7 @@ fun FriendsRoute(
                   userRepository,
                   authRepository,
                   currentUserId,
+                  tripRepository,
               ),
       )
   val state by model.uiState.collectAsStateWithLifecycle()

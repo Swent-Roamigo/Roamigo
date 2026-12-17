@@ -2,7 +2,11 @@
 package com.swent.roamigo.ui.friends
 
 import com.swent.roamigo.model.friends.otherUserId
+import com.swent.roamigo.model.toLocalDate
+import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.users.User
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Represents an established friend displayed on the Friends screen.
@@ -17,6 +21,8 @@ import com.swent.roamigo.model.users.User
  * @property friendshipId the relationship generation targeted by removal; null for display-only
  *   rows.
  * @property isProcessing whether an operation on this relationship is still completing.
+ * @property sharedTrip the trip shared with the user that is under way, else the latest to have
+ *   ended, else the next to start, or null when there is none.
  */
 data class FriendUiModel(
     val userId: String,
@@ -26,6 +32,7 @@ data class FriendUiModel(
     val profilePictureUrl: String? = null,
     val friendshipId: String? = null,
     val isProcessing: Boolean = false,
+    val sharedTrip: SharedTrip? = null,
 )
 
 /** An incoming request, including its generation so a stale selection cannot answer a newer one. */
@@ -106,6 +113,7 @@ internal fun FriendsState.toUiState(
                   profilePictureUrl = profile?.profilePictureUrl,
                   friendshipId = friendship.uid,
                   isProcessing = friendship.uid in processingIds,
+                  sharedTrip = sharedTrips[otherUserId],
               )
             },
         outgoingRequests =
@@ -137,3 +145,42 @@ internal fun FriendsState.toUiState(
 
 private fun User?.displayNameOr(fallback: String): String =
     this?.displayName?.takeIf { it.isNotBlank() } ?: fallback
+
+/** When a trip shared with a friend takes place, so the row can say which kind it is. */
+enum class SharedTripTiming {
+  NOW,
+  LAST,
+  NEXT,
+}
+
+/** The trip a friend shares with the user, with whether it is under way, past or coming. */
+data class SharedTrip(val name: String, val timing: SharedTripTiming)
+
+/**
+ * The trip each of [friendIds] shares with the user, taken from the user's [trips]: the one under
+ * way today, else the latest that started, else the next to start. A friend with no shared trip has
+ * no entry.
+ */
+internal fun sharedTrips(
+    trips: List<Trip>,
+    friendIds: Set<String>,
+    today: LocalDate,
+    zone: ZoneId,
+): Map<String, SharedTrip> {
+  return friendIds
+      .mapNotNull { friendId ->
+        val shared = trips.filter { friendId in it.memberIds }
+        val (started, upcoming) = shared.partition { it.startDate.toLocalDate(zone) <= today }
+        val current =
+            started.filter { it.endDate.toLocalDate(zone) >= today }.maxByOrNull { it.startDate }
+        val last = started.maxWithOrNull(compareBy({ it.endDate }, { it.startDate }))
+        val next = upcoming.minByOrNull { it.startDate }
+        when {
+          current != null -> SharedTrip(current.name, SharedTripTiming.NOW)
+          last != null -> SharedTrip(last.name, SharedTripTiming.LAST)
+          next != null -> SharedTrip(next.name, SharedTripTiming.NEXT)
+          else -> null
+        }?.let { friendId to it }
+      }
+      .toMap()
+}
