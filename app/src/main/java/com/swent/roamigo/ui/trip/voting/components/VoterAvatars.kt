@@ -147,8 +147,6 @@ private fun VoterListDialog(
           }
         }
       },
-      confirmButton = {
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.vote_form_close)) }
-      },
+      confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
   )
 }

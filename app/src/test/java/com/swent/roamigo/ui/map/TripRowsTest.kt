@@ -191,7 +191,7 @@ class TripRowsTest {
     composeRule.onNodeWithText("CC BY 4.0 · Cropped for display").assertIsDisplayed()
     assertEquals(emptyList<String>(), opened)
 
-    composeRule.onNodeWithText("OK").performClick()
+    composeRule.onNodeWithText("Close").performClick()
     composeRule.onNodeWithText("Photo: Ann Photographer").assertDoesNotExist()
   }
 

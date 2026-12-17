@@ -364,7 +364,6 @@ internal fun TripRows(
           license = photo.license,
           sourceUrl = photo.sourceUrl,
           licenseUrl = photo.licenseUrl,
-          closeLabel = stringResource(android.R.string.ok),
           onDismiss = { creditsFor = null },
       )
     }
