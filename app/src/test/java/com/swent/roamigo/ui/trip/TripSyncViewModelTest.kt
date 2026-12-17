@@ -7,6 +7,7 @@ import com.swent.roamigo.model.sync.TripSentWork
 import com.swent.roamigo.model.sync.TripSyncRepository
 import com.swent.roamigo.model.sync.TripSyncState
 import com.swent.roamigo.model.sync.sentEdits
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +24,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class TripSyncViewModelTest {
   private val dispatcher = StandardTestDispatcher()
   private val store = ViewModelStore()
@@ -113,5 +119,36 @@ class TripSyncViewModelTest {
 
         assertEquals(0, repository.state.subscriptionCount.value)
         assertEquals(0, repository.sent.subscriptionCount.value)
+      }
+
+  @Test
+  fun aFailedAcknowledgementDoesNotReplayTheSnackbarOrBlockTheNextOne() =
+      runTest(dispatcher) {
+        val fake = FakeTripSyncRepository()
+        val first = sentEdits("first")
+        val next = sentEdits("next")
+        val repository =
+            object : TripSyncRepository by fake {
+              override suspend fun acknowledgeConfirmation(tripId: String, shown: TripSentWork) {
+                if (shown == first) throw IOException("Could not write the queue")
+                fake.acknowledgeConfirmation(tripId, shown)
+              }
+            }
+        val model = create(repository)
+        runCurrent()
+        fake.sent.emit(first)
+        runCurrent()
+        assertEquals(first, model.confirmation.value)
+
+        model.onConfirmationShown(first)
+        runCurrent()
+        assertNull(model.confirmation.value)
+
+        fake.sent.emit(next)
+        runCurrent()
+        assertEquals(next, model.confirmation.value)
+        model.onConfirmationShown(next)
+        runCurrent()
+        assertEquals(listOf("trip" to next), fake.acknowledged)
       }
 }

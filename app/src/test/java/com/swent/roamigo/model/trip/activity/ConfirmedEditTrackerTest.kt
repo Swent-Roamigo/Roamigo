@@ -96,6 +96,20 @@ class ConfirmedEditTrackerTest {
     )
   }
 
+  @Test
+  fun anEditCanBeForgottenWhenALaterServerSnapshotRemovesTheActivity() {
+    val confirmed = change("museum", "edit", ActivityCreationStatus.Confirmed)
+    assertEquals(
+        emptyList<QueuedActivityChange>(),
+        tracker.observedServerEdits(listOf(confirmed), listOf(museum), emptySet()),
+    )
+
+    assertEquals(
+        listOf(confirmed),
+        tracker.observedServerEdits(listOf(confirmed), emptyList(), emptySet()),
+    )
+  }
+
   /** Shows the edit waiting, then confirmed on [shown], and returns the confirmed change. */
   private fun confirmAfterWaiting(shown: List<Activity>): QueuedActivityChange {
     val waiting = change("museum", "edit")

@@ -68,6 +68,21 @@ class SentWorkLogTest {
   }
 
   @Test
+  fun aPhotoOnlyConfirmationKeepsTheActivityIdsAlreadyBeingShown() {
+    assertEquals(sentEdits("edit", photos = 2), sentEdits("edit") + TripSentWork(photos = 2))
+  }
+
+  @Test
+  fun confirmationsFromDifferentAccountsOrTripsAreNeverCombined() {
+    val previous = sentEdits("old", photos = 3)
+    val differentAccount = sentEdits("new", userId = "guest", photos = 1)
+    val differentTrip = sentEdits("new", tripId = "another-trip", photos = 1)
+
+    assertEquals(differentAccount, previous + differentAccount)
+    assertEquals(differentTrip, previous + differentTrip)
+  }
+
+  @Test
   fun creationAndEditIdsUseSeparateKeySpaces() {
     log.recordActivityChange("owner", "t1", "same", isCreation = true)
     log.recordActivityChange("owner", "t1", "same")

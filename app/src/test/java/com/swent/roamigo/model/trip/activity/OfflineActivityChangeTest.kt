@@ -1,7 +1,9 @@
 // AI assistance was used for implementation support.
 package com.swent.roamigo.model.trip.activity
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import com.google.firebase.Timestamp
 import com.swent.roamigo.model.TripLocation
 import com.swent.roamigo.model.connectivity.ConnectivityRepository
@@ -10,6 +12,7 @@ import com.swent.roamigo.model.sync.sentEdits
 import com.swent.roamigo.model.trip.Activity
 import com.swent.roamigo.model.trip.ActivityType
 import com.swent.roamigo.model.trip.FakeTripRepository
+import com.swent.roamigo.model.trip.InMemoryPreferencesStore
 import com.swent.roamigo.model.trip.TravelMode
 import com.swent.roamigo.model.trip.Trip
 import com.swent.roamigo.model.trip.TripReadResult
@@ -628,6 +631,120 @@ class OfflineActivityChangeTest {
       assertTrue(repository(queue).observeSyncState("trip").first().outcomes.isEmpty())
       assertEquals("refused", queue.observeChanges("owner").first().single().operationId)
     }
+  }
+
+  @Test
+  fun removingSuccessesKeepsOldCreationAndEditRefusalsHiddenButLeavesANewerRefusalVisible() =
+      runBlocking {
+        withQueue { queue ->
+          val key = QueuedActivityKey("owner", "trip", "museum")
+          queue.enqueue(QueuedActivityCreation(key, draft, clock.instant()))
+          queue.setStatus(key, ActivityCreationStatus.Conflict)
+          val edit = ActivityChange.Edit(renamed(), draft)
+          val older = queue.enqueueChange(key, "older-refusal", edit)
+          queue.setChangeStatus(older, ActivityCreationStatus.DraftRejected)
+          val firstSuccess = queue.enqueueChange(key, "first-success", edit)
+          val secondSuccess = queue.enqueueChange(key, "second-success", edit)
+          for (success in listOf(firstSuccess, secondSuccess)) {
+            queue.setChangeStatus(success, ActivityCreationStatus.Confirmed)
+          }
+          val newer = queue.enqueueChange(key, "newer-refusal", edit)
+          queue.setChangeStatus(newer, ActivityCreationStatus.AccessRejected)
+          val confirmed =
+              queue.observeChanges("owner").first().filter {
+                it.status == ActivityCreationStatus.Confirmed
+              }
+          queue.markServerObserved("owner", confirmed) { true }
+
+          for (success in confirmed) {
+            queue.acknowledgeConfirmed(
+                "owner",
+                "trip",
+                setOf(ActivityOperationId(success.operationId, false)),
+            ) {
+              true
+            }
+            assertEquals(
+                listOf("newer-refusal"),
+                repository(queue)
+                    .observeSyncState("trip")
+                    .first()
+                    .outcomes
+                    .filter { it.failure != null }
+                    .map { it.operationId },
+            )
+          }
+          assertTrue(queue.observe("owner").first().single().failureSuperseded)
+          val refusals = queue.observeChanges("owner").first()
+          assertTrue(refusals.first().failureSuperseded)
+          assertFalse(refusals.last().failureSuperseded)
+        }
+      }
+
+  @Test
+  fun aServerSnapshotStillLoadsIfRemovingAnAcknowledgedEditFails() = runBlocking {
+    seed("museum")
+    serverRead = { TripReadResult.ServerConfirmed(it) }
+    val store = InMemoryPreferencesStore()
+    val queue = ActivityCreationQueue(store, clock)
+    val edit =
+        queue.enqueueChange(
+            QueuedActivityKey("owner", "trip", "museum"),
+            "rename",
+            ActivityChange.Edit(renamed(), draft),
+        )
+    assertFalse(sync(queue).replay("owner"))
+    queue.acknowledgeConfirmed(
+        "owner",
+        "trip",
+        setOf(ActivityOperationId(edit.operationId, false)),
+    ) {
+      true
+    }
+    store.failWrites = true
+    val repository = repository(queue)
+    assertEquals(serverConfirmed(), repository.observeActivityReads("trip").first())
+    assertEquals(edit.operationId, queue.observeChanges("owner").first().single().operationId)
+
+    store.failWrites = false
+    assertEquals(serverConfirmed(), repository.observeActivityReads("trip").first())
+    assertTrue(queue.observeChanges("owner").first().isEmpty())
+  }
+
+  @Test
+  fun signingOutDuringSnapshotCleanupDoesNotPublishThePreviousOwnersPlan() = runBlocking {
+    seed("museum")
+    serverRead = { TripReadResult.ServerConfirmed(it) }
+    val backingStore = InMemoryPreferencesStore()
+    var signOutOnWrite = false
+    val store =
+        object : DataStore<Preferences> by backingStore {
+          override suspend fun updateData(
+              transform: suspend (Preferences) -> Preferences
+          ): Preferences = backingStore.updateData { preferences ->
+            if (signOutOnWrite) user = null
+            transform(preferences)
+          }
+        }
+    val queue = ActivityCreationQueue(store, clock)
+    val edit =
+        queue.enqueueChange(
+            QueuedActivityKey("owner", "trip", "museum"),
+            "rename",
+            ActivityChange.Edit(renamed(), draft),
+        )
+    assertFalse(sync(queue).replay("owner"))
+    queue.acknowledgeConfirmed(
+        "owner",
+        "trip",
+        setOf(ActivityOperationId(edit.operationId, false)),
+    ) {
+      true
+    }
+
+    signOutOnWrite = true
+    assertEquals(TripReadResult.SignedOut, repository(queue).observeActivityReads("trip").first())
+    assertEquals(edit.operationId, queue.observeChanges("owner").first().single().operationId)
   }
 
   @Test

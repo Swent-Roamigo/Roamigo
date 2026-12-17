@@ -7,6 +7,7 @@ import com.swent.roamigo.model.connectivity.FakeConnectivityRepository
 import com.swent.roamigo.model.photo.InMemoryPhotoQueue
 import com.swent.roamigo.model.photo.PhotoUploadStatus
 import com.swent.roamigo.model.photo.pendingPhoto
+import com.swent.roamigo.model.trip.InMemoryPreferencesStore
 import com.swent.roamigo.model.trip.activity.ActivityChange
 import com.swent.roamigo.model.trip.activity.ActivityCreationQueue
 import com.swent.roamigo.model.trip.activity.ActivityCreationStatus
@@ -30,6 +31,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -62,17 +64,19 @@ class DefaultTripSyncRepositoryTest {
   private val work = MutableStateFlow(idle)
   private var user: String? = "owner"
   private val sent = SentWorkLog()
-  private val repository by lazy {
-    DefaultTripSyncRepository(
-        activities,
-        photos,
-        connectivity,
-        { userId -> work.also { assertEquals(user, userId) } },
-        { user },
-        sent,
-        dispatcher,
-    )
-  }
+  private val repository by lazy { repositoryWith(activities) }
+
+  private fun repositoryWith(queue: ActivityCreationQueue) =
+      DefaultTripSyncRepository(
+          queue,
+          photos,
+          connectivity,
+          { userId -> work.also { assertEquals(user, userId) } },
+          { user },
+          sent,
+          dispatcher,
+      )
+
   private val draft =
       ActivityDraft("Museum", null, TripLocation(48.86, 2.34, "Paris", "FR"), null, null)
 
@@ -94,6 +98,27 @@ class DefaultTripSyncRepositoryTest {
     photos.add(pendingPhoto("p3", tripId = "t2", userId = "owner"))
 
     assertState(TripSyncState.Offline(3))
+  }
+
+  @Test
+  fun aCleanupWriteFailureKeepsTheHeaderWorkingAndTheNextObservationRetries() = testScope.runTest {
+    val store = InMemoryPreferencesStore()
+    val queue = ActivityCreationQueue(store, dispatcher = dispatcher)
+    val repository = repositoryWith(queue)
+    val legacy =
+        QueuedActivityCreation(key("a1"), draft, Instant.EPOCH, ActivityCreationStatus.Confirmed)
+    queue.enqueue(legacy)
+
+    repository.acknowledgeConfirmation("t1", TripSentWork(photos = 1))
+    assertEquals(listOf(legacy), queue.observe("owner").first())
+
+    store.failWrites = true
+    assertEquals(TripSyncState.Offline(0), repository.observe("t1").first())
+    assertEquals(listOf(legacy), queue.observe("owner").first())
+
+    store.failWrites = false
+    assertEquals(TripSyncState.Offline(0), repository.observe("t1").first())
+    assertNotNull(queue.observe("owner").first().single().finishedAt)
   }
 
   @Test
